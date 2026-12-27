@@ -1,7 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cmath>
+#include <optional>
 #include <utility>
+#include <vector>
 
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
@@ -34,6 +37,63 @@ inline constexpr double kMaximumDisplayDeflection = 1.0e6;
 inline constexpr double kMaximumDisplayAngle = vn::math::PI;
 
 /**
+ * @brief One display-precision setting shared by the configuration registry and the format read parameters.
+ *
+ * @details
+ * - One record owns the product vocabulary for one precision: configuration key, read-parameter name, label,
+ *   description, default, inclusive range, settings step and the `TessellationOptions` field it stores into. The
+ *   settings items, the open dialog declaration and the option conversion all read this one table, so defaults,
+ *   labels and ranges cannot drift between surfaces (`G1`, `G4`, `G6`).
+ */
+struct DisplayPrecisionField {
+    const char8_t* config_key;    ///< ConfigManager path.
+    const char8_t* read_name;     ///< Read-parameter name used by the format declaration and its values.
+    vn::String     label;         ///< Settings item and dialog label.
+    vn::String     description;   ///< Settings item and dialog description.
+    double         default_value; ///< Product default.
+    double         minimum;       ///< Inclusive lower bound.
+    double         maximum;       ///< Inclusive upper bound.
+    double         step;          ///< Settings editor step.
+    double vn::brep::TessellationOptions::* option; ///< Target field in the projection options.
+};
+
+/**
+ * @brief The product's display-precision fields in dialog/settings order.
+ *
+ * @return Deflection then angle, translated for the current language.
+ */
+inline std::array<DisplayPrecisionField, 2> displayPrecisionFields()
+{
+    const vn::brep::TessellationOptions defaults;
+
+    DisplayPrecisionField deflection;
+    deflection.config_key    = kDisplayDeflectionKey;
+    deflection.read_name     = u8"deflection";
+    deflection.label         = vn::appfw::translate("brepstudio", "Linear deflection");
+    deflection.description   = vn::appfw::translate(
+      "brepstudio", "Maximum distance between a curved face and its triangles, in model units");
+    deflection.default_value = defaults.deflection;
+    deflection.minimum       = kMinimumDisplayPrecision;
+    deflection.maximum       = kMaximumDisplayDeflection;
+    deflection.step          = 0.01;
+    deflection.option        = &vn::brep::TessellationOptions::deflection;
+
+    DisplayPrecisionField angle;
+    angle.config_key    = kDisplayAngleKey;
+    angle.read_name     = u8"angle";
+    angle.label         = vn::appfw::translate("brepstudio", "Angular deflection");
+    angle.description   = vn::appfw::translate(
+      "brepstudio", "Maximum angle between the normals of adjacent triangles, in radians");
+    angle.default_value = defaults.angle;
+    angle.minimum       = kMinimumDisplayPrecision;
+    angle.maximum       = kMaximumDisplayAngle;
+    angle.step          = 0.05;
+    angle.option        = &vn::brep::TessellationOptions::angle;
+
+    return { deflection, angle };
+}
+
+/**
  * @brief The B-rep display options BrepStudio uses when no configured value is available.
  *
  * @details
@@ -51,29 +111,42 @@ inline vn::brep::TessellationOptions brepDisplayOptions()
 }
 
 /**
- * @brief Reports whether one configured or supplied display precision value lies in the product domain.
+ * @brief Returns the display tessellation options for one configuration snapshot.
  *
- * @param value     Candidate value.
- * @param maximum   Inclusive upper bound (deflection or angle).
- * @return true when the value is finite and within `[kMinimumDisplayPrecision, maximum]`.
+ * @details
+ * - Each configured precision is validated against its declared inclusive range; an absent, non-finite or
+ *   out-of-range stored value falls back to that field's default independently, so hand-edited configuration cannot
+ *   break opening.
+ *
+ * @param config Configuration manager; null answers the default options.
+ * @return Options with the validated precision and edges enabled.
  */
-inline bool isValidDisplayPrecision(const double value, const double maximum) noexcept
+inline vn::brep::TessellationOptions brepDisplayOptions(const vn::appfw::ConfigManager* config)
 {
-    return std::isfinite(value) && value >= kMinimumDisplayPrecision && value <= maximum;
+    vn::brep::TessellationOptions options = brepDisplayOptions();
+    if (config == nullptr) {
+        return options;
+    }
+    for (const DisplayPrecisionField& field : displayPrecisionFields()) {
+        const double stored = config->getDouble(vn::String(field.config_key), field.default_value);
+        options.*(field.option) =
+          std::isfinite(stored) && stored >= field.minimum && stored <= field.maximum ? stored : field.default_value;
+    }
+    return options;
 }
 
 /**
  * @brief Registers BrepStudio's display precision configuration items.
  *
  * @details
- * - The two items are the product's display configuration: their defaults seed the per-open read-parameter dialog and
+ * - The items are built from `displayPrecisionFields()`: their defaults seed the per-open read-parameter dialog and
  *   non-interactive opens when the stored value is valid. They live under the product's category/group, ordered after
  *   the framework's standard tabs, because they name a product capability rather than a host-wide preference.
  * - Idempotent: an item already registered under the same key counts as present; a key owned by another tree node is
  *   reported by the bool result rather than overwritten.
  *
  * @param registry Registry that receives the category, group and items.
- * @return true when both items are present after the call; false when a key is held by another owner.
+ * @return true when every item is present after the call; false when a key is held by another owner.
  */
 inline bool registerBrepDisplayConfig(vn::appfw::ConfigRegistry& registry)
 {
@@ -86,159 +159,81 @@ inline bool registerBrepDisplayConfig(vn::appfw::ConfigRegistry& registry)
     group->label(vn::appfw::translate("brepstudio", "Display"));
     group->description(vn::appfw::translate("brepstudio", "Tessellation precision used when a B-rep model is opened"));
 
-    const vn::brep::TessellationOptions defaults;
-
-    vn::appfw::ConfigItem deflection(kDisplayDeflectionKey,
-                                     vn::appfw::translate("brepstudio", "Linear deflection"),
-                                     vn::appfw::ConfigItemType::Double);
-    deflection
-      .description(vn::appfw::translate("brepstudio",
-                                        "Maximum distance between a curved face and its triangles, in model units"))
-      .defaultValue(defaults.deflection)
-      .range(kMinimumDisplayPrecision, kMaximumDisplayDeflection)
-      .step(0.01);
-
-    vn::appfw::ConfigItem angle(kDisplayAngleKey, vn::appfw::translate("brepstudio", "Angular deflection"),
-                                vn::appfw::ConfigItemType::Double);
-    angle
-      .description(vn::appfw::translate("brepstudio",
-                                        "Maximum angle between the normals of adjacent triangles, in radians"))
-      .defaultValue(defaults.angle)
-      .range(kMinimumDisplayPrecision, kMaximumDisplayAngle)
-      .step(0.05);
-
-    const bool deflection_added = group->addItem(deflection);
-    const bool angle_added      = group->addItem(angle);
-    return (deflection_added || group->item(vn::String(kDisplayDeflectionKey)) != nullptr) &&
-           (angle_added || group->item(vn::String(kDisplayAngleKey)) != nullptr);
-}
-
-/**
- * @brief Reads the configured display precision, falling back to the tessellation defaults for absent/invalid values.
- *
- * @details
- * - A hand-edited configuration file must leave opening working: a value outside the valid domain (not finite, below
- *   the minimum or above the maximum) falls back to `brep::TessellationOptions`' default independently for each key.
- *
- * @param config Configuration manager; null answers the tessellation defaults.
- * @return `{ deflection, angle }` in model units and radians.
- */
-inline std::pair<double, double> brepDisplayPrecision(const vn::appfw::ConfigManager* config)
-{
-    const vn::brep::TessellationOptions defaults;
-    double                              deflection = defaults.deflection;
-    double                              angle      = defaults.angle;
-    if (config != nullptr) {
-        const double stored_deflection =
-          config->getDouble(vn::String(kDisplayDeflectionKey), defaults.deflection);
-        if (isValidDisplayPrecision(stored_deflection, kMaximumDisplayDeflection)) {
-            deflection = stored_deflection;
-        }
-        const double stored_angle = config->getDouble(vn::String(kDisplayAngleKey), defaults.angle);
-        if (isValidDisplayPrecision(stored_angle, kMaximumDisplayAngle)) {
-            angle = stored_angle;
-        }
+    bool all_present = true;
+    for (const DisplayPrecisionField& field : displayPrecisionFields()) {
+        vn::appfw::ConfigItem item(field.config_key, field.label, vn::appfw::ConfigItemType::Double);
+        item.description(field.description)
+          .defaultValue(field.default_value)
+          .range(field.minimum, field.maximum)
+          .step(field.step);
+        const bool added = group->addItem(item);
+        all_present      = all_present && (added || group->item(vn::String(field.config_key)) != nullptr);
     }
-    return { deflection, angle };
-}
-
-/**
- * @brief Returns the display tessellation options for the given configuration snapshot.
- *
- * @param config Configuration manager; null answers the tessellation defaults.
- * @return Options with the configured (validated) precision and edges enabled.
- */
-inline vn::brep::TessellationOptions brepDisplayOptions(const vn::appfw::ConfigManager* config)
-{
-    vn::brep::TessellationOptions options = brepDisplayOptions();
-    const auto [deflection, angle]        = brepDisplayPrecision(config);
-    options.deflection                    = deflection;
-    options.angle                         = angle;
-    return options;
+    return all_present;
 }
 
 /**
  * @brief Declares the per-open read parameters the B-rep formats accept.
  *
  * @details
- * - The declaration is fixed registration data: `deflection` and `angle` are optional `Double` parameters with the
- *   product's static defaults and inclusive precision constraints. Its labels and descriptions are product text.
+ * - The declaration is fixed registration data built from `displayPrecisionFields()`: optional `Double` parameters
+ *   with the product's static defaults, inclusive precision constraints and product labels.
  *
  * @return The single default parameter set handed to each `brep` format registration.
  */
 inline vn::appfw::CommandParameterSet brepReadParameters()
 {
-    using vn::appfw::CommandNumberBound;
-    using vn::appfw::CommandNumberInterval;
-    using vn::appfw::CommandParameter;
-    using vn::appfw::CommandParameterKind;
-    using vn::appfw::CommandParameterSet;
-    using vn::appfw::CommandValue;
-
-    const vn::brep::TessellationOptions defaults;
-
-    CommandParameter deflection;
-    deflection.name          = u8"deflection";
-    deflection.kind          = CommandParameterKind::Double;
-    deflection.label         = vn::appfw::translate("brepstudio", "Linear deflection");
-    deflection.description   = vn::appfw::translate(
-      "brepstudio", "Maximum distance between a curved face and its triangles, in model units");
-    deflection.default_value = CommandValue(defaults.deflection);
-    deflection.constraint    = CommandNumberInterval{ CommandNumberBound{ kMinimumDisplayPrecision, false },
-                                                      CommandNumberBound{ kMaximumDisplayDeflection, false } };
-
-    CommandParameter angle;
-    angle.name          = u8"angle";
-    angle.kind          = CommandParameterKind::Double;
-    angle.label         = vn::appfw::translate("brepstudio", "Angular deflection");
-    angle.description   = vn::appfw::translate(
-      "brepstudio", "Maximum angle between the normals of adjacent triangles, in radians");
-    angle.default_value = CommandValue(defaults.angle);
-    angle.constraint    = CommandNumberInterval{ CommandNumberBound{ kMinimumDisplayPrecision, false },
-                                                 CommandNumberBound{ kMaximumDisplayAngle, false } };
-
-    CommandParameterSet set;
+    vn::appfw::CommandParameterSet set;
     set.is_default  = true;
     set.description = vn::appfw::translate("brepstudio", "Tessellation precision for the opened B-rep document");
-    set.parameters  = { deflection, angle };
+    for (const DisplayPrecisionField& field : displayPrecisionFields()) {
+        vn::appfw::CommandParameter parameter;
+        parameter.name          = field.read_name;
+        parameter.kind          = vn::appfw::CommandParameterKind::Double;
+        parameter.label         = field.label;
+        parameter.description   = field.description;
+        parameter.default_value = vn::appfw::CommandValue(field.default_value);
+        parameter.constraint    = vn::appfw::CommandNumberInterval{
+            vn::appfw::CommandNumberBound{ field.minimum, false },
+            vn::appfw::CommandNumberBound{ field.maximum, false },
+        };
+        set.parameters.push_back(std::move(parameter));
+    }
     return set;
+}
+
+/**
+ * @brief Builds typed read values from one set of tessellation options.
+ *
+ * @param options Projection options whose precision is carried as read values.
+ * @return Typed `deflection` / `angle` values for a format read or a reloader.
+ */
+inline vn::appfw::CommandArguments brepReadValues(const vn::brep::TessellationOptions& options)
+{
+    std::vector<std::pair<vn::String, vn::appfw::CommandValue>> values;
+    for (const DisplayPrecisionField& field : displayPrecisionFields()) {
+        values.emplace_back(vn::String(field.read_name), vn::appfw::CommandValue(options.*(field.option)));
+    }
+    return vn::appfw::CommandArguments::fromValues(std::move(values));
 }
 
 /**
  * @brief Builds the runtime read defaults from BrepStudio's display configuration.
  *
- * @param config Configuration manager; null answers the tessellation defaults.
+ * @param config Configuration manager; null answers the default options.
  * @return Typed `deflection` / `angle` values for the format `read_defaults` provider.
  */
 inline vn::appfw::CommandArguments brepReadDefaults(const vn::appfw::ConfigManager* config)
 {
-    const auto [deflection, angle] = brepDisplayPrecision(config);
-    return vn::appfw::CommandArguments::fromValues({
-      { vn::String(u8"deflection"), vn::appfw::CommandValue(deflection) },
-      { vn::String(u8"angle"), vn::appfw::CommandValue(angle) },
-    });
-}
-
-/**
- * @brief Supplies canonical read values for a document's already-chosen display options (reload path).
- *
- * @param options Tessellation options stored by the document.
- * @return Typed `deflection` / `angle` values for the format read-parameter resolver.
- */
-inline vn::appfw::CommandArguments brepReadArguments(const vn::brep::TessellationOptions& options)
-{
-    return vn::appfw::CommandArguments::fromValues({
-      { vn::String(u8"deflection"), vn::appfw::CommandValue(options.deflection) },
-      { vn::String(u8"angle"), vn::appfw::CommandValue(options.angle) },
-    });
+    return brepReadValues(brepDisplayOptions(config));
 }
 
 /**
  * @brief Converts canonical read values into the display tessellation options for one open/read.
  *
  * @details
- * - The read callback consumes these validated values only and never consults configuration; edges are always enabled
- *   for BrepStudio's display.
+ * - The read callback consumes these validated values only and never consults configuration; edges are always
+ *   enabled for BrepStudio's display.
  *
  * @param values Canonical read values from `DocumentManager::resolveReadValues()`.
  * @return Tessellation options with the resolved deflection/angle and edges enabled.
@@ -246,11 +241,10 @@ inline vn::appfw::CommandArguments brepReadArguments(const vn::brep::Tessellatio
 inline vn::brep::TessellationOptions brepTessellationOptions(const vn::appfw::CommandArguments& values)
 {
     vn::brep::TessellationOptions options = brepDisplayOptions();
-    if (const auto deflection = values.value<double>(u8"deflection"); deflection.has_value()) {
-        options.deflection = *deflection;
-    }
-    if (const auto angle = values.value<double>(u8"angle"); angle.has_value()) {
-        options.angle = *angle;
+    for (const DisplayPrecisionField& field : displayPrecisionFields()) {
+        if (const std::optional<double> value = values.value<double>(field.read_name)) {
+            options.*(field.option) = *value;
+        }
     }
     return options;
 }

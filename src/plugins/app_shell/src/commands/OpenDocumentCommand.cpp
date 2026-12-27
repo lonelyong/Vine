@@ -232,40 +232,40 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
         }
     }
 
-    const vn::appfw::DocumentFormatReader codec = *reader;
+    const vn::appfw::DocumentFormatReader format_reader = *reader;
 
-    // READ PARAMETERS (appfw-format-read-parameters.md): prepare one app-thread snapshot, ask the interactive user
+    // Read parameters (appfw-format-read-parameters.md): prepare one app-thread snapshot, ask the interactive user
     // through the generated parameter form when the format declares parameters, then resolve the answer (or the
     // defaults for a non-interactive host) into the canonical values the worker read consumes. A refusal or a
     // cancelled prompt opens nothing.
-    const vn::appfw::DocumentReadParameters prepared = documents->prepareReadParameters(codec);
+    const vn::appfw::DocumentReadPreparation prepared = documents->prepareReadParameters(format_reader);
     if (!prepared.problem.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, prepared.problem);
     }
     vn::appfw::CommandArguments supplied_read_values;
-    if (!prepared.parameters.parameters.empty()) {
+    if (!prepared.declaration.parameters.empty()) {
         auto* io = app->userIO();
         if (io != nullptr && io->isInteractive()) {
             vn::appfw::CommandInputRequest request;
             request.title = vn::appfw::translate("app_shell", "Open options") + u8": " + sourceDisplayName(*source);
-            request.sets  = std::span<const vn::appfw::CommandParameterSet>(&prepared.parameters, 1);
+            request.sets  = std::span<const vn::appfw::CommandParameterSet>(&prepared.declaration, 1);
             // Waiting hides the working bar/cancel while the user answers the modeless parameter form.
             const vn::appfw::ProgressWait waiting = progress.waiting();
-            const std::optional<vn::appfw::CommandArguments> answer = co_await io->readInputAsync(request);
+            std::optional<vn::appfw::CommandArguments> answer = co_await io->readInputAsync(request);
             if (!answer.has_value()) {
                 co_return vn::appfw::CommandResult(
                   vn::appfw::CommandStatus::Cancelled,
                   vn::appfw::translate("app_shell", "Nothing was opened: no open options were confirmed"));
             }
-            supplied_read_values = *answer;
+            supplied_read_values = std::move(*answer);
         }
     }
-    const vn::appfw::DocumentReadValues read_values =
+    vn::appfw::DocumentReadResolution resolution =
       documents->resolveReadValues(prepared, supplied_read_values);
-    if (!read_values.problem.empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read_values.problem);
+    if (!resolution.problem.empty()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, resolution.problem);
     }
-    const vn::appfw::CommandArguments canonical_values = read_values.values;
+    const vn::appfw::CommandArguments canonical_read_values = std::move(resolution.values);
 
     const String stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + sourceDisplayName(*source);
 
@@ -274,11 +274,11 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
 
     std::unique_ptr<vn::Object> payload;
     try {
-        const auto read = codec.read;
+        const auto read = format_reader.read;
         payload         = co_await vn::appfw::runOnWorker(
           progress, std::move(read_stage), stage_label,
-          [read, source, canonical_values](vn::progress::ProgressRange read_progress) {
-              return read(*source, canonical_values, std::move(read_progress));
+          [read, source, canonical_read_values](vn::progress::ProgressRange read_progress) {
+              return read(*source, canonical_read_values, std::move(read_progress));
           });
     }
     catch (const std::exception& e) {
@@ -305,7 +305,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
       vn::appfw::installStage(progress, root, vn::appfw::translate("app_shell", "Building the document"));
 
     vn::appfw::Document* const document =
-      documents->openFormatPayload(codec, *source, std::move(payload));
+      documents->openFormatPayload(format_reader, *source, std::move(payload));
     if (document == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The document could not be opened"));

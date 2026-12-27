@@ -96,15 +96,15 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
                                            vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name"));
     }
 
-    const vn::appfw::DocumentReadParameters prepared = documents->prepareReadParameters(*reader);
+    const vn::appfw::DocumentReadPreparation prepared = documents->prepareReadParameters(*reader);
     if (!prepared.problem.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, prepared.problem);
     }
-    const vn::appfw::DocumentReadValues read_values = documents->resolveReadValues(prepared, {});
-    if (!read_values.problem.empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read_values.problem);
+    vn::appfw::DocumentReadResolution resolution = documents->resolveReadValues(prepared, {});
+    if (!resolution.problem.empty()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, resolution.problem);
     }
-    const vn::appfw::CommandArguments canonical_values = read_values.values;
+    const vn::appfw::CommandArguments canonical_read_values = std::move(resolution.values);
 
     // Read first, install second: a failed read must leave the document exactly as it was (`C3`). The read runs on a
     // worker and the install owns the rest of the one scale, like the open flow's two stages.
@@ -118,8 +118,8 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
         const auto read = reader->read;
         payload         = co_await vn::appfw::runOnWorker(
           progress, std::move(read_stage), stage_label,
-          [read, source, canonical_values](vn::progress::ProgressRange read_progress) {
-              return read(source, canonical_values, std::move(read_progress));
+          [read, source, canonical_read_values](vn::progress::ProgressRange read_progress) {
+              return read(source, canonical_read_values, std::move(read_progress));
           });
     }
     catch (const std::exception& e) {

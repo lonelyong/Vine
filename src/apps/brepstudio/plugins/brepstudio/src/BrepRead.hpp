@@ -8,9 +8,9 @@
 #include <brepstudio/kit/Operations.hpp>
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/ConfigManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
-#include <vine/appfw/ConfigManager.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
@@ -107,7 +107,8 @@ inline bool writeBrepFormatPayload(const vn::Object& content, const vn::appfw::D
  *   picker never offers a file this build would refuse.
  *
  * @param type_id Document type id the formats belong to.
- * @param config  Configuration manager read for the runtime read defaults; null answers the tessellation defaults.
+ * @param config  Configuration manager read for the runtime read defaults; borrowed and must outlive the registered
+ *                format readers; null answers the tessellation defaults.
  * @return The format registrations to hand to `DocumentManager::registerFormat()`.
  */
 inline std::vector<vn::appfw::DocumentFormatRegistration> brepFormatRegistrations(

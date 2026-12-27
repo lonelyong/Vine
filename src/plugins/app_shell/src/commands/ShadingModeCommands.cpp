@@ -89,20 +89,14 @@ bool isCurrentShadingMode(vn::graphics::ShadingMode mode)
     const auto view       = viewer->view();
     const auto live_chain = view != nullptr ? view->chain() : vn::sptr<vn::graphics::PassChain>{};
 
-    // WHICH GROUP IS ON, answered by the picture that exists: only a picture pass with geometry can carry a mode, so
-    // the representative ask is `canExpress(Flat)` on the LIVE chain (a host's own chain reads correctly). The
-    // deferred full-screen picture - and a host chain built the same way - checks no mode button. Before the first
-    // build there is no chain, and the builder's description-side ask stands in (`D9`).
-    const bool mode_group_on = live_chain != nullptr
-                                   ? live_chain->canExpress(vn::graphics::ShadingMode::Flat)
-                                   : vn::graphics::BuiltinPipeline::canExpress(options.recipe.path, vn::graphics::ShadingMode::Flat);
-    if (!mode_group_on) {
-        return false;
-    }
-
     // WHAT THE PICTURE MEANS is the live chain's answer (so a host chain's mode reads correctly); before the first
-    // build there is no chain, and the request is all there is.
-    return live_chain != nullptr ? live_chain->shadingMode() == mode : options.style.mode == mode;
+    // build there is no chain, and the request is all there is. The ask also checks that the picture can express
+    // @p mode: a deferred / full-screen picture means Lit, so its Lit button stays checked while the non-Lit modes
+    // stay unchecked (and greyed by their own availability ask); a chain with no picture pass checks none.
+    if (live_chain != nullptr) {
+        return live_chain->canExpress(mode) && live_chain->shadingMode() == mode;
+    }
+    return vn::graphics::BuiltinPipeline::canExpress(options.recipe.path, mode) && options.style.mode == mode;
 }
 
 bool isCurrentRenderPath(vn::graphics::ShadingPath path)

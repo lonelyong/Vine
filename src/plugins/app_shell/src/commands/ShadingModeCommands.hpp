@@ -42,11 +42,12 @@ inline constexpr const char8_t* kAntiAliasingCommand         = u8"toggle_anti_al
  * @brief Answers whether the current command target's 3D area draws in this shading mode on a picture that can carry one.
  *
  * @details
- * - TWO FACTS, ONE OWNER: the live CHAIN answers both what the picture means and whether it can carry a mode at all (so
- *   a host's own chain reads correctly). A picture without a geometry pass - the deferred full-screen one, or a host
- *   chain built the same way - checks no mode button, because the mode group is the geometry picture's.
+ * - TWO FACTS, ONE OWNER: the live CHAIN answers both what the picture means and whether it can express @p mode (so a
+ *   host's own chain reads correctly). A full-screen picture (the deferred one, or a host chain built the same way)
+ *   means Lit and can express Lit, so the Lit button stays checked while the non-Lit modes stay unchecked and greyed;
+ *   a chain with no picture pass checks none.
  * - Before the first build there is no chain, and the request stands in: the builder's description-side ask decides
- *   whether the group is on, the stored style which mode.
+ *   whether the picture can express the mode, the stored style which mode it means.
  *
  * @param mode Mode to test.
  * @return true when the target area's live picture is in @p mode and can carry one.

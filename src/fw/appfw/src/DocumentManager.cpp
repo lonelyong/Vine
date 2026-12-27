@@ -51,11 +51,41 @@ struct Format {
     std::vector<String> extensions;            ///< Suffix hints as registered (spelling kept for listings).
     std::vector<String> normalized_extensions; ///< ASCII-lowercased, no leading dot, parallel to extensions; the lookup key.
     String              owner;
-    CommandParameterSet read_parameters;       ///< Optional per-open read parameters; empty = none.
+    CommandParameterSet read_parameters;             ///< Optional per-open read parameters; empty = none.
     std::function<CommandArguments()> read_defaults; ///< Optional application-thread runtime defaults for read_parameters.
     std::function<std::unique_ptr<vn::Object>(const DocumentSource&, const CommandArguments&, vn::progress::ProgressRange)> read;
-    std::function<bool(const vn::Object&, const DocumentSource&)>                                                      write;
+    std::function<bool(const vn::Object&, const DocumentSource&)> write;
 };
+
+/**
+ * @brief One format's readable codec value as readerForFormat() / readerForExtension() hand it out.
+ *
+ * @param format Registered format whose `read` callback is set; borrowed.
+ * @return The reader carrying the format's declaration, defaults provider and read callback.
+ */
+DocumentFormatReader describeReader(const Format& format)
+{
+    DocumentFormatReader reader;
+    reader.type_id         = format.type_id;
+    reader.name            = format.name;
+    reader.read_parameters = format.read_parameters;
+    reader.read_defaults   = format.read_defaults;
+    reader.read            = format.read;
+    return reader;
+}
+
+/**
+ * @brief Refuses one read-parameter preparation with a sentence and no declaration.
+ *
+ * @param problem Refusal sentence.
+ * @return A preparation whose `declaration` is empty and whose `problem` is @p problem.
+ */
+DocumentReadPreparation refuseReadPreparation(String problem)
+{
+    DocumentReadPreparation refused;
+    refused.problem = std::move(problem);
+    return refused;
+}
 
 /**
  * @brief The ASCII-lowercased suffix with one leading dot removed: the form formatForExtension() compares in.
@@ -500,13 +530,13 @@ bool DocumentManager::registerFormat(const DocumentFormatRegistration& registrat
         return false;
     }
     const bool declares_read_parameters = !registration.read_parameters.parameters.empty();
-    if (!registration.read && (declares_read_parameters || registration.read_defaults)) {
-        VN_LOGW("the format '{}' of document type '{}' declares read parameters without a read callback; refused",
+    if (registration.read_defaults && !declares_read_parameters) {
+        VN_LOGW("the format '{}' of document type '{}' supplies read defaults without declared read parameters; refused",
                 toUtf8View(registration.name), toUtf8View(registration.type_id));
         return false;
     }
-    if (!declares_read_parameters && registration.read_defaults) {
-        VN_LOGW("the format '{}' of document type '{}' supplies read defaults without declared read parameters; refused",
+    if (declares_read_parameters && !registration.read) {
+        VN_LOGW("the format '{}' of document type '{}' declares read parameters without a read callback; refused",
                 toUtf8View(registration.name), toUtf8View(registration.type_id));
         return false;
     }
@@ -615,8 +645,7 @@ std::optional<DocumentFormatReader> DocumentManager::readerForFormat(const Strin
     if (registered == nullptr || !registered->read) {
         return std::nullopt;
     }
-    return DocumentFormatReader{ registered->type_id, registered->name, registered->read_parameters,
-                                  registered->read_defaults, registered->read };
+    return describeReader(*registered);
 }
 
 std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const String& type_id, const String& extension) const
@@ -625,8 +654,7 @@ std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const St
     if (registered == nullptr || !registered->read) {
         return std::nullopt;
     }
-    return DocumentFormatReader{ registered->type_id, registered->name, registered->read_parameters,
-                                  registered->read_defaults, registered->read };
+    return describeReader(*registered);
 }
 
 std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const String& extension) const
@@ -635,8 +663,7 @@ std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const St
     if (registered == nullptr || !registered->read) {
         return std::nullopt;
     }
-    return DocumentFormatReader{ registered->type_id, registered->name, registered->read_parameters,
-                                  registered->read_defaults, registered->read };
+    return describeReader(*registered);
 }
 
 rptr<Document> DocumentManager::openPayload(rptr<const Object> payload, const String* only_type,
@@ -749,15 +776,16 @@ rptr<Document> DocumentManager::open(rptr<const Object> payload)
     return openPayload(payload, nullptr, nullptr, nullptr);
 }
 
-DocumentReadParameters DocumentManager::prepareReadParameters(const DocumentFormatReader& reader) const
+DocumentReadPreparation DocumentManager::prepareReadParameters(const DocumentFormatReader& reader) const
 {
-    DocumentReadParameters result;
     if (reader.read_parameters.parameters.empty()) {
-        return result;
+        return {};
     }
-    result.parameters = reader.read_parameters;
+
+    DocumentReadPreparation prepared;
+    prepared.declaration = reader.read_parameters;
     if (!reader.read_defaults) {
-        return result;
+        return prepared;
     }
 
     CommandArguments supplied;
@@ -765,84 +793,73 @@ DocumentReadParameters DocumentManager::prepareReadParameters(const DocumentForm
         supplied = reader.read_defaults();
     }
     catch (const std::exception& error) {
-        result.parameters = CommandParameterSet{};
-        result.problem    = String(u8"the read parameter defaults provider failed: ") + String::fromUtf8(error.what());
-        return result;
+        return refuseReadPreparation(String(u8"the read parameter defaults provider failed: ") + String::fromUtf8(error.what()));
     }
     catch (...) {
-        result.parameters = CommandParameterSet{};
-        result.problem    = String(u8"the read parameter defaults provider failed");
-        return result;
+        return refuseReadPreparation(u8"the read parameter defaults provider failed");
     }
-    if (supplied.values().empty() && !supplied.tokens().empty()) {
-        result.parameters = CommandParameterSet{};
-        result.problem    = String(u8"the read parameter defaults provider must return typed values");
-        return result;
+    if (!supplied.tokens().empty()) {
+        return refuseReadPreparation(u8"the read parameter defaults provider must return typed values");
     }
 
-    std::vector<String> seen;
-    for (const auto& [name, input] : supplied.values()) {
-        CommandParameter* parameter = nullptr;
-        for (CommandParameter& candidate : result.parameters.parameters) {
-            if (candidate.name == name) {
-                parameter = &candidate;
+    for (const auto& entry : supplied.values()) {
+        const String& name = entry.first;
+        for (const CommandParameter& parameter : prepared.declaration.parameters) {
+            if (parameter.name == name && parameter.required) {
+                return refuseReadPreparation(String(u8"required read parameter --") + name + u8" cannot have a default");
+            }
+        }
+    }
+
+    // checkArguments() is the framework's one typed-value validator; relaxing the required flags lets an omitted
+    // required parameter wait for resolution while every value the provider DOES return is checked exactly as a call
+    // value would be (name, kind, constraint).
+    CommandParameterSet constraint_probe = prepared.declaration;
+    for (CommandParameter& parameter : constraint_probe.parameters) {
+        parameter.required = false;
+    }
+    const CheckedArguments checked = checkArguments(constraint_probe, supplied);
+    if (!checked.ok) {
+        return refuseReadPreparation(checked.problem);
+    }
+    for (const auto& [name, value] : checked.canonical.values()) {
+        const bool provided = std::any_of(supplied.values().begin(), supplied.values().end(),
+                                          [&name](const auto& entry) { return entry.first == name; });
+        if (!provided) {
+            continue;
+        }
+        for (CommandParameter& parameter : prepared.declaration.parameters) {
+            if (parameter.name == name) {
+                parameter.default_value = value;
                 break;
             }
         }
-        if (parameter == nullptr) {
-            result.parameters = CommandParameterSet{};
-            result.problem    = String(u8"unknown read parameter --") + name;
-            return result;
-        }
-        if (std::find(seen.begin(), seen.end(), name) != seen.end()) {
-            result.parameters = CommandParameterSet{};
-            result.problem    = String(u8"duplicate read parameter --") + name;
-            return result;
-        }
-        seen.push_back(name);
-        if (parameter->required) {
-            result.parameters = CommandParameterSet{};
-            result.problem    = String(u8"required read parameter --") + name + u8" cannot have a default";
-            return result;
-        }
-        CommandValue converted;
-        if (!detail::convertTypedValue(input, *parameter, converted)) {
-            result.parameters = CommandParameterSet{};
-            result.problem    = String(u8"read parameter --") + name + u8" expects " + detail::parameterExpectation(*parameter);
-            return result;
-        }
-        if (String problem = detail::constraintProblem(*parameter, converted); !problem.empty()) {
-            result.parameters = CommandParameterSet{};
-            result.problem    = std::move(problem);
-            return result;
-        }
-        parameter->default_value = converted;
     }
-    return result;
+    return prepared;
 }
 
-DocumentReadValues DocumentManager::resolveReadValues(const DocumentReadParameters& prepared,
-                                                      const CommandArguments& supplied) const
+DocumentReadResolution DocumentManager::resolveReadValues(const DocumentReadPreparation& prepared,
+                                                          const CommandArguments& supplied) const
 {
-    DocumentReadValues result;
+    DocumentReadResolution resolution;
     if (!prepared.problem.empty()) {
-        result.problem = prepared.problem;
-        return result;
+        resolution.problem = prepared.problem;
+        return resolution;
     }
-    if (prepared.parameters.parameters.empty()) {
+    if (prepared.declaration.parameters.empty()) {
         if (!supplied.tokens().empty() || !supplied.values().empty()) {
-            result.problem = String(u8"the format declares no read parameters");
+            resolution.problem = String(u8"the format declares no read parameters");
         }
-        return result;
+        return resolution;
     }
     const detail::DeclarationValidation validation =
-      detail::validateInvocation(String(u8"read"), std::span<const CommandParameterSet>(&prepared.parameters, 1), supplied);
+      detail::validateInvocation(String(u8"read"), std::span<const CommandParameterSet>(&prepared.declaration, 1), supplied);
     if (!validation.ok) {
-        result.problem = validation.problem.empty() ? String(u8"the read parameters are invalid") : validation.problem;
-        return result;
+        resolution.problem = validation.problem.empty() ? String(u8"the read parameters are invalid") : validation.problem;
+        return resolution;
     }
-    result.values = validation.canonical;
-    return result;
+    resolution.values = validation.canonical;
+    return resolution;
 }
 
 rptr<Document> DocumentManager::openFormat(const String& type_id, const String& format, const DocumentSource& source,
@@ -865,20 +882,20 @@ rptr<Document> DocumentManager::openFormat(const String& type_id, const String& 
         VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(type_id), toUtf8View(format));
         return nullptr;
     }
-    const DocumentReadParameters prepared = prepareReadParameters(*reader);
+    const DocumentReadPreparation prepared = prepareReadParameters(*reader);
     if (!prepared.problem.empty()) {
         VN_LOGW("open through format '{}' of document type '{}' refused: {}", toUtf8View(format),
                 toUtf8View(type_id), toUtf8View(prepared.problem));
         return nullptr;
     }
-    const DocumentReadValues read_values = resolveReadValues(prepared, supplied_read_values);
-    if (!read_values.problem.empty()) {
+    const DocumentReadResolution resolution = resolveReadValues(prepared, supplied_read_values);
+    if (!resolution.problem.empty()) {
         VN_LOGW("open through format '{}' of document type '{}' refused: {}", toUtf8View(format),
-                toUtf8View(type_id), toUtf8View(read_values.problem));
+                toUtf8View(type_id), toUtf8View(resolution.problem));
         return nullptr;
     }
 
-    std::unique_ptr<vn::Object> payload = reader->read(source, read_values.values, std::move(progress));
+    std::unique_ptr<vn::Object> payload = reader->read(source, resolution.values, std::move(progress));
     if (payload == nullptr) {
         VN_LOGW("the format '{}' of document type '{}' read no payload", toUtf8View(format), toUtf8View(type_id));
         return nullptr;

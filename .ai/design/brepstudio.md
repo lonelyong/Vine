@@ -438,13 +438,15 @@ flowchart LR
   `brepstudio.display.angle` as product configuration items (product category/group, translated labels and
   descriptions, defaults from `brep::TessellationOptions` - 1.0 and 0.5 radians - ranges from the product precision
   constants `[1e-6, 1e6]` and `[1e-6, pi]`, steps; no restart requirement because the values are read when an open
-  begins). Its `step`/`iges`/`brep` format registrations declare optional `Double` read parameters `deflection` and
-  `angle` with the same defaults, constraints and product labels, plus a `read_defaults` provider that reads the two
-  config keys on the application thread once per open and returns typed values; a stored value outside the valid
-  domain falls back to the tessellation default (hand-edited configuration must not break opening). The format `read`
-  consumes the canonical read values only - never the configuration - maps them to `TessellationOptions` with
-  `edges = true`, and calls the existing `readBrepFormatPayload()`; the mechanism is
-  `appfw-format-read-parameters.md`.
+  begins). One product field table (`displayPrecisionFields()`) owns each precision's config key, read-parameter
+  name, label, description, default, inclusive range and settings step; the config items, the `step`/`iges`/`brep`
+  read-parameter declaration (optional `Double` parameters `deflection` and `angle` with the same defaults, constraints
+  and product labels), the config/default reader (`brepDisplayOptions(config)` / `brepReadDefaults()`) and the option
+  conversion are all built from it. The `read_defaults` provider reads the two config keys on the application thread
+  once per open and returns typed values; a stored value outside the valid domain falls back to the tessellation
+  default (hand-edited configuration must not break opening). The format `read` consumes the canonical read values
+  only - never the configuration - maps them to `TessellationOptions` with `edges = true`, and calls the existing
+  `readBrepFormatPayload()`; the mechanism is `appfw-format-read-parameters.md`.
 - **Payload and document**: `BrepDocumentPayload` carries the exact `TessellationOptions` used for its projection;
   `readBrepFormatPayload()` fills them from the read values and the opener passes them into `BrepDocument`, which
   already stores the options for `editRequest()`, edit re-projection and the revision cache key. The content
@@ -678,12 +680,14 @@ flowchart LR
 
 ### 3.10 F9 Display tessellation precision
 
-- **Behaviour**: BrepStudio registers the display configuration items (`registerBrepDisplayConfig()`), reads the
-  configured defaults through `brepDisplayPrecision()` / `brepReadDefaults()` and converts canonical read values
-  through `brepTessellationOptions()`; `step`/`iges`/`brep` declare `deflection`/`angle` read parameters, their
-  `read` maps canonical values to `TessellationOptions` (`edges = true`) and stores them in
-  `BrepDocumentPayload`. The opener passes the payload options into `BrepDocument`; edit re-projection and
-  `reload_document` use those stored options (reload without prompt and independent of current configuration).
+- **Behaviour**: BrepStudio registers the display configuration items (`registerBrepDisplayConfig()`), derives the
+  configured defaults through `brepDisplayOptions(config)` / `brepReadDefaults()`, round-trips stored options through
+  `brepReadValues()` and converts canonical read values through `brepTessellationOptions()`; one
+  `displayPrecisionFields()` table owns the key/name/label/description/default/range/step so settings and read
+  parameters cannot drift. `step`/`iges`/`brep` declare `deflection`/`angle` read parameters, their `read` maps
+  canonical values to `TessellationOptions` (`edges = true`) and stores them in `BrepDocumentPayload`. The opener
+  passes the payload options into `BrepDocument`; edit re-projection and `reload_document` use those stored options
+  (reload without prompt and independent of current configuration).
   Interactive `open_document` shows the generated two-field parameter dialog after file selection, pre-filled from
   current configuration; accept applies to this open only, cancel opens nothing. Non-interactive/programmatic opens
   use the configured defaults through the same framework resolution. The framework mechanism is
@@ -722,9 +726,9 @@ Full signatures live in the owning headers when implemented; this table records 
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
 | `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()`; `markSaved()` advances the saved baseline; base close rule refuses dirty; `editRequest()` captures an immutable source/options/cache/revision base and `commitEdit()` installs a validated worker result on the application thread with a revision guard; initial options come from the payload and stay pinned for edits/reload | implemented; type id `brep` |
 | `brepDocumentPayload()` | document -> `BrepDocumentPayload` content payload (paired source+display+projection options) for the type's `content` callback and format writers | implemented in `BrepDocumentOpeners.hpp`; inverse of the payload opener |
-| `brepDisplayOptions` | product display-options owner: config items/registration, config-backed read defaults provider, canonical read-argument conversion to `TessellationOptions` with `edges = true` | implemented in `BrepDisplayOptions.hpp` |
+| `brepDisplayOptions` | product display-options owner: one `displayPrecisionFields()` table drives config items/registration, config-backed read defaults, read values and conversion to `TessellationOptions` with `edges = true` | implemented in `BrepDisplayOptions.hpp` |
 | `BrepDocumentPayload` | carries the exact `TessellationOptions` used for the paired display projection (in addition to display name, assembly and display) | implemented; kit ABI 3u |
-| `read_parameters` / `read_defaults` format declarations | `step`/`iges`/`brep` format registrations declare optional `deflection`/`angle` `Double` parameters, constraints and product labels; defaults provider reads `brepstudio.display.deflection`/`brepstudio.display.angle` | designed (not started; framework mechanism `appfw-format-read-parameters.md`) | <!-- drift-ok -->
+| `read_parameters` / `read_defaults` format declarations | `step`/`iges`/`brep` format registrations declare optional `deflection`/`angle` `Double` parameters, constraints and product labels; defaults provider reads `brepstudio.display.deflection`/`brepstudio.display.angle` | implemented in `BrepRead.hpp`; framework mechanism `appfw-format-read-parameters.md` | <!-- drift-ok -->
 | `step` writer registration | writable `step` format over `brepio::BrepExporter::exportAssembly()`; `iges`/`brep` readable-only | implemented in `BrepRead.hpp`; selected by the shell save/save-as flow |
 | `CloseQuestion` / `closeQuestion()` / `askToQuit()` | product wording over the shared `ProductSession` save/discard/cancel policy for document close and window quit | plugin-private (`BrepCloseQuestion.hpp`); wording in `brepstudio` catalog, policy in `src/apps/common` |
 | `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/`Body`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepElements.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |

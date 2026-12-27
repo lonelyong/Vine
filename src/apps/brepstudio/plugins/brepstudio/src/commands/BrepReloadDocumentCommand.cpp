@@ -94,16 +94,16 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
 
     // Reload uses the document's pinned tessellation options, never current configuration or a prompt: resolve them
     // through the same read-parameter funnel and carry canonical values to the worker read.
-    const vn::appfw::DocumentReadParameters prepared = documents->prepareReadParameters(*reader);
+    const vn::appfw::DocumentReadPreparation prepared = documents->prepareReadParameters(*reader);
     if (!prepared.problem.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, prepared.problem);
     }
-    const vn::appfw::DocumentReadValues read_values =
-      documents->resolveReadValues(prepared, brepReadArguments(document->tessellationOptions()));
-    if (!read_values.problem.empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read_values.problem);
+    vn::appfw::DocumentReadResolution resolution =
+      documents->resolveReadValues(prepared, brepReadValues(document->tessellationOptions()));
+    if (!resolution.problem.empty()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, resolution.problem);
     }
-    const vn::appfw::CommandArguments canonical_values = read_values.values;
+    const vn::appfw::CommandArguments canonical_read_values = std::move(resolution.values);
 
     const vn::String           stage_label = vn::appfw::translate("brepstudio", "Reload") + u8" " + fileNameText(path);
     vn::appfw::OperationProgress progress   = context->progress();
@@ -115,8 +115,8 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
         const auto read = reader->read;
         payload         = co_await vn::appfw::runOnWorker(
           progress, std::move(read_stage), stage_label,
-          [read, source, canonical_values](vn::progress::ProgressRange read_progress) {
-              return read(source, canonical_values, std::move(read_progress));
+          [read, source, canonical_read_values](vn::progress::ProgressRange read_progress) {
+              return read(source, canonical_read_values, std::move(read_progress));
           });
     }
     catch (const std::exception& e) {

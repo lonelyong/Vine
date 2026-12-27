@@ -225,8 +225,8 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
     // mode is a chain property and works through a chain the viewer did not build).
     EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Unlit));
 
-    // A HOST PICTURE THAT CANNOT CARRY A MODE CHECKS NOTHING: the group's "on" answer is the live chain's, not the
-    // request's stale path (this viewer never built a picture, so its request still says Forward).
+    // A HOST FULL-SCREEN PICTURE STILL MEANS LIT: the checked state is the live chain's, not the request's stale path
+    // (this viewer never built a picture, so its request still says Forward), and the deferred picture's mode is Lit.
     {
         vn::graphics::BuiltinPipelineDesc deferred_options;
         deferred_options.path    = vn::graphics::ShadingPath::Deferred;
@@ -234,8 +234,10 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
         deferred_options.content = scene_view->scene();
         scene_view->setChain(vn::graphics::BuiltinPipeline::build(control->engine(), deferred_options));
     }
-    EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
-        << "a full-screen host picture is not the mode group, even though the stored request says Forward";
+    EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
+        << "a full-screen host picture means Lit, so its Lit button is checked";
+    EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Flat))
+        << "the same full-screen picture cannot express a non-Lit mode";
 
     const auto greyed_mode = commands.commandAvailability(
         vn::String(vn::app_shell::kShadingModeFlatCommand),
@@ -398,14 +400,16 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     // THE ORDERED PATH A USER TAKES: back to Lit, then Deferred - one restatement, and the G-buffer is the evidence.
     const auto to_lit = commands.executeCommandAndWait(vn::String(vn::app_shell::kShadingModeLitCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(to_lit.status(), vn::appfw::CommandStatus::Success) << to_lit.message().as_std_str();
+    EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit));
     const auto to_deferred = commands.executeCommandAndWait(vn::String(vn::app_shell::kPipelineDeferredCommand), vn::appfw::gui::resolveCommandTarget(&window));
     EXPECT_EQ(to_deferred.status(), vn::appfw::CommandStatus::Success) << to_deferred.message().as_std_str();
     EXPECT_EQ(control->viewerOptions().recipe.path, vn::graphics::ShadingPath::Deferred);
     EXPECT_EQ(control->viewerOptions().style.mode, vn::graphics::ShadingMode::Lit);
     EXPECT_NE(scene_view->chain()->target(vn::String(vn::graphics::BuiltinPipeline::kGBufferTarget)), nullptr);
     EXPECT_TRUE(vn::app_shell::isCurrentRenderPath(vn::graphics::ShadingPath::Deferred));
-    EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
-        << "the deferred picture is not the forward mode group";
+    EXPECT_TRUE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Lit))
+        << "the deferred picture means Lit, so the Lit button stays checked";
+    EXPECT_FALSE(vn::app_shell::isCurrentShadingMode(vn::graphics::ShadingMode::Flat));
 
     // THE MODE BUTTONS ARE GREYED BECAUSE THE CHAIN SAYS SO (asked, not restated): a full-screen picture has no geometry
     // to shade, so a direct caller is refused with the same fact and nothing changes.

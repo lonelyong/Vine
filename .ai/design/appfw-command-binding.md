@@ -166,7 +166,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Constraints** (C4): the provider belongs to the bound command and has no effect without one; an exception is a warning only.
 - **Requirements** (R4): the state is re-evaluated after the command executes (`executed`), so "this mode was just clicked" shows as checked immediately.
 - **Acceptance** (T4): `GuiTest.RibbonItemsFollowTheCommandState`; `MeshStudioTest.TheShadingModeCommandsDriveTheCurrentModelView` pins down that the provider reads the very 3D area the command acts on.
-- **Caveat** (N4): the provider reads the request (`RenderControl::viewerOptions().mode`) rather than the chain, so there is an answer even before the surface is attached.
+- **Caveat** (N4): the provider reads the live chain (`canExpress(mode)` plus `shadingMode()`) and falls back to the stored request (`viewerOptions().style.mode`) only before the first build, so there is an answer even before the surface is attached; a deferred / full-screen picture checks Lit while its non-Lit modes stay greyed.
 
 ### 3.1.5 F5 Every item kind covered
 

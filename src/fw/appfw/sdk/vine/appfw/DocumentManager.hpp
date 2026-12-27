@@ -136,17 +136,17 @@ struct DocumentTypeRegistration {
 };
 
 /**
- * @brief The effective read parameters of one format for one open preparation (`appfw-format-read-parameters.md` 2.3).
+ * @brief The effective read-parameter declaration of one format for one open (`appfw-format-read-parameters.md` 2.3).
  *
  * @details
- * - `parameters` is a copy of the format's declared set with its runtime defaults overlaid, ready to be shown by a
+ * - `declaration` is a copy of the format's declared set with its runtime defaults overlaid, ready to be shown by a
  *   prompt and then passed to resolveReadValues(); empty when the format declares no read parameters.
  * - `problem` is non-empty when the format's defaults provider failed or returned a value that does not fit its
  *   declaration; the open is then refused with that sentence.
  */
-struct VN_APPFW_API DocumentReadParameters {
+struct VN_APPFW_API DocumentReadPreparation {
     /// Effective declaration with runtime defaults resolved; empty = the format declares no read parameters.
-    CommandParameterSet parameters;
+    CommandParameterSet declaration;
 
     /// Refusal sentence from preparing the runtime defaults; empty when preparation succeeded.
     String problem;
@@ -162,7 +162,7 @@ struct VN_APPFW_API DocumentReadParameters {
  * - `problem` is non-empty when a supplied value does not fit its declaration, a required value is missing or the
  *   supplied carrier names an undeclared parameter; the open is then refused with that sentence.
  */
-struct VN_APPFW_API DocumentReadValues {
+struct VN_APPFW_API DocumentReadResolution {
     /// Canonical typed values for the read callback; empty on refusal or when the format declares no parameters.
     CommandArguments values;
 
@@ -208,10 +208,12 @@ struct DocumentFormatRegistration {
     /// Optional per-open read parameters declared in the command-parameter vocabulary; empty = none.
     CommandParameterSet read_parameters;
 
-    /// Optional application-thread provider of runtime defaults (typed values) for `read_parameters`; empty = declaration defaults only.
+    /// Optional application-thread provider of runtime defaults (typed values) for `read_parameters`;
+    /// empty = declaration defaults only.
     std::function<CommandArguments()> read_defaults;
 
-    /// Reads a source and canonical read values into a payload a registered opener of the type accepts; null refuses (worker-safe).
+    /// Reads a source and canonical read values into a payload a registered opener of the type accepts;
+    /// null refuses (worker-safe).
     std::function<std::unique_ptr<vn::Object>(const DocumentSource&, const CommandArguments&, vn::progress::ProgressRange)> read;
 
     /// Writes the type's content payload to a source; true when the source now holds it (application thread).
@@ -486,18 +488,19 @@ class VN_APPFW_API DocumentManager {
      * @brief Prepares one format's read parameters for one open on the application thread.
      *
      * @details
-     * - A format with no `read_parameters` answers an empty `parameters` and an empty `problem`.
+     * - A format with no `read_parameters` answers an empty `declaration` and an empty `problem`.
      * - Otherwise copies the declared set and calls its `read_defaults` provider once (when present); every value the
      *   provider returns must name a non-required declared parameter, be unique and fit its kind and constraint with
-     *   the framework's typed-value rule. Valid values replace that parameter's `default_value` on the copy; omitted
-     *   names keep their static declaration default. A provider exception or invalid value answers a non-empty
-     *   `problem` and leaves `parameters` empty. Missing required parameters are NOT a preparation failure - the
-     *   resolution step reports them after the prompt/defaults are applied.
+     *   the framework's typed-value validator (`checkArguments`, with required flags relaxed so an omitted required
+     *   parameter waits for resolution). Valid values replace that parameter's `default_value` on the copy; omitted
+     *   names keep their static declaration default. A provider exception, token carrier or invalid value answers a
+     *   non-empty `problem` and leaves `declaration` empty. Missing required parameters are NOT a preparation failure
+     *   - the resolution step reports them after the prompt/defaults are applied.
      *
      * @param reader Readable codec value from readerForFormat() / readerForExtension(); borrowed.
      * @return The effective declaration and defaults snapshot, or a refusal sentence.
      */
-    DocumentReadParameters prepareReadParameters(const DocumentFormatReader& reader) const;
+    DocumentReadPreparation prepareReadParameters(const DocumentFormatReader& reader) const;
 
     /**
      * @brief Resolves supplied values against one prepared read-parameter declaration into canonical typed values.
@@ -510,12 +513,12 @@ class VN_APPFW_API DocumentManager {
      * - A format with no declared parameters accepts only an empty carrier and answers an empty record; a supplied
      *   value for a format with no parameters is refused.
      *
-     * @param prepared Effective read parameters returned by prepareReadParameters(); borrowed.
+     * @param prepared Effective declaration returned by prepareReadParameters(); borrowed.
      * @param supplied Values or token-shaped arguments from a prompt or a programmatic caller; borrowed.
      * @return Canonical typed read values for the worker read, or a refusal sentence.
      */
-    DocumentReadValues resolveReadValues(const DocumentReadParameters& prepared,
-                                         const CommandArguments& supplied) const;
+    DocumentReadResolution resolveReadValues(const DocumentReadPreparation& prepared,
+                                             const CommandArguments& supplied) const;
 
     /**
      * @brief Lists one type's registered formats in registration order.

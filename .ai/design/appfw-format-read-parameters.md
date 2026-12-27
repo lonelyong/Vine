@@ -104,13 +104,14 @@ flowchart LR
 
 - **What**: `DocumentFormatRegistration` also gains an optional `read_defaults` provider:
   `std::function<CommandArguments()>`, evaluated on the application thread when an open begins, returning typed
-  values for declared read parameters (text/tokens empty, values via `CommandArguments::fromValues`). The effective
+  values for declared read parameters (tokens empty, values via `CommandArguments::fromValues`). The effective
   declaration is a copy of `read_parameters` whose `default_value` for each supplied name is replaced by the
-  provider's value; parameters the provider does not name keep their static declaration default. Each provider value
-  is checked against its declared parameter by the same typed-value conversion and constraint rule (not the
-  call-completeness rule: a required parameter the user must answer may stay missing until resolution); a value that
-  does not fit refuses the open with that rule's sentence. A `read_defaults` provider without a non-empty
-  `read_parameters` is refused at registration.
+  provider's value; parameters the provider does not name keep their static declaration default. The provider's
+  typed values go through the framework's one typed-value validator (`checkArguments`) against a copy of the
+  declaration with required flags relaxed, so an omitted required parameter still waits for resolution while every
+  supplied name, kind and constraint is checked by the same rule; a provider value for a required parameter is
+  refused (a required parameter cannot have a default), as is a token carrier. A `read_defaults` provider without a
+  non-empty `read_parameters` is refused at registration.
 - **Why**: `G14` the grammar (kinds, constraints, labels) is fixed registration data with a process lifetime, while a
   config-backed default value is run-time state whose lifetime is one open; `G1` one declaration owns the grammar and
   one merge rule owns effective defaults; `G4` a corrupt provider result cannot silently become a value or disappear.
@@ -125,14 +126,15 @@ flowchart LR
 
 - **What**: the document model exposes a preparation step and a resolution step, both on the application thread:
   - `DocumentManager::prepareReadParameters(reader)` calls the defaults provider once, checks every returned value
-    against its declaration (name, kind and constraint; missing required parameters are left for resolution), and
-    returns a `DocumentReadParameters` value carrying the effective declaration (with resolved defaults) or a
-    refusal `problem`. A format with no `read_parameters` yields an empty declaration and no problem.
-  - `DocumentManager::resolveReadValues(prepared, supplied)` validates `supplied` against the prepared declaration
+    against its declaration with `checkArguments()` on a required-relaxed copy (missing required parameters are left
+    for resolution), and returns a `DocumentReadPreparation` value whose `declaration` carries the effective
+    declaration with resolved defaults, or a refusal `problem`. A format with no `read_parameters` yields an empty
+    declaration and no problem.
+  - `DocumentManager::resolveReadValues(prepared, supplied)` validates `supplied` against `prepared.declaration`
     with the framework's one invocation validator (its token grammar when the carrier holds tokens, as a prompt or
     console answer does, and `checkArguments` when it holds typed values, as a programmatic or reload caller does),
-    fills defaults, reports missing required parameters and returns canonical typed `CommandArguments` or a refusal
-    `problem`.
+    fills defaults, reports missing required parameters and returns a `DocumentReadResolution` whose `values` are
+    canonical typed `CommandArguments` (or a refusal `problem`).
   - `DocumentFormatRegistration::read` changes to
     `std::unique_ptr<Object>(const DocumentSource&, const CommandArguments& read_values, ProgressRange)`. The
     `read_values` argument is the canonical value produced by resolution; a format with no read parameters receives
@@ -225,7 +227,7 @@ flowchart LR
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Format read-parameter declaration and runtime defaults | `DocumentFormatRegistration::read_parameters` / `read_defaults`, registration validation, provider validation and effective-default overlay | landed |
-| F2 | Preparation and canonical read values | `DocumentReadParameters` / `DocumentReadValues` values, `DocumentManager::prepareReadParameters` / `resolveReadValues`, read callback accepts canonical `CommandArguments` | landed |
+| F2 | Preparation and canonical read values | `DocumentReadPreparation` / `DocumentReadResolution` values, `DocumentManager::prepareReadParameters` / `resolveReadValues`, read callback accepts canonical `CommandArguments` | landed |
 | F3 | Interactive open prompt | `open_document` asks the prepared declaration through `UserIO::readInputAsync()` (generated dialog), cancels cleanly, passes canonical values to the worker reader | landed |
 | F4 | Silent programmatic and reloader paths | `openFormat()` uses defaults or explicit values without prompting; reloaders supply the document's stored values through the same funnel | landed |
 
@@ -234,12 +236,13 @@ flowchart LR
 - **Behaviour**: `DocumentFormatRegistration` carries `CommandParameterSet read_parameters` and optional
   `std::function<CommandArguments()> read_defaults`. `registerFormat()` validates a non-empty declaration with the
   framework's one declaration rule and refuses a `read_defaults` provider with no declaration; an empty declaration
-  with no provider is the existing format shape. At open preparation, the provider runs on the application thread;
-  each typed value is checked against its declared parameter (name, kind, constraint) and overlaid as
-  `default_value` on a copy of the declaration; an invalid provider value refuses the open with the rule's sentence,
-  while an omitted required parameter is not a preparation error (resolution reports it if still missing). The
-  static declaration defaults remain for names the provider omits. `DocumentFormatReader` carries all three pieces
-  (`read_parameters`, `read_defaults` and `read`).
+  with no provider is the existing format shape. At open preparation, the provider runs on the application thread
+  and must return typed values no tokens; `checkArguments()` checks them against a required-relaxed copy of the
+  declaration (name, kind, constraint, duplicates) and valid values are overlaid as `default_value` on the prepared
+  declaration, while a provider value for a required parameter is refused; an invalid provider result refuses the
+  open with the validator's sentence, while an omitted required parameter is not a preparation error (resolution
+  reports it if still missing). The static declaration defaults remain for names the provider omits.
+  `DocumentFormatReader` carries all three pieces (`read_parameters`, `read_defaults` and `read`).
 - **Constraints** (C1, C2): declaration is static registration data; provider is an application-thread pure value
   supplier and cannot add names, change constraints or hide a bad value; one declaration set, no discriminant.
 - **Requirements** (R1, R2): malformed declaration and provider-without-declaration refuse registration; provider
@@ -253,11 +256,11 @@ flowchart LR
 
 ### 3.3 F2 Preparation and canonical read values
 
-- **Behaviour**: `prepareReadParameters(reader)` returns `DocumentReadParameters { CommandParameterSet parameters;
-  String problem; }`: `parameters` is the effective declaration with resolved defaults (empty when the format
+- **Behaviour**: `prepareReadParameters(reader)` returns `DocumentReadPreparation { CommandParameterSet declaration;
+  String problem; }`: `declaration` is the effective declaration with resolved defaults (empty when the format
   declares none), `problem` is non-empty on a provider/declaration failure. `resolveReadValues(prepared, supplied)`
-  returns `DocumentReadValues { CommandArguments values; String problem; }` by running the one invocation validator
-  over `prepared.parameters` and `supplied` (tokens from the prompt/console or typed values from callers), filling
+  returns `DocumentReadResolution { CommandArguments values; String problem; }` by running the one invocation validator
+  over `prepared.declaration` and `supplied` (tokens from the prompt/console or typed values from callers), filling
   defaults, reporting missing required parameters and producing canonical typed values. An omitted optional
   parameter without any default stays absent in `values`; a missing required parameter refuses with the validator's
   sentence. `DocumentFormatReader::read` receives `(source, values, progress)`.
@@ -319,10 +322,10 @@ flowchart LR
 | --- | --- | --- |
 | `DocumentFormatRegistration` | adds `CommandParameterSet read_parameters`, `std::function<CommandArguments()> read_defaults`, and changes `read` to `std::unique_ptr<vn::Object>(const DocumentSource&, const CommandArguments& read_values, vn::progress::ProgressRange)`; worker-safe `read`, app-thread `read_defaults` | declared next to the format's codec; validated by `registerFormat()`; design 2.1-2.3 |
 | `DocumentFormatReader` | carries `type_id`, `name`, the declaration, the defaults provider and `read` | returned by `readerForFormat()`/`readerForExtension()`; `read` consumes canonical values from resolution; full signature remains in `DocumentManager.hpp` |
-| `DocumentReadParameters` | `{ CommandParameterSet parameters; String problem; }`: effective declaration with resolved defaults, empty when the format declares none, `problem` non-empty on refusal | application-thread preparation value (`F2`) | <!-- drift-ok --> |
-| `DocumentReadValues` | `{ CommandArguments values; String problem; }`: canonical typed values or a refusal sentence | produced by resolution (`F2`) | <!-- drift-ok --> |
-| `DocumentManager::prepareReadParameters` | `DocumentReadParameters prepareReadParameters(const DocumentFormatReader&) const`: calls the provider once, validates and overlays defaults | application thread; never prompts (`F2`) | <!-- drift-ok --> |
-| `DocumentManager::resolveReadValues` | `DocumentReadValues resolveReadValues(const DocumentReadParameters&, const CommandArguments& supplied) const`: validates the supplied token or typed carrier through one invocation validator and fills defaults | application thread; pure over the prepared value (`F2`) | <!-- drift-ok --> |
+| `DocumentReadPreparation` | `{ CommandParameterSet declaration; String problem; }`: effective declaration with resolved defaults, empty when the format declares none, `problem` non-empty on refusal | application-thread preparation value (`F2`) | <!-- drift-ok --> |
+| `DocumentReadResolution` | `{ CommandArguments values; String problem; }`: canonical typed values or a refusal sentence | produced by resolution (`F2`) | <!-- drift-ok --> |
+| `DocumentManager::prepareReadParameters` | `DocumentReadPreparation prepareReadParameters(const DocumentFormatReader&) const`: calls the provider once, validates with `checkArguments()` and overlays defaults | application thread; never prompts (`F2`) | <!-- drift-ok --> |
+| `DocumentManager::resolveReadValues` | `DocumentReadResolution resolveReadValues(const DocumentReadPreparation&, const CommandArguments& supplied) const`: validates the supplied token or typed carrier through one invocation validator and fills defaults | application thread; pure over the prepared declaration (`F2`) | <!-- drift-ok --> |
 | `DocumentManager::openFormat` | default overload prepares/resolves defaults and runs read; added overload takes explicit `const CommandArguments& supplied_read_values` before `ProgressRange` | no prompt; explicit values validated through the same funnel (`F4`) | <!-- drift-ok --> |
 | `DocumentManager::registerFormat` | refuses a malformed `read_parameters` declaration and a `read_defaults` provider without a non-empty declaration | existing registration refusals remain (`F1`) |
 | `UserIO::readInputAsync` | unchanged seam used with a `CommandInputRequest` whose `sets` hold the prepared declaration and whose `command` is empty | GUI falls back to `CommandParameterDialog`; console prompts item by item (`F3`) |
@@ -343,7 +346,7 @@ flowchart LR
 | # | Constraint |
 | --- | --- |
 | C1 | A format's read parameters are one `CommandParameterSet` declared statically at `registerFormat()`; the declaration is validated with the same rule as command declarations, and a `read_defaults` provider without a non-empty declaration is refused. |
-| C2 | `read_defaults` runs on the application thread at most once per open preparation, returns typed values for declared names only, and has every value checked against its declared parameter (name, kind, constraint) before use; an invalid result refuses the open with a sentence, never silently disappears. A required parameter the provider omits is not a preparation failure; resolution reports it if still missing. |
+| C2 | `read_defaults` runs on the application thread at most once per open preparation, returns typed values for declared names only (a token carrier is refused), and has every value checked by `checkArguments()` against a required-relaxed copy of the declaration (name, kind, constraint, duplicates); a value for a required parameter is refused because a required parameter cannot have a default; an invalid result refuses the open with a sentence, never silently disappears. A required parameter the provider omits is not a preparation failure; resolution reports it if still missing. |
 | C3 | No UI, manager/document state or configuration lookup runs inside `prepareReadParameters()` except the product provider's own config read, or inside `resolveReadValues()` / `read`; the worker `read` receives canonical values only. |
 | C4 | `read` receives `(source, canonical read_values, progress)` and an empty record when the format declares no parameters; a readable format keeps its payload-only result contract (`DocumentFormatRegistration` 2.12 of `appfw-document-model.md`). |
 | C5 | Only `open_document`'s interactive entry prompts; `DocumentManager::openFormat()`, `openFormatPayload()`, reloaders, tests and CLI/host paths with a non-interactive `UserIO` never prompt; a cancelled prompt cancels the open with no document created or selected. |
@@ -355,7 +358,7 @@ flowchart LR
 | # | Requirement |
 | --- | --- |
 | R1 | A non-empty read-parameter declaration is well formed at registration; malformed kinds/names/defaults/constraints and a provider without a declaration refuse `registerFormat()`. |
-| R2 | Preparation checks each provider value's declared name/kind/constraint and overlays valid values as effective defaults on a copy of the declaration; omitted names retain static defaults; a provider refusal or non-fitting value yields a non-empty `problem`; an omitted required parameter is left to resolution. |
+| R2 | Preparation checks provider values with `checkArguments()` on a required-relaxed declaration copy and overlays valid values as effective defaults on the copy; omitted names retain static defaults; a token carrier, required-parameter default, provider exception or non-fitting value yields a non-empty `problem`; an omitted required parameter is left to resolution. |
 | R3 | Resolution validates the supplied carrier (tokens or typed values) through the one invocation validator, checks constraints, fills defaults and produces canonical typed values; an omitted optional without a default stays absent; missing required yields the validator's sentence. |
 | R4 | `read` receives canonical typed values and never converts tokens or consults defaults; a format with no declaration receives an empty `CommandArguments`. |
 | R5 | Interactive `open_document` prepares after source/reader resolution, waits with progress waiting during the prompt, resolves the answer, and only then hands canonical values to the worker read; cancel or a resolution refusal leaves documents, `current()` and UI unchanged. |
@@ -493,7 +496,7 @@ through `prepareReadParameters()` / `resolveReadValues()` (BrepStudio uses the d
 ### 10.1 Code
 
 - `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp` (`DocumentFormatRegistration`, `DocumentFormatReader`,
-  `DocumentReadParameters`, `DocumentReadValues`, `DocumentManager`)
+  `DocumentReadPreparation`, `DocumentReadResolution`, `DocumentManager`)
 - `src/fw/appfw/src/DocumentManager.cpp` (preparation, resolution, format open overloads)
 - `src/fw/appfw/src/CommandGrammar.cpp` (`validateInvocation`, `checkArguments`, `declarationProblem`)
 - `src/fw/appfw/sdk/vine/appfw/UserIO.hpp`, `src/fw/appfw/sdk/vine/appfw/CommandInputRequest.hpp`

@@ -353,6 +353,17 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 58u: the render viewer owns the per-view interactive ViewCube (`graphics-view-cube.md`, `appfw-render-view.md` §2.11).
+ * `PipelineRecipe` gains `view_cube_overlay`; `ViewStyle` gains `show_view_cube`; the `ViewerOptions` layouts changed, so
+ * every plugin is rebuilt.
+ *
+ * 57u: a document format declares per-open read parameters (`appfw-format-read-parameters.md`). `DocumentFormatRegistration`
+ * gains `read_parameters`, `read_defaults` and a `CommandArguments` read-value argument on `read`; `DocumentFormatReader`
+ * carries the declaration and defaults provider; `DocumentReadPreparation` / `DocumentReadResolution` and
+ * `DocumentManager::prepareReadParameters()` / `resolveReadValues()` are added, and `openFormat()` gains an explicit
+ * supplied-read-values overload. `open_document` prompts interactive read parameters through the existing form seam.
+ * The struct layouts, callback signatures and manager symbols changed, so every plugin is rebuilt.
+ *
  * 56u: the status bar gains a user visibility menu, visibility state and width-aware overflow. `StatusBarItem` gains
  * `title()` / `setTitle()` (the translated label shown in the right-click visibility menu; empty omits the item from
  * the menu) and `overflowPriority()` / `setOverflowPriority()` (higher survives longer when the bar runs out of width);
@@ -385,17 +396,6 @@
  * ends, so the remaining handlers of that event still read a valid document. `DocumentFileFlow` gains the named-format
  * `openFilters(documents, type_id, format)` overload and `reload_document` resolves the document's recorded format
  * first (`readerForOpen()`). `DocumentManager`'s layout changed (the new event member), so every plugin is rebuilt.
- *
- * 58u: the render viewer owns the per-view interactive ViewCube (`graphics-view-cube.md`, `appfw-render-view.md` §2.11).
- * `PipelineRecipe` gains `view_cube_overlay`; `ViewStyle` gains `show_view_cube`; the `ViewerOptions` layouts changed, so
- * every plugin is rebuilt.
- *
- * 57u: a document format declares per-open read parameters (`appfw-format-read-parameters.md`). `DocumentFormatRegistration`
- * gains `read_parameters`, `read_defaults` and a `CommandArguments` read-value argument on `read`; `DocumentFormatReader`
- * carries the declaration and defaults provider; `DocumentReadParameters` / `DocumentReadValues` and
- * `DocumentManager::prepareReadParameters()` / `resolveReadValues()` are added, and `openFormat()` gains an explicit
- * supplied-read-values overload. `open_document` prompts interactive read parameters through the existing form seam.
- * The struct layouts, callback signatures and manager symbols changed, so every plugin is rebuilt.
  *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about

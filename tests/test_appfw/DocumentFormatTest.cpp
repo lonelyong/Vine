@@ -760,16 +760,16 @@ TEST(DocumentFormatTest, ReadDefaultsAreValidatedAndOverlayDeclarationDefaults)
     const std::optional<vn::appfw::DocumentFormatReader> reader = manager.readerForFormat(u8"read_defaults", u8"defaults");
     ASSERT_TRUE(reader.has_value());
 
-    const vn::appfw::DocumentReadParameters prepared = manager.prepareReadParameters(*reader);
+    const vn::appfw::DocumentReadPreparation prepared = manager.prepareReadParameters(*reader);
     ASSERT_TRUE(prepared.problem.empty()) << prepared.problem.as_std_str();
-    ASSERT_EQ(prepared.parameters.parameters.size(), 2u);
-    ASSERT_TRUE(prepared.parameters.parameters[0].default_value.has_value());
-    EXPECT_EQ(*prepared.parameters.parameters[0].default_value->doubleValue(), 3.5)
+    ASSERT_EQ(prepared.declaration.parameters.size(), 2u);
+    ASSERT_TRUE(prepared.declaration.parameters[0].default_value.has_value());
+    EXPECT_EQ(*prepared.declaration.parameters[0].default_value->doubleValue(), 3.5)
       << "the provider overrides the declared default";
-    EXPECT_EQ(*prepared.parameters.parameters[1].default_value->doubleValue(), 2.0)
+    EXPECT_EQ(*prepared.declaration.parameters[1].default_value->doubleValue(), 2.0)
       << "a name the provider omits keeps its static default";
 
-    const vn::appfw::DocumentReadValues values = manager.resolveReadValues(prepared, {});
+    const vn::appfw::DocumentReadResolution values = manager.resolveReadValues(prepared, {});
     ASSERT_TRUE(values.problem.empty()) << values.problem.as_std_str();
     EXPECT_EQ(values.values.value<double>(u8"a"), 3.5);
     EXPECT_EQ(values.values.value<double>(u8"b"), 2.0);
@@ -783,17 +783,17 @@ TEST(DocumentFormatTest, ReadDefaultsAreValidatedAndOverlayDeclarationDefaults)
         ASSERT_TRUE(manager.registerFormat(candidate)) << reinterpret_cast<const char*>(name);
         const auto candidate_reader = manager.readerForFormat(u8"read_defaults", vn::String(name));
         ASSERT_TRUE(candidate_reader.has_value());
-        const vn::appfw::DocumentReadParameters bad = manager.prepareReadParameters(*candidate_reader);
+        const vn::appfw::DocumentReadPreparation bad = manager.prepareReadParameters(*candidate_reader);
         EXPECT_FALSE(bad.problem.empty()) << reinterpret_cast<const char*>(name);
         if (needle != nullptr) {
             EXPECT_NE(bad.problem.find(vn::String(needle)), vn::String::npos)
               << reinterpret_cast<const char*>(name) << ": " << bad.problem.as_std_str();
         }
-        EXPECT_TRUE(bad.parameters.parameters.empty()) << reinterpret_cast<const char*>(name);
+        EXPECT_TRUE(bad.declaration.parameters.empty()) << reinterpret_cast<const char*>(name);
     };
     expect_provider_refusal(u8"unknown", [] {
         return vn::appfw::CommandArguments::fromValues({ { vn::String(u8"bogus"), vn::appfw::CommandValue(1.0) } });
-    }, u8"unknown read parameter");
+    }, u8"unknown parameter");
     expect_provider_refusal(u8"wrong_kind", [] {
         return vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(u8"text") } });
     }, u8"parameter --a");
@@ -805,9 +805,13 @@ TEST(DocumentFormatTest, ReadDefaultsAreValidatedAndOverlayDeclarationDefaults)
           { vn::String(u8"a"), vn::appfw::CommandValue(2.0) },
           { vn::String(u8"a"), vn::appfw::CommandValue(3.0) },
         });
-    }, u8"duplicate read parameter");
+    }, u8"duplicate parameter");
     expect_provider_refusal(u8"tokens_only", [] {
         return vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"2.0") });
+    }, u8"typed values");
+    expect_provider_refusal(u8"tokens_and_values", [] {
+        return vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"2.0") },
+                                           { { vn::String(u8"a"), vn::appfw::CommandValue(2.0) } }, vn::String{});
     }, u8"typed values");
     expect_provider_refusal(u8"throws", [] () -> vn::appfw::CommandArguments { throw std::runtime_error("boom"); }, u8"failed");
 
@@ -822,9 +826,9 @@ TEST(DocumentFormatTest, ReadDefaultsAreValidatedAndOverlayDeclarationDefaults)
     ASSERT_TRUE(manager.registerFormat(required_format));
     const auto required_reader = manager.readerForFormat(u8"read_defaults", u8"required");
     ASSERT_TRUE(required_reader.has_value());
-    const vn::appfw::DocumentReadParameters required_prepared = manager.prepareReadParameters(*required_reader);
+    const vn::appfw::DocumentReadPreparation required_prepared = manager.prepareReadParameters(*required_reader);
     EXPECT_TRUE(required_prepared.problem.empty()) << "an omitted required parameter waits for resolution";
-    const vn::appfw::DocumentReadValues required_missing = manager.resolveReadValues(required_prepared, {});
+    const vn::appfw::DocumentReadResolution required_missing = manager.resolveReadValues(required_prepared, {});
     EXPECT_FALSE(required_missing.problem.empty());
     EXPECT_NE(required_missing.problem.find(vn::String(u8"--c")), vn::String::npos);
 
@@ -885,11 +889,11 @@ TEST(DocumentFormatTest, ResolveReadValuesFillsDefaultsAndRefusesBadInput)
     ASSERT_TRUE(manager.registerFormat(format));
     const auto reader = manager.readerForFormat(u8"read_resolve", u8"resolve");
     ASSERT_TRUE(reader.has_value());
-    const vn::appfw::DocumentReadParameters prepared = manager.prepareReadParameters(*reader);
+    const vn::appfw::DocumentReadPreparation prepared = manager.prepareReadParameters(*reader);
     ASSERT_TRUE(prepared.problem.empty());
 
     // Token-shaped answer: supplied a, omitted b (no default -> absent), required c supplied.
-    const vn::appfw::DocumentReadValues token_values =
+    const vn::appfw::DocumentReadResolution token_values =
       manager.resolveReadValues(prepared, vn::appfw::CommandArguments(std::vector<vn::String>{
                                             vn::String(u8"--a"), vn::String(u8"2.5"), vn::String(u8"--c"), vn::String(u8"7") }));
     ASSERT_TRUE(token_values.problem.empty()) << token_values.problem.as_std_str();
@@ -898,7 +902,7 @@ TEST(DocumentFormatTest, ResolveReadValuesFillsDefaultsAndRefusesBadInput)
     EXPECT_FALSE(token_values.values.value<double>(u8"b").has_value()) << "no fabricated value for an absent optional";
 
     // Typed answer through the same resolver.
-    const vn::appfw::DocumentReadValues typed_values = manager.resolveReadValues(
+    const vn::appfw::DocumentReadResolution typed_values = manager.resolveReadValues(
       prepared, vn::appfw::CommandArguments::fromValues({
                   { vn::String(u8"c"), vn::appfw::CommandValue(7) },
                 }));
@@ -907,7 +911,7 @@ TEST(DocumentFormatTest, ResolveReadValuesFillsDefaultsAndRefusesBadInput)
     EXPECT_EQ(typed_values.values.value<int>(u8"c"), 7);
 
     const auto expect_refusal = [&](const vn::appfw::CommandArguments& supplied, const char8_t* needle) {
-        const vn::appfw::DocumentReadValues refused = manager.resolveReadValues(prepared, supplied);
+        const vn::appfw::DocumentReadResolution refused = manager.resolveReadValues(prepared, supplied);
         EXPECT_FALSE(refused.problem.empty());
         if (needle != nullptr) {
             EXPECT_NE(refused.problem.find(vn::String(needle)), vn::String::npos) << refused.problem.as_std_str();
@@ -945,14 +949,14 @@ TEST(DocumentFormatTest, ResolveReadValuesFillsDefaultsAndRefusesBadInput)
     ASSERT_TRUE(manager.registerFormat(plain));
     const auto plain_reader = manager.readerForFormat(u8"read_resolve", u8"plain");
     ASSERT_TRUE(plain_reader.has_value());
-    const vn::appfw::DocumentReadParameters plain_prepared = manager.prepareReadParameters(*plain_reader);
+    const vn::appfw::DocumentReadPreparation plain_prepared = manager.prepareReadParameters(*plain_reader);
     EXPECT_TRUE(plain_prepared.problem.empty());
-    EXPECT_TRUE(plain_prepared.parameters.parameters.empty());
-    const vn::appfw::DocumentReadValues plain_values = manager.resolveReadValues(plain_prepared, {});
+    EXPECT_TRUE(plain_prepared.declaration.parameters.empty());
+    const vn::appfw::DocumentReadResolution plain_values = manager.resolveReadValues(plain_prepared, {});
     EXPECT_TRUE(plain_values.problem.empty());
     EXPECT_TRUE(plain_values.values.tokens().empty());
     EXPECT_TRUE(plain_values.values.values().empty());
-    const vn::appfw::DocumentReadValues plain_refused =
+    const vn::appfw::DocumentReadResolution plain_refused =
       manager.resolveReadValues(plain_prepared, vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(1.0) } }));
     EXPECT_FALSE(plain_refused.problem.empty());
 }

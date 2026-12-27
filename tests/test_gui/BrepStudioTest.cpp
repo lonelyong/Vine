@@ -1569,17 +1569,27 @@ TEST(BrepStudioTest, DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions
     EXPECT_DOUBLE_EQ(*declaration.parameters[0].default_value->doubleValue(), 1.0);
     ASSERT_TRUE(declaration.parameters[1].default_value.has_value());
     EXPECT_DOUBLE_EQ(*declaration.parameters[1].default_value->doubleValue(), 0.5);
+    EXPECT_EQ(deflection_item->label(), declaration.parameters[0].label)
+      << "settings and read-parameter metadata come from one field table";
+    EXPECT_EQ(deflection_item->description(), declaration.parameters[0].description);
+    EXPECT_EQ(angle_item->label(), declaration.parameters[1].label);
+    EXPECT_EQ(angle_item->description(), declaration.parameters[1].description);
 
     vn::appfw::ConfigManager config;
     config.setDouble(vn::String(kDisplayDeflectionKey), 0.25);
     config.setDouble(vn::String(kDisplayAngleKey), 0.4);
-    const std::pair<double, double> precision = brepDisplayPrecision(&config);
-    EXPECT_DOUBLE_EQ(precision.first, 0.25);
-    EXPECT_DOUBLE_EQ(precision.second, 0.4);
+    const vn::brep::TessellationOptions configured_options = brepDisplayOptions(&config);
+    EXPECT_DOUBLE_EQ(configured_options.deflection, 0.25);
+    EXPECT_DOUBLE_EQ(configured_options.angle, 0.4);
+    EXPECT_TRUE(configured_options.edges);
     const vn::brep::TessellationOptions configured = brepTessellationOptions(brepReadDefaults(&config));
     EXPECT_DOUBLE_EQ(configured.deflection, 0.25);
     EXPECT_DOUBLE_EQ(configured.angle, 0.4);
     EXPECT_TRUE(configured.edges);
+    const vn::brep::TessellationOptions read_round_trip = brepTessellationOptions(brepReadValues(configured));
+    EXPECT_DOUBLE_EQ(read_round_trip.deflection, 0.25);
+    EXPECT_DOUBLE_EQ(read_round_trip.angle, 0.4);
+    EXPECT_TRUE(read_round_trip.edges);
 
     // Hand-edited invalid config values fall back to the tessellation defaults independently.
     config.setDouble(vn::String(kDisplayDeflectionKey), -1.0);
@@ -1632,13 +1642,13 @@ TEST(BrepStudioTest, ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocu
     const std::optional<vn::appfw::DocumentFormatReader> reader =
       fixture.documents_.readerForFormat(vn::String(BrepDocument::kTypeId), vn::String(u8"step"));
     ASSERT_TRUE(reader.has_value());
-    const vn::appfw::DocumentReadParameters prepared = fixture.documents_.prepareReadParameters(*reader);
+    const vn::appfw::DocumentReadPreparation prepared = fixture.documents_.prepareReadParameters(*reader);
     ASSERT_TRUE(prepared.problem.empty()) << prepared.problem.as_std_str();
-    ASSERT_EQ(prepared.parameters.parameters.size(), 2u);
-    ASSERT_TRUE(prepared.parameters.parameters[0].default_value.has_value());
-    EXPECT_DOUBLE_EQ(*prepared.parameters.parameters[0].default_value->doubleValue(), 0.2);
-    ASSERT_TRUE(prepared.parameters.parameters[1].default_value.has_value());
-    EXPECT_DOUBLE_EQ(*prepared.parameters.parameters[1].default_value->doubleValue(), 0.3);
+    ASSERT_EQ(prepared.declaration.parameters.size(), 2u);
+    ASSERT_TRUE(prepared.declaration.parameters[0].default_value.has_value());
+    EXPECT_DOUBLE_EQ(*prepared.declaration.parameters[0].default_value->doubleValue(), 0.2);
+    ASSERT_TRUE(prepared.declaration.parameters[1].default_value.has_value());
+    EXPECT_DOUBLE_EQ(*prepared.declaration.parameters[1].default_value->doubleValue(), 0.3);
 
     // Opening with explicit values stores those values in the payload/document, not the config defaults.
     const vn::appfw::CommandArguments explicit_values = vn::appfw::CommandArguments::fromValues({
