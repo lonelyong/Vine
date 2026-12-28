@@ -14,7 +14,8 @@
 > `src/base/brep/sdk/vine/brep/Tessellation.hpp`, `TopologyMap.hpp`, `src/base/brep/src/Tessellation.cpp`,
 > `TopologyMap.cpp`; `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `Primitive.hpp`, `SceneBuild.hpp`,
 > `src/viz/graphics/src/SceneBuild.cpp`, `src/viz/graphics/src/RayIntersection.cpp`;
-> `src/apps/brepstudio/plugins/brepstudio/src/BrepScene.hpp`, `BrepDisplayMap.hpp`, `BrepSelection.hpp`,
+> `src/apps/brepstudio/plugins/brepstudio/src/BrepScene.hpp`, `BrepScenePartition.hpp`,
+> `BrepScenePartition.cpp`, `BrepDisplayMap.hpp`, `BrepSelection.hpp`,
 > `BrepHighlight.hpp`, `BrepRenderView.hpp`,
 > `BrepStructurePanel.hpp`, `src/apps/brepstudio/kit/`; `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,
 > `MeshHighlight.hpp`.
@@ -146,15 +147,19 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   cast shadows. BrepStudio partitions the model's entry indices once and calls the generic
   `sceneFromModel(model, included_entries)` overload for each scene; the model is not copied and its node tree is
   converted directly. `BrepScene` retains the built node tree and placement leaves across revisions when the model's
-  node structure is unchanged: a placement is matched by its model node and source `(mesh, material)` identity, so an
-  unchanged body's `Geometry` leaf keeps its local-bounds cache, lazy pick tree and base material binding; a changed
-  entry is converted once through `sceneFromModel()` and cloned for all of its placements, and only affected node
-  groups are relinked. A changed node's old row is indexed by source `(mesh, material)` identity so reuse is
-  O(old + new) rather than quadratic in a multi-chunk part; a changed entry reuses the converted binding a retained
-  leaf already holds for the same source material and scene partition, keeping one graphics material per source
-  material and partition across the revision. A projection with only one element kind reconciles its present tree and
-  keeps the absent partition's rows empty. A structural change (open, reload or a different product tree) falls back
-  to a full build.
+  node structure is unchanged: each displayed kind is one `BrepScenePartition` owning its scene node table, retained
+  leaf rows, final kind root and base material, with planning/conversion/validation/relinking/placement collection
+  implemented in `BrepScenePartition.cpp`; `BrepScene` owns root state wrapping, structure matching, display mode and
+  the display map, so adding a displayed kind touches one partition type rather than duplicate face/edge state. A
+  placement is matched by its model node and source `(mesh, material)` identity, so an unchanged body's `Geometry`
+  leaf keeps its local-bounds cache, lazy pick tree and base material binding; a changed entry is converted once
+  through `sceneFromModel()` and cloned for all of its placements, and only affected node groups are relinked. A
+  changed node's old row is indexed by source `(mesh, material)` identity so reuse is O(old + new) rather than
+  quadratic in a multi-chunk part; a changed entry reuses the converted binding a retained leaf already holds for the
+  same source material and scene partition, keeping one graphics material per source material and partition across
+  the revision, while a source material no retained leaf holds is converted by the synthetic build instead of being
+  discarded. A projection with only one element kind reconciles its present tree and keeps the absent partition's
+  rows empty. A structural change (open, reload or a different product tree) falls back to a full build.
 - **Why**: `G10`, `G1`, `G11` - no display-side arena copy, model clone or per-element draw is needed at the target
   scale; shared entries still render once per placement and pick by placement identity, while an edit's display cost
   stays tied to changed chunks and placements instead of revalidating and discarding the whole scene and its derived
@@ -170,8 +175,11 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   address. The shared mode algebra, domain layout/state machine, deterministic sets and change delta live in
   `appfw` (`appfw-selection.md`). BrepStudio's view maps `SelectionChange` to its selection/highlight signals.
   `BrepDisplayMap::build()` indexes placement rows, owners and per-node entry rows without scanning element records;
-  the shared range tables are derived lazily per `(body, kind)` on the first query for that body/kind and reused by
-  every placement of a shared definition. Address lookup resolves the occurrence node and the body's `ElementSpan`
+  the shared range tables are derived lazily per `(body, kind)` on the first query for that body/kind (an empty
+  `optional` means not yet materialized, so no separate built flag can disagree) and reused by every placement of a
+  shared definition. One `OwnerContext` holds the resolved body table, body index, node and source ids for all of a
+  body's element visits, and `isDisplayedElementKind()` is the one Face/Edge validity predicate. Address lookup
+  resolves the occurrence node and the body's `ElementSpan`
   and finds the node's placement by one binary search instead of scanning every chunk placement. One owner-context
   resolver (node, body record, topology map, source body, body table) serves body placement visits, element lookup
   and element counts; a bulk element visit resolves that context once per owner/kind and reuses it across the element
@@ -556,7 +564,7 @@ must not include a triangle BVH build.
 | T1 | Generic `Model` stays topology-free; mesh loaders/exporters/`SceneBuild` tests unchanged; MeshStudio is mesh-only with no B-rep dependency | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_meshstudio` (`MeshOperationsTest.DoesNotClaimBrepFileExtensions`), `tests/test_gui/MeshSceneTest.cpp` |
 | T2 | Topology map covers all face/edge ordinals, `matchesModel()` checks span ranges against the paired model, and untessellated records carry no span | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`) |
 | T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match the direct mesh; spatial packing groups far-apart clusters into localized chunks; edge chunks use `Lines` pairs and coincide with face boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.edgesCoincideWithTessellatedFaceBoundaries`), `tests/test_brepstudio/BrepStudioKitTest.cpp` (`BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`) |
-| T4 | Filtered `SceneBuild` reuses the model tree without copying and converts a shared entry once before cloning its placements; chunk placements map leaves to model entries and element records; BrepStudio's `BrepScene` retains unchanged placement leaves and node groups across a revision (including one-kind projections and per-partition converted material identity) and `BrepDisplayMap` builds placement/owner indexes eagerly while materializing shared per-body/kind range tables lazily on first query, resolves hits to occurrence/part/body/element addresses and back to placements through the node-entry index and bulk owner-resolved lookups; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`, `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily`, `BrepStudioTest.SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind`, `BrepStudioTest.SceneReconcileKeepsConvertedMaterialIdentityPerPartition`, `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
+| T4 | Filtered `SceneBuild` reuses the model tree without copying and converts a shared entry once before cloning its placements; chunk placements map leaves to model entries and element records; BrepStudio's per-kind `BrepScenePartition` retains unchanged placement leaves and node groups across a revision (including one-kind projections and per-partition converted material identity, and converts a new source material instead of dropping it) and `BrepDisplayMap` builds placement/owner indexes eagerly while materializing shared per-body/kind range tables lazily on first query, resolves hits to occurrence/part/body/element addresses and back to placements through the node-entry index and bulk owner-resolved lookups; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`, `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily`, `BrepStudioTest.SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind`, `BrepStudioTest.SceneReconcileKeepsConvertedMaterialIdentityPerPartition`, `BrepStudioTest.SceneReconcileConvertsANewSourceMaterialForChangedEntries`, `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
 | T5 | BrepStudio selection uses stable owner/address identity, placement/body/element groups, pure Remove, visibility pruning and edit retargeting; shared framework mechanics drive the state machine | `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_appfw/SelectionTest.cpp` |
 | T6 | Product highlight switches material for all-selected placements, creates at most one overlay for partial placements with coalesced spans, samples placement visibility once per placement, lets a selected assembly occurrence highlight its descendant placements, preserves base culling/alpha, and hides/restores without touching shared mesh bytes | `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.HighlightPlanSamplesPlacementVisibilityOncePerPlacement`), `tests/test_gui/MeshStudioTest.cpp` |
 | T7 | Picking uses lazy per-draw triangle BVHs only for draws whose bounds the ray reaches, prunes container subtrees by cached bounds with top-down transforms, finds known elements and occurrence/body owners through the product display map (including visible edge hits in Edge mode and edge silhouettes), excludes hidden placements and overlay layers, and edge picking uses the generic line query through conformal, non-uniform and singular placements | `tests/test_graphics/PickerTest.cpp` (`PickerTest.ALinePickHonorsConformalAndNonUniformPlacements`, `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`, `PickerTest.APickPrunesASubtreeWhoseCachedBoxMissesTheRay`, `PickerTest.ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance`, `PickerTest.APickAccumulatesNestedTransforms`), `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`), `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
@@ -635,7 +643,7 @@ framework's existing public API change rule; `meshstudio::Kit` consumers rebuild
   `Primitive.hpp`, `SceneBuild.hpp`, `RayIntersection.hpp`, `src/viz/graphics/src/SceneBuild.cpp`,
   `src/viz/graphics/src/RayIntersection.cpp`.
 - BrepStudio product display: `src/apps/brepstudio/plugins/brepstudio/src/BrepDisplayMap.hpp`,
-  `BrepSelection.hpp`, `BrepScene.hpp`,
+  `BrepSelection.hpp`, `BrepScene.hpp`, `BrepScenePartition.hpp`, `BrepScenePartition.cpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepStructurePanel.hpp`,
   `src/apps/brepstudio/kit/src/`.
 - MeshStudio mesh-only display/selection: `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,

@@ -102,11 +102,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(control_->impl<QWidget>());
 
-        vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
-        recipe.gizmo_overlay                  = true;
-        recipe.stats_overlay                  = true;
-        recipe.view_cube_overlay              = true;
-        (void)control_->setRecipe(recipe);
+        applyViewerRecipe({});
 
         content_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { onContentChanged(); });
     }
@@ -251,13 +247,12 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
                 return {};
             }
             if (occurrences.size() == 1u) {
-                const auto* document = document_;
-                if (document != nullptr && document->display() != nullptr && document->display()->topology != nullptr &&
-                    document->model() != nullptr) {
-                    const std::optional<std::uint32_t> model_node =
-                      document->display()->topology->nodeIndex(occurrences.front());
-                    if (model_node.has_value() && *model_node < document->model()->nodes().size()) {
-                        const vn::String& name = document->model()->nodes()[*model_node].name;
+                const vn::brep::AssemblyTopology* topology = displayTopology();
+                const vn::models::Model*          model    = document_->model();
+                if (topology != nullptr && model != nullptr) {
+                    const std::optional<std::uint32_t> model_node = topology->nodeIndex(occurrences.front());
+                    if (model_node.has_value() && *model_node < model->nodes().size()) {
+                        const vn::String& name = model->nodes()[*model_node].name;
                         return name.empty() ? vn::appfw::translate("brepstudio", "(unnamed)") : name;
                     }
                 }
@@ -551,12 +546,35 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     }
 
   private:
+    const vn::brep::TessellatedAssembly* displayProjection() const noexcept
+    {
+        return document_ != nullptr ? document_->display() : nullptr;
+    }
+
+    const vn::brep::AssemblyTopology* displayTopology() const noexcept
+    {
+        const vn::brep::TessellatedAssembly* display = displayProjection();
+        return display != nullptr ? display->topology.get() : nullptr;
+    }
+
     std::optional<std::uint32_t> projectedNodeIndex(const vn::brep::OccurrencePath& path) const
     {
-        if (document_ == nullptr || document_->display() == nullptr || document_->display()->topology == nullptr) {
-            return std::nullopt;
-        }
-        return document_->display()->topology->nodeIndex(path);
+        const vn::brep::AssemblyTopology* topology = displayTopology();
+        return topology != nullptr ? topology->nodeIndex(path) : std::nullopt;
+    }
+
+    /// The scene that draws edge leaves: the forward edge scene when split, otherwise the main scene.
+    vn::graphics::Scene* edgeDrawScene() const noexcept
+    {
+        return scene_.splitEdgeScene() && edge_scene_ != nullptr
+                 ? edge_scene_.get()
+                 : (view_ != nullptr ? view_->scene().get() : nullptr);
+    }
+
+    /// The scene that draws one element kind under the current split-scene state.
+    vn::graphics::Scene* placementScene(const ElementKind kind) const noexcept
+    {
+        return kind == ElementKind::Edge ? edgeDrawScene() : (view_ != nullptr ? view_->scene().get() : nullptr);
     }
 
     bool placementIsVisible(std::uint32_t placement_index) const
@@ -566,10 +584,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             return false;
         }
         const BrepDisplayPlacement& placement = placements[placement_index];
-        const vn::graphics::Scene* scene = placement.kind == ElementKind::Edge && scene_.splitEdgeScene() &&
-                                             edge_scene_ != nullptr
-                                             ? edge_scene_.get()
-                                             : (view_ != nullptr ? view_->scene().get() : nullptr);
+        const vn::graphics::Scene*  scene     = placementScene(placement.kind);
         return scene != nullptr && brepPlacementVisible(placement.geometry.get(), *scene);
     }
 
@@ -716,47 +731,30 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         highlight_.apply(context);
     }
 
-    void buildScene()
+    void applyViewerRecipe(vn::sptr<vn::graphics::Scene> transparent)
     {
-        if (control_ == nullptr) {
-            return;
-        }
-        view_ = control_->view();
-        if (view_ == nullptr) {
-            return;
-        }
+        vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
+        recipe.gizmo_overlay                  = true;
+        recipe.stats_overlay                  = true;
+        recipe.view_cube_overlay              = true;
+        recipe.transparent                    = std::move(transparent);
+        (void)control_->setRecipe(recipe);
+    }
 
-        highlight_.clearScene();
-        const vn::sptr<const vn::brep::Assembly> assembly =
-          document_ != nullptr ? document_->sharedAssembly() : vn::sptr<const vn::brep::Assembly>{};
-        const vn::sptr<const vn::brep::TessellatedAssembly> display =
-          document_ != nullptr ? document_->sharedDisplay() : vn::sptr<const vn::brep::TessellatedAssembly>{};
-        if (assembly == nullptr || display == nullptr) {
-            scene_.clear();
-            if (auto scene = view_->scene()) {
-                scene->setRoot(vn::sptr<vn::graphics::Node>{});
-            }
-            if (edge_scene_ != nullptr) {
-                edge_scene_->setRoot(vn::sptr<vn::graphics::Node>{});
-            }
-            const SelectionChange change = selection_.clearAll();
-            emitSelectionChange(change);
-            return;
+    void clearSceneContent()
+    {
+        if (auto scene = view_->scene()) {
+            scene->setRoot(vn::sptr<vn::graphics::Node>{});
         }
-
-        scene_.build(assembly, display, display_mode_);
-        if (!scene_.hasRoots()) {
-            if (auto scene = view_->scene()) {
-                scene->setRoot(vn::sptr<vn::graphics::Node>{});
-            }
-            if (edge_scene_ != nullptr) {
-                edge_scene_->setRoot(vn::sptr<vn::graphics::Node>{});
-            }
-            const SelectionChange change = selection_.clearAll();
-            emitSelectionChange(change);
-            return;
+        if (edge_scene_ != nullptr) {
+            edge_scene_->setRoot(vn::sptr<vn::graphics::Node>{});
         }
+        const SelectionChange change = selection_.clearAll();
+        emitSelectionChange(change);
+    }
 
+    void installScene()
+    {
         view_->activateTool(pick_tool_.get());
 
         auto main_scene = view_->scene();
@@ -778,13 +776,22 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             edge_scene_->clear();
         }
 
+        applyViewerRecipe(scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_
+                                                                           : vn::sptr<vn::graphics::Scene>{});
+    }
+
+    void applyHiddenVisibility()
+    {
         for (const vn::brep::OccurrencePath& path : hidden_) {
             const std::optional<std::uint32_t> index = projectedNodeIndex(path);
             if (index.has_value() && scene_.hasNode(*index)) {
                 scene_.setNodeVisible(*index, false);
             }
         }
+    }
 
+    void reconcileSelection()
+    {
         SelectionChange pending;
         if (!opening_domain_applied_) {
             opening_domain_applied_ = true;
@@ -794,8 +801,8 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         }
 
         const vn::brep::ElementMap* transition_map = nullptr;
-        vn::brep::PartId           transition_part;
-        vn::brep::BodyId           transition_body;
+        vn::brep::PartId            transition_part;
+        vn::brep::BodyId            transition_body;
         if (document_ != nullptr && document_->lastElementTransition().has_value()) {
             const BrepDocument::ElementTransition& transition = *document_->lastElementTransition();
             transition_map  = &transition.elements;
@@ -805,17 +812,40 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         pending |= selection_.retarget(transition_map, transition_part, transition_body,
                                        [this](const ElementAddress& address) { return addressExists(address); });
         pending |= pruneSelectionVisibility();
-
-        vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
-        recipe.gizmo_overlay                  = true;
-        recipe.stats_overlay                  = true;
-        recipe.view_cube_overlay              = true;
-        recipe.transparent =
-          scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_ : vn::sptr<vn::graphics::Scene>{};
-        (void)control_->setRecipe(recipe);
-
         refreshHighlights();
         emitSelectionChange(pending);
+    }
+
+    void buildScene()
+    {
+        if (control_ == nullptr) {
+            return;
+        }
+        view_ = control_->view();
+        if (view_ == nullptr) {
+            return;
+        }
+
+        highlight_.clearScene();
+        const vn::sptr<const vn::brep::Assembly> assembly =
+          document_ != nullptr ? document_->sharedAssembly() : vn::sptr<const vn::brep::Assembly>{};
+        const vn::sptr<const vn::brep::TessellatedAssembly> display =
+          document_ != nullptr ? document_->sharedDisplay() : vn::sptr<const vn::brep::TessellatedAssembly>{};
+        if (assembly == nullptr || display == nullptr) {
+            scene_.clear();
+            clearSceneContent();
+            return;
+        }
+
+        scene_.build(assembly, display, display_mode_);
+        if (!scene_.hasRoots()) {
+            clearSceneContent();
+            return;
+        }
+
+        installScene();
+        applyHiddenVisibility();
+        reconcileSelection();
     }
 
     void onContentChanged()
@@ -847,17 +877,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         double                      distance{ std::numeric_limits<double>::max() };
     };
 
-    /// The scene that draws edges: the forward edge scene when split, otherwise the main scene (edge-only projections).
-    vn::graphics::Scene* edgePickScene() const noexcept
-    {
-        return scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_.get()
-                                                                 : (view_ != nullptr ? view_->scene().get() : nullptr);
-    }
-
     vn::graphics::LineIntersectionResult pickEdgeLine(const vn::graphics::ToolContext& context,
                                                       const vn::windowing::MouseEvent& event) const
     {
-        vn::graphics::Scene* const edge_scene = edgePickScene();
+        vn::graphics::Scene* const edge_scene = edgeDrawScene();
         if (edge_scene == nullptr) {
             return {};
         }
@@ -899,59 +922,56 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         return picked;
     }
 
-    void handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)
+    void pickBody(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event,
+                  const SelectionMode mode)
     {
-        if (view_ == nullptr || control_ == nullptr) {
-            return;
-        }
-        const SelectionMode   mode   = vn::appfw::selectionModeFor(event.modifiers);
-        const SelectionDomain domain = selection_.activeDomain();
-
-        if (domain == SelectionDomain::Body) {
-            const PickedPlacement picked = pickVisiblePlacement(context, event);
-            if (picked.placement != nullptr && picked.placement->owner.part.isValid() &&
-                picked.placement->owner.body.isValid()) {
-                selectBody(picked.placement->owner, mode);
-                return;
-            }
-            if (mode == SelectionMode::Replace) {
-                applySelectionChange(selection_.clearBodySelection());
-            }
-            return;
-        }
-
-        if (const std::optional<ElementKind> element_kind = elementKindOf(domain); element_kind.has_value()) {
-            std::optional<ElementAddress> address;
-            if (!scene_.displayMap().empty()) {
-                if (*element_kind == ElementKind::Face) {
-                    const vn::graphics::RayIntersectionResult hit =
-                      context.picker().pick(event.x, event.y, pickMask());
-                    if (hit.hit && hit.geometry != nullptr &&
-                        hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
-                        address = scene_.displayMap().resolve(hit.geometry.get(), hit.primitiveIndex, hit.triangleIndex);
-                    }
-                }
-                else if (*element_kind == ElementKind::Edge) {
-                    const vn::graphics::LineIntersectionResult hit = pickEdgeLine(context, event);
-                    if (hit.hit && hit.geometry != nullptr) {
-                        address = scene_.displayMap().resolve(hit.geometry.get(), hit.primitiveIndex, hit.segmentIndex);
-                    }
-                }
-            }
-            if (address.has_value() && address->kind == *element_kind) {
-                selectElement(*address, mode);
-            }
-            else if (mode == SelectionMode::Replace) {
-                applySelectionChange(selection_.clearElementSelection(*element_kind));
-            }
-            return;
-        }
-
         const PickedPlacement picked = pickVisiblePlacement(context, event);
-        if (picked.placement != nullptr && document_ != nullptr && document_->display() != nullptr &&
-            document_->display()->topology != nullptr) {
-            const std::span<const vn::brep::AssemblyNodeRecord> node_records =
-              document_->display()->topology->nodeRecords();
+        if (picked.placement != nullptr && picked.placement->owner.part.isValid() &&
+            picked.placement->owner.body.isValid()) {
+            selectBody(picked.placement->owner, mode);
+            return;
+        }
+        if (mode == SelectionMode::Replace) {
+            applySelectionChange(selection_.clearBodySelection());
+        }
+    }
+
+    void pickElement(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event,
+                     const SelectionMode mode, const ElementKind kind)
+    {
+        std::optional<ElementAddress> address;
+        const BrepDisplayMap&         map = scene_.displayMap();
+        if (!map.empty()) {
+            if (kind == ElementKind::Face) {
+                const vn::graphics::RayIntersectionResult hit =
+                  context.picker().pick(event.x, event.y, pickMask());
+                if (hit.hit && hit.geometry != nullptr &&
+                    hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
+                    address = map.resolve(hit.geometry.get(), hit.primitiveIndex, hit.triangleIndex);
+                }
+            }
+            else if (kind == ElementKind::Edge) {
+                const vn::graphics::LineIntersectionResult hit = pickEdgeLine(context, event);
+                if (hit.hit && hit.geometry != nullptr) {
+                    address = map.resolve(hit.geometry.get(), hit.primitiveIndex, hit.segmentIndex);
+                }
+            }
+        }
+        if (address.has_value() && address->kind == kind) {
+            selectElement(*address, mode);
+        }
+        else if (mode == SelectionMode::Replace) {
+            applySelectionChange(selection_.clearElementSelection(kind));
+        }
+    }
+
+    void pickOccurrence(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event,
+                        const SelectionMode mode)
+    {
+        const PickedPlacement              picked = pickVisiblePlacement(context, event);
+        const vn::brep::AssemblyTopology* topology = displayTopology();
+        if (picked.placement != nullptr && topology != nullptr) {
+            const std::span<const vn::brep::AssemblyNodeRecord> node_records = topology->nodeRecords();
             if (picked.placement->node < node_records.size()) {
                 const vn::brep::OccurrencePath& path = node_records[picked.placement->node].path;
                 if (occurrenceVisible(path)) {
@@ -963,6 +983,25 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         if (mode == SelectionMode::Replace) {
             applySelectionChange(selection_.clearOccurrenceSelection());
         }
+    }
+
+    void handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)
+    {
+        if (view_ == nullptr || control_ == nullptr) {
+            return;
+        }
+        const SelectionMode   mode   = vn::appfw::selectionModeFor(event.modifiers);
+        const SelectionDomain domain = selection_.activeDomain();
+
+        if (domain == SelectionDomain::Body) {
+            pickBody(context, event, mode);
+            return;
+        }
+        if (const std::optional<ElementKind> element_kind = elementKindOf(domain); element_kind.has_value()) {
+            pickElement(context, event, mode, *element_kind);
+            return;
+        }
+        pickOccurrence(context, event, mode);
     }
 
     bool handleKey(const vn::windowing::KeyEvent& event)

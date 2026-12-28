@@ -117,6 +117,8 @@ target_sources(${TEST_NAME}
             # The product's ribbon contribution: the Edit tab and the View page's panel toggles are ordinary code the
             # cases drive through the same installer the plugin calls.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioRibbon.cpp
+            # BrepStudio's per-kind scene partition owns the retained leaf table and reconciliation implementation.
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepScenePartition.cpp
             # The product's Backstage contribution: the Export page binds `export_mesh` and withdraws by provider.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
             # The product's dirty-document close/quit wording and wrappers over the shared ProductSession policy.

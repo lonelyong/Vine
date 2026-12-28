@@ -1759,6 +1759,80 @@ TEST(BrepStudioTest, SceneReconcileKeepsConvertedMaterialIdentityPerPartition)
       << "a reconciled edge leaf keeps the partition's converted material identity";
 }
 
+TEST(BrepStudioTest, SceneReconcileConvertsANewSourceMaterialForChangedEntries)
+{
+    BoxScene scene = makeTwoPartBoxScene();
+    ASSERT_NE(scene.assembly.get(), nullptr);
+    ASSERT_NE(scene.display.get(), nullptr);
+    const auto material_a = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.2f, 0.3f, 0.4f, 1.0f));
+    const auto material_b = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.8f, 0.25f, 0.1f, 1.0f));
+    std::vector<vn::models::Model::Entry> entries(scene.display->model->meshes().begin(),
+                                                  scene.display->model->meshes().end());
+    std::vector<std::uint32_t>            part_one_entries;
+    for (const vn::brep::AssemblyBodyRecord& record : scene.display->topology->bodies()) {
+        if (record.part == vn::brep::PartId(1u)) {
+            part_one_entries.insert(part_one_entries.end(), record.entries.begin(), record.entries.end());
+        }
+    }
+    ASSERT_FALSE(part_one_entries.empty());
+    for (const std::uint32_t entry_index : part_one_entries) {
+        entries[entry_index].material = material_a;
+    }
+    scene.display->model->setMeshes(std::move(entries));
+
+    const auto geometry_for = [](const BrepDisplayMap& map, const vn::brep::PartId part, const ElementKind kind) {
+        for (const BrepDisplayPlacement& placement : map.placements()) {
+            if (placement.owner.part == part && placement.kind == kind) {
+                return placement.geometry;
+            }
+        }
+        return vn::sptr<vn::graphics::Geometry>{};
+    };
+
+    BrepScene built;
+    built.build(scene.assembly, scene.display);
+    const vn::sptr<vn::graphics::Geometry> part_two_face_before =
+      geometry_for(built.displayMap(), vn::brep::PartId(2u), ElementKind::Face);
+    const vn::sptr<vn::graphics::Geometry> part_one_face_before =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Face);
+    ASSERT_NE(part_two_face_before.get(), nullptr);
+    ASSERT_NE(part_one_face_before.get(), nullptr);
+    const vn::sptr<vn::graphics::Material> material_a_asset = part_one_face_before->material().asset();
+    const vn::sptr<vn::graphics::Material> part_two_asset   = part_two_face_before->material().asset();
+
+    std::vector<vn::models::Model::Entry> revised_entries(scene.display->model->meshes().begin(),
+                                                          scene.display->model->meshes().end());
+    for (const std::uint32_t entry_index : part_one_entries) {
+        ASSERT_NE(revised_entries[entry_index].mesh.get(), nullptr);
+        revised_entries[entry_index].mesh     = cloneDisplayMesh(*revised_entries[entry_index].mesh);
+        revised_entries[entry_index].material = material_b;
+    }
+    auto revised_model = vn::make_shared<vn::models::Model>();
+    revised_model->setRoot(scene.display->model->root());
+    revised_model->setNodes(std::vector<vn::models::Model::Node>(scene.display->model->nodes().begin(),
+                                                                 scene.display->model->nodes().end()));
+    revised_model->setMeshes(std::move(revised_entries));
+    auto revised      = vn::make_shared<vn::brep::TessellatedAssembly>();
+    revised->model    = std::move(revised_model);
+    revised->topology = scene.display->topology;
+
+    built.build(scene.assembly, revised);
+    const vn::sptr<vn::graphics::Geometry> part_two_face_after =
+      geometry_for(built.displayMap(), vn::brep::PartId(2u), ElementKind::Face);
+    const vn::sptr<vn::graphics::Geometry> part_one_face_after =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Face);
+    ASSERT_NE(part_two_face_after.get(), nullptr);
+    ASSERT_NE(part_one_face_after.get(), nullptr);
+    EXPECT_EQ(part_two_face_after.get(), part_two_face_before.get());
+    EXPECT_NE(part_one_face_after.get(), part_one_face_before.get());
+    const vn::sptr<vn::graphics::Material> new_asset = part_one_face_after->material().asset();
+    ASSERT_NE(new_asset.get(), nullptr);
+    EXPECT_NE(new_asset.get(), material_a_asset.get())
+      << "a source material no retained leaf holds is converted instead of reusing another material";
+    EXPECT_NE(new_asset.get(), part_two_asset.get()) << "the changed partition keeps its own converted material";
+    EXPECT_EQ(part_two_face_after->material().asset().get(), part_two_asset.get());
+}
+
 TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
 {
     BrepStudioFixture fixture;

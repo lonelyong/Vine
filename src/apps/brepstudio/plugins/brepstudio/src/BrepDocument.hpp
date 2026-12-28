@@ -368,11 +368,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
                                             const std::span<const vn::brep::ElementId> face_ids)
     {
         if (assembly_ == nullptr) {
-            kit::AssemblyEditResult refusal;
-            refusal.part   = part;
-            refusal.body   = body;
-            refusal.reason = vn::String::fromUtf8("the document has no B-rep source");
-            return refusal;
+            return noSourceRefusal(part, body);
         }
         const EditRequest request = editRequest();
         kit::AssemblyEditResult result =
@@ -399,11 +395,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
                                        const vn::brep::ElementId face_id, const double distance)
     {
         if (assembly_ == nullptr) {
-            kit::AssemblyEditResult refusal;
-            refusal.part   = part;
-            refusal.body   = body;
-            refusal.reason = vn::String::fromUtf8("the document has no B-rep source");
-            return refusal;
+            return noSourceRefusal(part, body);
         }
         const EditRequest request = editRequest();
         kit::AssemblyEditResult result = kit::offsetFaceInAssembly(
@@ -429,15 +421,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
         redo_stack_.push_back(currentSnapshot());
         Snapshot restored = std::move(undo_stack_.back());
         undo_stack_.pop_back();
-        installSnapshot(restored.assembly, restored.display);
-        last_transition_.reset();
-        ++revision_;
-        if (isBaseline(restored)) {
-            adoptContent();
-        }
-        else {
-            commitChange();
-        }
+        restoreSnapshot(std::move(restored));
         return true;
     }
 
@@ -454,15 +438,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
         undo_stack_.push_back(currentSnapshot());
         Snapshot restored = std::move(redo_stack_.back());
         redo_stack_.pop_back();
-        installSnapshot(restored.assembly, restored.display);
-        last_transition_.reset();
-        ++revision_;
-        if (isBaseline(restored)) {
-            adoptContent();
-        }
-        else {
-            commitChange();
-        }
+        restoreSnapshot(std::move(restored));
         return true;
     }
 
@@ -484,7 +460,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
         if (!isValidPair(assembly, display)) {
             return false;
         }
-        installSnapshot(assembly, display);
+        installSnapshot(std::move(assembly), std::move(display));
         retainProjection();
         baseline_ = currentSnapshot();
         undo_stack_.clear();
@@ -522,6 +498,15 @@ class BrepDocument : public vn::appfw::ContentDocument {
         return assembly != nullptr && display != nullptr && display->matches(*assembly);
     }
 
+    static kit::AssemblyEditResult noSourceRefusal(const vn::brep::PartId part, const vn::brep::BodyId body)
+    {
+        kit::AssemblyEditResult refusal;
+        refusal.part   = part;
+        refusal.body   = body;
+        refusal.reason = vn::String::fromUtf8("the document has no B-rep source");
+        return refusal;
+    }
+
     Snapshot currentSnapshot() const
     {
         return Snapshot{ assembly_, display_ };
@@ -538,6 +523,21 @@ class BrepDocument : public vn::appfw::ContentDocument {
         assembly_ = std::move(assembly);
         display_  = std::move(display);
         recount();
+    }
+
+    /// Installs one history snapshot and announces it as clean-baseline or dirty content.
+    void restoreSnapshot(Snapshot restored)
+    {
+        const bool baseline = isBaseline(restored);
+        installSnapshot(std::move(restored.assembly), std::move(restored.display));
+        last_transition_.reset();
+        ++revision_;
+        if (baseline) {
+            adoptContent();
+        }
+        else {
+            commitChange();
+        }
     }
 
     /// Seeds the edit cache from the installed projection so the first edit reuses every unchanged body.

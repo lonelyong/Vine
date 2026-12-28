@@ -1368,6 +1368,141 @@ bool sameOptions(const TessellationOptions& left, const TessellationOptions& rig
            left.compute_normals == right.compute_normals && left.faces == right.faces && left.edges == right.edges;
 }
 
+/// One validated body projection ready to be stored in the cache.
+struct RetainedBody {
+    vn::sptr<const Body> body;
+    BodyTessellation     data;
+};
+
+/**
+ * @brief Finds one source body revision by stable id inside a part's sorted body list.
+ *
+ * @param part Part definition to search.
+ * @param id   Stable body id.
+ * @return The body revision, or null when the part has no such body.
+ */
+vn::sptr<const Body> findSourceBody(const Part& part, const BodyId id)
+{
+    if (!id.isValid()) {
+        return {};
+    }
+    const std::span<const vn::sptr<const Body>> bodies = part.bodies();
+    const auto found = std::lower_bound(bodies.begin(), bodies.end(), id,
+                                        [](const vn::sptr<const Body>& body, const BodyId wanted) {
+                                            return body != nullptr && body->id() < wanted;
+                                        });
+    if (found == bodies.end() || *found == nullptr || (*found)->id() != id) {
+        return {};
+    }
+    return *found;
+}
+
+/**
+ * @brief Checks that every element span of @p records fits the body-local entries it names.
+ *
+ * @param records      Element records with already-rebased entry indices.
+ * @param body_entries Body-local model entries those indices address.
+ * @param faces        True to measure triangles, false to measure line segments.
+ * @return true when every present span is non-empty and inside its entry's mesh range.
+ */
+bool elementSpansFit(const std::vector<ElementRecord>& records,
+                     const std::span<const vn::models::Model::Entry> body_entries, const bool faces)
+{
+    for (const ElementRecord& record : records) {
+        if (!record.span.has_value()) {
+            continue;
+        }
+        const ElementSpan& span = *record.span;
+        if (span.count == 0u || span.entry >= body_entries.size() || body_entries[span.entry].mesh == nullptr) {
+            return false;
+        }
+        const vn::models::Mesh& mesh = *body_entries[span.entry].mesh;
+        const std::size_t       available = faces ? mesh.triangleCount() : mesh.segmentCount();
+        if (span.first_ordinal > available ||
+            static_cast<std::size_t>(span.count) > available - span.first_ordinal) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Validates one topology body record and builds its body-local projection data for retention.
+ *
+ * @param assembly Source assembly the body belongs to.
+ * @param record   Topology body record to validate.
+ * @param entries  Projection model entries the record indices into.
+ * @param options  Projection options the projection was built with.
+ * @return The validated body revision and body-local data, or no value when the record is inconsistent.
+ */
+std::optional<RetainedBody> retainedBodyData(const Assembly& assembly, const AssemblyBodyRecord& record,
+                                             const std::span<const vn::models::Model::Entry> entries,
+                                             const TessellationOptions& options)
+{
+    if (record.topology_map == nullptr) {
+        return std::nullopt;
+    }
+    const vn::rptr<const Part> part = assembly.part(record.part);
+    if (part == nullptr) {
+        return std::nullopt;
+    }
+    const vn::sptr<const Body> source_body = findSourceBody(*part, record.body);
+    if (source_body == nullptr) {
+        return std::nullopt;
+    }
+    const vn::brep::Topology& source_topology = source_body->topology();
+    if (record.topology_map->faceCount() != source_topology.elementCount(ElementKind::Face) ||
+        record.topology_map->edgeCount() != source_topology.elementCount(ElementKind::Edge)) {
+        return std::nullopt;
+    }
+
+    BodyTessellation                                data;
+    std::unordered_map<std::uint32_t, std::uint32_t> local_by_entry;
+    local_by_entry.reserve(record.entries.size());
+    data.entries.reserve(record.entries.size());
+    for (const std::uint32_t absolute_entry : record.entries) {
+        if (absolute_entry >= entries.size()) {
+            return std::nullopt;
+        }
+        const vn::models::Model::Entry& entry = entries[absolute_entry];
+        if (entry.mesh == nullptr) {
+            return std::nullopt;
+        }
+        const bool entry_is_edge = entry.mesh->shapeType() == vn::models::ShapeType::LineMesh;
+        if (entry_is_edge ? !options.edges : !options.faces) {
+            return std::nullopt;
+        }
+        const std::uint32_t local_index = static_cast<std::uint32_t>(data.entries.size());
+        if (!local_by_entry.emplace(absolute_entry, local_index).second) {
+            return std::nullopt;
+        }
+        data.entries.push_back(entry);
+    }
+
+    const auto rebase = [&local_by_entry](std::vector<ElementRecord>& records) {
+        for (ElementRecord& record : records) {
+            if (!record.span.has_value()) {
+                continue;
+            }
+            const auto found = local_by_entry.find(record.span->entry);
+            if (found == local_by_entry.end()) {
+                return false;
+            }
+            record.span->entry = found->second;
+        }
+        return true;
+    };
+    data.face_records = record.topology_map->faces();
+    if (!rebase(data.face_records) || !elementSpansFit(data.face_records, data.entries, true)) {
+        return std::nullopt;
+    }
+    data.edge_records = record.topology_map->edges();
+    if (!rebase(data.edge_records) || !elementSpansFit(data.edge_records, data.entries, false)) {
+        return std::nullopt;
+    }
+    return RetainedBody{ source_body, std::move(data) };
+}
+
 } // namespace
 
 class TessellationCacheAccess {
@@ -1454,125 +1589,22 @@ void TessellationCache::retain(const Assembly& assembly, const TessellatedAssemb
     if (cache_capacity == 0u) {
         return;
     }
-    struct Pending {
-        vn::sptr<const Body> body;
-        BodyTessellation     data;
-    };
     const std::span<const vn::models::Model::Entry> entries = display.model->meshes();
     const std::span<const AssemblyBodyRecord>       bodies  = display.topology->bodies();
-    const auto find_body = [](const Part& part, const BodyId id) -> vn::sptr<const Body> {
-        if (!id.isValid()) {
-            return {};
-        }
-        const std::span<const vn::sptr<const Body>> part_bodies = part.bodies();
-        const auto found = std::lower_bound(part_bodies.begin(), part_bodies.end(), id,
-                                            [](const vn::sptr<const Body>& body, const BodyId wanted) {
-                                                return body != nullptr && body->id() < wanted;
-                                            });
-        if (found == part_bodies.end() || *found == nullptr || (*found)->id() != id) {
-            return {};
-        }
-        return *found;
-    };
-    const auto spans_fit = [](const std::vector<ElementRecord>& records,
-                              const std::vector<vn::models::Model::Entry>& body_entries,
-                              const bool faces) {
-        for (const ElementRecord& record : records) {
-            if (!record.span.has_value()) {
-                continue;
-            }
-            const ElementSpan& span = *record.span;
-            if (span.count == 0u || span.entry >= body_entries.size() || body_entries[span.entry].mesh == nullptr) {
-                return false;
-            }
-            const vn::models::Mesh& mesh = *body_entries[span.entry].mesh;
-            const std::size_t available  = faces ? mesh.triangleCount() : mesh.segmentCount();
-            if (span.first_ordinal > available ||
-                static_cast<std::size_t>(span.count) > available - span.first_ordinal) {
-                return false;
-            }
-        }
-        return true;
-    };
 
     // A sequential store of a longer valid sequence into the LRU leaves the last `capacity()` entries, so walking
     // from the end stops after the records that can survive and never copies bodies that would be evicted at once.
-    std::vector<Pending> pending;
+    std::vector<RetainedBody> pending;
     pending.reserve(std::min(bodies.size(), cache_capacity));
     for (std::size_t reverse = bodies.size(); reverse > 0u && pending.size() < cache_capacity; --reverse) {
-        const AssemblyBodyRecord& record = bodies[reverse - 1u];
-        if (record.topology_map == nullptr) {
-            continue;
+        std::optional<RetainedBody> retained =
+          retainedBodyData(assembly, bodies[reverse - 1u], entries, options);
+        if (retained.has_value()) {
+            pending.push_back(std::move(*retained));
         }
-        const vn::rptr<const Part> part = assembly.part(record.part);
-        if (part == nullptr) {
-            continue;
-        }
-        const vn::sptr<const Body> source_body = find_body(*part, record.body);
-        if (source_body == nullptr) {
-            continue;
-        }
-        const vn::brep::Topology& source_topology = source_body->topology();
-        if (record.topology_map->faceCount() != source_topology.elementCount(ElementKind::Face) ||
-            record.topology_map->edgeCount() != source_topology.elementCount(ElementKind::Edge)) {
-            continue;
-        }
-
-        BodyTessellation                                  data;
-        std::unordered_map<std::uint32_t, std::uint32_t> local_by_entry;
-        local_by_entry.reserve(record.entries.size());
-        data.entries.reserve(record.entries.size());
-        bool valid = true;
-        for (const std::uint32_t absolute_entry : record.entries) {
-            if (absolute_entry >= entries.size()) {
-                valid = false;
-                break;
-            }
-            const vn::models::Model::Entry& entry = entries[absolute_entry];
-            if (entry.mesh == nullptr) {
-                valid = false;
-                break;
-            }
-            const bool entry_is_edge = entry.mesh->shapeType() == vn::models::ShapeType::LineMesh;
-            if (entry_is_edge ? !options.edges : !options.faces) {
-                valid = false;
-                break;
-            }
-            const std::uint32_t local_index = static_cast<std::uint32_t>(data.entries.size());
-            if (!local_by_entry.emplace(absolute_entry, local_index).second) {
-                valid = false;
-                break;
-            }
-            data.entries.push_back(entry);
-        }
-        if (!valid) {
-            continue;
-        }
-        const auto rebase = [&local_by_entry](std::vector<ElementRecord>& records) {
-            for (ElementRecord& record : records) {
-                if (!record.span.has_value()) {
-                    continue;
-                }
-                const auto found = local_by_entry.find(record.span->entry);
-                if (found == local_by_entry.end()) {
-                    return false;
-                }
-                record.span->entry = found->second;
-            }
-            return true;
-        };
-        data.face_records = record.topology_map->faces();
-        if (!rebase(data.face_records) || !spans_fit(data.face_records, data.entries, true)) {
-            continue;
-        }
-        data.edge_records = record.topology_map->edges();
-        if (!rebase(data.edge_records) || !spans_fit(data.edge_records, data.entries, false)) {
-            continue;
-        }
-        pending.push_back(Pending{ source_body, std::move(data) });
     }
     std::reverse(pending.begin(), pending.end());
-    for (Pending& item : pending) {
+    for (RetainedBody& item : pending) {
         TessellationCacheAccess::store(*this, item.body, options, std::move(item.data));
     }
 #else

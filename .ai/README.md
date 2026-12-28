@@ -1182,6 +1182,16 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   `BrepDocument::recount()` aggregates per part instead of rescanning every occurrence; `test_brepstudio` 24/24,
   `test_brep` 44/46 (2 environment skips), targeted B-rep `test_gui` 52/52, `test_graphics` 907/907; no graphics
   SDK/framework ABI change, remaining retain-copy/capacity costs stay in `backlog/brep.md` items 3-4.
+- `graphics-2026-12-29-review-67-brepstudio-structure.md` — the sixty-seventh pass, a structure/maintainability cleanup
+  after the BrepStudio display reconciliation: per-kind `BrepScenePartition` (declaration header plus a compiled
+  implementation shared by the plugin and `test_gui`) owns the face/edge node tables, retained leaf rows, root and
+  base material, and `BrepScene` keeps only root state wrapping, structure matching, display mode and the display
+  map; `BrepDisplayMap` uses optional lazy kind tables, a single resolved owner context and one displayed-kind
+  predicate; `BrepRenderView` extracts scene clearing/installation/selection/visibility/picking helpers;
+  `BrepDocument` shares its snapshot-restore and empty-source refinement paths; `TessellationCache::retain()` factors
+  its validation into small helpers; a changed entry with a source material no retained leaf holds is converted by
+  the synthetic build instead of being discarded. Witnesses: `test_brepstudio` 24/24, `test_brep` 44/46 (2 environment
+  skips), targeted B-rep `test_gui` 53/53, `test_graphics` 907/907; no public SDK/ABI change.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

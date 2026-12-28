@@ -6243,3 +6243,31 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkUniformRingTest.AManyDrawsOfOneMaterialShareOneMaterialSlice` (now checks `content_set_reuses`).
   **Scope kept honest**: no public SDK/ABI change; `test_vk` 377 cases / 56 suites (375 passed, 2 environment skips in
   the last run); static/doc gates green.
+
+## 2026-12-29 — BrepStudio display structure cleanup
+
+- **Scene partitions**: `BrepScene` now owns two `BrepScenePartition` values (face and edge, in that order) instead of
+  parallel `face_nodes_`/`edge_nodes_`/`face_node_leaves_`/`edge_node_leaves_`/`face_material_`/`edge_material_`
+  fields. A partition owns its node table, retained leaf rows, final (wrapped) root, entry presence and base
+  material; its reconciliation methods live in `BrepScenePartition.cpp`, while `BrepScene.hpp` keeps only the public
+  API, structure signature, root state wrapping, display mode and display map. `BrepScenePartition.cpp` is listed in
+  `tests/test_gui/CMakeLists.txt` and picked up automatically by the plugin's source glob; any new consumer compiling
+  `BrepScene.hpp` outside the plugin/test_gui must compile or link that TU.
+- **`BrepDisplayMap`**: a not-yet-materialized body/kind table is an empty `std::optional<KindTable>` (no separate
+  built flag), `OwnerContext` carries the resolved `BodyTable*` plus body index/node/ids instead of duplicating the
+  topology/map pointers, and `isDisplayedElementKind()` is the one Face/Edge predicate used by the bulk and lazy
+  lookups. `resolveOwnerContext()` computes the body index once from the topology record.
+- **View/document helpers**: `BrepRenderView` has named helpers for viewer-recipe setup, scene clearing/installation,
+  hidden-occurrence reapplication, selection reconciliation, shared edge-scene selection (`edgeDrawScene()` /
+  `placementScene()`) and per-domain picking (`pickBody`/`pickElement`/`pickOccurrence`). `BrepDocument` shares
+  `restoreSnapshot()` between undo/redo and `noSourceRefusal()` between inline edits; `adoptSource()` moves its
+  snapshot handles into install.
+- **`Tessellation::retain()`**: validation/rebase moved into `findSourceBody()`, `elementSpansFit()` and
+  `retainedBodyData()` in `Tessellation.cpp`; `retain()` is a bounded reverse walk that stores validated records.
+- **Incremental material conversion**: `BrepScenePartition::convertMissing()` clears a synthetic entry's material
+  when its source material already has a retained binding (avoiding a throwaway material conversion), then applies
+  that binding; a new source material stays on the synthetic entry and is converted normally. Witness:
+  `BrepStudioTest.SceneReconcileConvertsANewSourceMaterialForChangedEntries`.
+- **Scope**: no graphics SDK, `brep` SDK or framework plugin ABI change. Existing BrepStudio core headers stay
+  header-only inline; only the new partition implementation has a `.cpp`. Targeted B-rep `test_gui` 53/53,
+  `test_brep` 44/46 (2 environment skips), `test_brepstudio` 24/24, `test_graphics` 907/907; static/doc gates green.

@@ -35,7 +35,9 @@
   visits, an address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2), retained scene
   placement leaves across revisions plus `TessellationCache::retain()` seeding the first edit from the opened
   projection, hardened in follow-up (`../research/graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md`,
-  `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md`), and the vk backend's indexed
+  `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md`), structured into per-kind scene
+  partitions and view/document/Tessellation helpers
+  (`../research/graphics-2026-12-29-review-67-brepstudio-structure.md`), and the vk backend's indexed
   frame admissions plus shared packet-constant ring slices
   (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`). The fixed-fixture 200,000-face/edge
   benchmark, chunk-budget tuning and the measured decision on a lazy generic line tree remain open.
