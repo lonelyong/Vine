@@ -54,8 +54,12 @@ therefore never see them and are never forced to build them.
   `ReadFile`; `BRepTools`' Read/Write return `void`; `BRepBuilderAPI_*::Shape()` is **non-const**, so a constructor
   cannot be declared const.
 - **STEP read modes**: both STEP entries use `stepReadParameters()` (`ReadTessellated=OnNoBRep`, UTF-8,
-  `ReadSubshapeNames=false`); the XCAF assembly reader disables the unused color/layer/props/metadata/GDT/material/
-  view/SHUO/product-metadata passes (`STEPCAFControl_Reader` defaults metadata/GDT/material/view to on). OCCT's
+  `ReadSubshapeNames=false`); the helper initializes OCCT's STEP controllers (`STEPControl_Controller::Init()`,
+  `STEPCAFControl_Controller::Init()`) before `DESTEP_Parameters::InitFromStatic()`, because an `Interface_Static`
+  name no controller has registered answers 0 - a fresh process' first STEP read otherwise got a zeroed parameter
+  set and an empty compound (`.ai/bugs/brepio-first-step-read-zeroed-statics.md`); the XCAF assembly reader disables
+  the unused color/layer/props/metadata/GDT/material/view/SHUO/product-metadata passes (`STEPCAFControl_Reader`
+  defaults metadata/GDT/material/view to on). OCCT's
   single-file parse (`StepFile_Read`) and transfer are single-threaded; separate `STEPControl_Reader`/stream pairs
   can run in parallel after controller init (OCCT test `OCC33657_ParallelReadersFromStream`), while XCAF document
   work is serialized by `XcafDocumentScope`. `IMeshTools_Parameters::InParallel` is already enabled by tessellation.

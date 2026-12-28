@@ -151,10 +151,12 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
   process lock are released before each body is indexed into a `brep::Body`/`Topology`. Body materialization runs on
   the process-wide thread pool for more than one body, writes deterministic per-body slots, reports one conversion
   step per completed body and drains every queued task on cancellation. Both STEP entries pass `stepReadParameters()`
-  (`ReadTessellated = OnNoBRep`, UTF-8, no sub-shape names); the XCAF reader disables the unused
-  color/layer/props/metadata/GDT/material/view/SHUO/product-metadata passes because the source consumes only names,
-  transforms and geometry. A stopped read answers `IoError::Cancelled`, produces no solid or assembly and caches
-  nothing.
+  (`ReadTessellated = OnNoBRep`, UTF-8, no sub-shape names), which first runs `STEPControl_Controller::Init()` and
+  `STEPCAFControl_Controller::Init()` once before `DESTEP_Parameters::InitFromStatic()`: the `Interface_Static` names
+  the call reads belong to the controllers, and before one exists every lookup answers zero (`P8`); the XCAF reader
+  disables the unused color/layer/props/metadata/GDT/material/view/SHUO/product-metadata passes because the source
+  consumes only names, transforms and geometry. A stopped read answers `IoError::Cancelled`, produces no solid or
+  assembly and caches nothing.
 - **Why**: `G1`, `G6` - one progress vocabulary: the caller (BrepStudio's assembly read/convert path) carves the
   read band once and the loader decides how its work divides it, as `MeshLoader` reports its read and build shares.
   `G10` - the reader knows where it is (OCCT reports entity-level progress through its own scope, and a STEP parse
@@ -381,6 +383,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | P5 | flattening once yourself and then handing a transformed scene to assimp ⇒ STL/PLY are transformed twice | export a model with a translation and read it back: the bounding box is offset by double | the scene stores local transforms only, and flattening is done by the writer alone (`stl`/`ply` already force it) |
 | P6 | handing an OCCT reader `path.string()` (the ANSI code page) instead of UTF-8 bytes: on Windows the reader decodes `const char*` as UTF-8, so a path outside the ANSI code page cannot be opened and the load fails `InvalidData` in milliseconds | `BrepIoTest.ReadsAndWritesANonAsciiPath`; a model with a Chinese name fails like a missing file | spell the path with `u8string()` (`readerPath()`), the same way `MeshLoader` hands Assimp `u8string()` |
 | P7 | using the shape a cancelled OCCT transfer produced (or caching it): `UserBreak` makes `TransferRoots` return early and `OneShape()` is null or partial | `BrepIoTest.CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNothing`; the load answers `Cancelled` and the file reads whole afterwards | check `stage.isCancelled()` after `TransferRoots` and before `wrap()` / the cache, and return `Cancelled` |
+| P8 | reading `DESTEP_Parameters::InitFromStatic()` before any OCCT STEP controller exists: every `Interface_Static` lookup answers zero (precision, product and shape modes), the transfer yields an empty compound and a process' first STEP read answers `InvalidData` while a retry in the same process succeeds | `brepstudio_cli_convert` (the fresh CLI process reads before anything writes); `brepstudio-cli convert <file.step> <out>` in a new process answers `could not read the B-rep file (InvalidData)` | `stepReadParameters()` runs `STEPControl_Controller::Init()` and `STEPCAFControl_Controller::Init()` once before `InitFromStatic()` (2.7) |
 
 ## 7. Rejected Options
 

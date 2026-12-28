@@ -71,6 +71,9 @@ inline constexpr const char* kIgesStreamName = "model.igs";
  * - Starts from OCCT's process-level defaults (`DESTEP_Parameters::InitFromStatic()`), then pins the facts this
  *   module owns: UTF-8 code page, tessellated representations only when no exact B-rep exists (the display
  *   projection rebuilds its own mesh), and no sub-shape names (the source model reads product names only).
+ * - Initializes OCCT's STEP controllers once before that read: `InitFromStatic()` reads `Interface_Static` names
+ *   the controllers register, and an unregistered name answers zero, so the first STEP read in a process would
+ *   otherwise run with a zeroed parameter set. The helper has no ordering precondition.
  *
  * @return The read parameters for one STEP reader.
  */

@@ -5,6 +5,7 @@
 #include <array>
 #include <fstream>
 #include <istream>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -14,6 +15,8 @@
 #include <IGESControl_Reader.hxx>
 #include <Message_ProgressRange.hxx>
 #include <Resource_FormatType.hxx>
+#include <STEPCAFControl_Controller.hxx>
+#include <STEPControl_Controller.hxx>
 #include <STEPControl_Reader.hxx>
 #include <TopoDS_Shape.hxx>
 
@@ -115,6 +118,25 @@ TopoDS_Shape readIges(IGESControl_Reader& reader, vn::progress::ProgressScope& s
     return translated ? reader.OneShape() : TopoDS_Shape{};
 }
 
+/**
+ * @brief Initializes the OCCT STEP controllers once, so the `Interface_Static` families they register exist.
+ *
+ * @details
+ * - `DESTEP_Parameters::InitFromStatic()` reads names that exist only after a STEP controller has been created:
+ *   `Interface_Static::Standards()` (from the `XSControl_Controller` constructor) registers the `XSTEP` family,
+ *   `STEPControl_Controller::Init()` the `step` family, and `STEPCAFControl_Controller::Init()` the `stepcaf` family.
+ *   An unregistered name answers zero, so a process's first STEP read before any reader or writer exists would
+ *   otherwise hand `InitFromStatic()` a zeroed parameter set (precision 0, modes off).
+ */
+void ensureStepControllersInitialized()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        STEPControl_Controller::Init();
+        STEPCAFControl_Controller::Init();
+    });
+}
+
 } // namespace
 
 bool drainStream(std::istream& in, std::string& out, const vn::progress::ProgressScope& scope)
@@ -141,6 +163,8 @@ std::string utf8Path(const std::filesystem::path& file_path)
 
 DESTEP_Parameters stepReadParameters()
 {
+    ensureStepControllersInitialized();
+
     DESTEP_Parameters parameters;
     parameters.InitFromStatic();
     parameters.ReadTessellated   = DESTEP_Parameters::RWMode_Tessellated_OnNoBRep;
