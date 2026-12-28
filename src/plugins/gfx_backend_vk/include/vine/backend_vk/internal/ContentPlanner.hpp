@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <span>
 
 #include <volk.h>
@@ -13,6 +15,7 @@
 #include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
+#include <vine/backend_vk/internal/ContentPrograms.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/EpochTable.hpp>
@@ -27,7 +30,6 @@ VN_BACKEND_VK_NS_BEGIN
 
 class ContentCaches;
 class ContentGeometry;
-class ContentPrograms;
 class FrameAdmissions;
 
 /**
@@ -207,6 +209,30 @@ class VN_BACKEND_VK_API ContentPlanner final {
     std::uint64_t materialResolutions() const noexcept;
 
     /**
+     * @brief Gets how many program lookups this planner performed over its lifetime (its per-head memo's misses).
+     *
+     * @details
+     * - THE WITNESS FOR ONE PROGRAM RESOLUTION PER HEAD AND VARIANT (`G11`): a draw list whose thousands of chunk
+     *   placements share a program resolves its compiled modules once, so this number stays flat instead of growing
+     *   with the command count.
+     *
+     * @return The cumulative count of `ensureProgram` calls (successful or refused).
+     */
+    std::uint64_t programResolutions() const noexcept;
+
+    /**
+     * @brief Gets how many content-pipeline lookups this planner performed over its lifetime (its per-head memo's misses).
+     *
+     * @details
+     * - THE WITNESS FOR ONE PIPELINE RESOLUTION PER PIPELINE RECIPE PER HEAD (`G11`): the memo keys on the program,
+     *   variant, instance flag, topology, target compatibility and geometry layout, so ten thousand placements with
+     *   the same vertex layout and state rebuild one pipeline key and look the pipeline up once.
+     *
+     * @return The cumulative count of `ensureContentPipeline` calls (successful or refused).
+     */
+    std::uint64_t pipelineResolutions() const noexcept;
+
+    /**
      * @brief Resolves a full-screen pass' IMPORTED inputs, in declaration order, into the bindings after its source.
      *
      * @details
@@ -246,13 +272,104 @@ class VN_BACKEND_VK_API ContentPlanner final {
         std::size_t operator()(const MaterialLookupKey& key) const noexcept;
     };
 
+    struct ProgramLookupKey {
+        vn::graphics::ContentRef program{};
+        std::uint32_t            variant{ 0U };
+
+        friend bool operator==(const ProgramLookupKey&, const ProgramLookupKey&) noexcept = default;
+    };
+
+    struct ProgramLookupHash {
+        std::size_t operator()(const ProgramLookupKey& key) const noexcept;
+    };
+
+    struct PipelineLookupKey {
+        vn::graphics::ContentRef        program{};
+        const RenderPassCompatibility*  compatibility{ nullptr };
+        std::uint32_t                   variant{ 0U };
+        vn::graphics::Topology          topology{ vn::graphics::Topology::Triangles };
+        bool                            instanced{ false };
+
+        friend bool operator==(const PipelineLookupKey&, const PipelineLookupKey&) noexcept = default;
+    };
+
+    struct PipelineLookupHash {
+        std::size_t operator()(const PipelineLookupKey& key) const noexcept;
+    };
+
+    /// One resolved content pipeline plus the snapshots that verify the memo key still describes the request.
+    struct PipelineMemoEntry {
+        VkPipeline                pipeline{ VK_NULL_HANDLE };
+        VertexLayoutKey           geometry_layout{};
+        RenderPassCompatibility   compatibility{};
+        std::weak_ptr<const void> handle{};
+        const FrameAdmissions*    borrowed_by{ nullptr };
+    };
+
+    /**
+     * @brief Retires the previous head's memo rows when @p head begins a new frame (see FrameHead::frameSerial).
+     *
+     * @param head The head the next resolution belongs to.
+     */
+    void openHead(const FrameHead& head);
+
+    /**
+     * @brief Gets the compiled program for @p description and @p variant, memoized once per head.
+     *
+     * @param description The program's text as the frame states it.
+     * @param variant     The variant defines the text is compiled under.
+     * @param why         Receives the failure reason on a miss.
+     * @param held        The content lock proof.
+     * @return The compiled program, or null when compilation was refused.
+     */
+    [[nodiscard]] ContentPrograms::ProgramEntry* resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
+                                                                const vn::graphics::ProgramVariant&                           variant,
+                                                                vn::String&                                                   why,
+                                                                const ContentLock::Lock&                                      held);
+
+    /**
+     * @brief Gets the content pipeline for one recipe, memoized once per head.
+     *
+     * @param program       The compiled program.
+     * @param identity      The program's identity.
+     * @param geometry      The geometry whose channel layout selects the pipeline.
+     * @param variant       The variant the program was compiled under.
+     * @param instanced     Whether the command reads an instance stream.
+     * @param compatibility The target's pipeline compatibility.
+     * @param topology      The draw's effective topology.
+     * @param context       The frame head's resolution inputs (admissions and lock proof are used).
+     * @param pipeline      Receives the resolved `VkPipeline` on success.
+     * @param why           Receives the failure reason when the pipeline cannot be built.
+     * @param failure       Receives which pipeline failure it was.
+     * @return true when @p pipeline is a usable handle.
+     */
+    [[nodiscard]] bool resolveContentPipeline(const ContentPrograms::ProgramEntry&                      program,
+                                              const vn::graphics::ContentRef&                           identity,
+                                              const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
+                                              const vn::graphics::ProgramVariant&                       variant,
+                                              bool                                                      instanced,
+                                              const RenderPassCompatibility&                            compatibility,
+                                              vn::graphics::Topology                                    topology,
+                                              const ResolveContext&                                     context,
+                                              VkPipeline&                                               pipeline,
+                                              vn::String&                                               why,
+                                              ContentPrograms::PipelineFailure&                         failure);
+
     ContentPrograms& programs_;
     ContentGeometry& geometry_;
     ContentImages&   images_;
-    /// Per-head material memo: declaration identity -> FrameHead::Material index, retired by epoch each frame.
-    detail::EpochTable<MaterialLookupKey, std::uint32_t, MaterialLookupHash> material_entries_{};
+    /// Per-head memo tables: retired by epoch when FrameHead::frameSerial changes.
+    detail::EpochTable<MaterialLookupKey, std::uint32_t, MaterialLookupHash>             material_entries_{};
+    detail::EpochTable<ProgramLookupKey, ContentPrograms::ProgramEntry*, ProgramLookupHash> program_entries_{};
+    detail::EpochTable<PipelineLookupKey, PipelineMemoEntry, PipelineLookupHash>          pipeline_entries_{};
+    /// The head generation the memo tables describe (lagging until the first resolution of a new head).
+    std::uint64_t memo_frame_serial_{ std::numeric_limits<std::uint64_t>::max() };
     /// How many material declarations needed slot resolution (see materialResolutions).
     std::uint64_t material_resolutions_{ 0U };
+    /// How many program lookups reached `ContentPrograms::ensureProgram` (see programResolutions).
+    std::uint64_t program_resolutions_{ 0U };
+    /// How many pipeline lookups reached `ContentPrograms::ensureContentPipeline` (see pipelineResolutions).
+    std::uint64_t pipeline_resolutions_{ 0U };
 };
 
 VN_BACKEND_VK_NS_END

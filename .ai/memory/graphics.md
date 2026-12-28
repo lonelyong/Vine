@@ -6271,3 +6271,30 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Scope**: no graphics SDK, `brep` SDK or framework plugin ABI change. Existing BrepStudio core headers stay
   header-only inline; only the new partition implementation has a `.cpp`. Targeted B-rep `test_gui` 53/53,
   `test_brep` 44/46 (2 environment skips), `test_brepstudio` 24/24, `test_graphics` 907/907; static/doc gates green.
+
+## 2026-12-29 — per-head program/pipeline memos and the frame-scoped multisampled load
+
+- **`ContentPlanner` memoizes programs and content pipelines per head**: `planCommand` calls `openHead(head)` before
+  any lookup; `openHead` compares `FrameHead::frameSerial()` (incremented by `beginFrame`) and retires the material,
+  program and pipeline `EpochTable`s by epoch in O(1) while keeping their storage. `resolveProgram` memoizes
+  `(program ContentRef, variant bits)` -> `ProgramEntry*`; `resolveContentPipeline` memoizes a recipe key
+  `(program identity, variant, instanced, topology, compatibility pointer)` -> a `PipelineMemoEntry` holding the raw
+  `VkPipeline`, a snapshot of the geometry's `VertexLayoutKey` and the compat shape, a weak handle and the
+  `FrameAdmissions*` that already borrowed it. A memo hit verifies the geometry layout channels and the compatibility
+  snapshot, copies only the raw handle, and skips both `ensureContentPipeline`'s pipeline-key rebuild/hash and the
+  per-command admissions borrow; a miss borrows the handle once into the frame's admissions. `programResolutions()` /
+  `pipelineResolutions()` count actual `ensureProgram` / `ensureContentPipeline` calls and reach `Device` through
+  `RecordingNumbers::program_resolutions` / `pipeline_resolutions`. Witnesses:
+  `VkUniformRingTest.AManyDrawsOfOneMaterialShareOneMaterialSlice` (1000 draws: 1 program + 1 pipeline resolution per
+  frame), `VkUniformRingTest.ManyDistinctChunkGeometriesResolveOneProgramAndPipeline` (64 distinct chunk `Geometry`
+  objects, one layout: 1 + 1), `VkUniformRingTest.DistinctTopologiesResolveSeparatePipelinesInOneHead` (two topologies:
+  1 program, 2 pipelines).
+- **A multisampled target no longer loads samples an earlier frame discarded** (backlog `T89` closed): each pass records
+  its off-screen record identity in `FrameRecording::written_targets` (`noteTargetWritten` / `targetWritten`, cleared by
+  `clearFrameRecords`); `FrameDriver::recordPass` computes `preserve` as `written_this_frame` for a multisampled set
+  (`PassTarget::isMultisampled` / `targetRecord`) and keeps `holdsPicture()` / `window_written` for single-sampled and
+  window sets. A first pass of a frame with `depthOnly`/`Load` therefore clears samples, while a later pass of the same
+  frame still loads what the first stored. Witness:
+  `VkMsaaTest.AFirstPassOfAFrameDoesNotLoadSamplesAnEarlierFrameDiscarded` (plus the existing second-pass case).
+- **Verification**: `test_vk` 380 cases / 56 suites (379 passed, 1 environment skip in the last run); `vn_plugin_gfx_backend_vk` builds;
+  static/doc gates green. No public SDK or backend ABI change.

@@ -29,6 +29,17 @@ using detail::kTextureSlots;
 using vn::graphics::ProgramVariant;
 
 /**
+ * @brief Mixes a content identity into one word for a frame-scoped lookup key.
+ *
+ * @param ref The identity to mix.
+ * @return The mixed bits (before the table's final `mixHash`).
+ */
+std::uint64_t mixContentRef(const vn::graphics::ContentRef& ref) noexcept
+{
+    return ref.id.bits() ^ (ref.revision * 0x9E3779B97F4A7C15ULL);
+}
+
+/**
  * @brief What a material texture slot requires at the frame head: its report name, transfer function and sampler kind.
  *
  * @details
@@ -130,6 +141,46 @@ void applySlotSampler(ContentImages&               images,
     }
 }
 
+/**
+ * @brief Captures the vertex layout one geometry's non-empty channels declare (see ContentPrograms::ensureContentPipeline).
+ *
+ * @param geometry The geometry whose channels are read.
+ * @param out      Cleared and filled with one slot per non-empty channel, in binding order.
+ */
+void buildGeometryLayout(const vn::graphics::GeometryDescription& geometry, VertexLayoutKey& out)
+{
+    out.attributes.clear();
+    for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
+        if (channel.channel.empty()) {
+            continue;
+        }
+        out.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
+    }
+}
+
+/**
+ * @brief Answers whether @p layout still matches the channels @p geometry declares, without building a key.
+ *
+ * @param layout   The snapshot stored in a pipeline memo entry.
+ * @param geometry The geometry being resolved now.
+ * @return true when the same channels with the same locations and component counts are present in order.
+ */
+bool sameGeometryLayout(const VertexLayoutKey& layout, const vn::graphics::GeometryDescription& geometry) noexcept
+{
+    std::size_t index = 0U;
+    for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
+        if (channel.channel.empty()) {
+            continue;
+        }
+        if (index >= layout.attributes.size() || layout.attributes[index].location != channel.location ||
+            layout.attributes[index].components != channel.channel.components) {
+            return false;
+        }
+        ++index;
+    }
+    return index == layout.attributes.size();
+}
+
 } // namespace
 
 ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
@@ -140,13 +191,115 @@ ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
 
 std::size_t ContentPlanner::MaterialLookupHash::operator()(const MaterialLookupKey& key) const noexcept
 {
-    const std::uint64_t identity = key.has_material ? key.ref.id.bits() ^ (key.ref.revision * 0x9E3779B97F4A7C15ULL) : 0U;
+    const std::uint64_t identity = key.has_material ? mixContentRef(key.ref) : 0U;
     return detail::mixHash(identity ^ (key.has_material ? 1U : 0U));
 }
 
 std::uint64_t ContentPlanner::materialResolutions() const noexcept
 {
     return material_resolutions_;
+}
+
+std::uint64_t ContentPlanner::programResolutions() const noexcept
+{
+    return program_resolutions_;
+}
+
+std::uint64_t ContentPlanner::pipelineResolutions() const noexcept
+{
+    return pipeline_resolutions_;
+}
+
+std::size_t ContentPlanner::ProgramLookupHash::operator()(const ProgramLookupKey& key) const noexcept
+{
+    return detail::mixHash(mixContentRef(key.program) ^ (static_cast<std::uint64_t>(key.variant) * 0xC2B2AE3D27D4EB4FULL));
+}
+
+std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupKey& key) const noexcept
+{
+    const std::uint64_t recipe = (static_cast<std::uint64_t>(key.variant) << 32U) ^
+                                 (static_cast<std::uint64_t>(key.topology) << 1U) ^ (key.instanced ? 1U : 0U);
+    const std::uint64_t compatibility_bits = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.compatibility));
+    return detail::mixHash(detail::mixHash(mixContentRef(key.program) ^ recipe) ^ compatibility_bits);
+}
+
+void ContentPlanner::openHead(const FrameHead& head)
+{
+    if (memo_frame_serial_ == head.frameSerial()) {
+        return;
+    }
+    memo_frame_serial_ = head.frameSerial();
+    material_entries_.clear();
+    program_entries_.clear();
+    pipeline_entries_.clear();
+}
+
+ContentPrograms::ProgramEntry* ContentPlanner::resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
+                                                              const vn::graphics::ProgramVariant&                           variant,
+                                                              vn::String&                                                   why,
+                                                              const ContentLock::Lock&                                      held)
+{
+    const ProgramLookupKey key{ description->ref(), variant.bits() };
+    if (ContentPrograms::ProgramEntry** const known = program_entries_.find(key); known != nullptr) {
+        return *known;
+    }
+    ++program_resolutions_;
+    ContentPrograms::ProgramEntry* const entry = programs_.ensureProgram(description, variant, why, held);
+    if (entry != nullptr) {
+        (void)program_entries_.insertOrAssign(key, entry);
+    }
+    return entry;
+}
+
+bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&                      program,
+                                            const vn::graphics::ContentRef&                           identity,
+                                            const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
+                                            const vn::graphics::ProgramVariant&                       variant,
+                                            const bool                                                instanced,
+                                            const RenderPassCompatibility&                            compatibility,
+                                            const vn::graphics::Topology                              topology,
+                                            const ResolveContext&                                     context,
+                                            VkPipeline&                                               pipeline,
+                                            vn::String&                                               why,
+                                            ContentPrograms::PipelineFailure&                         failure)
+{
+    const PipelineLookupKey key{ identity, &compatibility, variant.bits(), topology, instanced };
+    PipelineMemoEntry* const known = pipeline_entries_.find(key);
+    if (known != nullptr && known->pipeline != VK_NULL_HANDLE && known->compatibility == compatibility &&
+        sameGeometryLayout(known->geometry_layout, *geometry))
+    {
+        // THE SAME RECIPE IS ALREADY BORROWED FOR THIS FRAME: the plan only needs the handle; the admissions book
+        // already keeps the pipeline alive for the frame's life.
+        if (known->borrowed_by == &context.admissions) {
+            pipeline = known->pipeline;
+            return true;
+        }
+        if (const std::shared_ptr<const void> hold = known->handle.lock()) {
+            context.admissions.borrow(hold);
+            known->borrowed_by = &context.admissions;
+            pipeline           = known->pipeline;
+            return true;
+        }
+    }
+
+    ++pipeline_resolutions_;
+    const std::shared_ptr<ContentPrograms::PipelineHandle> handle = programs_.ensureContentPipeline(
+      program, identity, geometry, variant, instanced, compatibility, topology, why, failure, context.held);
+    if (handle == nullptr) {
+        return false;
+    }
+    PipelineMemoEntry entry;
+    entry.pipeline = handle->pipeline;
+    buildGeometryLayout(*geometry, entry.geometry_layout);
+    entry.compatibility = compatibility;
+    entry.handle        = handle;
+    entry.borrowed_by   = &context.admissions;
+    // THE ENTRY IS REPLACED WHEN A SNAPSHOT STILL MATCHED THE KEY BUT NOT THE VALUE (a caller that reused one
+    // compatibility object for a different shape) - the lookup is then a miss, never a stale pipeline.
+    (void)pipeline_entries_.insertOrAssign(key, std::move(entry));
+    context.admissions.borrow(handle);
+    pipeline = handle->pipeline;
+    return true;
 }
 
 bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                                 command,
@@ -163,6 +316,10 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     // freed and reallocated that storage on every command of every frame (the exact defect the head's file note
     // promises cannot happen).
     plan.clear();
+    // A NEW HEAD RETIRES THE PREVIOUS FRAME'S MEMOS BEFORE ANY LOOKUP (see openHead): planCommand runs before the
+    // first material or texture resolution, so waiting for resolveFrameTextures would leave the program and pipeline
+    // memos carrying the previous frame's rows into this one.
+    openHead(head);
     // THE PASS' SELECTION, BEFORE ANYTHING IS RESOLVED (see PassSelection): a pass that records only occluders - a
     // depth map somebody samples - has nothing to draw for a command the sort calls transparent, and that is not a
     // refusal: the pass asked for the content's opaque set and this command is not in it. So the plan stays empty
@@ -207,7 +364,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
 
     vn::String                           build_why;
     const vn::graphics::ContentRef       program_identity = program_description->ref();
-    ContentPrograms::ProgramEntry* const compiled         = programs_.ensureProgram(program_description, variant, build_why, context.held);
+    ContentPrograms::ProgramEntry* const compiled         = resolveProgram(program_description, variant, build_why, context.held);
     if (compiled == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(ContentRefusalCause::ProgramRefused),
@@ -241,19 +398,20 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     // and the colour count the rendering instance states are the same number, because both are derived from this one
     // value.
     plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
-    vn::String                                             pipeline_why;
-    ContentPrograms::PipelineFailure                       pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
-    const std::shared_ptr<ContentPrograms::PipelineHandle> pipeline_handle = programs_.ensureContentPipeline(*compiled,
-                                                                                                             program_identity,
-                                                                                                             geometry,
-                                                                                                             variant,
-                                                                                                             instanced,
-                                                                                                             compatibility,
-                                                                                                             plan.resolved.topology,
-                                                                                                             pipeline_why,
-                                                                                                             pipeline_failure,
-                                                                                                             context.held);
-    if (pipeline_handle == nullptr) {
+    vn::String                       pipeline_why;
+    ContentPrograms::PipelineFailure pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
+    if (!resolveContentPipeline(*compiled,
+                                program_identity,
+                                geometry,
+                                variant,
+                                instanced,
+                                compatibility,
+                                plan.resolved.topology,
+                                context,
+                                plan.pipeline,
+                                pipeline_why,
+                                pipeline_failure))
+    {
         // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED: the two
         // codes send a host to different places - the program's stage list, or the state the draw resolves to - so the
         // level that failed names itself instead of every caller reporting "pipeline".
@@ -263,10 +421,9 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                        pipeline_why.empty() ? vn::String(u8"vk: the content pipeline could not be built") : std::move(pipeline_why));
         return false;
     }
-    plan.pipeline = pipeline_handle->pipeline;
-    // THE HANDLES ABOVE ARE COPIES, SO THE FRAME MUST KEEP WHAT THEY NAME (see `borrow`): a host release or a
-    // revision replacement that lands while this frame records destroys nothing this plan already holds.
-    context.admissions.borrow(pipeline_handle);
+    // THE HANDLE IS BORROWED BY resolveContentPipeline ON THE MISS THAT RESOLVED IT (or already held by this frame's
+    // admissions on a memo hit): a host release or revision replacement that lands while this frame records destroys
+    // nothing this plan already names.
     if (instances != nullptr) {
         context.admissions.borrow(instances);
     }
@@ -315,6 +472,7 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     }
 
     vn::String                           build_why;
+    ++program_resolutions_;
     ContentPrograms::ProgramEntry* const fragment = programs_.ensureProgram(fragment_description, ProgramVariant{}, build_why, context.held);
     if (fragment == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
@@ -322,6 +480,7 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
                        build_why.empty() ? vn::String(u8"vk: the full-screen fragment program could not be compiled") : std::move(build_why));
         return false;
     }
+    ++program_resolutions_;
     ContentPrograms::ProgramEntry* const vertex = programs_.ensureProgram(programs_.fullscreenVertex(), ProgramVariant{}, build_why, context.held);
     if (vertex == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
@@ -358,10 +517,10 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
 
 void ContentPlanner::resolveFrameTextures(FrameHead& head, ContentRefusal& refusal, const ResolveContext& context)
 {
+    // A NEW HEAD IS A NEW FRAME: the material, program and pipeline memos retire their rows by epoch and keep their
+    // storage, while the head itself was cleared by beginFrame (its material entries are empty).
+    openHead(head);
     if (!head.texture_facts_resolved) {
-        // A NEW HEAD IS A NEW FRAME: the material lookup table retires its rows by epoch and keeps its storage, while
-        // the head itself was cleared by beginFrame (its material entries are empty).
-        material_entries_.clear();
         // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any
         // rendering begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
         // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on a plan - and
@@ -408,8 +567,8 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
     resolveFrameTextures(head, refusal, context);
 
     // ONE MATERIAL ENTRY PER DECLARATION PER HEAD (see FrameHead::Material): the slot array is resolved on the first
-    // command naming the declaration, then every later command points at the same entry. The lookup table is cleared
-    // when resolveFrameTextures opens a new head, so its epoch keeps the storage across frames.
+    // command naming the declaration, then every later command points at the same entry. The lookup table is retired
+    // by openHead when the frame serial changes, so its epoch keeps the storage across frames.
     const MaterialLookupKey key = material != nullptr ? MaterialLookupKey{ material->ref(), true } : MaterialLookupKey{};
     if (const std::uint32_t* const known = material_entries_.find(key); known != nullptr) {
         plan.material_entry = *known;

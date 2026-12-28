@@ -92,6 +92,24 @@ class VN_BACKEND_VK_API PassTarget final {
         return window_ != nullptr;
     }
 
+    /** @brief Answers whether this pass draws into a multisampled set (the window image is never multisampled). */
+    bool isMultisampled() const noexcept;
+
+    /**
+     * @brief Gets the off-screen attachment set this handle names, or null for a window pass.
+     *
+     * @details
+     * - A BORROWED IDENTITY, NOT A SECOND OWNER: the handle already keeps the record alive, and the frame's own
+     *   write ledger (`FrameRecording`) uses this pointer only to answer "did an earlier pass of THIS frame write
+     *   this set" - the fact a multisampled set's load rule needs because its sample buffers never cross a frame.
+     *
+     * @return The record, or null for a window pass.
+     */
+    const TargetObjects* targetRecord() const noexcept
+    {
+        return images_.get();
+    }
+
     /** @brief Gets the extent the rendering instance covers, in pixels. */
     VkExtent2D extent() const noexcept
     {
@@ -160,6 +178,10 @@ class VN_BACKEND_VK_API PassTarget final {
      * - A WINDOW ANSWERS FALSE: the acquired image's content is the presentation engine's, so the first pass into it
      *   clears what it finds. Once a pass of THIS frame has written it, the frame itself says so
      *   (`FrameRecording::window_written`) and a later pass keeps what the earlier one drew.
+     *
+     * @note A multisampled set's sample buffers are discarded by each frame's last writer and never carry a picture
+     *       across frames: `FrameDriver::recordPass` asks its per-frame write ledger (`FrameRecording::targetWritten`)
+     *       for those, and only a non-multisampled off-screen set answers @ref holdsPicture across frames.
      *
      * @return true when a later pass may load what is there.
      */

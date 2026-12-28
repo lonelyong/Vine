@@ -140,7 +140,7 @@ struct FrameDriver::FrameRun {
         // the park's turn runs at a frame end - dropping them here (on every return) is what lets that turn destroy a
         // released target instead of carrying it a whole frame longer.
         driver.frame_head_.clear();
-        driver.recording_.clearMovedLayouts();
+        driver.recording_.clearFrameRecords();
         driver.frame_admissions_.clear();
         if (publishes_books) {
             driver.closeFrameBooks(before, driver.recording_.counters);
@@ -328,6 +328,8 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.buffer_binds         = recorder_.bufferBinds();
     numbers.material_packs       = recorder_.materialPacks();
     numbers.content_set_reuses   = recorder_.contentSetReuses();
+    numbers.program_resolutions  = planner_.programResolutions();
+    numbers.pipeline_resolutions = planner_.pipelineResolutions();
     numbers.debug_labels         = debug_labels_;
     return numbers;
 }
@@ -1234,7 +1236,15 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     // content before that belongs to the presentation engine, not to the host).
     std::array<ResolvedAttachment, kMaxColorAttachments> color_ops{};
     const PassTarget&                                    target   = pass_run.target;
-    const bool                                           preserve = target.isWindow() ? recording_.window_written : target.holdsPicture();
+    // WHAT A LOAD MAY KEEP: an off-screen single-sampled set holds its picture from an earlier frame (`holdsPicture`),
+    // while a multisampled set's sample buffers are discarded by each frame's last writer and never cross a frame - so
+    // its first pass of this frame has nothing to load and only a set an earlier pass of THIS frame wrote may preserve
+    // samples (see `resolvesSampleBuffers`). The window uses its own this-frame ledger for the same reason.
+    const bool written_this_frame =
+        target.isWindow() ? recording_.window_written : recording_.targetWritten(target.targetRecord());
+    const bool preserve = target.isMultisampled()
+                              ? written_this_frame
+                              : (target.isWindow() ? recording_.window_written : target.holdsPicture());
     const PassAttachmentOps                              ops =
         resolveAttachmentOps(preserve, draw.attachment_policy.has_value() ? &*draw.attachment_policy : nullptr, color_ops, target.colorCount());
 
@@ -1252,6 +1262,9 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     target.begin(owner_.device_table, commands_, ops, &barrier_tally_);
     if (target.isWindow()) {
         recording_.window_written = true; // from here on, a later window pass keeps what this one draws
+    }
+    else if (target.isMultisampled()) {
+        recording_.noteTargetWritten(target.targetRecord()); // this frame's samples exist from here on
     }
     // WHAT THIS PASS RECORDS WITH (see DrawScope): the command buffer, its rectangle, the frame's head and the map it
     // samples - stated once per pass instead of once per draw.

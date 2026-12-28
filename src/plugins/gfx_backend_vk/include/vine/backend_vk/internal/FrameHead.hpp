@@ -68,9 +68,10 @@ struct ShadowSource {
  *   (the buffers, the pipeline, the state, the slots); a release or a replacement that lands while the frame records
  *   cannot change what this frame already resolved, and the objects the values name are parked until the device's
  *   watermark (see `ContentParkFn`), so they stay valid for the frame that copied them.
- * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-ins (2D and cube) and the two samplers are the
- *   same for every packet of one frame, so they live HERE (resolved once at the head); the slots a packet binds are
- *   its own, so they live in its `DrawPlan`. Recording reads the head and the plan, and asks no cache (`C3`).
+ * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-ins (2D and cube), the two samplers and the
+ *   `Material` entries are the same for every packet of one frame, so they live HERE (resolved once at the head); a
+ *   plan names its material by `material_entry` and carries only its own draw facts. Recording reads the head and the
+ *   plan, and asks no cache (`C3`).
  * - THE CONTAINERS ARE REUSED ACROSS FRAMES. `beginFrame` / `beginPass` clear the slots - the pass, the packet and
  *   the plan storage alike - and keep their capacity, so a steady frame resolves without growing the vectors.
  * - WHAT IT IS NOT. It is not a cache (see `ContentCaches`), and it is not the frame's scratch (see `FrameScratch`):
@@ -376,6 +377,22 @@ class FrameHead final {
     }
 
     /**
+     * @brief Gets the frame generation this head opened most recently (see `clear` / `beginFrame`).
+     *
+     * @details
+     * - A HEAD IS REUSED ACROSS FRAMES, so its address cannot say which frame it describes. Per-head memos
+     *   (`ContentPlanner`'s material, program and pipeline tables) key their retirement on this serial: a new frame
+     *   retires the previous frame's rows in O(1) without waiting for the first texture to be resolved.
+     *
+     * @return The monotonically increasing serial, starting at 1 after the first `clear` (and so after the first
+     *         `beginFrame`).
+     */
+    std::uint64_t frameSerial() const noexcept
+    {
+        return frame_serial_;
+    }
+
+    /**
      * @brief Gets the slot for the frame's next pass, sized to @p packet_count draw packets.
      *
      * @param packet_count How many draw packets the pass states (a hint; the storage only ever grows).
@@ -494,6 +511,9 @@ class FrameHead final {
     /** @brief Forgets every pass and every frame-level fact (a teardown, or a frame that will not record). */
     void clear() noexcept
     {
+        if (++frame_serial_ == 0U) {
+            frame_serial_ = 1U;
+        }
         for (Pass& slot : passes_) {
             slot.clear();
         }
@@ -528,10 +548,11 @@ class FrameHead final {
     vn::String shadow_sampler_refusal{};
 
   private:
-    std::vector<Pass>    passes_{};             ///< Slots, reused across frames (see beginPass).
-    std::vector<Material> materials_{};          ///< Frame-resolved materials, reused across frames (see addMaterial).
-    std::size_t          used_{ 0 };            ///< Passes resolved since beginFrame.
-    std::uint64_t        storage_grows_{ 0 };   ///< How many times the reusable storage had to grow (see storageGrows).
+    std::vector<Pass>     passes_{};            ///< Slots, reused across frames (see beginPass).
+    std::vector<Material> materials_{};         ///< Frame-resolved materials, reused across frames (see addMaterial).
+    std::size_t           used_{ 0 };           ///< Passes resolved since beginFrame.
+    std::uint64_t         storage_grows_{ 0 };  ///< How many times the reusable storage had to grow (see storageGrows).
+    std::uint64_t         frame_serial_{ 0 };   ///< The frame generation (see frameSerial).
 };
 
 VN_BACKEND_VK_NS_END

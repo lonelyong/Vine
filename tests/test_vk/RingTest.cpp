@@ -425,31 +425,164 @@ TEST(VkUniformRingTest, AManyDrawsOfOneMaterialShareOneMaterialSlice)
     const FrameDescription frame =
         drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
 
-    const std::uint64_t rings_before  = device->contentCacheCounters().ring_builds;
-    const std::uint64_t packs_before  = device->recordingNumbers().material_packs;
-    const std::uint64_t reuses_before = device->recordingNumbers().content_set_reuses;
+    const std::uint64_t                    rings_before = device->contentCacheCounters().ring_builds;
+    const vn::backend_vk::RecordingNumbers before       = device->recordingNumbers();
     (void)backend->executeFrame(frame, nullptr);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     EXPECT_EQ(device->contentCacheCounters().ring_builds, rings_before)
         << "1000 draws sharing one material grew the 256 KiB initial ring";
-    EXPECT_EQ(device->recordingNumbers().material_packs - packs_before, 1U)
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.material_packs - before.material_packs, 1U)
         << "one shared material was packed once per draw instead of once per frame";
-    EXPECT_EQ(device->recordingNumbers().content_set_reuses - reuses_before, 999U)
+    EXPECT_EQ(after.content_set_reuses - before.content_set_reuses, 999U)
         << "repeated draws of one material re-keyed or re-looked-up the content descriptor set";
+    EXPECT_EQ(after.program_resolutions - before.program_resolutions, 1U)
+        << "one program was resolved once per draw instead of once per head";
+    EXPECT_EQ(after.pipeline_resolutions - before.pipeline_resolutions, 1U)
+        << "one pipeline recipe was resolved once per draw instead of once per head";
 
     const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
     const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
-    const std::uint64_t                        packs_after_first  = device->recordingNumbers().material_packs;
-    const std::uint64_t                        reuses_after_first = device->recordingNumbers().content_set_reuses;
     (void)backend->executeFrame(frame, nullptr);
     EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady many-draw frame rebuilt the ring";
-    EXPECT_EQ(device->recordingNumbers().material_packs - packs_after_first, 1U)
+    const vn::backend_vk::RecordingNumbers second = device->recordingNumbers();
+    EXPECT_EQ(second.material_packs - after.material_packs, 1U)
         << "a steady many-draw frame packed its material once for the whole frame";
-    EXPECT_EQ(device->recordingNumbers().content_set_reuses - reuses_after_first, 999U)
+    EXPECT_EQ(second.content_set_reuses - after.content_set_reuses, 999U)
         << "a steady many-draw frame re-looked-up the same content set per draw";
+    EXPECT_EQ(second.program_resolutions - after.program_resolutions, 1U)
+        << "a steady frame did not retire the previous head's program memo";
+    EXPECT_EQ(second.pipeline_resolutions - after.pipeline_resolutions, 1U)
+        << "a steady frame did not retire the previous head's pipeline memo";
+    backend->shutdown();
+}
+
+TEST(VkUniformRingTest, ManyDistinctChunkGeometriesResolveOneProgramAndPipeline)
+{
+    // THE LARGE-STEP SHAPE: BrepStudio converts each placement into its own Geometry (distinct identity and streams),
+    // while a whole part's placements share one program, one material and one vertex layout. The frame head must keep
+    // the per-command work to O(1) memo hits: program and pipeline resolve ONCE per head, material packs once and the
+    // content set is reused by every later draw. Without the per-head memos 64 distinct chunks paid 64 program
+    // lookups, 64 pipeline-key rebuilds and 64 pipeline hashes.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    constexpr std::size_t kChunks = 64U;
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Material>      material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    std::vector<sptr<Geometry>> geometries;
+    geometries.reserve(kChunks);
+    std::vector<DrawItem> commands;
+    commands.reserve(kChunks);
+    for (std::size_t index = 0U; index < kChunks; ++index) {
+        sptr<Geometry> geometry = makeTriangle();
+        DrawItem       command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands.push_back(std::move(command));
+        geometries.push_back(std::move(geometry));
+    }
+    const FrameDescription frame =
+        drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.program_resolutions - before.program_resolutions, 1U)
+        << "distinct chunk geometries re-resolved the shared program per command";
+    EXPECT_EQ(after.pipeline_resolutions - before.pipeline_resolutions, 1U)
+        << "distinct chunk geometries with one layout rebuilt the pipeline key per command";
+    EXPECT_EQ(after.material_packs - before.material_packs, 1U)
+        << "the shared material was packed once per chunk";
+    EXPECT_EQ(after.content_set_reuses - before.content_set_reuses, kChunks - 1U)
+        << "the shared content set was not reused across chunk geometries";
+
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    // A NEW HEAD IS A NEW FRAME: the memos retire, and the next frame resolves each recipe once again.
+    (void)backend->executeFrame(frame, nullptr);
+    const vn::backend_vk::RecordingNumbers second = device->recordingNumbers();
+    EXPECT_EQ(second.program_resolutions - after.program_resolutions, 1U);
+    EXPECT_EQ(second.pipeline_resolutions - after.pipeline_resolutions, 1U);
+    EXPECT_EQ(second.material_packs - after.material_packs, 1U);
+    EXPECT_EQ(second.content_set_reuses - after.content_set_reuses, kChunks - 1U);
+    backend->shutdown();
+}
+
+TEST(VkUniformRingTest, DistinctTopologiesResolveSeparatePipelinesInOneHead)
+{
+    // THE MEMO KEY IS THE PIPELINE RECIPE, NOT THE MATERIAL OR PROGRAM: the same program and geometry drawn as
+    // triangles and as lines needs two pipelines (topology is identity), while the program and material stay shared.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Material>      material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    const sptr<Geometry> triangles = makeTriangle();
+    auto                 lines     = vn::make_shared<Geometry>();
+    {
+        std::vector<float> positions{
+            -0.75F, -0.75F, 0.5F,
+            0.75F,  -0.75F, 0.5F,
+            0.0F,   0.75F,  0.5F,
+        };
+        std::vector<std::uint32_t> indices{ 0U, 1U, 1U, 2U, 2U, 0U };
+        lines->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
+        Primitive primitive;
+        primitive.topology = vn::graphics::Topology::Lines;
+        primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
+        lines->clearPrimitives();
+        lines->addPrimitive(primitive);
+        lines->bumpRevision();
+    }
+
+    std::vector<DrawItem> commands;
+    commands.reserve(2U);
+    for (const sptr<Geometry>& geometry : { triangles, lines }) {
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands.push_back(std::move(command));
+    }
+    const FrameDescription frame =
+        drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.program_resolutions - before.program_resolutions, 1U)
+        << "one program was resolved twice for the two topologies";
+    EXPECT_EQ(after.pipeline_resolutions - before.pipeline_resolutions, 2U)
+        << "two topologies shared one pipeline memo entry";
+    EXPECT_EQ(after.material_packs - before.material_packs, 1U);
+    EXPECT_EQ(after.content_set_reuses - before.content_set_reuses, 1U);
     backend->shutdown();
 }
 

@@ -74,6 +74,10 @@ struct RetirementNumbers {
  *   * `content_set_reuses` - a content descriptor set is looked up once per frame material entry and shadow pair, then
  *     reused by the later draws of that pass (see `ContentDraw`), so repeated material draws skip the per-draw
  *     five-slot set key and cache lookup.
+ *   * `program_resolutions` / `pipeline_resolutions` - the frame head memoizes compiled programs per head and variant
+ *     and content pipelines per head and recipe (see `ContentPlanner::programResolutions` /
+ *     `pipelineResolutions`), so a frame with thousands of chunk placements sharing a program and vertex layout
+ *     resolves each once per head rather than once per command.
  *   * `debug_labels` - the frame names itself and every pass to a capture tool (see `Device::debugMarkers`).
  * - CUMULATIVE, like `ContentCacheCounters`: a case takes the delta around a frame.
  */
@@ -84,6 +88,8 @@ struct RecordingNumbers {
     std::uint64_t buffer_binds{ 0 };         ///< `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` calls the recorder issued.
     std::uint64_t material_packs{ 0 };       ///< `VineMaterialBlock`s packed, cumulative (one per material entry per frame).
     std::uint64_t content_set_reuses{ 0 };   ///< Content descriptor sets reused from the frame's material state.
+    std::uint64_t program_resolutions{ 0 };  ///< Program lookups that reached `ContentPrograms::ensureProgram`.
+    std::uint64_t pipeline_resolutions{ 0 }; ///< Content pipeline lookups that reached `ContentPrograms::ensureContentPipeline`.
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
 };
 

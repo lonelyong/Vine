@@ -518,6 +518,70 @@ TEST(VkMsaaTest, ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew)
     backend->shutdown();
 }
 
+TEST(VkMsaaTest, AFirstPassOfAFrameDoesNotLoadSamplesAnEarlierFrameDiscarded)
+{
+    // A MULTISAMPLED SET DOES NOT CARRY SAMPLES ACROSS FRAMES: the last writer of a frame resolves and stores its
+    // sample buffers DontCare, so the next frame's first pass has nothing of those samples to load. A policy that
+    // asks to keep the colour (depthOnly) on that first pass must still clear the sample buffer (the group rule
+    // turns Load on a set with no picture into Clear), while an earlier pass of the SAME frame still keeps what it
+    // drew (pinned by `ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew`). Before the frame-scoped write
+    // ledger, the load read the set's frame-spanning `fresh` flag, which stayed false after frame one, so frame two
+    // loaded samples the previous frame's resolve had discarded (undefined on a tiler; red survives on lavapipe).
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const std::uint32_t samples = pictureSamples(backend->capabilities().limits.max_samples);
+    if (samples <= 1U) {
+        GTEST_SKIP() << "this device genuinely reports no multisampling (Capabilities::limits.max_samples is 1)";
+    }
+
+    const sptr<RenderTarget>              target = makeTarget(samples);
+    const sptr<vn::graphics::RenderPass> first_pass  = vn::make_shared<vn::graphics::RenderPass>();
+    const sptr<vn::graphics::RenderPass> second_pass = vn::make_shared<vn::graphics::RenderPass>();
+
+    FrameDescription first_frame;
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = first_pass.get();
+        entry.order = 0;
+        PassDraw clear_pass;
+        clear_pass.target                         = target.get();
+        clear_pass.attachment_policy              = AttachmentPolicy{};
+        clear_pass.attachment_policy->color       = Colorf(1.0F, 0.0F, 0.0F, 1.0F); // RED
+        clear_pass.attachment_policy->clear_depth = true;
+        entry.draw                                = std::move(clear_pass);
+        first_frame.passes.push_back(std::move(entry));
+    }
+    FrameDescription second_frame;
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = second_pass.get();
+        entry.order = 0;
+        PassDraw keep_pass;
+        keep_pass.target           = target.get();
+        keep_pass.attachment_policy = AttachmentPolicy::depthOnly(); // keep colour, clear depth
+        keep_pass.attachment_policy->color = Colorf(0.0F, 0.0F, 0.0F, 1.0F); // BLACK clear if the load cannot be kept
+        entry.draw                 = std::move(keep_pass);
+        second_frame.passes.push_back(std::move(entry));
+    }
+
+    ASSERT_EQ(backend->executeFrame(first_frame, nullptr), PresentOutcome::Skipped);
+    const ColorReadback first_read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(first_read.ok()) << "the first frame's clear was not readable: " << static_cast<int>(first_read.status);
+    EXPECT_EQ(pixelAt(first_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    ASSERT_EQ(backend->executeFrame(second_frame, nullptr), PresentOutcome::Skipped);
+    const ColorReadback second_read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(second_read.ok()) << "the second frame's picture was not readable: " << static_cast<int>(second_read.status);
+    EXPECT_EQ(pixelAt(second_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 0, 0, 0, 255 }))
+        << "the first pass of a new frame loaded sample buffers the earlier frame's resolve discarded";
+    EXPECT_EQ(backend->diagnosticCount(DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
 TEST(VkMsaaTest, AnOverLimitRequestIsRefusedNotLowered)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });

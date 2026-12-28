@@ -199,8 +199,8 @@ class VN_BACKEND_VK_API ContentDraw final {
      *
      * @details
      * - THE WITNESS FOR MATERIAL-SLICE SHARING: one material reused by N draws of a frame packs ONCE, so this number
-     *   grows with distinct material keys per frame, not with draws. `Device::recordingNumbers` publishes it beside
-     *   `state_commands`.
+     *   grows with distinct frame-resolved material entries per frame, not with draws. `Device::recordingNumbers`
+     *   publishes it beside `state_commands`.
      *
      * @return The cumulative count (0 before the first draw).
      */

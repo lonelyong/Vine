@@ -11,8 +11,11 @@
   `VkMsaaTest.ASecondPassIntoOneMultisampledPictureKeepsWhatTheFirstDrew` (the pixels: red corner, triangle centre) and
   `PassChainTest.TheForwardRecipesThreePassesShareOneMultisampledPicture` (the shipped recipe IS three passes into one
   picture, so the defect was reachable from it and not only from a hand-built frame).
-- **Residual**: a later FRAME's first pass still LOADs the samples the previous frame's last writer discarded, because
-  the load asks `PassTarget::holdsPicture()` (the set's frame-spanning `fresh` flag); that half is backlog `T89`.
+- **Residual (fixed 2026-12-29)**: a later FRAME's first pass still LOADed the samples the previous frame's last writer
+  discarded, because the load asked `PassTarget::holdsPicture()` (the set's frame-spanning `fresh` flag); that half was
+  backlog `T89`, closed with a frame-scoped write ledger (`FrameRecording::targetWritten` / `noteTargetWritten`) read by
+  `FrameDriver::recordPass` for multisampled sets. Witness:
+  `VkMsaaTest.AFirstPassOfAFrameDoesNotLoadSamplesAnEarlierFrameDiscarded`.
 - **Found**: 2026-12-02
 - **Module**: `src/plugins/gfx_backend_vk` + `src/viz/graphics`
 - **Files**: `DynamicRendering.cpp` (`beginRendering`), `TargetObjects.cpp` (`beginPass`), `Device.cpp`

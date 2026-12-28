@@ -66,6 +66,11 @@ struct FrameRecording {
     bool refused_pass{ false };
     /// Whether a pass has already drawn into the acquired image (the first one may clear what it finds there).
     bool window_written{ false };
+    /// The off-screen attachment sets an earlier pass of THIS frame has written, identified by the record `PassTarget`
+    /// keeps alive. A multisampled set's sample buffers are discarded by the frame's last writer, so its first pass of
+    /// a new frame has no samples to load; only a set already written in this frame may preserve them (see
+    /// `FrameDriver::recordPass`). Small per frame, so a linear scan avoids an allocation on the recording path.
+    std::vector<const TargetObjects*> written_targets{};
     /// Whether a draw this frame named could not be recorded (the refused-content episode stays open).
     bool content_refused{ false };
     /// Whether a draw this frame announced more typed lights than the block carries (the light-overflow episode stays
@@ -89,16 +94,18 @@ struct FrameRecording {
     bool frame_labelled{ false };
 
     /**
-     * @brief Drops the layout log this frame wrote.
+     * @brief Drops the frame-local records (the layout log and the written-target ledger) once the frame is over.
      *
      * @details
-     * - The log exists so a frame that never reached the queue can put every record back (`rewindUnrunFrame`); once
-     *   the frame is over it is stale. The records it NAMES are held by the pass slots, not by this log, so the hold
-     *   ends with `FrameHead::clear`.
+     * - The layout log exists so a frame that never reached the queue can put every record back
+     *   (`rewindUnrunFrame`), and the written-target ledger names the off-screen records this frame drew into; both
+     *   are stale once the frame is over. The records they NAME are held by the pass slots, not by these lists, so
+     *   the hold ends with `FrameHead::clear`.
      */
-    void clearMovedLayouts() noexcept
+    void clearFrameRecords() noexcept
     {
         moved_layouts.clear();
+        written_targets.clear();
     }
 
     /**
@@ -139,6 +146,25 @@ struct FrameRecording {
         return picture_owed ? vn::graphics::PresentOutcome::Lost : vn::graphics::PresentOutcome::Skipped;
     }
 
+    /** @brief Answers whether an earlier pass of THIS frame wrote the off-screen @p target. */
+    bool targetWritten(const TargetObjects* target) const noexcept
+    {
+        for (const TargetObjects* written : written_targets) {
+            if (written == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @brief Records that a pass of this frame wrote the off-screen @p target. */
+    void noteTargetWritten(const TargetObjects* target)
+    {
+        if (target != nullptr && !targetWritten(target)) {
+            written_targets.push_back(target);
+        }
+    }
+
     /** @brief Forgets the last frame's entries and keeps their capacity. */
     void clear() noexcept
     {
@@ -149,6 +175,7 @@ struct FrameRecording {
         claim_refused   = false;
         refused_pass    = false;
         window_written  = false;
+        written_targets.clear();
         content_refused = false;
         lights_dropped  = false;
         per_pass_clock  = false;

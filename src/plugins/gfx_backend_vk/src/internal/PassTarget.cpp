@@ -33,6 +33,11 @@ TargetObjects* PassTarget::borrowedDepthLender() const noexcept
     return images_ != nullptr && images_->borrowsDepth() ? lender_hold_.get() : nullptr;
 }
 
+bool PassTarget::isMultisampled() const noexcept
+{
+    return images_ != nullptr && images_->isMultisampled();
+}
+
 bool PassTarget::holdsPicture() const noexcept
 {
     if (images_ == nullptr) {
