@@ -9156,6 +9156,64 @@ TEST(PassChainTest, ACullSwitchOnAFullScreenPictureCullsTheGeometryAndKeepsThePi
     EXPECT_EQ(picture->program(), program_before);
 }
 
+/**
+ * @brief The picture's background colour is the clear colour of the pass that clears the picture's empty pixels.
+ *
+ * Both built-in recipes own one: the forward main pass, or the deferred lighting pass - including the composite form
+ * where a separate present copy shows the lighting result, so the style has to land on the lighting pass rather than
+ * on the copy. `setShadingMode` is the mode-alone verb and leaves the background alone.
+ */
+TEST(PassChainTest, ABackgroundStyleClearsThePicturePassOfBothRecipes)
+{
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    engine->initialize();
+
+    auto content = vn::make_shared<Scene>();
+    auto overlay = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+
+    const Colorf default_background = PictureStyle{}.background;
+    const Colorf light_background   = Color(245, 245, 245).toLinear();
+    const Colorf deferred_background = Color(30, 80, 160).toLinear();
+
+    BuiltinPipelineDesc forward;
+    forward.camera  = cam;
+    forward.content = content;
+    const auto forward_chain = BuiltinPipeline::build(engine, forward);
+    ASSERT_NE(forward_chain, nullptr);
+    EXPECT_EQ(forward_chain->style().background, default_background);
+    ASSERT_TRUE(forward_chain->restyle(PictureStyle{ .background = light_background }).applied());
+    EXPECT_EQ(forward_chain->style().background, light_background);
+    EXPECT_EQ(forward_chain->picturePass()->clearColor(0), light_background);
+    EXPECT_TRUE(forward_chain->picturePass()->isClearEnabled());
+    ASSERT_TRUE(forward_chain->setShadingMode(ShadingMode::Flat).applied());
+    EXPECT_EQ(forward_chain->style().background, light_background) << "the mode-alone verb leaves the background alone";
+
+    BuiltinPipelineDesc deferred;
+    deferred.path    = ShadingPath::Deferred;
+    deferred.camera  = cam;
+    deferred.content = content;
+    const auto deferred_chain = BuiltinPipeline::build(engine, deferred);
+    ASSERT_NE(deferred_chain, nullptr);
+    EXPECT_EQ(deferred_chain->style().background, default_background);
+    ASSERT_TRUE(deferred_chain->restyle(PictureStyle{ .background = deferred_background }).applied());
+    EXPECT_EQ(deferred_chain->style().background, deferred_background);
+    EXPECT_EQ(deferred_chain->picturePass()->clearColor(0), deferred_background);
+
+    BuiltinPipelineDesc composite = deferred;
+    composite.transparent         = overlay;
+    const auto composite_chain    = BuiltinPipeline::build(engine, composite);
+    ASSERT_NE(composite_chain, nullptr);
+    ASSERT_NE(composite_chain->picturePass(), nullptr);
+    EXPECT_EQ(composite_chain->picturePass()->declaration().name, String(u8"deferred_lighting"));
+    EXPECT_NE(composite_chain->picturePass(), composite_chain->presentingPass());
+    ASSERT_TRUE(composite_chain->restyle(PictureStyle{ .background = light_background }).applied());
+    EXPECT_EQ(composite_chain->picturePass()->clearColor(0), light_background);
+    EXPECT_EQ(composite_chain->style().background, light_background);
+}
+
 TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
 {
     // ASK BEFORE ASKING IT TO BUILD: a count above the limit the device states is refused here, once, carrying the pair

@@ -13,15 +13,20 @@
 #include <vector>
 
 #include <QAction>
+#include <QColor>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QPalette>
 #include <QString>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QWidget>
 
+#include <vine/Color.hpp>
+#include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
@@ -38,6 +43,7 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
@@ -52,8 +58,10 @@
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/io/IoError.hpp>
@@ -527,6 +535,58 @@ TEST(BrepStudioTest, ThePictureCarriesTheAxisGizmoViewCubeAndReadout)
     EXPECT_TRUE(options.style.show_gizmo);
     EXPECT_TRUE(options.style.show_view_cube);
     EXPECT_TRUE(options.style.show_stats);
+}
+
+TEST(BrepStudioTest, TheViewBackgroundFollowsTheApplicationTheme)
+{
+    auto* app = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current());
+    ASSERT_NE(app, nullptr);
+    const vn::appfw::gui::Theme original = app->theme();
+    struct RestoreTheme
+    {
+        vn::appfw::gui::GuiApplication* app;
+        vn::appfw::gui::Theme           theme;
+        ~RestoreTheme()
+        {
+            app->setTheme(theme);
+        }
+    } restore{ app, original };
+
+    const auto window_background = [] {
+        const QColor colour = QGuiApplication::palette().color(QPalette::Window);
+        return vn::Color(static_cast<std::uint8_t>(colour.red()), static_cast<std::uint8_t>(colour.green()),
+                         static_cast<std::uint8_t>(colour.blue()), static_cast<std::uint8_t>(colour.alpha()))
+          .toLinear();
+    };
+
+    app->setTheme(vn::appfw::gui::Theme::Light);
+    {
+        BrepStudioFixture fixture;
+        ASSERT_NE(fixture.open(makeBoxScene(1)), nullptr);
+        ASSERT_NE(fixture.scene_view_, nullptr);
+        const auto chain = fixture.scene_view_->chain();
+        ASSERT_NE(chain, nullptr);
+        const vn::Colorf expected = window_background();
+        EXPECT_EQ(chain->style().background, expected) << "opening a model in the light theme uses the window background";
+        const auto main = chain->pass(vn::String(vn::graphics::BuiltinPipeline::kMainRole));
+        ASSERT_NE(main, nullptr);
+        EXPECT_EQ(main->clearColor(0), expected) << "the pass that clears the picture carries the theme background";
+
+        app->setTheme(vn::appfw::gui::Theme::Dark);
+        EXPECT_EQ(chain->style().background, window_background()) << "a live theme switch updates the same chain";
+        EXPECT_EQ(main->clearColor(0), window_background());
+        app->setTheme(vn::appfw::gui::Theme::Light);
+    }
+
+    app->setTheme(vn::appfw::gui::Theme::Dark);
+    {
+        BrepStudioFixture fixture;
+        ASSERT_NE(fixture.open(makeBoxScene(1)), nullptr);
+        ASSERT_NE(fixture.scene_view_, nullptr);
+        const auto chain = fixture.scene_view_->chain();
+        ASSERT_NE(chain, nullptr);
+        EXPECT_EQ(chain->style().background, window_background()) << "the dark theme keeps the dark window background";
+    }
 }
 
 TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains)

@@ -142,9 +142,9 @@ struct Viewer::Impl {
      * - WHAT ALREADY IS WHAT THE STYLE SAYS IS NOT RESTATED: a host may call setStyle on every refresh (a model
      *   change, a widget repaint), and a rebuild replays a style the fresh chain may already mean - so the statement
      *   is the diff, and an equal style commits nothing at all.
-     * - THE DIFF IS ONE PLAN (`G4` / `G10`): the picture's style (`PictureStyle`: the mode and the backface-culling
-     *   switch) and each declared overlay's enabled flag are stated together (see PassChain::restyle), so a refusal
-     *   leaves the picture as it was instead of half styled.
+     * - THE DIFF IS ONE PLAN (`G4` / `G10`): the picture's style (`PictureStyle`: the mode, the backface-culling
+     *   switch and the background colour) and each declared overlay's enabled flag are stated together (see
+     *   PassChain::restyle), so a refusal leaves the picture as it was instead of half styled.
      *
      * @param chain_to_style The live chain (or the freshly built one, before it is adopted).
      * @param wanted   The style to state.
@@ -156,6 +156,7 @@ struct Viewer::Impl {
         vn::graphics::PictureStyle wanted_picture;
         wanted_picture.mode           = wanted.mode;
         wanted_picture.cull_backfaces = wanted.cull_backfaces;
+        wanted_picture.background     = wanted.background;
         const bool picture_changes    = chain_to_style.style() != wanted_picture;
 
         std::vector<vn::graphics::PassDesc> rows;

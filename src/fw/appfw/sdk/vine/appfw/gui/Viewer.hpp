@@ -101,9 +101,9 @@ class VN_APPFW_API Viewer {
      * @brief States @p style on the live chain: the one non-allocating verb.
      *
      * @details
-     * - ONLY THE FIELDS THAT DIFFER, AS ONE PLAN: the picture pass' program override and polygon mode, and one leaf
-     *   pass' enabled flag per declared overlay (see PassChain::restyle). It never builds, registers a pass or
-     *   allocates.
+     * - ONLY THE FIELDS THAT DIFFER, AS ONE PLAN: the picture pass' program override and polygon mode, its
+     *   background colour, its geometry passes' cull override, and one leaf pass' enabled flag per declared overlay
+     *   (see PassChain::restyle). It never builds, registers a pass or allocates.
      * - IT CAN BE REFUSED: the chain refuses a mode its picture pass cannot express (a full-screen picture has no
      *   geometry to shade), and a shape change landing inside a frame is refused like every other. A refusal changes
      *   nothing - not even the fields stated beside the refused one.
@@ -112,7 +112,7 @@ class VN_APPFW_API Viewer {
      *   picture this viewer built (`G1`; the defect the old `d->options.mode` write was).
      * - WITH NO CHAIN YET (nothing draws) the style is stored for the first build and the call answers true.
      *
-     * @param style What the picture is to mean and which declared overlays show.
+     * @param style What the picture is to mean (including its background colour) and which declared overlays show.
      * @return true when the live chain now states @p style (or it was stored for the first build); false when refused.
      */
     bool setStyle(const ViewStyle& style);

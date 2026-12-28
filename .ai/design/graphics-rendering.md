@@ -442,7 +442,9 @@ reached only one of them.
 - **The recipe states the clear**: the deferred lighting pass declares `AttachmentPolicy::colorOnly()` in both shapes
   (the window pass when there is no forward-only content, the composite writer otherwise), because a stated clear is
   honoured on every frame while a fresh-target coercion is not - a host that changes the policy's colour sees it on the
-  next frame, as on the forward path.
+  next frame, as on the forward path. The composite form also names the lighting pass as `picturePass()` (the present
+  copy only shows it), so `PictureStyle::background` and the picture style restyle land on the pass that clears the
+  empty pixels rather than on the copy.
 - Boundary: a host that supplies its own lighting program owns its background (its program writes or discards what it
   likes); this point states the RECIPE's program and pass.
 

@@ -1,8 +1,17 @@
 ﻿#include <vine/appfw/gui/RenderControl.hpp>
 
+#include <cstdint>
+
+#include <QColor>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <vine/Color.hpp>
+#include <vine/Signal.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Viewer.hpp>
 
 #include <vine/graphics/RenderArea.hpp>
@@ -14,16 +23,6 @@ VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(RenderControl, Control)
 
-struct RenderControl::Impl : public ControlData {
-    /// The surface and the render session on it. It is created bare and handed to the window
-    /// container, which owns it from then on, so it lives exactly as long as this control's widget
-    /// tree does.
-    SurfaceWindow* surface = nullptr;
-    /// The widget that holds the surface (a QWindowContainer). What the host sees of this control is this
-    /// widget's visibility: a frame in the surface is what makes it worth showing (see the constructor).
-    QWidget* container     = nullptr;
-};
-
 namespace
 {
 
@@ -32,7 +31,82 @@ namespace
 /// before anything has attached.
 String s_default_backend_name;
 
+/**
+ * @brief The colour a render area's picture clears its empty pixels to: the application palette's window background.
+ *
+ * @details
+ * - ONE SOURCE WITH THE WINDOW: the colour is read from `QPalette::Window`, the same role `WindowBackgroundRule` and Qt
+ *   use for the surrounding window, so the picture and the window share one background and a light/dark switch needs
+ *   no second colour table.
+ * - The palette's sRGB bytes are decoded once on the way into graphics (`Color::toLinear`), like every authored clear
+ *   colour (see AttachmentPolicy).
+ *
+ * @return The linear-light background colour.
+ */
+vn::Colorf paletteWindowBackground()
+{
+    const QColor colour = QGuiApplication::palette().color(QPalette::Window);
+    return vn::Color(static_cast<std::uint8_t>(colour.red()), static_cast<std::uint8_t>(colour.green()),
+                     static_cast<std::uint8_t>(colour.blue()), static_cast<std::uint8_t>(colour.alpha()))
+      .toLinear();
+}
+
 } // namespace
+
+struct RenderControl::Impl : public ControlData {
+    /// The surface and the render session on it. It is created bare and handed to the window
+    /// container, which owns it from then on, so it lives exactly as long as this control's widget
+    /// tree does.
+    SurfaceWindow* surface = nullptr;
+    /// The widget that holds the surface (a QWindowContainer). What the host sees of this control is this
+    /// widget's visibility: a frame in the surface is what makes it worth showing (see the constructor).
+    QWidget* container     = nullptr;
+    /// Connection to the application theme; cancelling it is the handle's job (see ConsolePanel's pattern).
+    vn::Connection theme_handler{};
+    /// The palette background this control last stated to its viewer. A host background that differs from it is kept
+    /// across theme changes (the host stated a colour, not a theme registration).
+    vn::Colorf theme_background{};
+
+    /**
+     * @brief Follows a palette window-background change on the viewer-owned picture.
+     *
+     * @details
+     * - ONLY THE DEFAULT FOLLOWS THE THEME: the background follows only while the stored style still holds the palette
+     *   colour this control last stated (`theme_background`); a host that stated its own background through
+     *   `setStyle` keeps it when the theme changes.
+     * - ONLY THE VIEWER'S PICTURE IS TOUCHED: a host that took the picture over (its own chain adopted on the view,
+     *   or its own main pass on the area) owns its clear policy and is left alone.
+     * - A refused style change (a frame in flight or an unstated pass) leaves the previous picture as it was; the next
+     *   theme change or rebuild states it again.
+     *
+     * @param control Control whose picture is redrawn after a successful change.
+     */
+    void followThemeBackground(RenderControl& control)
+    {
+        if (surface == nullptr) {
+            return;
+        }
+        Viewer* const viewer = surface->viewer();
+        if (viewer == nullptr) {
+            return;
+        }
+        const vn::Colorf next = paletteWindowBackground();
+        if (next == theme_background) {
+            return;
+        }
+        const ViewerOptions options = viewer->viewerOptions();
+        const bool follows = options.style.background == theme_background;
+        theme_background = next;
+        if (!follows || !viewer->ownsPicture()) {
+            return;
+        }
+        ViewerOptions updated = options;
+        updated.style.background = next;
+        if (viewer->setStyle(updated.style)) {
+            control.requestFrame();
+        }
+    }
+};
 
 String RenderControl::defaultBackendName()
 {
@@ -98,6 +172,20 @@ RenderControl::RenderControl()
         // area is the only way to give it one, hole and all.
         dptr()->container->setVisible(true);
     };
+
+    // The picture's empty colour follows the same palette window background the surrounding widgets show, and
+    // follows a later theme change through GuiApplication (the sole theme authority). This runs before the host's
+    // first setRecipe()/attach, so the first frame already clears to the current theme colour; a background the host
+    // states later through setStyle() differs from `theme_background` and is kept across theme changes.
+    data->theme_background = paletteWindowBackground();
+    if (Viewer* viewer = data->surface->viewer(); viewer != nullptr) {
+        ViewerOptions options    = viewer->viewerOptions();
+        options.style.background = data->theme_background;
+        (void)viewer->setStyle(options.style);
+    }
+    if (auto* app = vn::obj_cast<GuiApplication>(Application::current())) {
+        data->theme_handler = app->theme_changed.connect([this](Theme) { dptr()->followThemeBackground(*this); });
+    }
 }
 
 RenderControl::~RenderControl()

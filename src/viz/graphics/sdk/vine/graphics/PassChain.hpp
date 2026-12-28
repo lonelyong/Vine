@@ -583,10 +583,11 @@ class VN_GRAPHICS_API PassChain {
      * @brief Gets the style this chain's picture currently states (see PictureStyle, restyle).
      *
      * @details
-     * - THE LIVE ANSWER: the mode is the chain's remembered statement (`shadingMode`), and the backface-culling
-     *   switch is read off the declared `state.cullMode` of the picture's geometry passes (`CullMode::Back` on each -
-     *   the picture pass when it draws geometry, otherwise the chain's `PassStage::Geometry` Scene passes). The cull
-     *   half is not remembered, so a host chain's picture reads correctly and a rebuild starts from nothing.
+     * - THE LIVE ANSWER: the mode is the chain's remembered statement (`shadingMode`), the background is the picture
+     *   pass' attachment-0 clear colour (`RenderPass::clearColor`), and the backface-culling switch is read off the
+     *   declared `state.cullMode` of the picture's geometry passes (`CullMode::Back` on each - the picture pass when
+     *   it draws geometry, otherwise the chain's `PassStage::Geometry` Scene passes). The cull half is not
+     *   remembered, so a host chain's picture reads correctly and a rebuild starts from nothing.
      * - A chain with no geometry pass answers `cull_backfaces = false` (nothing rasterises geometry, so there is
      *   nothing to cull).
      * - The style verbs are `setShadingMode` / `restyle`; this is the ASK a viewer diffs its style against.
@@ -602,7 +603,7 @@ class VN_GRAPHICS_API PassChain {
      *   the frame thread.
      * - The PICTURE pass' program override (and, for Wireframe, its rasterisation mode) - a pass property, so a mode
      *   this chain can express costs one override and NOT a rebuild: the next frame draws differently with nothing
-     *   re-registered.
+     *   re-registered. The background colour and the cull switch are left as they are.
      * - A MODE IS A PER-GEOMETRY PROGRAM, so the picture pass has to walk geometry to mean anything: a full-screen
      *   picture (a deferred lighting pass, or a copy of a baked picture the host did not point setPicturePass at)
      *   has none to shade, and the call answers `CannotExpress` without changing anything. Such a picture states its
@@ -638,11 +639,11 @@ class VN_GRAPHICS_API PassChain {
      * @details
      * - THREAD [CONTENT THREAD]: a picture-style/row change committed as a pass-table change: waits for the frame interval (PlanWait::Wait) and refuses
      *   from the frame thread.
-     * - THE STYLE IS THIS CHAIN'S VOCABULARY, NOT THE CALLER'S (`G1`): which override a mode is, and where the
-     *   backface-culling switch lands, belongs to the chain, so the caller names the style (PictureStyle) and the
-     *   rows it also wants stated rather than spelling pass rows itself. A full-screen picture has no mode override
-     *   to state (its declaration is left unchanged), so the cull switch alone still states cleanly on e.g. a
-     *   deferred picture's geometry passes.
+     * - THE STYLE IS THIS CHAIN'S VOCABULARY, NOT THE CALLER'S (`G1`): which override a mode is, where the
+     *   backface-culling switch lands and how the background colour maps to the picture pass' attachment policy all
+     *   belong to the chain, so the caller names the style (PictureStyle) and the rows it also wants stated rather
+     *   than spelling pass rows itself. A full-screen picture has no mode override to state (its declaration is left
+     *   unchanged), so the cull switch alone still states cleanly on e.g. a deferred picture's geometry passes.
      * - ONE COMMIT FOR A WHOLE STYLE (`G4` / `G10`): `setShadingMode` plus one `setPassEnabled` per overlay applies
      *   this chain's plan once per field, and a refusal between two of them leaves the picture half stated. This is
      *   the one commit those fields belong to, and a refusal then changes nothing at all.
@@ -660,9 +661,9 @@ class VN_GRAPHICS_API PassChain {
      *   @p rows names one pass twice, the LAST row for that name is the statement for both the committed plan and the
      *   chain's row table.
      *
-     * @param style What the picture is to mean (see PictureStyle): the shading mode and whether the picture's
-     *              geometry passes cull BACK faces (true states `CullMode::Back` on them, false resets their cull
-     *              override to the content's own word).
+     * @param style What the picture is to mean (see PictureStyle): the shading mode, whether the picture's geometry
+     *              passes cull BACK faces (true states `CullMode::Back` on them, false resets their cull override to
+     *              the content's own word), and the linear colour the picture pass clears its background to.
      * @param rows  The other declarations to state, each replacing the row of the same name (empty: the style
      *              alone).
      * @return What the commit did (see ChainOutcome); `CannotExpress` when the picture pass cannot mean
@@ -708,15 +709,17 @@ class VN_GRAPHICS_API PassChain {
     void reportUnknownRole(const String& role);
 
     /**
-     * @brief The one implementation of the style verbs (see restyle): @p cull_backfaces unset leaves the picture's
-     *        cull state as it is (`setShadingMode` states the mode alone).
+     * @brief The one implementation of the style verbs (see restyle): an unset field leaves that part of the picture
+     *        style as it is (`setShadingMode` states the mode alone).
      *
      * @param mode           What the picture is to mean.
      * @param cull_backfaces The backface-culling switch, or `std::nullopt` to leave the cull state alone.
+     * @param background     The picture pass' clear colour, or `std::nullopt` to leave the background alone.
      * @param rows           The other declarations to state.
      * @return What the commit did (see ChainOutcome).
      */
-    ChainOutcome restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces, std::span<const PassDesc> rows);
+    ChainOutcome restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces, std::optional<Colorf> background,
+                                std::span<const PassDesc> rows);
 
     /**
      * @brief The passes the backface-culling switch lands on, resolved from this chain (see restyle).

@@ -70,6 +70,12 @@ class Viewer;
  * laid its widgets out: it pays the one-time build (pass graphs, program slots, compiled pipelines) at whatever
  * size the platform window has at that moment, and the size change that follows is served in place. The whole path
  * is observable through state() / state_changed.
+ *
+ * The picture's empty colour follows the palette it sits in: at construction the control states the application
+ * palette's `QPalette::Window` colour on its viewer's `ViewStyle::background`, and it follows
+ * `GuiApplication::theme_changed` on the same chain, asking for a redraw when the colour changes. A host that states
+ * its own background through setStyle() keeps it across theme changes; a host chain or host main pass owns its clear
+ * policy and is never rewritten.
  */
 class VN_APPFW_API RenderControl : public Control {
     VN_OBJECT_META_DECL;

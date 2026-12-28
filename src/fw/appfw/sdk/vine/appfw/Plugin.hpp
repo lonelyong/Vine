@@ -353,6 +353,11 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 59u: the render picture's background becomes a style field (`appfw-render-view.md` 2.5): `vn::graphics::PictureStyle`
+ * gains `background` (the picture pass' linear-light clear colour) and `ViewStyle` gains `background`; `RenderControl`
+ * states it from `QPalette::Window` and follows `GuiApplication::theme_changed`. The `ViewerOptions` layout changed,
+ * so every plugin is rebuilt.
+ *
  * 58u: the render viewer owns the per-view interactive ViewCube (`graphics-view-cube.md`, `appfw-render-view.md` §2.11).
  * `PipelineRecipe` gains `view_cube_overlay`; `ViewStyle` gains `show_view_cube`; the `ViewerOptions` layouts changed, so
  * every plugin is rebuilt.
@@ -406,7 +411,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 58u
+#define VN_APPFW_PLUGIN_ABI_VERSION 59u
 
 VN_APPFW_NS_BEGIN
 

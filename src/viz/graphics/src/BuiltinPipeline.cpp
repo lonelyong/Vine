@@ -941,8 +941,10 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // Fullscreen deferred lighting (order 0) INTO the composite: a depth-off
     // program that overwrites every pixel with the lit opaque result.
     // The forward-only passes that stack over the lit result, in the order they are drawn.
+    PassDesc lighting_writer = lightingPassDesc(request, gbuffer, shadow_map, std::move(light_program), composite);
+    const String lighting_name = lighting_writer.name;
     std::vector<PassDesc> composite_writers;
-    composite_writers.push_back(lightingPassDesc(request, gbuffer, shadow_map, std::move(light_program), composite));
+    composite_writers.push_back(std::move(lighting_writer));
     // WHICH WRITER IS WHICH IS STATED, NOT GUESSED FROM AN INDEX THAT MAY NOT EXIST: the recipe registers two of these rows
     // under a role (a live map switch finds the background, a host finds the blended pass), and a sentinel is what keeps
     // "no background" from colliding with "the blended pass happened to land at the same index".
@@ -987,6 +989,10 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     pipeline.addTarget(String(BuiltinPipeline::kGBufferTarget), std::move(gbuffer));
     pipeline.addTarget(String(BuiltinPipeline::kCompositeTarget), std::move(composite));
     pipeline.setWindowPass(present_desc.name);
+    // THE COPY PRESENTS THE LIGHTING RESULT; the lighting pass is the picture (it clears the empty pixels and states
+    // their background, exactly as the forward main pass does). Naming it here keeps `picturePass()` - and therefore
+    // the picture style's background statement - off the copy that only shows the composite.
+    pipeline.setPicturePass(lighting_name);
     return true;
 }
 

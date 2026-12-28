@@ -12,13 +12,20 @@
 #include <vector>
 
 #include <QApplication>
+#include <QColor>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPalette>
 #include <QPoint>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QWindow>
 
+#include <vine/Color.hpp>
+#include <vine/Colorf.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/Viewer.hpp>
 
@@ -1356,6 +1363,56 @@ TEST(RenderControlTest, AStyleCullSwitchStatesThePicturePassAndNeverBuilds)
     EXPECT_TRUE(rebuilt->style().cull_backfaces) << "a rebuild replays the style's cull switch";
     EXPECT_EQ(rebuilt->picturePass()->declaration().state.cullMode, vn::graphics::CullMode::Back);
     EXPECT_EQ(control->viewerOptions().style.cull_backfaces, true);
+}
+
+// The picture background follows the window palette by default and across theme changes; a colour the host states
+// through setStyle is its choice and survives a theme change until the host states the palette colour again.
+TEST(RenderControlTest, TheThemeBackgroundFollowsThemeAndKeepsAHostColour)
+{
+    auto* app = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current());
+    ASSERT_NE(app, nullptr);
+    const vn::appfw::gui::Theme original = app->theme();
+    struct RestoreTheme
+    {
+        vn::appfw::gui::GuiApplication* app;
+        vn::appfw::gui::Theme           theme;
+        ~RestoreTheme()
+        {
+            app->setTheme(theme);
+        }
+    } restore{ app, original };
+
+    const auto palette_background = [] {
+        const QColor colour = QGuiApplication::palette().color(QPalette::Window);
+        return vn::Color(static_cast<std::uint8_t>(colour.red()), static_cast<std::uint8_t>(colour.green()),
+                         static_cast<std::uint8_t>(colour.blue()), static_cast<std::uint8_t>(colour.alpha()))
+          .toLinear();
+    };
+
+    app->setTheme(vn::appfw::gui::Theme::Light);
+    HostedControl host;
+    auto*         control = host.control();
+    ASSERT_TRUE(control->setRecipe({}));
+    const auto chain = control->view()->chain();
+    ASSERT_NE(chain, nullptr);
+    EXPECT_EQ(chain->style().background, palette_background());
+
+    app->setTheme(vn::appfw::gui::Theme::Dark);
+    EXPECT_EQ(chain->style().background, palette_background()) << "the live chain follows theme_changed";
+
+    vn::appfw::gui::ViewStyle custom = control->viewerOptions().style;
+    const vn::Colorf magenta = vn::Color(255, 0, 255).toLinear();
+    custom.background        = magenta;
+    ASSERT_TRUE(control->setStyle(custom));
+    EXPECT_EQ(chain->style().background, magenta);
+
+    app->setTheme(vn::appfw::gui::Theme::Light);
+    EXPECT_EQ(chain->style().background, magenta) << "a host-stated background is not overwritten by a theme change";
+
+    custom.background = palette_background();
+    ASSERT_TRUE(control->setStyle(custom));
+    app->setTheme(vn::appfw::gui::Theme::Dark);
+    EXPECT_EQ(chain->style().background, palette_background()) << "stating the palette colour follows the theme again";
 }
 
 // 两格的路由与焦点（S8）已随多格一起下线；控件仍然向**设备**要这个窗口的目标，区持有它、引擎在帧尾经它呈现。

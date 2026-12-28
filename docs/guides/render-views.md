@@ -213,12 +213,15 @@ int main(int argc, char** argv)
     // recipe.layer_mask = 1u << 1;            // 这块区只画 layer 1 的内容（见 §6 的分层一条）
     control->setRecipe(recipe);                // 结构性改动 = 一次重建
 
-    // ③' 样式是另一件事：档 + 背面剔除 + 每个已声明 overlay 显不显示，只改不同的字段、一次提交（一个 plan），永不重建
+    // ③' 样式是另一件事：档 + 背面剔除 + 背景色 + 每个已声明 overlay 显不显示，只改不同的字段、一次提交（一个 plan），永不重建
     vn::appfw::gui::ViewStyle style;
     style.mode            = vn::graphics::ShadingMode::Lit;
     style.cull_backfaces  = false;             // 视图的背面剔除开关：false 保持内容自己的 cull 状态（默认）
+    style.background      = vn::Color(245, 245, 245).toLinear(); // 画面清屏色（线性光）；默认是模块灰 #333333
     style.show_stats      = false;             // 有读数档但不显示
     control->setStyle(style);
+    // 注：不显式设 background 时，RenderControl 会把 QPalette::Window 色写进来，并跟随
+    // GuiApplication::theme_changed 更新（浅色/深色主题切换时画面背景一起变）。
 
     // ④ 显示：第一拍兜底自动 attach（"配置窗口"：构造之后的同步代码都赶得上）
     window.show();
@@ -248,8 +251,9 @@ int main(int argc, char** argv)
 - 建链失败不会留下半个状态：请求、链与 style 都停在调用前（`Viewer` 只在成功后改记住的 recipe）。
 - `setStyle` 是另一条路：它只改**跟当前不同**的那些字段（picture pass 的档、画几何的那条 pass 的背面剔除覆写
   `state.cullMode`：`cull_backfaces` 开时为 `CullMode::Back`、关时**复位**（不是写 `None`，内容自己的 cull 状态照旧生效）、
+  `background`（picture pass 的附件 0 清屏色，延迟合成画面落在 `deferred_lighting` 而不是 `present` 拷贝上）、
   各已声明叶子 pass 的 `enabled`），并把它们作为**一次提交**交出去（`PassChain::restyle`），不建链；它可以被拒绝
-  （链表达不了这个档，或声明落在一帧中间），拒绝时一个字段都没改。`setShadingMode(mode)` 就是"只换档"的那一次，不动 cull 状态。
+  （链表达不了这个档，或声明落在一帧中间），拒绝时一个字段都没改。`setShadingMode(mode)` 就是"只换档"的那一次，不动 cull 状态与背景色。
   背面剔除落在**画几何的 pass** 上：前向画面就是 picture pass，延迟画面则是 G-buffer（全屏 pass 不承载 cull 覆写），
   深度 / 阴影 pass 与背景保持内容自己的 cull 状态；UI 按钮 `toggle_backface_culling` 就是设这个样式字段。
 - 解除：`viewer->release(view)` —— 区里撤掉声明、`view.setSurface(nullptr)`，视图回到独立形态；链仍**采纳**在视图上（采纳是单向的），宿主换画法用 `setChain`。

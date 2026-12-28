@@ -71,6 +71,38 @@ PassDesc pictureDeclaration(ShadingMode mode, const PassDesc& current)
     return desc;
 }
 
+/**
+ * @brief States @p background on the picture pass' declaration (see PictureStyle::background).
+ *
+ * @details
+ * - The picture pass is the pass that clears the picture's empty pixels: a forward content pass (a Scene pass clears
+ *   its attachments by default) or a full-screen pass that composites the picture (the deferred lighting pass states a
+ *   colour-only clear, a copy may not clear at all). A stated background therefore updates an existing policy's colour
+ *   without touching its other dimensions, and a pass that stated none gets the clear policy its kind needs to make
+ *   the colour visible: a Scene pass keeps its default colour+depth clear, a full-screen pass clears colour only.
+ * - ONE MAPPING (`G1`): `style()` reads the same attachment-0 colour this writes, so the style diff cannot drift from
+ *   the declaration it takes.
+ *
+ * @param desc       The picture pass' declaration (every other field survives the statement).
+ * @param background Linear-light clear colour to state.
+ * @return The declaration the picture pass is to state.
+ */
+PassDesc pictureDeclarationWithBackground(PassDesc desc, const Colorf& background)
+{
+    if (desc.attachments.has_value()) {
+        desc.attachments->color = background;
+    }
+    else if (desc.kind == DrawKind::Scene) {
+        AttachmentPolicy policy;
+        policy.color = background;
+        desc.attachments = policy;
+    }
+    else {
+        desc.attachments = AttachmentPolicy::colorOnly(background);
+    }
+    return desc;
+}
+
 } // namespace
 
 PassChain::PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, const void* scope)
@@ -161,6 +193,8 @@ PictureStyle PassChain::style() const
 {
     PictureStyle current;
     current.mode = mode_;
+    const sptr<RenderPass> picture = picturePass();
+    current.background = picture != nullptr ? picture->clearColor(0) : AttachmentPolicy::defaultClearColor();
     const std::vector<sptr<RenderPass>> targets = cullTargets();
     current.cull_backfaces = !targets.empty() &&
                              std::all_of(targets.begin(), targets.end(), [](const sptr<RenderPass>& pass) {
@@ -182,17 +216,19 @@ bool PassChain::canExpress(ShadingMode mode) const
 
 ChainOutcome PassChain::setShadingMode(ShadingMode mode)
 {
-    // THE MODE AND NOTHING ELSE: the picture's cull state (a host's picture pass may author one) is left as it is.
-    return restylePicture(mode, std::nullopt, {});
+    // THE MODE AND NOTHING ELSE: the picture's cull state and background (a host's picture pass may author either) are
+    // left as they are.
+    return restylePicture(mode, std::nullopt, std::nullopt, {});
 }
 
 ChainOutcome PassChain::restyle(const PictureStyle& style, std::span<const PassDesc> rows)
 {
-    // THE WHOLE STYLE: the picture's mode, its cull switch and the caller's rows in one plan (see restylePicture).
-    return restylePicture(style.mode, style.cull_backfaces, rows);
+    // THE WHOLE STYLE: the picture's mode, its cull switch, its background and the caller's rows in one plan.
+    return restylePicture(style.mode, style.cull_backfaces, style.background, rows);
 }
 
-ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces, std::span<const PassDesc> rows)
+ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces,
+                                       std::optional<Colorf> background, std::span<const PassDesc> rows)
 {
     const sptr<RenderPass> picture = picturePass();
     if (picture == nullptr) {
@@ -222,12 +258,16 @@ ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cul
     }
     mode_refused_.rearm(); // the condition is over: the next refusal is a new episode
 
-    // ONE PLAN FOR THE WHOLE STATEMENT (`G4` / `G10`): the picture row (what the mode means), the cull switch's rows
-    // and the caller's rows (the fields stated beside it - an overlay's enabled flag above all) are handed over as
-    // this chain's shape, so the engine validates and applies them together; nothing is half stated when it refuses.
+    // ONE PLAN FOR THE WHOLE STATEMENT (`G4` / `G10`): the picture row (what the mode, the background and the cull
+    // switch mean), the remaining cull targets and the caller's rows (the fields stated beside them - an overlay's
+    // enabled flag above all) are handed over as this chain's shape, so the engine validates and applies them
+    // together; nothing is half stated when it refuses.
     std::vector<PassDesc> shape;
     shape.reserve(rows.size() + 2U);
     shape.push_back(pictureDeclaration(mode, picture->declaration()));
+    if (background.has_value()) {
+        shape.front() = pictureDeclarationWithBackground(std::move(shape.front()), *background);
+    }
     const String picture_name = shape.front().name;
 
     // THE CULL SWITCH IS A STATE ON THE PASSES THAT RASTERISE THE VIEWED CONTENT'S GEOMETRY (see cullTargets): the

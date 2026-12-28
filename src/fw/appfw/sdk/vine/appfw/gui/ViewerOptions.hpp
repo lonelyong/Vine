@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include <vine/Colorf.hpp>
+#include <vine/graphics/AttachmentPolicy.hpp>
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/ShadingMode.hpp>
 #include <vine/graphics/ShadingPath.hpp>
@@ -70,12 +72,12 @@ struct VN_APPFW_API PipelineRecipe {
  * @brief WHAT THE PICTURE MEANS AND WHICH DECLARED OVERLAYS SHOW: one pass' state. A change never allocates.
  *
  * @details
- * - THE PICTURE HALF IS `vn::graphics::PictureStyle` (`mode` + `cull_backfaces`): `mode` is `program` +
+ * - THE PICTURE HALF IS `vn::graphics::PictureStyle` (`mode` + `cull_backfaces` + `background`): `mode` is `program` +
  *   `state.polygonMode` on the picture pass, `cull_backfaces` is `state.cullMode` on the picture's GEOMETRY passes
- *   (the picture pass for a forward picture, the G-buffer behind a full-screen picture), and an overlay's visibility
- *   is that leaf pass' `enabled`. Each field is one `PassDesc` member (`G14`), so a change is one plan of the fields
- *   that differ and can never build or allocate - which is why a per-click choice is a style field and not a recipe
- *   one.
+ *   (the picture pass for a forward picture, the G-buffer behind a full-screen picture), `background` is
+ *   `attachments.color` on the picture pass' clear policy, and an overlay's visibility is that leaf pass' `enabled`.
+ *   Each field is one `PassDesc` member (`G14`), so a change is one plan of the fields that differ and can never build
+ *   or allocate - which is why a per-click choice is a style field and not a recipe one.
  * - IT MAY STILL BE REFUSED: the chain says whether it can express a mode (`PassChain::canExpress`), and a declaration
  *   diff landing inside a frame is refused like every other shape change. A refusal changes nothing.
  * - THE STYLE IS REMEMBERED EVEN WHEN THE OVERLAY IS ABSENT (`N12`): hiding the gizmo and then switching to a recipe
@@ -100,6 +102,12 @@ struct VN_APPFW_API ViewStyle {
     /// (`StateNode::setCullMode` / the material's `double_sided`). A viewing switch, so while set it beats
     /// content-authored culling; it never rebuilds (`C7`).
     bool cull_backfaces{ false };
+
+    /// Colour the picture clears its empty pixels to, in linear light (see vn::graphics::AttachmentPolicy): the
+    /// picture pass' attachment-0 clear. Defaults to the module's #333333 grey. `RenderControl` states it from the
+    /// application palette's `QPalette::Window` colour and follows `GuiApplication::theme_changed`; a host may state
+    /// its own through `setStyle`. A style field like the rest: one declaration diff, never a rebuild.
+    vn::Colorf background{ vn::graphics::AttachmentPolicy::defaultClearColor() };
 
     /**
      * @brief Answers whether the two styles state the same picture.
