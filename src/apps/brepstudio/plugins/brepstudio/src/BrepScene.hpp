@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -119,12 +118,6 @@ class BrepScene {
         return edge_nodes_;
     }
 
-    /// @return Scene nodes of every model node keyed by raw pointer, used to stop node-leaf collection.
-    [[nodiscard]] const std::unordered_set<const vn::graphics::Node*>& modelNodes() const noexcept
-    {
-        return model_nodes_;
-    }
-
     /// @return Current display map (placements and source element addresses).
     [[nodiscard]] const BrepDisplayMap& displayMap() const noexcept
     {
@@ -190,7 +183,6 @@ class BrepScene {
     bool                                      split_edge_scene_{ false };
     std::vector<vn::sptr<vn::graphics::Node>> face_nodes_;
     std::vector<vn::sptr<vn::graphics::Node>> edge_nodes_;
-    std::unordered_set<const vn::graphics::Node*> model_nodes_;
     BrepDisplayMap                            display_map_;
     vn::sptr<vn::graphics::Material>          face_material_;
     vn::sptr<vn::graphics::Material>          edge_material_;
@@ -228,7 +220,6 @@ inline void BrepScene::clear()
     split_edge_scene_ = false;
     face_nodes_.clear();
     edge_nodes_.clear();
-    model_nodes_.clear();
     display_map_ = BrepDisplayMap{};
 }
 
@@ -312,17 +303,6 @@ inline void BrepScene::build(vn::sptr<const vn::brep::Assembly> assembly,
     for (std::size_t index = 0u; index < edge_build.nodes.size() && index < edge_nodes_.size(); ++index) {
         edge_nodes_[index] = edge_build.nodes[index];
     }
-    for (const auto& node : face_nodes_) {
-        if (node != nullptr) {
-            model_nodes_.insert(node.get());
-        }
-    }
-    for (const auto& node : edge_nodes_) {
-        if (node != nullptr) {
-            model_nodes_.insert(node.get());
-        }
-    }
-
     const bool split = face_build.root != nullptr && edge_build.root != nullptr;
     vn::sptr<vn::graphics::Node> edge_root = edge_build.root;
     if (edge_build.root != nullptr) {

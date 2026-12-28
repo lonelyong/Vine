@@ -462,6 +462,22 @@ TEST(BrepStudioTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*scene), 1) << "the all-selected placement switches material";
 }
 
+TEST(BrepStudioTest, AssemblyOccurrenceHighlightCoversDescendantPlacements)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    ASSERT_NE(fixture.scene_view_, nullptr);
+    ASSERT_NE(fixture.scene_view_->scene(), nullptr);
+
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    fixture.view_->selectOccurrence(vn::brep::OccurrencePath{}, SelectionMode::Replace);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+    EXPECT_EQ(BrepStudioFixture::warmGeometries(*fixture.scene_view_->scene()), 2u)
+      << "selecting the assembly occurrence highlights both descendant part placements";
+}
+
 TEST(BrepStudioTest, LeftDragRotatesAboutThePickedPoint)
 {
     BrepStudioFixture fixture;
@@ -700,6 +716,30 @@ TEST(BrepStudioTest, DisplayModeGatesRenderedKindPickingAndSelection)
     EXPECT_TRUE(rebuilt_edges->root()->isVisible());
     ASSERT_EQ(changes.size(), 3u);
     EXPECT_EQ(changes.back(), BrepDisplayMode::EdgeAndFace);
+}
+
+TEST(BrepStudioTest, OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    fixture.view_->setDisplayMode(BrepDisplayMode::Edge);
+
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
+    EXPECT_EQ(fixture.view_->selectedOccurrences().size(), 1u)
+      << "an edge hit in Edge mode selects the occurrence that owns the edge";
+    EXPECT_EQ(fixture.view_->selectedOccurrences().front(), BrepStudioFixture::nodePath(1u));
+
+    fixture.view_->clearSelection();
+    fixture.view_->setActiveDomain(SelectionDomain::Body);
+    BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
+    EXPECT_EQ(fixture.view_->selection().bodyCount(), 1u)
+      << "an edge hit in Edge mode also resolves a placed body";
+    ASSERT_EQ(fixture.view_->selection().bodyCount(), 1u);
+    EXPECT_EQ(fixture.view_->selection().selectedBodies().front().part, vn::brep::PartId(1u));
+    EXPECT_EQ(fixture.view_->selection().selectedBodies().front().body, vn::brep::BodyId(1u));
 }
 
 TEST(BrepStudioTest, DisplayModePrunesOccurrenceWhenNoShownGeometryRemains)

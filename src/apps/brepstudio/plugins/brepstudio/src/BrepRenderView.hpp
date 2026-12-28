@@ -612,13 +612,17 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
     bool bodyHasVisiblePlacement(const PlacedBody& body) const
     {
-        const std::span<const BrepDisplayPlacement> placements = scene_.displayMap().placements();
-        for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
-            if (placements[placement].owner == body && placementIsVisible(placement)) {
-                return true;
-            }
+        const BrepDisplayMap& map = scene_.displayMap();
+        if (map.empty()) {
+            return false;
         }
-        return false;
+        bool visible = false;
+        for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
+            map.forEachBodyPlacement(body, kind, [&](const std::uint32_t placement, const BrepDisplayPlacement&) {
+                visible = visible || placementIsVisible(placement);
+            });
+        }
+        return visible;
     }
 
     bool addressExists(const ElementAddress& address) const
@@ -706,7 +710,6 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         context.display_map           = &scene_.displayMap();
         context.face_nodes            = scene_.faceNodes();
         context.edge_nodes            = scene_.edgeNodes();
-        context.model_nodes           = &scene_.modelNodes();
         context.selected_node_indices = selected_nodes;
         context.edge_scene_active     = scene_.splitEdgeScene();
         context.placement_visible     = [this](const std::uint32_t placement) { return placementIsVisible(placement); };
@@ -841,6 +844,67 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         return vn::graphics::kAllLayers & ~BrepHighlight::kOverlayLayer;
     }
 
+    static constexpr double kEdgePickTolerancePixels = 6.0;
+
+    /// One hit's placement with the ray distance used to choose between the face and edge scenes.
+    struct PickedPlacement
+    {
+        const BrepDisplayPlacement* placement{ nullptr };
+        double                      distance{ std::numeric_limits<double>::max() };
+    };
+
+    /// The scene that draws edges: the forward edge scene when split, otherwise the main scene (edge-only projections).
+    vn::graphics::Scene* edgePickScene() const noexcept
+    {
+        return scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_.get()
+                                                                 : (view_ != nullptr ? view_->scene().get() : nullptr);
+    }
+
+    vn::graphics::LineIntersectionResult pickEdgeLine(const vn::graphics::ToolContext& context,
+                                                      const vn::windowing::MouseEvent& event) const
+    {
+        vn::graphics::Scene* const edge_scene = edgePickScene();
+        if (edge_scene == nullptr) {
+            return {};
+        }
+        const vn::graphics::Picker picker(context.camera(), edge_scene, context.pixelExtent(),
+                                          context.presentedCamera());
+        return picker.pickLine(event.x, event.y, kEdgePickTolerancePixels, pickMask());
+    }
+
+    /**
+     * @brief Picks the placement (face or edge) under the pointer from the scenes the current display mode draws.
+     *
+     * @details
+     * - A face hit wins a tie; when the face scene is hidden (Edge mode) or the pointer is over a silhouette edge
+     *   outside the drawn faces, the edge scene still supplies the nearest line hit. Occurrence and body picking
+     *   both go through this one helper, so they obey the same display-mode visibility as element picking.
+     */
+    PickedPlacement pickVisiblePlacement(const vn::graphics::ToolContext& context,
+                                         const vn::windowing::MouseEvent& event) const
+    {
+        PickedPlacement picked;
+        const BrepDisplayMap& map = scene_.displayMap();
+        if (map.empty()) {
+            return picked;
+        }
+        const vn::graphics::RayIntersectionResult face_hit = context.picker().pick(event.x, event.y, pickMask());
+        if (face_hit.hit && face_hit.geometry != nullptr) {
+            if (const BrepDisplayPlacement* const placement = map.placementOf(face_hit.geometry.get());
+                placement != nullptr) {
+                picked = PickedPlacement{ placement, face_hit.distance };
+            }
+        }
+        const vn::graphics::LineIntersectionResult edge_hit = pickEdgeLine(context, event);
+        if (edge_hit.hit && edge_hit.geometry != nullptr && edge_hit.distance < picked.distance) {
+            if (const BrepDisplayPlacement* const placement = map.placementOf(edge_hit.geometry.get());
+                placement != nullptr) {
+                picked = PickedPlacement{ placement, edge_hit.distance };
+            }
+        }
+        return picked;
+    }
+
     void handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)
     {
         if (view_ == nullptr || control_ == nullptr) {
@@ -850,13 +914,11 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         const SelectionDomain domain = selection_.activeDomain();
 
         if (domain == SelectionDomain::Body) {
-            const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, pickMask());
-            if (hit.hit && hit.geometry != nullptr) {
-                if (const BrepDisplayPlacement* const placement = scene_.displayMap().placementOf(hit.geometry.get());
-                    placement != nullptr && placement->owner.part.isValid() && placement->owner.body.isValid()) {
-                    selectBody(placement->owner, mode);
-                    return;
-                }
+            const PickedPlacement picked = pickVisiblePlacement(context, event);
+            if (picked.placement != nullptr && picked.placement->owner.part.isValid() &&
+                picked.placement->owner.body.isValid()) {
+                selectBody(picked.placement->owner, mode);
+                return;
             }
             if (mode == SelectionMode::Replace) {
                 applySelectionChange(selection_.clearBodySelection());
@@ -876,17 +938,9 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
                     }
                 }
                 else if (*element_kind == ElementKind::Edge) {
-                    vn::graphics::Scene* edge_scene =
-                      scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_.get() : view_->scene().get();
-                    if (edge_scene != nullptr) {
-                        const vn::graphics::Picker picker(context.camera(), edge_scene, context.pixelExtent(),
-                                                          context.presentedCamera());
-                        const vn::graphics::LineIntersectionResult hit =
-                          picker.pickLine(event.x, event.y, 6.0, pickMask());
-                        if (hit.hit && hit.geometry != nullptr) {
-                            address = scene_.displayMap().resolve(hit.geometry.get(), hit.primitiveIndex,
-                                                                  hit.segmentIndex);
-                        }
+                    const vn::graphics::LineIntersectionResult hit = pickEdgeLine(context, event);
+                    if (hit.hit && hit.geometry != nullptr) {
+                        address = scene_.displayMap().resolve(hit.geometry.get(), hit.primitiveIndex, hit.segmentIndex);
                     }
                 }
             }
@@ -899,19 +953,16 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             return;
         }
 
-        const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, pickMask());
-        if (hit.hit && hit.geometry != nullptr && document_ != nullptr && document_->display() != nullptr &&
+        const PickedPlacement picked = pickVisiblePlacement(context, event);
+        if (picked.placement != nullptr && document_ != nullptr && document_->display() != nullptr &&
             document_->display()->topology != nullptr) {
-            const BrepDisplayPlacement* const placement = scene_.displayMap().placementOf(hit.geometry.get());
-            if (placement != nullptr) {
-                const std::span<const vn::brep::AssemblyNodeRecord> node_records =
-                  document_->display()->topology->nodeRecords();
-                if (placement->node < node_records.size()) {
-                    const vn::brep::OccurrencePath& path = node_records[placement->node].path;
-                    if (occurrenceVisible(path)) {
-                        applySelectionChange(selection_.selectOccurrence(path, mode));
-                        return;
-                    }
+            const std::span<const vn::brep::AssemblyNodeRecord> node_records =
+              document_->display()->topology->nodeRecords();
+            if (picked.placement->node < node_records.size()) {
+                const vn::brep::OccurrencePath& path = node_records[picked.placement->node].path;
+                if (occurrenceVisible(path)) {
+                    applySelectionChange(selection_.selectOccurrence(path, mode));
+                    return;
                 }
             }
         }

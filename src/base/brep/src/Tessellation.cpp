@@ -470,28 +470,44 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
 }
 
 /**
- * @brief One edge's discretized polyline in the solid's own space.
+ * @brief One edge's slice in its extraction task's point pool, in the solid's own space.
  */
-struct EdgePolyline {
-    std::vector<vn::math::Vec3f>  points;
-    vn::geom::spatial::Aabbf      bounds{ vn::geom::spatial::Aabbf::empty() };
+struct EdgeRange {
+    std::uint32_t            first{ 0 }; ///< First point offset in the task pool.
+    std::uint32_t            count{ 0 }; ///< Point count; below two means no segment.
+    vn::geom::spatial::Aabbf bounds{ vn::geom::spatial::Aabbf::empty() };
 };
 
 /**
- * @brief Copies one edge's polyline from the triangulation of an adjacent face.
+ * @brief Extracted edge polylines stored in one flat point pool per extraction task.
+ *
+ * @details
+ * - Points live in `task_points[edge_index / kExtractionElementsPerTask]` and each edge only stores its slice in
+ *   `ranges[edge_index]`. One reused pool per parallel task removes the per-edge vector allocation a large edge set
+ *   would otherwise pay during opening.
+ */
+struct EdgeExtraction {
+    std::vector<std::vector<vn::math::Vec3f>> task_points;
+    std::vector<EdgeRange>                    ranges;
+};
+
+/**
+ * @brief Appends one edge's polyline from the triangulation of an adjacent face to @p points.
  *
  * @details
  * - The mesher stores each edge's boundary polygon as node indices into one adjacent face's triangulation
  *   (`Poly_PolygonOnTriangulation`); resolving those nodes through the same triangulation and location gives the
  *   exact polyline the rendered face boundary uses, so edge overlay geometry cannot drift from the face mesh.
- * - Returns no value when the edge has no polygon on a triangulation (for example a free edge), letting the caller
- *   fall back to curve discretization.
+ * - Returns false without appending when the edge has no polygon on a triangulation (for example a free edge),
+ *   letting the caller fall back to curve discretization.
  *
- * @param edge Edge whose mesh-boundary polyline is requested.
- * @param out  Receives the polyline on success.
- * @return true when a mesh-boundary polyline with at least two points was extracted.
+ * @param edge   Edge whose mesh-boundary polyline is requested.
+ * @param points Task point pool receiving the polyline at its end.
+ * @param bounds Bounds accumulated over the appended points.
+ * @return true when a mesh-boundary polyline with at least two points was appended.
  */
-[[nodiscard]] bool extractEdgePolylineFromFaceMesh(const TopoDS_Edge& edge, EdgePolyline& out)
+[[nodiscard]] bool appendEdgePolylineFromFaceMesh(const TopoDS_Edge& edge, std::vector<vn::math::Vec3f>& points,
+                                                  vn::geom::spatial::Aabbf& bounds)
 {
     Handle(Poly_PolygonOnTriangulation) polygon;
     Handle(Poly_Triangulation)          triangulation;
@@ -501,50 +517,57 @@ struct EdgePolyline {
         return false;
     }
 
-    out.points.clear();
-    out.bounds = vn::geom::spatial::Aabbf::empty();
-    out.points.reserve(static_cast<std::size_t>(polygon->NbNodes()));
+    points.reserve(points.size() + static_cast<std::size_t>(polygon->NbNodes()));
     for (int node_index = 1; node_index <= polygon->NbNodes(); ++node_index) {
         gp_Pnt point = triangulation->Node(polygon->Node(node_index));
         point.Transform(location.Transformation());
         const vn::math::Vec3f placed(static_cast<float>(point.X()), static_cast<float>(point.Y()),
                                      static_cast<float>(point.Z()));
-        out.points.push_back(placed);
-        out.bounds.expandBy(placed);
+        points.push_back(placed);
+        bounds.expandBy(placed);
     }
     return true;
 }
 
 /**
- * @brief Discretizes one edge into points, preferring the face mesh boundary when faces were tessellated.
+ * @brief Appends one edge's discretized polyline to @p points, preferring the face mesh boundary when faces exist.
  *
  * @details
- * - A degenerate edge has no drawable geometry and yields an empty polyline. When @p use_face_mesh is true, the
- *   edge's polygon on an adjacent face triangulation is copied directly, so the line overlay lies on the same
- *   boundary as the rendered face. Otherwise, and for a free edge without a face polygon, the curve is sampled with
- *   the options' linear deflection; the curve adaptor applies the edge's location, so points are in the solid's
- *   coordinate space in both paths.
+ * - A degenerate edge has no drawable geometry and appends nothing. When @p use_face_mesh is true, the edge's
+ *   polygon on an adjacent face triangulation is copied directly, so the line overlay lies on the same boundary as
+ *   the rendered face. Otherwise, and for a free edge without a face polygon, the curve is sampled with the options'
+ *   linear deflection; the curve adaptor applies the edge's location, so points are in the solid's coordinate space
+ *   in both paths.
+ * - A failed extraction restores @p points and @p bounds to their state at entry.
  *
  * @param edge          Edge to discretize.
  * @param options       Deflection and angular tolerance for the curve fallback.
  * @param use_face_mesh Whether the current tessellation run meshed faces whose triangulations hold edge polygons.
- * @return The polyline points; fewer than two points means no segment.
+ * @param points        Task point pool receiving the polyline at its end.
+ * @param bounds        Receives the polyline's bounds on success.
+ * @return true when at least two points were appended.
  */
-[[nodiscard]] EdgePolyline extractEdgePolyline(const TopoDS_Edge& edge, const TessellationOptions& options, bool use_face_mesh)
+[[nodiscard]] bool appendEdgePolyline(const TopoDS_Edge& edge, const TessellationOptions& options, bool use_face_mesh,
+                                      std::vector<vn::math::Vec3f>& points, vn::geom::spatial::Aabbf& bounds)
 {
-    EdgePolyline polyline;
+    bounds = vn::geom::spatial::Aabbf::empty();
     if (BRep_Tool::Degenerated(edge)) {
-        return polyline;
+        return false;
     }
-
+    const std::size_t begin = points.size();
     if (use_face_mesh) {
         try {
-            if (extractEdgePolylineFromFaceMesh(edge, polyline)) {
-                return polyline;
+            if (appendEdgePolylineFromFaceMesh(edge, points, bounds)) {
+                if (points.size() >= begin + 2u) {
+                    return true;
+                }
+                points.resize(begin);
+                bounds = vn::geom::spatial::Aabbf::empty();
             }
         }
         catch (const Standard_Failure&) {
-            polyline = EdgePolyline{};
+            points.resize(begin);
+            bounds = vn::geom::spatial::Aabbf::empty();
         }
     }
 
@@ -552,49 +575,64 @@ struct EdgePolyline {
         BRepAdaptor_Curve            curve(edge);
         GCPnts_TangentialDeflection distribution(curve, options.angle, options.deflection);
         if (distribution.NbPoints() < 2) {
-            return polyline;
+            points.resize(begin);
+            return false;
         }
-        polyline.points.reserve(static_cast<std::size_t>(distribution.NbPoints()));
+        points.reserve(points.size() + static_cast<std::size_t>(distribution.NbPoints()));
         for (int point_index = 1; point_index <= distribution.NbPoints(); ++point_index) {
             const gp_Pnt          point = distribution.Value(point_index);
             const vn::math::Vec3f placed(static_cast<float>(point.X()), static_cast<float>(point.Y()),
                                          static_cast<float>(point.Z()));
-            polyline.points.push_back(placed);
-            polyline.bounds.expandBy(placed);
+            points.push_back(placed);
+            bounds.expandBy(placed);
         }
+        return true;
     }
     catch (const Standard_Failure&) {
-        polyline = EdgePolyline{};
+        points.resize(begin);
+        bounds = vn::geom::spatial::Aabbf::empty();
+        return false;
     }
-    return polyline;
 }
 
 /**
- * @brief Discretizes every edge concurrently in bounded ranges.
+ * @brief Discretizes every edge concurrently in bounded ranges into per-task point pools.
  *
  * @param edges         Edges of the shape, in edge order.
  * @param options       Deflection and normal options.
  * @param use_face_mesh Whether the current tessellation run meshed faces whose triangulations hold edge polygons.
- * @return One polyline per edge, in edge order.
+ * @return Per-edge ranges and the task pools holding their points.
  */
-std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& edges,
-                                               const TessellationOptions&      options,
-                                               bool                            use_face_mesh,
-                                               const vn::progress::ProgressScope* cancel_scope = nullptr)
+EdgeExtraction extractEdgePolylines(const std::vector<TopoDS_Edge>& edges,
+                                    const TessellationOptions&      options,
+                                    bool                            use_face_mesh,
+                                    const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
-    std::vector<EdgePolyline> polylines(edges.size());
+    EdgeExtraction extraction;
+    extraction.ranges.resize(edges.size());
     const std::size_t task_count = (edges.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
+    extraction.task_points.resize(task_count);
     runExtractionTasks(task_count, [&](const std::size_t task_index) {
-        const std::size_t begin = task_index * kExtractionElementsPerTask;
-        const std::size_t end   = std::min(begin + kExtractionElementsPerTask, edges.size());
+        const std::size_t          begin = task_index * kExtractionElementsPerTask;
+        const std::size_t          end   = std::min(begin + kExtractionElementsPerTask, edges.size());
+        std::vector<vn::math::Vec3f>& points = extraction.task_points[task_index];
         for (std::size_t edge_index = begin; edge_index < end; ++edge_index) {
             if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
                 return;
             }
-            polylines[edge_index] = extractEdgePolyline(edges[edge_index], options, use_face_mesh);
+            const std::size_t first = points.size();
+            vn::geom::spatial::Aabbf bounds;
+            if (!appendEdgePolyline(edges[edge_index], options, use_face_mesh, points, bounds)) {
+                continue;
+            }
+            extraction.ranges[edge_index] = EdgeRange{
+                static_cast<std::uint32_t>(first),
+                static_cast<std::uint32_t>(points.size() - first),
+                bounds,
+            };
         }
     }, cancel_scope);
-    return polylines;
+    return extraction;
 }
 
 /**
@@ -1040,8 +1078,7 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
         if (options.edges && !edges.empty()) {
             vn::progress::ProgressScope edges_stage(stage.next(edge_share), {}, 1.0);
             vn::progress::ProgressScope extract_stage(edges_stage.next(0.6), {}, 1.0);
-            const std::vector<EdgePolyline> polylines =
-              extractEdgePolylines(edges, options, face_mesh_ran, &extract_stage);
+            const EdgeExtraction extraction = extractEdgePolylines(edges, options, face_mesh_ran, &extract_stage);
             if (extract_stage.isCancelled() || stage.isCancelled()) {
                 return false;
             }
@@ -1082,11 +1119,11 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 if (edges_stage.isCancelled()) {
                     return false;
                 }
-                const EdgePolyline& polyline = polylines[edge_index];
-                if (polyline.points.size() < 2u) {
+                const EdgeRange& range = extraction.ranges[edge_index];
+                if (range.count < 2u) {
                     continue;
                 }
-                edge_bounds[edge_index] = polyline.bounds;
+                edge_bounds[edge_index] = range.bounds;
                 edge_candidates.push_back(static_cast<std::uint32_t>(edge_index));
             }
             const std::vector<std::uint32_t> edge_order = spatialElementOrder(edge_candidates, edge_bounds);
@@ -1095,8 +1132,11 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 if (edges_stage.isCancelled()) {
                     return false;
                 }
-                const EdgePolyline& polyline = polylines[edge_index];
-                const std::uint32_t segments = static_cast<std::uint32_t>(polyline.points.size() - 1u);
+                const EdgeRange& range = extraction.ranges[edge_index];
+                const std::size_t task_index = edge_index / kExtractionElementsPerTask;
+                const std::vector<vn::math::Vec3f>& pool = extraction.task_points[task_index];
+                const std::span<const vn::math::Vec3f> points(pool.data() + range.first, range.count);
+                const std::uint32_t segments = range.count - 1u;
                 if (!chunk_open) {
                     openEdgeChunk();
                 }
@@ -1108,7 +1148,7 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 EdgeChunk& chunk = chunks.back();
                 const std::uint32_t first_segment = chunk_segments;
                 const std::uint32_t base_position = chunk_positions;
-                chunk.positions.insert(chunk.positions.end(), polyline.points.begin(), polyline.points.end());
+                chunk.positions.insert(chunk.positions.end(), points.begin(), points.end());
                 chunk.indices.reserve(chunk.indices.size() + static_cast<std::size_t>(segments) * 2u);
                 for (std::uint32_t segment = 0u; segment < segments; ++segment) {
                     chunk.indices.push_back(base_position + segment);
@@ -1118,10 +1158,10 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 span.entry         = 0; // patched with the final entry index when the chunk closes
                 span.first_ordinal = first_segment;
                 span.count         = segments;
-                span.bounds        = edge_bounds[edge_index];
+                span.bounds        = range.bounds;
                 chunk.spans.emplace_back(edge_index, span);
                 chunk_segments += segments;
-                chunk_positions += static_cast<std::uint32_t>(polyline.points.size());
+                chunk_positions += range.count;
             }
             closeEdgeChunk();
 

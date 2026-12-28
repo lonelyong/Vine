@@ -257,7 +257,9 @@ flowchart LR
   serialize the OCCT mesh + extraction section with one process-local lock; extraction tasks inside one body still run
   in parallel. Face chunk extraction reuses one scratch block and normal-accumulation buffer per task (instead of
   allocating per face) and reuses the planning pass's face bounds for each span, so a body with hundreds of thousands
-  of faces does not pay per-face heap traffic in extraction.
+  of faces does not pay per-face heap traffic in extraction. Edge extraction appends each edge's polyline into one
+  flat point pool per task and records a per-edge range instead of allocating a vector per edge, then chunk packing
+  copies each range once.
 - **Boundary**: no per-face or per-edge node/mesh/future; a face or edge that produced no geometry keeps its topology
   record with no span and never renumbers later elements. Extraction tasks work over bounded face/edge ranges rather
   than one task per element. Chunk budgets are display-model policy values, not mesh-format constants or public ABI

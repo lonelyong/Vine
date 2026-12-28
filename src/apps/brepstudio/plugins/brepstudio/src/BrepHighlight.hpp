@@ -189,7 +189,6 @@ struct BrepHighlightContext {
     const BrepDisplayMap*                  display_map{ nullptr };
     std::span<const vn::sptr<vn::graphics::Node>> face_nodes;
     std::span<const vn::sptr<vn::graphics::Node>> edge_nodes;
-    const std::unordered_set<const vn::graphics::Node*>* model_nodes{ nullptr };
     std::span<const std::uint32_t>         selected_node_indices;
     bool                                   edge_scene_active{ false };
     std::function<bool(std::uint32_t)>     placement_visible;
@@ -239,10 +238,9 @@ class BrepHighlight {
 
     void applyNodeHighlight(const BrepHighlightContext& context, std::uint32_t node);
 
-    static void collectOwnLeaves(vn::graphics::Node& node,
-                                 const std::unordered_set<const vn::graphics::Node*>* model_nodes,
-                                 const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
-                                 std::vector<vn::sptr<vn::graphics::Geometry>>& out);
+    static void collectSubtreeLeaves(vn::graphics::Node& node,
+                                     const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
+                                     std::vector<vn::sptr<vn::graphics::Geometry>>& out);
 
     void removeHighlight();
     void removeOverlays();
@@ -318,9 +316,8 @@ inline void BrepHighlight::removeOverlays()
     overlay_leaves_.clear();
 }
 
-inline void BrepHighlight::collectOwnLeaves(
-  vn::graphics::Node& node, const std::unordered_set<const vn::graphics::Node*>* model_nodes,
-  const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
+inline void BrepHighlight::collectSubtreeLeaves(
+  vn::graphics::Node& node, const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
   std::vector<vn::sptr<vn::graphics::Geometry>>& out)
 {
     auto* group = dynamic_cast<vn::graphics::Group*>(&node);
@@ -336,8 +333,8 @@ inline void BrepHighlight::collectOwnLeaves(
                 out.push_back(geometry);
             }
         }
-        else if (model_nodes == nullptr || !model_nodes->contains(child.get())) {
-            collectOwnLeaves(*child, model_nodes, overlay_leaves, out);
+        else {
+            collectSubtreeLeaves(*child, overlay_leaves, out);
         }
     }
 }
@@ -351,10 +348,10 @@ inline void BrepHighlight::applyNodeHighlight(const BrepHighlightContext& contex
     }
     std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
     if (has_face) {
-        collectOwnLeaves(*context.face_nodes[node], context.model_nodes, overlay_leaves_, leaves);
+        collectSubtreeLeaves(*context.face_nodes[node], overlay_leaves_, leaves);
     }
     if (has_edge) {
-        collectOwnLeaves(*context.edge_nodes[node], context.model_nodes, overlay_leaves_, leaves);
+        collectSubtreeLeaves(*context.edge_nodes[node], overlay_leaves_, leaves);
     }
     for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
         if (leaf != nullptr) {

@@ -67,6 +67,56 @@ sptr<vn::graphics::Geometry> makeQuad(double x0, double x1, double y0, double y1
 }
 
 /**
+ * @brief Builds a large planar triangle grid at @p origin on the z plane, to drive the lazy draw-tree threshold.
+ *
+ * @param cells    Grid cells per side; two triangles per cell.
+ * @param origin_x Left edge of the grid.
+ * @param origin_y Bottom edge of the grid.
+ * @param size     Grid extent along both axes.
+ * @param z        Plane depth.
+ * @param name     Geometry name.
+ * @return Geometry reading the indexed grid.
+ */
+sptr<vn::graphics::Geometry> makeGrid(int cells, double origin_x, double origin_y, double size, float z,
+                                      const vn::String& name)
+{
+    std::vector<float> positions;
+    positions.reserve(static_cast<std::size_t>((cells + 1) * (cells + 1) * 3));
+    for (int row = 0; row <= cells; ++row) {
+        for (int column = 0; column <= cells; ++column) {
+            positions.push_back(static_cast<float>(origin_x + size * static_cast<double>(column) / cells));
+            positions.push_back(static_cast<float>(origin_y + size * static_cast<double>(row) / cells));
+            positions.push_back(z);
+        }
+    }
+    std::vector<std::uint32_t> indices;
+    indices.reserve(static_cast<std::size_t>(cells * cells * 6));
+    const auto vertex = [cells](int column, int row) {
+        return static_cast<std::uint32_t>(row * (cells + 1) + column);
+    };
+    for (int row = 0; row < cells; ++row) {
+        for (int column = 0; column < cells; ++column) {
+            const std::uint32_t a = vertex(column, row);
+            const std::uint32_t b = vertex(column + 1, row);
+            const std::uint32_t c = vertex(column + 1, row + 1);
+            const std::uint32_t d = vertex(column, row + 1);
+            indices.insert(indices.end(), { a, b, c, a, c, d });
+        }
+    }
+
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
+    vn::graphics::Primitive primitive;
+    primitive.topology = vn::graphics::Topology::Triangles;
+    primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(
+      vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
+    geometry->setPrimitive(0u, std::move(primitive));
+    geometry->setName(name);
+    geometry->bumpRevision();
+    return geometry;
+}
+
+/**
  * @brief Builds a perspective camera looking down at a point of the z = 0 plane from @p distance above it.
  *
  * @param target World point the picture is centred on.
@@ -155,6 +205,34 @@ TEST(PickerTest, APickHitsTheTriangleUnderThePixel)
     ASSERT_NE(hit.geometry, nullptr);
     EXPECT_EQ(hit.geometry->name(), u8"quad");
     EXPECT_EQ(hit.triangleIndex, 0U) << "the ray samples the pixel centre, which lies in the first triangle";
+}
+
+// A pick rejects a large draw by its cached world-space box before preparing that draw's lazy triangle tree: opening a
+// large model builds no tree, and a pick elsewhere must not build the trees of every chunk the ray misses.
+TEST(PickerTest, APickBoundsRejectsALargeDrawBeforeBuildingItsTree)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+
+    auto near = makeQuad(0.0, 1.0, 0.0, 1.0, u8"near");
+    auto far  = makeGrid(17, 100.0, 0.0, 1.0, 0.0f, u8"far");
+    ASSERT_GE(far->triangleCount(0u), 512u);
+    root->addChild(near);
+    root->addChild(far);
+
+    const vn::geom::spatial::Rayd near_ray(vn::math::Point3d(0.5, 0.5, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::graphics::RayIntersectionResult near_hit = vn::graphics::RayIntersection::intersectScene(near_ray, &scene);
+    ASSERT_TRUE(near_hit.hit);
+    EXPECT_EQ(near_hit.geometry, near);
+    EXPECT_FALSE(far->hasBvh(0u)) << "a ray that misses the large draw's box must not prepare its tree";
+    EXPECT_EQ(far->triangleTestCount(), 0u);
+
+    const vn::geom::spatial::Rayd far_ray(vn::math::Point3d(100.5, 0.5, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::graphics::RayIntersectionResult far_hit = vn::graphics::RayIntersection::intersectScene(far_ray, &scene);
+    ASSERT_TRUE(far_hit.hit);
+    EXPECT_EQ(far_hit.geometry, far);
+    EXPECT_TRUE(far->hasBvh(0u)) << "the first ray that reaches the large draw prepares its tree lazily";
 }
 
 // The layer mask is the CALLER's: the framework adds no bits, so a tool can exclude its own highlight overlay and the

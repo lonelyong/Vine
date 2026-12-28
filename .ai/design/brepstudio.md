@@ -620,9 +620,10 @@ flowchart LR
   visible item of the active domain and Escape clears all selection while keeping the domain; multiple occurrences
   and placed bodies can be selected and structure-panel Shift ranges extend/remove occurrence selection; the view's
   `SelectionSummary` feeds the left status readout with a single name or a simple count-and-noun phrase (no total); highlight uses material switch for all-selected
-  placements/selected occurrences/selected bodies and overlay for partial element selection; hidden
-  occurrences/ancestors and placements gate visibility, selection pruning and pickability; frame_selection frames the
-  union of selected occurrence boxes.
+  placements/selected occurrences (including an assembly occurrence's descendant placements) and selected bodies, and
+  overlay for partial element selection; occurrence and body clicks resolve the nearest visible face or edge
+  placement, so Edge mode and edge silhouettes stay pickable; hidden occurrences/ancestors and placements gate
+  visibility, selection pruning and pickability; frame_selection frames the union of selected occurrence boxes.
 - **Constraints** (C3, C7): selection view state only; no selection state in graphics/models (framework mechanics in `appfw`); no per-element draw
   storm; product-private view code under `BrepDisplayMap.hpp` / `BrepSelection.hpp` / `BrepScene.hpp` / `BrepHighlight.hpp` (MeshStudio is mesh-only).
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
@@ -630,6 +631,8 @@ flowchart LR
   hidden elements.
 - **Acceptance** (T4): `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`,
   `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`,
+  `BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`,
+  `BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`,
   `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`,
   `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`,
   `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`,
@@ -1092,7 +1095,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T12 | Display precision config/read parameters: config defaults seed the prepared declaration/dialog, accepted values apply to that document only (config unchanged), cancel opens nothing, invalid stored config falls back, non-interactive/programmatic opens use defaults, edit/reload keep document options and reload does not prompt or take current config | `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`, `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`, `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` |
 | T13 | The View page sits after Edit and offers both panels with icons; clicking a toggle hides/restores its panel, a panel collapsed by itself unchecks its toggle, no View page is added without a docked panel, and both panel icon paths resolve | `BrepStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `BrepStudioRibbonTest.NoViewPageWithoutADockedPanel`, `BrepStudioRibbonTest.EveryPanelPictureResolves` |
-| T14 | Display mode switches Edge/TopoDS_Face/Edge+Face over the built face/edge scene roots, hides the unused kind from rendering/picking/selection, prunes occurrences with no remaining visible placement, survives a content rebuild, and the right-side status-bar action sits after the selection-mode action, follows the current B-rep view, syncs across document switches, hides for non-B-rep/no view, outlives window teardown and changes no config/document state | `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`, `BrepStudioTest.DisplayModePrunesOccurrenceWhenNoShownGeometryRemains`, `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments`, `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction`, `BrepDisplayStatusPresenterTest.OutlivesItsWindowAfterExternalRemoval` |
+| T14 | Display mode switches Edge/TopoDS_Face/Edge+Face over the built face/edge scene roots, hides the unused kind from rendering/picking/selection (occurrence and body picks included), prunes occurrences with no remaining visible placement, survives a content rebuild, and the right-side status-bar action sits after the selection-mode action, follows the current B-rep view, syncs across document switches, hides for non-B-rep/no view, outlives window teardown and changes no config/document state | `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`, `BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`, `BrepStudioTest.DisplayModePrunesOccurrenceWhenNoShownGeometryRemains`, `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments`, `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction`, `BrepDisplayStatusPresenterTest.OutlivesItsWindowAfterExternalRemoval` |
 
 ## 9. Status and Evolution
 

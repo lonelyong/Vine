@@ -33,3 +33,14 @@
   generic line picking with bounds rejection and local-space conformal walks, shared per-body display range tables,
   and an address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2). The fixed-fixture
   200,000-face/edge benchmark, chunk-budget tuning and the measured decision on a lazy generic line tree remain open.
+
+## 4. Tessellation-cache record copies on cache hits
+
+- **Trigger**: the fixed-machine large-assembly benchmark of item 3, or an edit/reload measurement on a multi-body
+  assembly, shows the per-body record copies in `TessellationCache` or the cache lock as a visible cost.
+- **What**: `TessellationCacheAccess::lookup()` and `store()` copy each body's `ElementRecord` vectors under the cache
+  mutex, and `tessellateToAssembly()` copies them again when rebasing `ElementSpan::entry` to the projection's global
+  entry index. The copy is structural while a `brep::TopologyMap` stores absolute projection entry indices; removing it
+  needs either relative spans (a public `TopologyMap` contract change) or an immutable shared per-body projection (a
+  cache API change). It is recorded rather than changed because no measured cost exists yet
+  (`../research/graphics-2026-12-28-review-63-brep-display-and-pick-path.md` §5).

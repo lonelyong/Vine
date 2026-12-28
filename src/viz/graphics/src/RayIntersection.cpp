@@ -64,21 +64,6 @@ Vec3d faceNormal(const Vec3d& a, const Vec3d& b, const Vec3d& c)
 Vec3d toWorld(const Mat4d& m, double x, double y, double z);
 
 /**
- * @brief Computes the local AABB enclosing the given positions.
- *
- * @param positions Position array.
- * @return The bounding box (empty for an empty array).
- */
-Aabbd boundsOfPositions(std::span<const vn::math::Vec3f> positions)
-{
-    Aabbd box = Aabbd::empty();
-    for (const auto& p : positions) {
-        box.expandBy(Vec3d(p.x, p.y, p.z));
-    }
-    return box;
-}
-
-/**
  * @brief Transforms a local-space vertex into world space.
  *
  * Uses a Point3 multiply so the translation part of the matrix is honoured;
@@ -148,6 +133,20 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
     if (geometry == nullptr) {
         return;
     }
+    Aabbd       local_bounds = Aabbd::empty();
+    bool        bounds_ready = false;
+    const auto  may_hit = [&](const Mat4d& placement) {
+        if (!bounds_ready) {
+            local_bounds = geometry->localBounds();
+            bounds_ready = true;
+        }
+        if (!local_bounds.isValid()) {
+            return true; // no cached data box: the triangle walk still decides
+        }
+        const Aabbd world_bounds = local_bounds.transformed(placement);
+        vn::geom::spatial::RayHitd ignored;
+        return world_bounds.isValid() && world_bounds.intersectWith(ray, ignored);
+    };
     std::size_t tests = 0u;
     for (std::size_t index = 0; index < geometry->primitiveCount(); ++index) {
         const Primitive* primitive = geometry->primitive(index);
@@ -162,20 +161,30 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
         }
         const TriangleStream& stream = view.stream();
         const vn::geom::spatial::Bvh<double>* tree = geometry->bvh(index);
-        if (tree == nullptr && geometry->triangleCount(index) >= kLazyPickTreeTriangleCount) {
-            // LAZY DRAW TREE: opening a model builds no picking tree; the first pick that reaches a large draw pays
-            // its build once, and later picks share the cached tree through Geometry::bvh().
-            if (geometry->prepareBvh(index)) {
-                tree = geometry->bvh(index);
+        bool tree_checked = false;
+        const auto active_tree = [&]() -> const vn::geom::spatial::Bvh<double>* {
+            if (!tree_checked) {
+                tree_checked = true;
+                if (tree == nullptr && geometry->triangleCount(index) >= kLazyPickTreeTriangleCount) {
+                    // LAZY DRAW TREE: opening a model builds no picking tree; the first pick whose ray reaches the
+                    // draw pays its build once, and later picks share the cached tree through Geometry::bvh().
+                    if (geometry->prepareBvh(index)) {
+                        tree = geometry->bvh(index);
+                    }
+                }
             }
-        }
+            return tree;
+        };
         const auto tag = [&](RayIntersectionResult& hit, std::uint32_t instance) {
             hit.primitiveIndex = static_cast<std::uint32_t>(index);
             hit.geometry       = geometry;
             hit.instanceIndex  = instance;
         };
         if (!primitive->hasInstances()) {
-            tests += traverseMesh(stream, tree, ray, world, policy, [&](const RayIntersectionResult& hit) {
+            if (!may_hit(world)) {
+                continue;
+            }
+            tests += traverseMesh(stream, active_tree(), ray, world, policy, [&](const RayIntersectionResult& hit) {
                 RayIntersectionResult tagged = hit;
                 tag(tagged, std::numeric_limits<std::uint32_t>::max());
                 visit(tagged);
@@ -188,7 +197,11 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
             if (!matrix.has_value()) {
                 continue; // the buffer shrank under the visible count
             }
-            tests += traverseMesh(stream, tree, ray, world * *matrix, policy, [&](const RayIntersectionResult& hit) {
+            const Mat4d placement = world * *matrix;
+            if (!may_hit(placement)) {
+                continue;
+            }
+            tests += traverseMesh(stream, active_tree(), ray, placement, policy, [&](const RayIntersectionResult& hit) {
                 RayIntersectionResult tagged = hit;
                 tag(tagged, static_cast<std::uint32_t>(instance));
                 visit(tagged);
@@ -282,15 +295,6 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
     MeshWalk walk;
     if (stream.positions().empty()) {
         return walk;
-    }
-    if (tree == nullptr) {
-        const Aabbd local_bounds = boundsOfPositions(stream.positions());
-        if (local_bounds.isValid()) {
-            vn::geom::spatial::RayHitd world_hit;
-            if (!local_bounds.transformed(world).intersectWith(ray, world_hit)) {
-                return walk; // the world-space box is the cheap rejection; the mesh itself is tested in local space
-            }
-        }
     }
 
     // Copy first: invert() reports failure by returning false and leaving the matrix as it was

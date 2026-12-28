@@ -144,6 +144,16 @@
 - **Face chunk extraction reuses its scratch (2026-12-28)**: `fillFaceChunkRange` keeps one `FaceExtractionScratch` per task
   (block vectors plus the per-node normal accumulation) and uses the planning pass's face bounds for `ElementSpan::bounds`,
   so a body with hundreds of thousands of faces does not allocate four vectors per face or rescan positions for bounds.
+- **Edge chunk extraction pools points per task (2026-12-28)**: `extractEdgePolylines` appends into one flat `Vec3f` pool
+  per parallel task and records a per-edge `EdgeRange`; chunk packing copies each range once, with no per-edge vector.
+- **Triangle pick bounds gate the lazy tree (2026-12-28)**: `RayIntersection` checks `Geometry::localBounds()` transformed
+  by each placement before `prepareBvh()`, so a pick builds only the draw trees its ray can reach, and the non-tree walk
+  reuses the cached box instead of rescanning positions. Witness: `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`.
+- **BrepStudio part/body picking sees both scenes (2026-12-28)**: `BrepRenderView::pickVisiblePlacement` picks the nearest
+  visible face or edge placement; Edge mode and edge silhouettes stay selectable for occurrence/body domains. A selected
+  assembly occurrence's highlight walks the descendant model nodes (the old model-node skip was only meaningful for a
+  part-owned-leaf tree). Witnesses: `BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`,
+  `BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`.
 - Race / lifetime gate: `scripts/tsan_check.sh` (`build-tsan`, `-fsanitize=thread`; only **0 warnings** passes). It has caught
   the use-after-free in `removePass` and "`*collectRenderCommands(...)` straight into a range-for" (the temporary `shared_ptr` dies when the range
   initialisation ends).
