@@ -61,8 +61,15 @@ enum Column
     kCancelColumn,
 };
 
-/// Narrow fixed action column holding one compact glyph button, not a text button that widens the column.
-constexpr int kCancelColumnWidthPx = 32;
+/// Fixed action column holding one compact glyph button, with a little breathing room around it.
+constexpr int kCancelColumnWidthPx = 36;
+/// Weights of the two flexible columns: the width left by the content-sized columns is split Task : Stage in this
+/// ratio.
+constexpr int kTaskColumnWeight = 2;
+constexpr int kStageColumnWeight = 1;
+/// Minimum width of each flexible column; once both no longer fit, the header turns wider than the viewport and the
+/// tree shows its horizontal scrollbar instead of squeezing them further.
+constexpr int kFlexibleColumnMinWidthPx = 60;
 /// Square glyph button inside a row, matching the status bar's cancel control.
 constexpr int kCancelButtonSizePx = 20;
 /// Row height with breathing room around the compact cell widgets, so neither stretches to the cell's edge.
@@ -239,16 +246,28 @@ TaskListPanel::TaskListPanel(QWidget* parent)
       "QPushButton#taskCancel:pressed { background-color: rgba(127, 127, 127, 70); }"
       "QPushButton#taskCancel:disabled { background-color: transparent; }"));
 
+    // Task and Stage share the width the content-sized columns leave: QHeaderView has no weighted stretch (its
+    // Stretch sections split evenly), so both are Fixed and layoutColumns() assigns them the leftover in the
+    // configured weights whenever the header geometry or a content-sized column changes.
     QHeaderView* header = tree_->header();
     header->setStretchLastSection(false);
     header->setHighlightSections(false);
     header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    header->setSectionResizeMode(kTaskColumn, QHeaderView::Stretch);
-    header->setSectionResizeMode(kStageColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(kTaskColumn, QHeaderView::Fixed);
+    header->setSectionResizeMode(kStageColumn, QHeaderView::Fixed);
     header->setSectionResizeMode(kProgressColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(kRoleColumn, QHeaderView::ResizeToContents);
     header->setSectionResizeMode(kCancelColumn, QHeaderView::Fixed);
     header->resizeSection(kCancelColumn, kCancelColumnWidthPx);
+
+    // Both triggers fire after QHeaderView has recomputed the content-sized columns; the rebalance runs on the next
+    // event-loop turn, never inside that resize pass.
+    QObject::connect(header, &QHeaderView::geometriesChanged, root, [this] { scheduleColumnLayout(); });
+    QObject::connect(header, &QHeaderView::sectionResized, root, [this](int logical_index, int, int) {
+        if (logical_index != kTaskColumn && logical_index != kStageColumn) {
+            scheduleColumnLayout();
+        }
+    });
 
     tree_->setHeaderLabels({ toQString(vn::appfw::translate("app_shell", "Task")),
                              toQString(vn::appfw::translate("app_shell", "Stage")),
@@ -298,6 +317,59 @@ void TaskListPanel::requestRefresh()
     // Posting to the widget rather than to the panel: Qt drops a queued call whose receiver is gone, and the widget is
     // destroyed with the panel, so the call can neither outlive the widgets nor run after this object died.
     QMetaObject::invokeMethod(root, [this] { refresh(); }, Qt::QueuedConnection);
+}
+
+void TaskListPanel::scheduleColumnLayout()
+{
+    if (column_layout_scheduled_) {
+        return;
+    }
+    auto* root = impl<QWidget>();
+    if (root == nullptr) {
+        return;
+    }
+    column_layout_scheduled_ = true;
+    QMetaObject::invokeMethod(root, [this] {
+        column_layout_scheduled_ = false;
+        layoutColumns();
+    }, Qt::QueuedConnection);
+}
+
+void TaskListPanel::layoutColumns()
+{
+    QHeaderView* header     = tree_->header();
+    const int    view_width = header->viewport()->width();
+    if (view_width <= 0) {
+        return;
+    }
+
+    // The content-sized and fixed columns count first; whatever they leave is shared by the two flexible columns.
+    int content_width = 0;
+    for (int column = 0; column < header->count(); ++column) {
+        if (column != kTaskColumn && column != kStageColumn) {
+            content_width += header->sectionSize(column);
+        }
+    }
+
+    const int section_min = header->minimumSectionSize();
+    const int column_min  = qMax(kFlexibleColumnMinWidthPx, section_min);
+    const int available   = view_width - content_width;
+
+    int task_width  = column_min;
+    int stage_width = column_min;
+    if (available >= 2 * column_min) {
+        const int total_weight = kTaskColumnWeight + kStageColumnWeight;
+        task_width             = qMax(column_min, available * kTaskColumnWeight / total_weight);
+        stage_width            = available - task_width;
+        if (stage_width < column_min) {
+            stage_width = column_min;
+            task_width  = available - column_min;
+        }
+    }
+    // Otherwise both columns stop at their minimum; the header becomes wider than the viewport, so the tree's
+    // horizontal scrollbar appears rather than the columns squeezing below a readable width.
+    header->resizeSection(kTaskColumn, task_width);
+    header->resizeSection(kStageColumn, stage_width);
 }
 
 void TaskListPanel::refresh()
