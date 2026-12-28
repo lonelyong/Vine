@@ -1,7 +1,7 @@
 # graphics ViewCube: the interactive orientation display
 
 > **Status**: living
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-28
 > **Scope**: the top-right ViewCube HUD content, its 26-cell hit table, the view-attached navigation chrome (`ViewNavigationChrome` + `ViewInputRegion`) and the appfw Viewer composition. Navigation gestures themselves stay in `graphics-navigation.md`; the input-region protocol is in `graphics-interaction.md`.
 > **Sources**: `ViewCube.hpp`, `ViewOrientation.hpp`, `ViewNavigationChrome.hpp`, `ViewInputRegion.hpp`, `InputRouter.hpp`, `SceneView.hpp`, `OrbitCameraManipulator.hpp`, `BuiltinPipeline.hpp`, `ViewerOptions.hpp`, `Viewer.cpp`; `tests/test_graphics/ViewCubeTest.cpp`, `tests/test_gui/RenderControlTest.cpp`.
 > **Backlog**: `../backlog/graphics.md`
@@ -120,11 +120,14 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 
 ### 2.5 One box layout serves drawing and hit testing
 
-- What it is: `onSurfaceResized()` receives the host's logical surface size and applies the configured DPR once to
-  derive the top-right device-pixel `boxViewport()`. `cellAt()` takes pointer coordinates in the input unit, multiplies
-  by the same ratio and normalises against that device box. When the box is zero (too small), both drawing and hit
-  testing have no subject. The hit ray uses the framing camera, the one the HUD pass draws with.
-- Why: a match between screen pixels and a separate logical rectangle drifts at fractional DPR and after rounding.
+- What it is: `onSurfaceResized()` receives the host's logical surface size; the configured box side
+  (`kViewCubeBoxSize` / `setBoxSize`) and margin are logical lengths too, and the configured DPR converts surface,
+  side and margin once to derive the top-right device-pixel `boxViewport()`. `cellAt()` takes pointer coordinates in
+  the input unit, multiplies by the same ratio and normalises against that device box. When the box is zero (too
+  small), both drawing and hit testing have no subject. The hit ray uses the framing camera, the one the HUD pass
+  draws with.
+- Why: a match between screen pixels and a separate logical rectangle drifts at fractional DPR and after rounding,
+  and a box stated in device pixels shrinks physically on high-DPI displays and grows on low-DPI displays.
 - Boundary: the cube uses `detail::toDeviceSize` for the device conversion like the other HUDs; pointer events and
   `onSurfaceResized()` share the host's input unit. (`G4`, `G10`)
 
@@ -284,7 +287,7 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 |---|---|---|
 | `ViewCube` | `Object` + `FrameUpdate` + `ViewNavigationChrome`: own content, orthographic framing camera, top-right box, cell hit test and hover highlight | per-view instance; owner withdraws chrome before destruction |
 | `ViewCube::cellAt` / `hoveredCell` | pointer in input unit -> cell; hover is set only by input moves and toggles only the matching highlight block and hidden edge segments | cell band equals hover block boundary; zero box or miss answers no cell |
-| `ViewCube::boxViewport` / `onSurfaceResized` | device-pixel pass rectangle; logical surface size in, margin/DPR applied once | same numbers used by hits |
+| `ViewCube::boxViewport` / `onSurfaceResized` | device-pixel pass rectangle; logical surface size, box side and margin in, DPR applied once | same numbers used by hits |
 | `viewCubeCells` / `viewCubeOrientation` | 26-cell table and canonical orientation mapping | pure value helpers |
 | `ViewCubeCell` | sign triple with `isValid`, `featureCount`, `direction` | one value for geometry, hit and target |
 | `ViewOrientation::from` / `isValid` | normalise eye direction + up; refuse zero, non-finite or parallel | full contract in `ViewOrientation.hpp` |
@@ -320,7 +323,7 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 | C1 | The cube never stores or writes the scene camera; orientation reaches it only by mirroring the source camera. |
 | C2 | The cube's framing camera stays its own square, fixed-target-distance orthographic camera with a window wider than the cube half diagonal; scene projection/zoom are never copied. |
 | C3 | Hit testing and drawing use the same framing camera and the same device-pixel box. |
-| C4 | Pointer units convert to device pixels once through `pixel_ratio_`; a zero box has no hits. |
+| C4 | Pointer units and the logical surface, box side and margin convert to device pixels once through `pixel_ratio_`; a zero box has no hits. |
 | C5 | The view's `ViewInputRegion` is offered a press/hover only as the current transient candidate when its `contains()` is true; outside the route is unchanged. |
 | C6 | One gesture exists across tool and region; a region release-click becomes navigation's drag, never the tool's. |
 | C7 | Withdrawing the region cancels its gesture once (`Deactivated`) and clears hover; a held button remains nobody's. |
@@ -373,10 +376,11 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 
 ### 6.2 N2: pointer/box unit drift on high DPI
 
-- How it fails: the HUD pass draws a 128 device-pixel box but hit testing compares logical coordinates to it (or
+- How it fails: the HUD pass draws the box in device pixels but hit testing compares logical coordinates to it (or
   vice versa), so the click lands on the wrong corner or misses the cube at 1.5x/2x scaling.
 - How to detect it: test `cellAt` at ratio 1.5 against the normalized centre of `boxViewport()`.
-- How to prevent it: one `pixel_ratio_` converts pointer to device pixels before normalising against `box_`.
+- How to prevent it: one `pixel_ratio_` converts the surface, the box side and margin, and pointer coordinates to
+  device pixels; the box side is never pre-scaled by the caller, so the cube keeps its logical size at every DPR.
 
 ### 6.3 N3: hover swallowed while a button is down
 
@@ -481,6 +485,9 @@ frame-rate readout).
 - `PipelineRecipe`/`ViewStyle` gain `view_cube_overlay`/`show_view_cube` (defaults false/true); `BuiltinPipelineDesc`
   gains `view_cube`. Existing recipes that never touch them build the same chains. The `ViewerOptions` layout change
   moves `VN_APPFW_PLUGIN_ABI_VERSION` to 58u, so every appfw plugin is rebuilt.
+- `kViewCubeBoxSize` / `ViewCube::setBoxSize()` state a LOGICAL side (not device pixels): the layout multiplies the
+  side and margin by the configured pixel ratio, so a host that previously pre-scaled a `setBoxSize()` argument for
+  high DPI should pass the logical size instead. The header layout did not change.
 
 ## 10. References
 

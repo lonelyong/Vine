@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <brepstudio/kit/BrepDocumentPayload.hpp>
 #include <vine/appfw/Application.hpp>
@@ -12,8 +13,10 @@
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/DockPanelToggles.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/brepio/BrepLoader.hpp>
@@ -28,6 +31,7 @@
 #include "BrepStructurePanel.hpp"
 #include "BrepStudioBackstage.hpp"
 #include "BrepStudioRibbon.hpp"
+#include "BrepPanelIcons.hpp"
 
 namespace brepstudio
 {
@@ -42,6 +46,8 @@ constexpr const char8_t* kStructurePanelId = u8"brepstudio.dock.structure";
 } // namespace
 
 BrepStudioPlugin::BrepStudioPlugin() = default;
+
+BrepStudioPlugin::~BrepStudioPlugin() = default;
 
 vn::async::Task<void> BrepStudioPlugin::load(vn::appfw::PluginLoadContext* context)
 {
@@ -174,25 +180,33 @@ void BrepStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
         return;
     }
 
+    // The panels are docked on screen as before, but each offers its own picture and joins the View page's Document
+    // group, so closing one with its X hides it and the toggle brings it back.
+    std::vector<vn::appfw::gui::DockPanel*> panels;
+
     auto* info = new BrepInfoPanel();
-    if (docks->createPanel(kInfoPanelId, vn::appfw::translate("brepstudio", "Information"), info,
-                           vn::appfw::gui::DockAreas::Right) == nullptr) {
-        delete info;
+    if (auto* info_dock = docks->createPanel(kInfoPanelId, vn::appfw::translate("brepstudio", "Information"), info,
+                                             vn::appfw::gui::DockAreas::Right)) {
+        info_dock->setIcon(vn::appfw::gui::Icon(kInfoPanelIcon));
+        info->followDocumentManager(*documents);
+        panels.push_back(info_dock);
     }
     else {
-        info->followDocumentManager(*documents);
+        delete info;
     }
 
     auto* structure = new BrepStructurePanel();
-    if (docks->createPanel(kStructurePanelId, vn::appfw::translate("brepstudio", "Structure"), structure,
-                           vn::appfw::gui::DockAreas::Left) == nullptr) {
-        delete structure;
+    if (auto* structure_dock = docks->createPanel(kStructurePanelId, vn::appfw::translate("brepstudio", "Structure"),
+                                                  structure, vn::appfw::gui::DockAreas::Left)) {
+        structure_dock->setIcon(vn::appfw::gui::Icon(kStructurePanelIcon));
+        structure->follow(*documents, window);
+        panels.push_back(structure_dock);
     }
     else {
-        structure->follow(*documents, window);
+        delete structure;
     }
 
-    installBrepStudioRibbon(window, app.commandPolicy());
+    panel_toggles_   = installBrepStudioRibbon(window, app.commandPolicy(), panels);
     backstage_pages_ = installBrepStudioBackstage(window, app.commandPolicy());
 }
 

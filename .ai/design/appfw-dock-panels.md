@@ -532,8 +532,8 @@ structure-panel case pin the rule, including the page override case.
 ### 9.2 Known gaps and backlog
 
 - No layout persistence: a window's arrangement is not saved or restored (`saveLayout()` / `applyLayout()` are unused).
-- Only RobotStudio offers toggles; MeshStudio's panels are always on screen and are not closable, so they need
-  nothing yet.
+- RobotStudio and BrepStudio offer toggles on their own View pages; MeshStudio's panels are always on screen and are
+  not closable, so they need nothing yet.
 - `removePanel()` destroys a panel while it is shown; a product that removes a visible panel should collapse first
   if it wants the layout left tidy.
 

@@ -22,7 +22,8 @@ class Geometry;
 class Light;
 class Scene;
 
-/// @brief Default side of the ViewCube's square box, in DEVICE pixels (the unit the HUD pass viewport uses).
+/// @brief Default side of the ViewCube's square box, in LOGICAL pixels (converted to device pixels through the
+/// configured pixel ratio when the box is laid out).
 inline constexpr int kViewCubeBoxSize = 128;
 
 /**
@@ -115,10 +116,11 @@ VN_GRAPHICS_API std::optional<ViewOrientation> viewCubeOrientation(ViewCubeCell 
  * - HIT TEST AND HIGHLIGHT ARE ONE ANSWER: `cellAt()` uses the framing camera that draws the cube and returns the
  *   cell under a pointer position; `onMove` highlights exactly that cell, and `onRelease` submits the cell under the
  *   release point. Pressing does not change anything.
- * - LAYOUT: `onSurfaceResized()` receives the LOGICAL surface size the host reports, while `boxViewport()` returns
- *   the DEVICE-pixel rectangle the HUD pass draws into. `cellAt()` takes pointer coordinates in the host input
- *   unit (the same unit as `onSurfaceResized`) and converts through the pixel ratio against `boxViewport()`, so a
- *   high-DPI display cannot make the hit rectangle disagree with the drawn one.
+ * - LAYOUT: `onSurfaceResized()` receives the LOGICAL surface size the host reports; the configured box side and
+ *   margin are LOGICAL lengths too, converted with it through the pixel ratio into the DEVICE-pixel rectangle
+ *   `boxViewport()` states for the HUD pass. `cellAt()` takes pointer coordinates in the host input unit (the same
+ *   unit as `onSurfaceResized`) and converts through the same pixel ratio against `boxViewport()`, so a high-DPI
+ *   display neither changes the cube's apparent size nor makes the hit rectangle disagree with the drawn one.
  * - OWNERSHIP: like every overlay content object, the cube is BORROWED by the chain and the view. The component that
  *   owns the view (appfw's Viewer or a low-level host) keeps the cube alive, attaches it through
  *   `SceneView::setNavigationChrome()` while its overlay is live, and withdraws it before either side is destroyed.
@@ -142,9 +144,13 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
 
   public:
     /**
-     * @brief Sets the on-screen box side in DEVICE pixels.
+     * @brief Sets the on-screen box side in LOGICAL pixels.
      *
-     * @param size Positive side length (default kViewCubeBoxSize).
+     * @details
+     * - The side is converted once through the configured pixel ratio when the device-pixel box is laid out, so it
+     *   keeps the same apparent size on high-DPI displays.
+     *
+     * @param size Positive logical side length (default kViewCubeBoxSize).
      */
     void setBoxSize(int size);
 
@@ -210,8 +216,9 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
      * @brief Re-anchors the cube's box to the top-right corner for a new logical surface size.
      *
      * @details
-     * - The size is the LOGICAL size the host reports to the view (the same number the pointer events use); the
-     *   configured pixel ratio is applied here exactly once when the device viewport is derived.
+     * - The size is the LOGICAL size the host reports to the view (the same number the pointer events use), and the
+     *   configured box side and margin are logical lengths; the configured pixel ratio converts all of them here
+     *   exactly once when the device viewport is derived.
      *
      * @param width  Surface width in logical pixels.
      * @param height Surface height in logical pixels.

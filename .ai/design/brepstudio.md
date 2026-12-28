@@ -6,10 +6,10 @@
 > with occurrence/body/face/edge selection/highlight/status summary, delete/modify-face/undo/redo/reload/frame/export_mesh
 > commands with progress/cancellation and the standalone CLI convert action, structure/information panels with
 > assembly/part/body rows, stable-id shared-subassembly product structure, derived mesh export with
-> all/visible/selected scopes and the Export Backstage page, the Edit ribbon, the `brepstudio-cli` console front end,
-> STEP source save/save-as through the registered `step` format, truthful dirty baseline and the product close/quit
-> question; arbitrary replace-face remains backlog `BS8`)
-> **Last verified**: 2026-12-27
+> all/visible/selected scopes and the Export Backstage page, the Edit ribbon and the View page's panel toggles, the
+> `brepstudio-cli` console front end, STEP source save/save-as through the registered `step` format, truthful dirty
+> baseline and the product close/quit question; arbitrary replace-face remains backlog `BS8`)
+> **Last verified**: 2026-12-28
 > **Scope**: the `brepstudio` product: GUI and console front ends, a product library, a content plugin, one `brep`
 > document type owning an editable assembly source and its derived display, element selection and face editing
 > (delete, planar normal offset; arbitrary replace-face is backlog `BS8`), asynchronous edit pipeline and progress
@@ -474,6 +474,23 @@ flowchart LR
   command; configuration seeds the prompt/next open only; the format read never consults `ConfigManager`; the
   document does not re-tessellate when config changes mid-session.
 
+### 2.12 A closed panel keeps a place on the View page (G1, G7, G12)
+
+- **What**: `installBrepStudioRibbon()` adds the product's View page (`brepstudio.tab.view`, title `View`, role `View`)
+  after the Edit tab (`brepstudio.tab.brep`) and places one `Document` group on it whose `DockPanelToggles` offer the
+  docked Information and Structure panels (`DockPanelToggles`, `appfw-dock-panels.md` 2.6). Each panel states its own
+  picture through `DockPanel::setIcon()` using the two paths in `BrepPanelIcons.hpp`; the plugin keeps the returned
+  toggle owner (`BrepStudioPlugin::panel_toggles_`) for the window's lifetime. A page whose panels all failed to dock
+  is not added, and a host without a ribbon bar installs nothing.
+- **Why**: `appfw-dock-panels.md` 2.3 makes closing a panel hide it instead of destroying it, so the window owes the
+  user the way back; the product's editing tab is the subject of edits, not the window's arrangement, and the shell's
+  `vine.tab.render` page is the render pipeline rather than product docks. One toggle group is enough because both
+  panels show the current document (`G12`); the panel's own toggle rule and the toggle's subscription to
+  `onScreenChanged` keep the check state truthful after the panel's X button.
+- **Boundary**: the group, its buttons and their labels stay the product's surface; `DockPanelToggles` only wires them
+  and owns the subscriptions; the plugin owns the toggle object and must not outlive its panels or buttons. The panels
+  keep their existing start state (docked and on screen at launch), unlike RobotStudio's start-hidden panels.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -489,6 +506,7 @@ flowchart LR
 | F7 | Reload and truthful save/export | reload source on success; STEP source save/save-as; derived mesh export with all/visible/selected scope; dirty close/quit question | in place (reload, writable `step` format/save baseline, `export_mesh`, close/quit question) |
 | F8 | Console front end and standalone convert action | `brepstudio-cli` declares `convert <input> <output> [--format] [--encoding]` as an explicit standalone product action (not a command); it reads a B-rep file and writes a derived mesh in the resolved format without a document/plugin/GUI host | in place |
 | F9 | Display tessellation precision | product config items supply read defaults; `step`/`iges`/`brep` declare optional `deflection`/`angle` read parameters; interactive open prompts after file selection; chosen options travel in the payload/document and govern edits and reload | in place |
+| F10 | View page and panel toggles | product View page (`brepstudio.tab.view`) after Edit carries a `Document` group with one checked toggle per dock panel (Information, Structure); closing hides a panel and its toggle restores it with the panel's icon | in place |
 
 ### 3.2 F1 Product skeleton and test seams
 
@@ -713,6 +731,19 @@ flowchart LR
 - **Caveats** (N10, N11): precision options are fixed per document; changing them requires a future explicit
   re-tessellation/undo design. The angle is in radians consistently in config, dialog, declaration and read values.
 
+### 3.11 F10 View page and panel toggles
+
+- **Behaviour**: `installBrepStudioRibbon()` builds the Edit tab as before and adds `brepstudio.tab.view` (`View`,
+  role `View`) after `brepstudio.tab.brep`. The View page carries one `Document` group built with
+  `DockPanelToggles`, offering the docked Information and Structure panels in install order; a toggle is checked while
+  its panel is on screen, a click calls `DockPanel::toggleOnScreen()`, and the panel's `onScreenChanged` updates the
+  check state when the panel closes itself. The plugin sets each panel's icon from `BrepPanelIcons.hpp`, keeps the
+  returned toggle owner, and adds no View page when no panel was docked.
+- **Constraints**: `C11`.
+- **Requirements**: `R14`.
+- **Acceptance**: `T13`.
+- **Caveats**: `N12`.
+
 ## 4. Public Interface
 
 ### 4.1 Existing framework and library contracts
@@ -753,6 +784,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | `modify_face` | command: offset one selected planar face along its outward normal by a signed `distance` through `brep::offsetFace` and `offsetFaceInAssembly`, same worker/commit/edit/map path | implemented; requires one planar face, one `PartId`/`BodyId` body, view and non-zero `distance`; arbitrary replace-face is backlog `BS8` |
 | `frame_selection` | command: frame the union of selected occurrences and occurrences containing selected elements | implemented; view-only |
 | `reload_document` | command: reread recorded source on worker; replace source+projection only on success | implemented; product document command |
+| `installBrepStudioRibbon()` | installs the Edit tab and the product's View page (`brepstudio.tab.view`) with one `Document` group of `DockPanelToggles` for the docked Information/Structure panels; returns the toggle owner, or nullptr when no panel docked | implemented in `BrepStudioRibbon.hpp/.cpp`; icons in `BrepPanelIcons.hpp`; installed by `BrepStudioPlugin::installGuiContributions()` |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -784,6 +816,9 @@ Full signatures live in the owning headers when implemented; this table records 
   parameters are declared through the framework mechanism (`appfw-format-read-parameters.md`), and the document
   payload/document owns the chosen options for its lifetime. No `deflection`/`angle` parameter or config lookup enters
   appfw, `open_document`'s declaration, or the format `read` callback's config access.
+- `C11` BrepStudio docks its Information and Structure panels, states their pictures in `BrepPanelIcons.hpp`, and
+  offers them through one `Document` group of `DockPanelToggles` on `brepstudio.tab.view` after the Edit tab; the
+  plugin keeps the toggle owner for the window lifetime.
 
 ### 5.2 Requirements (R#)
 
@@ -824,6 +859,9 @@ Full signatures live in the owning headers when implemented; this table records 
   written back to config, cancel/refusal installs nothing, non-interactive/programmatic opens use defaults,
   invalid stored config falls back to the tessellation defaults, and edit/reload keep the document's stored options
   (reload never re-reads config or prompts).
+- `R14` The BrepStudio View page offers one checked toggle per docked Information/Structure panel with the panel's
+  title and picture; a click hides or restores its panel, a panel closed by its own X unchecks its toggle, and no View
+  page is added when no panel was docked.
 
 ### 5.3 Invariants (N#)
 
@@ -852,6 +890,8 @@ Full signatures live in the owning headers when implemented; this table records 
   undo/redo snapshots carry no options because no current operation changes them.
 - `N11` `TessellationOptions::angle` and the product config/dialog/read parameter `angle` are radians everywhere; the
   product does not expose a second degree spelling.
+- `N12` The plugin keeps the View page's `DockPanelToggles` owner alive until the window and its buttons are gone; the
+  toggle object is destroyed no earlier than its buttons and no later than its panels.
 
 ## 6. Caveats and Traps
 
@@ -972,6 +1012,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T10 | Console front end and standalone convert action: version/list session commands, generated action usage/help, STEP->STL by extension, explicit `--format` override, invalid encoding/no-format caller errors write nothing, a stopped kit run writes nothing; convert is not a session command | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting` |
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T12 | Display precision config/read parameters: config defaults seed the prepared declaration/dialog, accepted values apply to that document only (config unchanged), cancel opens nothing, invalid stored config falls back, non-interactive/programmatic opens use defaults, edit/reload keep document options and reload does not prompt or take current config | `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`, `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`, `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` |
+| T13 | The View page sits after Edit and offers both panels with icons; clicking a toggle hides/restores its panel, a panel collapsed by itself unchecks its toggle, no View page is added without a docked panel, and both panel icon paths resolve | `BrepStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `BrepStudioRibbonTest.NoViewPageWithoutADockedPanel`, `BrepStudioRibbonTest.EveryPanelPictureResolves` |
 
 ## 9. Status and Evolution
 
@@ -997,7 +1038,9 @@ Replace/Add/Remove/Toggle), multi-occurrence/body selection and range/select-all
 `PartId`/`BodyId`/`ElementId` reconciliation,
 one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
 (expanded assembly/part/body tree, occurrence-path visibility, row-selection mirror), the view's status-bar mode
-button/summary, information panel (Parts/Bodies/Faces/Edges/Triangles), Edit ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
+button/summary, information panel (Parts/Bodies/Faces/Edges/Triangles), Edit ribbon, View ribbon page with one
+toggle per panel (`brepstudio.tab.view`, whose `Document` group restores a closed Information/Structure panel), and
+Export Backstage page. The source keeps shared subassembly definitions as a
 definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
 for display. Commands `delete_face`, `modify_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection` and
 `export_mesh` are registered (module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an
@@ -1068,12 +1111,13 @@ support was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`);
   `BrepDocumentOpeners.hpp`, `BrepDisplayOptions.hpp`, `BrepRead.hpp`, `BrepDisplayMap.hpp`, `BrepSelection.hpp`,
   `BrepScene.hpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepInfoPanel.hpp`, `BrepStructurePanel.hpp`,
-  `BrepStudioRibbon.hpp/.cpp`, `BrepStudioPlugin.hpp`, `BrepStudioPlugin.cpp`, and `src/commands/` (`DeleteFaceCommand`,
+  `BrepStudioRibbon.hpp/.cpp`, `BrepPanelIcons.hpp`, `BrepStudioPlugin.hpp`, `BrepStudioPlugin.cpp`, and `src/commands/` (`DeleteFaceCommand`,
   `BrepReloadDocumentCommand`, `BrepFrameSelectionCommand`, `UndoEditCommand`, `RedoEditCommand`, `BrepCommandSupport`).
 - Product-session close/quit policy shared with RobotStudio: `src/apps/common/vine/apps/CloseQuestion.hpp`,
   `src/apps/common/src/CloseQuestion.cpp` (`ProductSession`).
 - Tests: `tests/test_brepstudio/BrepStudioKitTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`,
-  `tests/test_cli/BrepStudioConvert.cmake`, `tests/test_cli/brep_fixture/BrepStepFixture.cpp`.
+  `tests/test_gui/BrepStudioRibbonTest.cpp`, `tests/test_cli/BrepStudioConvert.cmake`,
+  `tests/test_cli/brep_fixture/BrepStepFixture.cpp`.
 - Reference product composition and kit pattern: `src/apps/meshstudio/`, `src/apps/robotstudio/`.
 - B-rep source and display edge points: `src/base/brep/sdk/vine/brep/`, `src/loaders/brepio/`, and BrepStudio's own
   `BrepDisplayMap.hpp`/`BrepSelection.hpp`/`BrepScene.hpp`/`BrepHighlight.hpp`/`BrepPickTool.hpp`.

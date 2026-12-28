@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include <vine/appfw/Plugin.hpp>
 
 #include "BrepStudioBackstage.hpp"
@@ -14,6 +16,7 @@ class Application;
 namespace vn::appfw::gui
 {
 
+class DockPanelToggles;
 class MainWindow;
 
 } // namespace vn::appfw::gui
@@ -28,14 +31,19 @@ namespace brepstudio
  * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats (STEP also writable) with the
  *   product display precision config/read parameters, product commands (`delete_face`, `modify_face`, undo/redo,
  *   reload, frame, export_mesh) and the standalone CLI `convert` action. A host
- *   with `Widgets`/`Render` also gets the 3D view, structure/information panels, Edit ribbon tab, Export Backstage
- *   page, and the dirty-document close/quit question.
+ *   with `Widgets`/`Render` also gets the 3D view, structure/information panels, Edit and View ribbon tabs,
+ *   Export Backstage page, and the dirty-document close/quit question.
  * - The document, view and panels are plugin-private; the editable source/projection rules live in
  *   `brepstudio::Kit` and the B-rep modules. Opening files is the shell's registered format flow.
  */
 class BrepStudioPlugin : public vn::appfw::Plugin {
   public:
     BrepStudioPlugin();
+
+    /**
+     * @brief Releases the View page's panel toggles (defined beside their definition, so the header stays light).
+     */
+    ~BrepStudioPlugin() override;
 
   public:
     vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;
@@ -91,6 +99,9 @@ class BrepStudioPlugin : public vn::appfw::Plugin {
 
     /// Backstage page owners; the page widget belongs to the Backstage, the wrapper/action to this plugin.
     BrepStudioBackstage backstage_pages_;
+
+    /// Owner of the View page's panel toggles, kept alive for the window's lifetime.
+    std::unique_ptr<vn::appfw::gui::DockPanelToggles> panel_toggles_;
 };
 
 } // namespace brepstudio

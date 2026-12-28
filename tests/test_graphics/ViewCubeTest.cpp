@@ -738,9 +738,10 @@ TEST(ViewCubeTest, HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio)
     cube->onFrame(vn::graphics::FrameContext{});
 
     const auto box = cube->boxViewport();
-    EXPECT_EQ(box.x, 456);
-    EXPECT_EQ(box.y, 16);
-    EXPECT_EQ(box.width, 128);
+    EXPECT_EQ(box.width, 192) << "the logical box side keeps its apparent size at 1.5 DPR";
+    EXPECT_EQ(box.height, 192);
+    EXPECT_EQ(box.x, 600 - 24 - 192) << "the margin is a logical length too";
+    EXPECT_EQ(box.y, 24);
     const double logical_centre_x = (static_cast<double>(box.x) + static_cast<double>(box.width) * 0.5) / 1.5;
     const double logical_centre_y = (static_cast<double>(box.y) + static_cast<double>(box.height) * 0.5) / 1.5;
     const auto   centre           = cube->cellAt(logical_centre_x, logical_centre_y);

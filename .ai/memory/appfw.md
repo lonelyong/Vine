@@ -646,6 +646,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   check state through it - the object must outlive its buttons, and a panel must outlive its toggle.
 - A START STATE IS THE INSTALLER'S STATEMENT: dock every panel first, then collapse the ones that start hidden, or the
   side carries one splitter per panel on the way in.
+- BrepStudio docks its Information and Structure panels visible at start and offers them on `brepstudio.tab.view`
+  after its Edit tab (one `Document` group of `DockPanelToggles`); closing a panel hides it and its toggle restores
+  it. Product-private panel icon headers must not share RobotStudio's `PanelIcons.hpp` include name (BrepStudio uses
+  `BrepPanelIcons.hpp`).
 
 ## Commands
 

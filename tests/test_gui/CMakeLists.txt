@@ -114,6 +114,9 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/UndoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/RedoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.cpp
+            # The product's ribbon contribution: the Edit tab and the View page's panel toggles are ordinary code the
+            # cases drive through the same installer the plugin calls.
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioRibbon.cpp
             # The product's Backstage contribution: the Export page binds `export_mesh` and withdraws by provider.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
             # The product's dirty-document close/quit wording and wrappers over the shared ProductSession policy.

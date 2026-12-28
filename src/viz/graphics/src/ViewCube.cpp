@@ -45,7 +45,7 @@ static_assert(kOrthoHalfExtent > kCubeHalf * 1.74, "the parallel window must con
 /// Depth range around the framing distance (the cube spans [kFramingDistance - sqrt(3), kFramingDistance + sqrt(3)]).
 constexpr double kNearPlane           = 0.5;
 constexpr double kFarPlane            = 12.0;
-/// Device-pixel margin around the cube box (the same unit as the box itself, like the axis gizmo).
+/// Logical-pixel margin around the cube box (the same unit as the box side, converted through the pixel ratio).
 constexpr int kMarginPixels           = 16;
 /// A coordinate at or beyond this fraction of the half extent counts as part of an edge or corner hit band.
 /// 0.62 leaves a 62% central face block and 19% wide edge/corner strips: large enough to read and click on both
@@ -664,21 +664,26 @@ void ViewCube::onSurfaceResized(const int width, const int height)
         return;
     }
 
-    const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ surface_w_, surface_h_ }, detail::PixelRatio{ pixel_ratio_ });
+    const detail::PixelRatio ratio{ pixel_ratio_ };
+    const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ surface_w_, surface_h_ }, ratio);
     if (!device.isValid()) {
         box_ = Viewport{};
         return;
     }
 
-    const int available_width  = device.width - 2 * kMarginPixels;
-    const int available_height = device.height - 2 * kMarginPixels;
+    // The box side and the margin are LOGICAL lengths like the surface: the same ratio converts them once, so the
+    // cube keeps its apparent size on high-DPI displays instead of shrinking with the pixel grid.
+    const int margin_px        = detail::toDeviceSize(detail::LogicalSize{ kMarginPixels, kMarginPixels }, ratio).width;
+    const int requested_side   = detail::toDeviceSize(detail::LogicalSize{ size_px_, size_px_ }, ratio).width;
+    const int available_width  = device.width - 2 * margin_px;
+    const int available_height = device.height - 2 * margin_px;
     const int fitted           = std::min(available_width, available_height);
-    const int side             = fitted > 0 ? std::min(size_px_, fitted) : 0;
+    const int side             = fitted > 0 ? std::min(requested_side, fitted) : 0;
     if (side <= 0) {
         box_ = Viewport{};
         return;
     }
-    box_ = Viewport{ area_x_ + device.width - kMarginPixels - side, area_y_ + kMarginPixels, side, side };
+    box_ = Viewport{ area_x_ + device.width - margin_px - side, area_y_ + margin_px, side, side };
 }
 
 std::optional<ViewCubeCell> ViewCube::cellAt(const double x, const double y) const

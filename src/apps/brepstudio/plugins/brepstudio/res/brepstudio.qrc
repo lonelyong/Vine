@@ -11,5 +11,7 @@
         <file alias="select_edge.svg">icons/select_edge.svg</file>
         <file alias="select_face.svg">icons/select_face.svg</file>
         <file alias="select_part.svg">icons/select_part.svg</file>
+        <file alias="info.svg">icons/info.svg</file>
+        <file alias="structure.svg">icons/structure.svg</file>
     </qresource>
 </RCC>
