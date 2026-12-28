@@ -37,6 +37,7 @@
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/brep/Edit.hpp>
 
+#include "BrepDisplayMode.hpp"
 #include "BrepDocument.hpp"
 #include "BrepHighlight.hpp"
 #include "BrepPickTool.hpp"
@@ -68,6 +69,9 @@ namespace brepstudio
  * - After a document edit the view applies the document's `lastElementTransition()` (`ElementMap`), drops addresses
  *   no longer present or visible in the new revision, and prunes hidden occurrence/element selections. Undo/redo/reload
  *   reconcile by source identity alone. Selection and visibility stay view state and never enter the document.
+ * - The view also owns one temporary `BrepDisplayMode` (`Edge`, `Face`/`TopoDS_Face`, or the default `EdgeAndFace`)
+ *   that hides the unused face or edge scene root without rebuilding the scene or document; hidden-kind placements
+ *   are neither pickable nor kept selected, and every rebuild re-applies the mode.
  */
 class BrepRenderView final : public vn::appfw::gui::DocumentView,
                              public vn::appfw::gui::View3D,
@@ -286,6 +290,44 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         return selection_;
     }
 
+    /// @return This view's current B-rep display mode (default `EdgeAndFace`).
+    BrepDisplayMode displayMode() const noexcept
+    {
+        return display_mode_;
+    }
+
+    /**
+     * @brief Switches this view's temporary B-rep display mode.
+     *
+     * @details
+     * - `Edge` shows only edge geometry, `Face` (offered as `TopoDS_Face`) shows only faces and `EdgeAndFace` shows
+     *   both. The mode switches visibility of the already-built face/edge scene roots, so no re-tessellation, document
+     *   edit, undo entry or dirty change results; picking and selection follow the same visibility gate as hidden
+     *   occurrences, so selected elements of the hidden kind are pruned while visible selections stay.
+     * - A scene rebuild after an edit, undo/redo or reload re-applies the mode. The mode is view state only: it is
+     *   never written to configuration, payload or save data, and a new view starts at `EdgeAndFace`.
+     *
+     * @param mode New display mode.
+     */
+    void setDisplayMode(BrepDisplayMode mode)
+    {
+        if (display_mode_ == mode) {
+            return;
+        }
+        display_mode_ = mode;
+        scene_.setDisplayMode(display_mode_);
+        const SelectionChange change = pruneSelectionVisibility();
+        if (change.any()) {
+            emitSelectionChange(change);
+        }
+        // The visible placement set changed even when no selection was pruned, so restore/reapply highlights too.
+        refreshHighlights();
+        displayModeChanged.trigger(*this);
+        if (control_ != nullptr) {
+            control_->renderFrame();
+        }
+    }
+
     /// @return Current scene display map (placements and source element addresses).
     const BrepDisplayMap& displayMap() const noexcept
     {
@@ -346,6 +388,9 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
     /// Fires once after any selection fact changes (active domain, occurrence, placed-body or element set).
     vn::Signal<BrepRenderView&> selectionChanged;
+
+    /// Fires once after this view's display mode changes; a same-mode set raises no event.
+    vn::Signal<BrepRenderView&> displayModeChanged;
 
     /**
      * @brief Selects or modifies one source occurrence path when it is visible in the projected scene.
@@ -696,7 +741,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             return;
         }
 
-        scene_.build(assembly, display);
+        scene_.build(assembly, display, display_mode_);
         if (!scene_.hasRoots()) {
             if (auto scene = view_->scene()) {
                 scene->setRoot(vn::sptr<vn::graphics::Node>{});
@@ -981,6 +1026,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     std::unordered_set<vn::brep::OccurrencePath, vn::brep::OccurrencePathHash> hidden_;
     std::vector<vn::appfw::gui::SelectionDomainOption>          selection_domain_options_;
     vn::String                                                 selection_summary_cache_;
+    BrepDisplayMode                                            display_mode_{ kBrepDefaultDisplayMode };
     bool                                                       fitted_{ false };
     bool                                                       opening_domain_applied_{ false };
 };

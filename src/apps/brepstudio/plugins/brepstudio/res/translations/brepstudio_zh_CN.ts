@@ -108,6 +108,22 @@
         <translation>边</translation>
     </message>
     <message>
+        <source>Display mode</source>
+        <translation>显示模式</translation>
+    </message>
+    <message>
+        <source>What the view displays</source>
+        <translation>视图显示内容</translation>
+    </message>
+    <message>
+        <source>TopoDS_Face</source>
+        <translation>纯面（TopoDS_Face）</translation>
+    </message>
+    <message>
+        <source>Edge + Face</source>
+        <translation>边+面</translation>
+    </message>
+    <message>
         <source>Face</source>
         <translation>面</translation>
     </message>

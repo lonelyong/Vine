@@ -24,6 +24,8 @@ class MainWindow;
 namespace brepstudio
 {
 
+class BrepDisplayStatusPresenter;
+
 /**
  * @brief The BrepStudio content plugin: the `brep` document type, formats, view, panels, commands and shell entries.
  *
@@ -32,7 +34,7 @@ namespace brepstudio
  *   product display precision config/read parameters, product commands (`delete_face`, `modify_face`, undo/redo,
  *   reload, frame, export_mesh) and the standalone CLI `convert` action. A host
  *   with `Widgets`/`Render` also gets the 3D view, structure/information panels, Edit and View ribbon tabs,
- *   Export Backstage page, and the dirty-document close/quit question.
+ *   Export Backstage page, the right-side display-mode status action and the dirty-document close/quit question.
  * - The document, view and panels are plugin-private; the editable source/projection rules live in
  *   `brepstudio::Kit` and the B-rep modules. Opening files is the shell's registered format flow.
  */
@@ -102,6 +104,9 @@ class BrepStudioPlugin : public vn::appfw::Plugin {
 
     /// Owner of the View page's panel toggles, kept alive for the window's lifetime.
     std::unique_ptr<vn::appfw::gui::DockPanelToggles> panel_toggles_;
+
+    /// Status-bar display-mode switcher following the current B-rep view; withdrawn on unload.
+    std::unique_ptr<BrepDisplayStatusPresenter> display_status_presenter_;
 };
 
 } // namespace brepstudio

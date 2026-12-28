@@ -12,10 +12,13 @@
 #include <utility>
 #include <vector>
 
+#include <QAction>
 #include <QCoreApplication>
 #include <QHeaderView>
 #include <QLabel>
+#include <QMenu>
 #include <QString>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QWidget>
 
@@ -30,11 +33,15 @@
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
+#include <vine/appfw/gui/Control.hpp>
+#include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
+#include <vine/appfw/gui/StatusBarItem.hpp>
 #include <vine/brep/Assembly.hpp>
 #include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
@@ -58,6 +65,8 @@
 
 #include "BrepCloseQuestion.hpp"
 #include "BrepDisplayMap.hpp"
+#include "BrepDisplayMode.hpp"
+#include "BrepDisplayStatusPresenter.hpp"
 #include "BrepDocument.hpp"
 #include "BrepDocumentOpeners.hpp"
 #include "BrepHighlight.hpp"
@@ -172,6 +181,38 @@ BoxScene makeSharedSubassemblyScene()
     auto display = vn::brep::tessellateToAssembly(*assembly, options);
     return BoxScene{ std::move(assembly), std::move(display) };
 }
+
+class PlainDocument final : public vn::appfw::Document {
+  public:
+    vn::String typeId() const override
+    {
+        return vn::String(u8"plain");
+    }
+
+    vn::String title() const override
+    {
+        return vn::String(u8"plain");
+    }
+
+    bool isDirty() const override
+    {
+        return false;
+    }
+};
+
+class PlainView final : public vn::appfw::gui::DocumentView {
+  public:
+    explicit PlainView(vn::appfw::Document& document)
+      : DocumentView(document, new QWidget())
+    {}
+
+    vn::appfw::gui::UIElement* content() override
+    {
+        return this;
+    }
+
+    void activate() override {}
+};
 
 class BrepStudioFixture {
   public:
@@ -520,6 +561,263 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge);
     fixture.view_->clearSelection();
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge) << "clearSelection keeps the active selection domain";
+}
+
+TEST(BrepStudioTest, DisplayModeGatesRenderedKindPickingAndSelection)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    EXPECT_EQ(fixture.view_->displayMode(), BrepDisplayMode::EdgeAndFace);
+
+    const auto main_scene = fixture.scene_view_->scene();
+    ASSERT_NE(main_scene, nullptr);
+    ASSERT_NE(main_scene->root(), nullptr);
+    const auto edge_scene = fixture.view_->renderControl()->viewerOptions().recipe.transparent;
+    ASSERT_NE(edge_scene, nullptr);
+    ASSERT_NE(edge_scene->root(), nullptr);
+    EXPECT_TRUE(main_scene->root()->isVisible());
+    EXPECT_TRUE(edge_scene->root()->isVisible());
+
+    std::vector<BrepDisplayMode> changes;
+    auto connection = fixture.view_->displayModeChanged.connect(
+      [&changes](BrepRenderView& view) { changes.push_back(view.displayMode()); });
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
+
+    fixture.view_->setDisplayMode(BrepDisplayMode::Edge);
+    EXPECT_FALSE(main_scene->root()->isVisible()) << "Edge mode hides the face scene root";
+    EXPECT_TRUE(edge_scene->root()->isVisible()) << "Edge mode keeps the edge scene root";
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u)
+      << "faces hidden by the display mode are pruned like hidden occurrences";
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes.back(), BrepDisplayMode::Edge);
+    EXPECT_FALSE(document->isDirty()) << "switching the display mode is temporary view state";
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u) << "hidden faces are not pickable";
+
+    fixture.view_->setActiveDomain(SelectionDomain::Edge);
+    BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Edge), 1u) << "edges stay pickable in Edge mode";
+
+    fixture.view_->setDisplayMode(BrepDisplayMode::Edge);
+    EXPECT_EQ(changes.size(), 1u) << "setting the active mode again is a no-op";
+
+    fixture.view_->setDisplayMode(BrepDisplayMode::Face);
+    EXPECT_TRUE(main_scene->root()->isVisible()) << "Face mode shows the face scene root";
+    EXPECT_FALSE(edge_scene->root()->isVisible()) << "Face mode hides the edge scene root";
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Edge), 0u)
+      << "edges hidden by the display mode are pruned";
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes.back(), BrepDisplayMode::Face);
+    BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Edge), 0u) << "hidden edges are not pickable";
+
+    fixture.view_->setActiveDomain(SelectionDomain::Face);
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
+
+    // A content edit rebuilds the scene and re-applies the view's display mode.
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    const kit::AssemblyEditResult edited = document->deleteFaces(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    EXPECT_EQ(fixture.view_->displayMode(), BrepDisplayMode::Face);
+    const auto rebuilt_scene = fixture.scene_view_->scene();
+    ASSERT_NE(rebuilt_scene, nullptr);
+    ASSERT_NE(rebuilt_scene->root(), nullptr);
+    const auto rebuilt_edges = fixture.view_->renderControl()->viewerOptions().recipe.transparent;
+    ASSERT_NE(rebuilt_edges, nullptr);
+    ASSERT_NE(rebuilt_edges->root(), nullptr);
+    EXPECT_TRUE(rebuilt_scene->root()->isVisible());
+    EXPECT_FALSE(rebuilt_edges->root()->isVisible());
+
+    fixture.view_->setDisplayMode(BrepDisplayMode::EdgeAndFace);
+    EXPECT_TRUE(rebuilt_scene->root()->isVisible());
+    EXPECT_TRUE(rebuilt_edges->root()->isVisible());
+    ASSERT_EQ(changes.size(), 3u);
+    EXPECT_EQ(changes.back(), BrepDisplayMode::EdgeAndFace);
+}
+
+TEST(BrepDisplayStatusPresenterTest, FollowsCurrentViewAndSyncsAcrossDocuments)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* first = fixture.open(makeBoxScene(1));
+    ASSERT_NE(first, nullptr);
+    BrepRenderView* first_view = fixture.view_;
+    ASSERT_NE(first_view, nullptr);
+    auto* bar = fixture.window_.statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    auto presenter = std::make_unique<BrepDisplayStatusPresenter>(fixture.window_, &fixture.host_);
+    auto* item = bar->findItem(vn::String(kBrepDisplayModeStatusItemId));
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->title(), vn::appfw::translate("brepstudio", "Display mode"));
+    EXPECT_EQ(item->role(), vn::appfw::gui::StatusBarItemRole::Document);
+    EXPECT_EQ(item->side(), vn::appfw::gui::StatusBarSide::Right);
+    EXPECT_EQ(item->provider(), vn::String(kBrepStudioStatusProvider));
+    EXPECT_EQ(item->overflowPriority(), vn::appfw::gui::StatusBarItem::kOverflowPriorityAction);
+    EXPECT_TRUE(bar->isItemVisible(item));
+
+    auto* widget = item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
+    ASSERT_NE(widget, nullptr);
+    auto* button = qobject_cast<QToolButton*>(widget);
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->objectName(), QStringLiteral("displayModeButton"));
+    EXPECT_TRUE(button->styleSheet().contains(QStringLiteral("::menu-indicator")));
+    auto* menu = button->menu();
+    ASSERT_NE(menu, nullptr);
+    const auto text_of = [](const vn::String& text) {
+        return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+    };
+    const auto action_for = [menu](const char8_t* id) -> QAction* {
+        const QString wanted = QString::fromUtf8(reinterpret_cast<const char*>(id));
+        for (QAction* action : menu->actions()) {
+            if (action->data().toString() == wanted) {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+
+    ASSERT_EQ(menu->actions().size(), 3);
+    QAction* edge_action = action_for(u8"edge");
+    QAction* face_action = action_for(u8"face");
+    QAction* both_action = action_for(u8"edge_face");
+    ASSERT_NE(edge_action, nullptr);
+    ASSERT_NE(face_action, nullptr);
+    ASSERT_NE(both_action, nullptr);
+    EXPECT_EQ(edge_action->text(), text_of(vn::appfw::translate("brepstudio", "Edge")));
+    EXPECT_EQ(face_action->text(), text_of(vn::appfw::translate("brepstudio", "TopoDS_Face")));
+    EXPECT_EQ(both_action->text(), text_of(vn::appfw::translate("brepstudio", "Edge + Face")));
+    EXPECT_FALSE(edge_action->icon().isNull());
+    EXPECT_FALSE(face_action->icon().isNull());
+    EXPECT_FALSE(both_action->icon().isNull());
+    EXPECT_TRUE(both_action->isChecked()) << "a new view starts in the default Edge + Face mode";
+    EXPECT_TRUE(button->toolTip().contains(text_of(vn::appfw::translate("brepstudio", "Edge + Face"))));
+
+    // An external view change reaches the button/menu through the view's event.
+    first_view->setDisplayMode(BrepDisplayMode::Edge);
+    EXPECT_TRUE(edge_action->isChecked());
+    EXPECT_FALSE(both_action->isChecked());
+
+    // A user pick through the popup calls the view and mirrors the resulting state.
+    face_action->trigger();
+    EXPECT_EQ(first_view->displayMode(), BrepDisplayMode::Face);
+    EXPECT_TRUE(face_action->isChecked());
+    EXPECT_FALSE(first->isDirty()) << "the display-mode action changes view state only";
+
+    // A second document opens in its own default mode and the status item follows the current view switch.
+    BoxScene second_scene = makeBoxScene(1);
+    brepstudio::kit::BrepDocumentPayload payload;
+    payload.display_name         = vn::String::fromUtf8("second box scene");
+    payload.assembly             = std::move(second_scene.assembly);
+    payload.display              = std::move(second_scene.display);
+    payload.tessellation_options = brepDisplayOptions();
+    BrepDocument* second = dynamic_cast<BrepDocument*>(fixture.documents_.open(&payload));
+    ASSERT_NE(second, nullptr);
+    ASSERT_TRUE(fixture.documents_.setCurrent(second));
+    auto* second_view = dynamic_cast<BrepRenderView*>(fixture.host_.currentView());
+    ASSERT_NE(second_view, nullptr);
+    ASSERT_NE(second_view, first_view);
+    EXPECT_EQ(second_view->displayMode(), BrepDisplayMode::EdgeAndFace);
+    EXPECT_TRUE(bar->isItemVisible(item));
+    ASSERT_EQ(menu->actions().size(), 3);
+    ASSERT_NE(action_for(u8"edge_face"), nullptr);
+    EXPECT_TRUE(action_for(u8"edge_face")->isChecked());
+    EXPECT_FALSE(action_for(u8"face")->isChecked());
+
+    second_view->setDisplayMode(BrepDisplayMode::Edge);
+    EXPECT_TRUE(action_for(u8"edge")->isChecked());
+
+    // Switching back preserves and mirrors each open view's own mode.
+    ASSERT_TRUE(fixture.documents_.setCurrent(first));
+    ASSERT_EQ(menu->actions().size(), 3);
+    ASSERT_NE(action_for(u8"face"), nullptr);
+    EXPECT_TRUE(action_for(u8"face")->isChecked());
+    EXPECT_FALSE(action_for(u8"edge")->isChecked());
+    action_for(u8"edge_face")->trigger();
+    EXPECT_EQ(first_view->displayMode(), BrepDisplayMode::EdgeAndFace);
+
+    // No current document hides the registered item and clears the menu; returning restores it.
+    ASSERT_TRUE(fixture.documents_.setCurrent(nullptr));
+    EXPECT_FALSE(bar->isItemVisible(item));
+    EXPECT_EQ(menu->actions().size(), 0);
+    ASSERT_TRUE(fixture.documents_.setCurrent(first));
+    EXPECT_TRUE(bar->isItemVisible(item));
+    ASSERT_EQ(menu->actions().size(), 3);
+    ASSERT_NE(action_for(u8"edge_face"), nullptr);
+    EXPECT_TRUE(action_for(u8"edge_face")->isChecked());
+
+    // A non-B-rep current document hides the action too, and returning to a B-rep document restores it.
+    vn::appfw::DocumentTypeRegistration plain_type;
+    plain_type.type_id = u8"plain";
+    plain_type.create  = [](const vn::appfw::CommandArguments&) -> std::unique_ptr<vn::appfw::Document> {
+        return std::make_unique<PlainDocument>();
+    };
+    ASSERT_TRUE(fixture.documents_.registerType(plain_type));
+    ASSERT_TRUE(fixture.views_.registerView(
+      u8"plain", [](vn::appfw::Document& document) -> std::unique_ptr<vn::appfw::gui::DocumentView> {
+          return std::make_unique<PlainView>(document);
+      }));
+    auto* plain = fixture.documents_.create(vn::String(u8"plain"));
+    ASSERT_NE(plain, nullptr);
+    ASSERT_TRUE(fixture.documents_.setCurrent(plain));
+    EXPECT_FALSE(bar->isItemVisible(item));
+    EXPECT_EQ(menu->actions().size(), 0);
+    ASSERT_TRUE(fixture.documents_.setCurrent(first));
+    EXPECT_TRUE(bar->isItemVisible(item));
+    ASSERT_EQ(menu->actions().size(), 3);
+
+    // The plugin unload path withdraws the item by provider before releasing the presenter.
+    EXPECT_EQ(bar->removeItems(vn::String(kBrepStudioStatusProvider)), 1);
+    EXPECT_EQ(bar->findItem(vn::String(kBrepDisplayModeStatusItemId)), nullptr);
+    presenter.reset();
+    EXPECT_EQ(bar->numItems(), 0);
+}
+
+TEST(BrepDisplayStatusPresenterTest, PlacesItsActionAfterTheSelectionModeAction)
+{
+    BrepStudioFixture fixture;
+    auto* bar = fixture.window_.statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    vn::appfw::gui::Control anchor_content(new QLabel(QStringLiteral("selection mode")));
+    auto anchor = std::make_unique<vn::appfw::gui::StatusBarItem>();
+    anchor->setId(u8"app_shell.statusbar.selection_mode");
+    anchor->setTitle(vn::appfw::translate("app_shell", "Selection mode"));
+    anchor->setRole(vn::appfw::gui::StatusBarItemRole::Document);
+    anchor->setSide(vn::appfw::gui::StatusBarSide::Right);
+    anchor->setProvider(u8"app_shell");
+    anchor->setOverflowPriority(vn::appfw::gui::StatusBarItem::kOverflowPriorityAction);
+    ASSERT_TRUE(anchor->setContent(&anchor_content));
+    ASSERT_EQ(bar->addItem(anchor.get(), vn::appfw::gui::StatusBarPlacement::append()).status,
+              vn::appfw::gui::StatusBarPlaceStatus::Placed);
+
+    auto presenter = std::make_unique<BrepDisplayStatusPresenter>(fixture.window_, &fixture.host_);
+    auto* item = bar->findItem(vn::String(kBrepDisplayModeStatusItemId));
+    ASSERT_NE(item, nullptr);
+
+    int anchor_index = -1;
+    int item_index   = -1;
+    for (int index = 0; index < bar->numItems(); ++index) {
+        if (bar->itemAt(index) == anchor.get()) {
+            anchor_index = index;
+        }
+        if (bar->itemAt(index) == item) {
+            item_index = index;
+        }
+    }
+    EXPECT_GE(anchor_index, 0);
+    EXPECT_EQ(item_index, anchor_index + 1) << "the display-mode action sits directly after the selection-mode action";
+
+    EXPECT_EQ(bar->removeItems(vn::String(kBrepStudioStatusProvider)), 1);
+    EXPECT_TRUE(bar->removeItem(anchor.get()));
+    presenter.reset();
+    EXPECT_EQ(bar->numItems(), 0);
 }
 
 TEST(BrepStudioTest, DisplayMapStoresOwnerPerPlacementAndStableElementPerRange)

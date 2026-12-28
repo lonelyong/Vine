@@ -18,11 +18,13 @@
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/brepio/BrepLoader.hpp>
 #include <vine/logging/Log.hpp>
 
 #include "BrepCloseQuestion.hpp"
+#include "BrepDisplayStatusPresenter.hpp"
 #include "BrepDocument.hpp"
 #include "BrepDocumentOpeners.hpp"
 #include "BrepInfoPanel.hpp"
@@ -92,12 +94,16 @@ void BrepStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     }
     if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
         window->setCloseGate({});
+        if (auto* status = window->statusBar(); status != nullptr) {
+            static_cast<void>(status->removeItems(kBrepStudioStatusProvider));
+        }
         removeBrepStudioBackstage(*window, backstage_pages_);
     }
     else {
         backstage_pages_.export_page.reset();
         backstage_pages_.export_item.reset();
     }
+    display_status_presenter_.reset();
 }
 
 void BrepStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
@@ -208,6 +214,9 @@ void BrepStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
 
     panel_toggles_   = installBrepStudioRibbon(window, app.commandPolicy(), panels);
     backstage_pages_ = installBrepStudioBackstage(window, app.commandPolicy());
+    auto* gui_app    = dynamic_cast<vn::appfw::gui::GuiApplication*>(&app);
+    display_status_presenter_ =
+      std::make_unique<BrepDisplayStatusPresenter>(window, gui_app != nullptr ? gui_app->centralDocumentHost() : nullptr);
 }
 
 } // namespace brepstudio

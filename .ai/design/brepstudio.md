@@ -3,7 +3,8 @@
 > **Status**: draft (the product and its editing rounds are landed: `brepstudio::Kit` read/edit/export/convert
 > operations, `BrepDocument` with atomic source+projection install/undo/redo/baseline dirty state and a worker
 > `EditRequest` + main-thread `commitEdit` seam, `brep` document type and STEP/IGES/BREP readers, split face/edge view
-> with occurrence/body/face/edge selection/highlight/status summary, delete/modify-face/undo/redo/reload/frame/export_mesh
+> with occurrence/body/face/edge selection/highlight/status summary and the per-view Edge/TopoDS_Face/Edge+Face
+> display-mode status switcher, delete/modify-face/undo/redo/reload/frame/export_mesh
 > commands with progress/cancellation and the standalone CLI convert action, structure/information panels with
 > assembly/part/body rows, stable-id shared-subassembly product structure, derived mesh export with
 > all/visible/selected scopes and the Export Backstage page, the Edit ribbon and the View page's panel toggles, the
@@ -59,7 +60,9 @@ library, one content plugin, document type/format registration, commands declare
 - Open STEP assemblies through `brepio`'s product-aware reader, preserving names, transforms and shared part
   definitions; open IGES/BREP through the same source shape with a synthetic product structure.
 - Present an assembly/part/body tree and one 3D view; element picking selects faces and edges, with selection state
-  and the active mode presented in the status bar; selection is view state, not document state.
+  and the active mode presented in the status bar, and a temporary per-view Edge/TopoDS_Face/Edge+Face display switch
+  mirrored by a right-side status-bar action that follows the current document; selection and display mode are view
+  state, not document state.
 - Implement `delete_face` and `modify_face` (planar face normal offset by a signed `distance`) against the same
   edit/result/map contract; every edit produces a new source revision, re-tessellates only affected bodies and
   announces one change. Arbitrary replace-face from a named surface/body is backlog `BS8`.
@@ -491,6 +494,41 @@ flowchart LR
   and owns the subscriptions; the plugin owns the toggle object and must not outlive its panels or buttons. The panels
   keep their existing start state (docked and on screen at launch), unlike RobotStudio's start-hidden panels.
 
+### 2.13 Display mode is temporary per-view scene visibility mirrored by a status-bar switcher (G1, G4, G8, G13, G14)
+
+- **What**: `BrepRenderView` owns one temporary `BrepDisplayMode` with three values: `Edge` (edges only), `Face`
+  (faces only, offered as `TopoDS_Face`) and `EdgeAndFace` (the default). `BrepDisplayMode.hpp` holds only the typed
+  enum and default (view/scene vocabulary, no appfw UI text or resources); `BrepDisplayStatusPresenter` owns the one
+  ordered menu table for the status action (ids `edge`/`face`/`edge_face`, translated labels and product icons).
+  `BrepScene` keeps the built face and edge roots separately; `build(assembly, display, mode)` takes the view's mode
+  and `setDisplayMode()` switches root visibility (`Edge` hides the face root, `Face` hides the edge root,
+  `EdgeAndFace` shows both), so no tessellation, document edit, model rebuild, undo entry, dirty flag or revision
+  change is involved. The renderer and picker already read the scene visibility
+  gate, so hidden-kind placements are not drawn or picked; `BrepRenderView::setDisplayMode()` also runs the existing
+  selection-visibility pruning (selected elements of the hidden kind are dropped like hidden-occurrence selections
+  while visible occurrence/body/element selections stay) and refreshes highlight, then fires `displayModeChanged` once
+  per actual change. `buildScene()` re-applies the view's mode after every edit/undo/redo/reload. The product plugin
+  owns `BrepDisplayStatusPresenter`: it registers one right-side `StatusBarItem`
+  `brepstudio.statusbar.display_mode` (role `Document`, title `Display mode`, provider `brepstudio`, overflow
+  priority `kOverflowPriorityAction`) placed after `app_shell.statusbar.selection_mode`, with an icon-only
+  `QToolButton` popup menu modeled on the selection-mode button (option icon, translated label, check mark on the
+  active mode). It follows `CentralDocumentHost::currentViewChanged`, reads `currentView()` once at construction,
+  hides the registered item for no current view or a non-`BrepRenderView`, repopulates and mirrors the bound view's
+  mode immediately on every document switch, calls `BrepRenderView::setDisplayMode()` on a menu pick, and is withdrawn
+  with `removeItems("brepstudio")` before the plugin releases it on unload.
+- **Why**: `G1`, `G14` - display presentation is per-document view state like selection, visibility and camera; a
+  display switch is temporary and must not dirty or save the document. `G4` - one option table and one status item
+  identity keep menu order, labels, icons, active mirror and default aligned; switching the current document reads the
+  new view instead of keeping a global mode. `G2`, `G8`, `G13` - the mode and its status control stay in the
+  BrepStudio plugin over the generic scene's existing visibility gate; no framework display-mode ability, config key
+  or model field is invented for one product consumer.
+- **Boundary**: the document/source/model/payload and format save carry no display-mode field; the mode is not written
+  to configuration, does not change the active selection domain and creates no geometry or overlays. It is per-view:
+  switching away and back keeps an open view's own mode, and a new document's view starts at `EdgeAndFace`. Selection
+  pruning is one-way like hidden occurrences (showing a hidden kind again does not restore dropped selections). The
+  presenter owns its status item and content wrapper, caches no mode, borrows the window/host/view and guards the
+  native status bar with `QPointer<QWidget>` for window-first teardown.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -507,6 +545,7 @@ flowchart LR
 | F8 | Console front end and standalone convert action | `brepstudio-cli` declares `convert <input> <output> [--format] [--encoding]` as an explicit standalone product action (not a command); it reads a B-rep file and writes a derived mesh in the resolved format without a document/plugin/GUI host | in place |
 | F9 | Display tessellation precision | product config items supply read defaults; `step`/`iges`/`brep` declare optional `deflection`/`angle` read parameters; interactive open prompts after file selection; chosen options travel in the payload/document and govern edits and reload | in place |
 | F10 | View page and panel toggles | product View page (`brepstudio.tab.view`) after Edit carries a `Document` group with one checked toggle per dock panel (Information, Structure); closing hides a panel and its toggle restores it with the panel's icon | in place |
+| F11 | Display-mode status switcher | per-view Edge/TopoDS_Face/Edge+Face visibility over the built face/edge scene roots plus a right-side status-bar icon button following the current B-rep view and syncing across document switches; temporary, not saved | in place |
 
 ### 3.2 F1 Product skeleton and test seams
 
@@ -744,6 +783,30 @@ flowchart LR
 - **Acceptance**: `T13`.
 - **Caveats**: `N12`.
 
+### 3.12 F11 Display-mode status switcher
+
+- **Behaviour**: each `BrepRenderView` starts in `EdgeAndFace` and exposes `displayMode()` /
+  `setDisplayMode(BrepDisplayMode)` / `displayModeChanged`. `Edge` hides faces and shows edges, `Face` (`TopoDS_Face`)
+  shows faces and hides edges, and `EdgeAndFace` shows both by toggling the already-built face/edge scene roots; the
+  display map, meshes and document are untouched. Hidden-kind placements become unpickable and their selected elements
+  are pruned on the switch; occurrence/body selections with visible placements stay. Content edits, undo/redo and
+  reload rebuild the scene and re-apply the current view mode. `BrepDisplayStatusPresenter` registers the right-side
+  status action `brepstudio.statusbar.display_mode` (role `Document`, title `Display mode`, provider `brepstudio`,
+  overflow priority action) after the shell's selection-mode action; its icon-only popup button offers `Edge`,
+  `TopoDS_Face` and `Edge + Face` with icons and a check mark on the current mode. The presenter follows
+  `CentralDocumentHost`: it binds only a `BrepRenderView`, reads the initial current view once, hides for non-B-rep or
+  no view, rebinds and mirrors the new view on document switches, and forwards picks to `setDisplayMode()`. The mode is
+  temporary per-view state: no config key, payload/STEP field, dirty/undo change or global remembered preference.
+- **Constraints** (`C3`, `C12`): presentation-only view state; no framework/model/source change; one product option
+  table and provider-owned status item.
+- **Requirements** (`R15`): default `EdgeAndFace`, visibility/picking/selection consistency, document-switch mirror,
+  temporary non-persisted state.
+- **Acceptance** (`T14`): `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`,
+  `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments` and
+  `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction`.
+- **Caveats** (`N13`): switching to a mode that hides a selected element kind drops those selections like hiding an
+  occurrence; switching back does not restore them.
+
 ## 4. Public Interface
 
 ### 4.1 Existing framework and library contracts
@@ -785,6 +848,8 @@ Full signatures live in the owning headers when implemented; this table records 
 | `frame_selection` | command: frame the union of selected occurrences and occurrences containing selected elements | implemented; view-only |
 | `reload_document` | command: reread recorded source on worker; replace source+projection only on success | implemented; product document command |
 | `installBrepStudioRibbon()` | installs the Edit tab and the product's View page (`brepstudio.tab.view`) with one `Document` group of `DockPanelToggles` for the docked Information/Structure panels; returns the toggle owner, or nullptr when no panel docked | implemented in `BrepStudioRibbon.hpp/.cpp`; icons in `BrepPanelIcons.hpp`; installed by `BrepStudioPlugin::installGuiContributions()` |
+| `BrepDisplayMode` / `BrepRenderView::displayMode()` / `setDisplayMode()` / `displayModeChanged` | per-view temporary display mode (`Edge`, `Face` labeled `TopoDS_Face`, default `EdgeAndFace`): hides the unused face/edge scene root, prunes hidden-kind selections, preserves the mode across scene rebuilds; typed enum/default only in `BrepDisplayMode.hpp`; `BrepScene::build(assembly, display, mode)` applies the initial mode and `setDisplayMode()` switches it live | implemented plugin-private; no config, payload, STEP or framework ABI field |
+| `BrepDisplayStatusPresenter` | registers right-side status item `brepstudio.statusbar.display_mode` (title `Display mode`, role `Document`, provider `brepstudio`, overflow priority action) after the selection-mode action with an icon-only popup menu; owns the ordered option table (ids/labels/icons), follows `CentralDocumentHost` current view and syncs on document switches | implemented plugin-private (`BrepDisplayStatusPresenter.hpp/.cpp`); installed by `BrepStudioPlugin::installGuiContributions()`, withdrawn by `removeItems("brepstudio")` on unload |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -819,6 +884,9 @@ Full signatures live in the owning headers when implemented; this table records 
 - `C11` BrepStudio docks its Information and Structure panels, states their pictures in `BrepPanelIcons.hpp`, and
   offers them through one `Document` group of `DockPanelToggles` on `brepstudio.tab.view` after the Edit tab; the
   plugin keeps the toggle owner for the window lifetime.
+- `C12` Display mode is temporary per-view presentation state (`Edge`/`Face`/`EdgeAndFace`) applied as visibility over
+  the built face/edge scene roots; it is never written to config, payload, STEP or dirty/undo state, and its
+  status-bar action is owned by the BrepStudio plugin with provider `brepstudio`.
 
 ### 5.2 Requirements (R#)
 
@@ -862,6 +930,10 @@ Full signatures live in the owning headers when implemented; this table records 
 - `R14` The BrepStudio View page offers one checked toggle per docked Information/Structure panel with the panel's
   title and picture; a click hides or restores its panel, a panel closed by its own X unchecks its toggle, and no View
   page is added when no panel was docked.
+- `R15` BrepStudio offers a right-side status-bar display-mode button with `Edge`, `TopoDS_Face` and `Edge + Face`
+  options (default `Edge + Face`); it mirrors the current `BrepRenderView` across document switches, hides for
+  non-B-rep/no view, changes only view visibility/picking/selection of the hidden kind, and never dirties the document,
+  adds history, writes config or enters the document payload/save.
 
 ### 5.3 Invariants (N#)
 
@@ -892,6 +964,9 @@ Full signatures live in the owning headers when implemented; this table records 
   product does not expose a second degree spelling.
 - `N12` The plugin keeps the View page's `DockPanelToggles` owner alive until the window and its buttons are gone; the
   toggle object is destroyed no earlier than its buttons and no later than its panels.
+- `N13` Switching to a display mode that hides a selected element kind prunes those element selections like hiding an
+  occurrence; switching back does not restore them. The mode survives edit/undo/redo/reload in the same view and
+  starts at `Edge + Face` for each new view.
 
 ## 6. Caveats and Traps
 
@@ -1013,6 +1088,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T12 | Display precision config/read parameters: config defaults seed the prepared declaration/dialog, accepted values apply to that document only (config unchanged), cancel opens nothing, invalid stored config falls back, non-interactive/programmatic opens use defaults, edit/reload keep document options and reload does not prompt or take current config | `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`, `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`, `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` |
 | T13 | The View page sits after Edit and offers both panels with icons; clicking a toggle hides/restores its panel, a panel collapsed by itself unchecks its toggle, no View page is added without a docked panel, and both panel icon paths resolve | `BrepStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `BrepStudioRibbonTest.NoViewPageWithoutADockedPanel`, `BrepStudioRibbonTest.EveryPanelPictureResolves` |
+| T14 | Display mode switches Edge/TopoDS_Face/Edge+Face over the built face/edge scene roots, hides the unused kind from rendering/picking/selection, survives a content rebuild, and the right-side status-bar action sits after the selection-mode action, follows the current B-rep view, syncs across document switches, hides for non-B-rep/no view and changes no config/document state | `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`, `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments`, `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction` |
 
 ## 9. Status and Evolution
 
@@ -1038,7 +1114,9 @@ Replace/Add/Remove/Toggle), multi-occurrence/body selection and range/select-all
 `PartId`/`BodyId`/`ElementId` reconciliation,
 one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
 (expanded assembly/part/body tree, occurrence-path visibility, row-selection mirror), the view's status-bar mode
-button/summary, information panel (Parts/Bodies/Faces/Edges/Triangles), Edit ribbon, View ribbon page with one
+button/summary plus the product right-side display-mode action (`Edge`/`TopoDS_Face`/`Edge + Face`, per-view
+temporary state synced on document switches), information panel (Parts/Bodies/Faces/Edges/Triangles), Edit ribbon,
+View ribbon page with one
 toggle per panel (`brepstudio.tab.view`, whose `Document` group restores a closed Information/Structure panel), and
 Export Backstage page. The source keeps shared subassembly definitions as a
 definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
@@ -1053,7 +1131,9 @@ landed; arbitrary replace-face remains backlog `BS8`. Configurable display tesse
 defaults, per-open read parameters/dialog, document-pinned options; F9/2.11) is landed through the framework read
 parameters (`appfw-format-read-parameters.md`), with `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`
 and `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions` covering config defaults,
-payload/document options, edit/reload pinning.
+payload/document options, edit/reload pinning. The temporary per-view display-mode switcher (F11/2.13) is landed with
+the right-side `brepstudio.statusbar.display_mode` action over the built face/edge scene roots; it adds no framework
+plugin ABI change and no persistence field.
 
 ### 9.2 Known Gaps and Backlog
 

@@ -25,6 +25,7 @@
 #include <vine/models/Model.hpp>
 
 #include "BrepDisplayMap.hpp"
+#include "BrepDisplayMode.hpp"
 
 namespace brepstudio
 {
@@ -40,7 +41,9 @@ namespace brepstudio
  * - Placements record `(node, entry, kind)` per built geometry leaf and feed `BrepDisplayMap`, which adds the source
  *   element addresses (occurrence path, `PartId`/`BodyId`, kind, `ElementId`) through the assembly topology sidecar.
  * - The class owns scene roots, node tables, placements and the display map only; installing roots into the view,
- *   lighting, selection/highlight and document state stay with `BrepRenderView`.
+ *   lighting, selection/highlight and document state stay with `BrepRenderView`. `build()` takes the view's display
+ *   mode and `setDisplayMode()` switches the visibility of the built face and edge roots without rebuilding either
+ *   scene or changing the display map.
  */
 class BrepScene {
   public:
@@ -54,16 +57,31 @@ class BrepScene {
     BrepScene() = default;
 
     /**
-     * @brief Builds the scene tables and roots for one source + projection pair.
+     * @brief Builds the scene tables and roots for one source + projection pair in @p display_mode.
      *
-     * @param assembly Source assembly snapshot paired with @p display.
-     * @param display  Tessellated assembly projection to draw.
+     * @param assembly     Source assembly snapshot paired with @p display.
+     * @param display      Tessellated assembly projection to draw.
+     * @param display_mode View display mode applied to the built roots before returning.
      */
     void build(vn::sptr<const vn::brep::Assembly> assembly,
-               vn::sptr<const vn::brep::TessellatedAssembly> display);
+               vn::sptr<const vn::brep::TessellatedAssembly> display,
+               BrepDisplayMode display_mode = kBrepDefaultDisplayMode);
 
     /// Drops roots, tables, placements and display map; base materials are kept for reuse.
     void clear();
+
+    /**
+     * @brief Applies a view display mode to the built scene roots.
+     *
+     * @details
+     * - `Edge` hides the face root, `Face` hides the edge root and `EdgeAndFace` shows both. The scene roots, meshes
+     *   and display map are not rebuilt, so switching the mode only changes the visibility gate the renderer and
+     *   picker already read.
+     * - A projection without one kind leaves that root absent; hiding the only root leaves that mode empty.
+     *
+     * @param mode Display mode to apply.
+     */
+    void setDisplayMode(BrepDisplayMode mode);
 
     /// @return True when at least one scene root was built.
     [[nodiscard]] bool hasRoots() const noexcept
@@ -151,7 +169,11 @@ class BrepScene {
     static void applyDefaultMaterials(std::span<const vn::sptr<vn::graphics::Geometry>> leaves,
                                       const vn::sptr<vn::graphics::Material>& shared);
 
+    /// Root installed as the view's content scene: the face root when present, otherwise the edge root.
     vn::sptr<vn::graphics::Node>              main_root_;
+    /// Face-only root (polygon-offset state when split), or null when no face entries exist.
+    vn::sptr<vn::graphics::Node>              face_root_;
+    /// Edge root (line state, depth-tested when split), or null when no edge entries exist.
     vn::sptr<vn::graphics::Node>              edge_root_;
     bool                                      split_edge_scene_{ false };
     std::vector<vn::sptr<vn::graphics::Node>> face_nodes_;
@@ -189,6 +211,7 @@ inline void BrepScene::applyDefaultMaterials(const std::span<const vn::sptr<vn::
 inline void BrepScene::clear()
 {
     main_root_.reset();
+    face_root_.reset();
     edge_root_.reset();
     split_edge_scene_ = false;
     face_nodes_.clear();
@@ -197,8 +220,21 @@ inline void BrepScene::clear()
     display_map_ = BrepDisplayMap{};
 }
 
+inline void BrepScene::setDisplayMode(const BrepDisplayMode mode)
+{
+    const bool show_faces = mode != BrepDisplayMode::Edge;
+    const bool show_edges = mode != BrepDisplayMode::Face;
+    if (face_root_ != nullptr) {
+        face_root_->setVisible(show_faces);
+    }
+    if (edge_root_ != nullptr) {
+        edge_root_->setVisible(show_edges);
+    }
+}
+
 inline void BrepScene::build(vn::sptr<const vn::brep::Assembly> assembly,
-                             vn::sptr<const vn::brep::TessellatedAssembly> display)
+                             vn::sptr<const vn::brep::TessellatedAssembly> display,
+                             const BrepDisplayMode display_mode)
 {
     clear();
     if (display == nullptr || display->model == nullptr || display->topology == nullptr) {
@@ -287,20 +323,23 @@ inline void BrepScene::build(vn::sptr<const vn::brep::Assembly> assembly,
         edge_state->addChild(edge_build.root);
         edge_root = edge_state;
     }
-    vn::sptr<vn::graphics::Node> main_root = face_build.root;
+    vn::sptr<vn::graphics::Node> face_root = face_build.root;
     if (split) {
         auto face_state = vn::make_shared<vn::graphics::StateNode>();
         face_state->setPolygonOffset(kFaceDepthOffset);
         face_state->addChild(face_build.root);
-        main_root = face_state;
+        face_root = face_state;
     }
-    else if (main_root == nullptr) {
+    vn::sptr<vn::graphics::Node> main_root = face_root;
+    if (main_root == nullptr) {
         main_root = edge_root;
     }
 
     split_edge_scene_ = split;
+    face_root_        = std::move(face_root);
     edge_root_        = std::move(edge_root);
     main_root_        = std::move(main_root);
+    setDisplayMode(display_mode);
 }
 
 inline bool BrepScene::hasNode(const std::uint32_t index) const noexcept

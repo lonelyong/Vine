@@ -121,6 +121,8 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
             # The product's dirty-document close/quit wording and wrappers over the shared ProductSession policy.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepCloseQuestion.cpp
+            # The product's status-bar display-mode action following the current B-rep view.
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepDisplayStatusPresenter.cpp
             # Its icons, addressed by resource path (see AUTORCC above).
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/res/brepstudio.qrc
             # The shell's display commands: the cases register and run them through a REAL command manager
