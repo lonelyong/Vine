@@ -138,10 +138,22 @@ ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
   , images_(caches.images())
 {}
 
+std::size_t ContentPlanner::MaterialLookupHash::operator()(const MaterialLookupKey& key) const noexcept
+{
+    const std::uint64_t identity = key.has_material ? key.ref.id.bits() ^ (key.ref.revision * 0x9E3779B97F4A7C15ULL) : 0U;
+    return detail::mixHash(identity ^ (key.has_material ? 1U : 0U));
+}
+
+std::uint64_t ContentPlanner::materialResolutions() const noexcept
+{
+    return material_resolutions_;
+}
+
 bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                                 command,
                                  const vn::graphics::PassDraw&                                 pass,
                                  const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
                                  const RenderPassCompatibility&                                compatibility,
+                                 FrameHead&                                                    head,
                                  FrameHead::DrawPlan&                                          plan,
                                  ContentRefusal&                                               refusal,
                                  const ResolveContext&                                         context)
@@ -258,7 +270,6 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     if (instances != nullptr) {
         context.admissions.borrow(instances);
     }
-    plan.material     = std::move(material);
     plan.variant      = variant;
     plan.vertex_count = streams->vertex_count;
     plan.vertex_streams.reserve(streams->streams.size());
@@ -279,6 +290,9 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
         plan.index_count                           = index.count;
         plan.first_index                           = index.first_index;
     }
+    // THE MATERIAL SLOTS ARE PART OF THE PLAN (see resolveTextures): resolved into the frame head's material table
+    // once per declaration, so the plan only carries the entry index and later commands reuse the slot array.
+    resolveTextures(material, head, plan, refusal, context);
     return true;
 }
 
@@ -342,28 +356,25 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     return true;
 }
 
-void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
-                                     FrameHead&                                               head,
-                                     FrameHead::DrawPlan&                                     plan,
-                                     ContentRefusal&                                          refusal,
-                                     const ResolveContext&                                    context)
+void ContentPlanner::resolveFrameTextures(FrameHead& head, ContentRefusal& refusal, const ResolveContext& context)
 {
-    plan.slots = {};
-    // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any rendering
-    // begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
-    // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan - and
-    // they are resolved ONCE per head: a frame with many draw packets used to ask the cache for the same
-    // stand-ins and shadow sampler once per packet.
     if (!head.texture_facts_resolved) {
+        // A NEW HEAD IS A NEW FRAME: the material lookup table retires its rows by epoch and keeps its storage, while
+        // the head itself was cleared by beginFrame (its material entries are empty).
+        material_entries_.clear();
+        // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any
+        // rendering begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
+        // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on a plan - and
+        // they are resolved ONCE per head: a frame with many draw packets used to ask the cache for the same
+        // stand-ins and shadow sampler once per packet.
         vn::String                  why;
         ContentImages::StandInViews stand_ins{};
         if (context.commands != VK_NULL_HANDLE) {
             stand_ins = images_.ensureStandIns(context.commands, context.batch, context.held, &why, context.tally);
             // THE FRAME THAT CAN BIND A STAND-IN KEEPS EACH ONE: a batch that failed drops its own pending copy (see
-            // batchAbandoned), and this frame's plan names either the 2D or the cube view (`plan.variant.cube_texcoord`
-            // selects the latter). The HEAD gets the views THIS BATCH serves - the published constant or this batch's
-            // pending copy - so a second driver never binds a view whose fill is still unproven in another command
-            // buffer.
+            // batchAbandoned), and a plan names either the 2D or the cube view (`plan.variant.cube_texcoord` selects
+            // the latter). The HEAD gets the views THIS BATCH serves - the published constant or this batch's pending
+            // copy - so a second driver never binds a view whose fill is still unproven in another command buffer.
             context.admissions.borrow(stand_ins.two_d.owner);
             context.admissions.borrow(stand_ins.cube.owner);
         }
@@ -377,11 +388,6 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
         }
         head.texture_facts_resolved = true;
     }
-    const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
-    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-        plan.slots[slot].view    = slot == kBaseColorSlot ? base_stand_in : head.stand_in_view;
-        plan.slots[slot].sampler = head.stand_in_sampler;
-    }
     if (head.shadow_sampler == VK_NULL_HANDLE && !head.shadow_sampler_refusal.empty()) {
         // THE SHADOW SAMPLER IS THE ONE INTERNAL STATE THIS CACHE CREATES, so a refusal (the device's ceiling, reached
         // before a host state was) is named here: the recorder falls back to the default sampler, which is a stated
@@ -391,47 +397,97 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
                        contentRefusalCode(ContentRefusalCause::SamplerSkipped),
                        head.shadow_sampler_refusal);
     }
-    if (material == nullptr) {
-        return;
+}
+
+void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
+                                     FrameHead&                                               head,
+                                     FrameHead::DrawPlan&                                     plan,
+                                     ContentRefusal&                                          refusal,
+                                     const ResolveContext&                                    context)
+{
+    resolveFrameTextures(head, refusal, context);
+
+    // ONE MATERIAL ENTRY PER DECLARATION PER HEAD (see FrameHead::Material): the slot array is resolved on the first
+    // command naming the declaration, then every later command points at the same entry. The lookup table is cleared
+    // when resolveFrameTextures opens a new head, so its epoch keeps the storage across frames.
+    const MaterialLookupKey key = material != nullptr ? MaterialLookupKey{ material->ref(), true } : MaterialLookupKey{};
+    if (const std::uint32_t* const known = material_entries_.find(key); known != nullptr) {
+        plan.material_entry = *known;
     }
-    const vn::graphics::MaterialParameters& values      = material->values();
-    const auto                              refuse_slot = [&refusal](vn::String text) {
-        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::MaterialTextureSkipped), std::move(text));
-    };
-    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-        FrameHead::SlotBinding&                 binding = plan.slots[slot];
-        const vn::graphics::TextureSlotBinding& named   = values.textures[slot];
-        if (named.texture == nullptr) {
-            continue;
+    else {
+        const std::uint32_t index = head.addMaterial(material);
+        FrameHead::Material& entry = head.materialAt(index);
+        // THE FALLBACK IS THE STAND-IN for every slot the material does not name (or whose texture cannot be served);
+        // the BaseColor slot uses the cube stand-in when the variant samples directions.
+        const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
+        for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+            entry.slots[slot].view    = slot == kBaseColorSlot ? base_stand_in : head.stand_in_view;
+            entry.slots[slot].sampler = head.stand_in_sampler;
         }
-        // THE SLOT CONTRACT (graphics-material.md §2.9): the slot's identity owns the sampler kind and the transfer
-        // function. Only BaseColor may carry a cube map; the other four slots are 2D. BaseColor and Emissive are
-        // colour slots (sRGB formats, hardware-decoded); the three data slots are linear. A violation clears the
-        // presence bit (the shader's constant fallback) and reports once per episode through the existing
-        // MaterialTextureSkipped code, never binding a mismatched descriptor. The kind and format are fixed at
-        // texture construction, so they are checked before completeness: a texture still being filled already obeys
-        // or violates the slot contract.
-        const SlotContract contract = slotContractOf(static_cast<vn::graphics::TextureSlot>(slot));
-        if (!contract.allows_cube && named.texture->kind() != vn::graphics::Texture::Kind::D2) {
-            refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " must be a 2D texture but names a " +
-                                             vn::graphics::Texture::kindName(named.texture->kind()) + " texture; the slot samples its constant fallback"));
-            continue;
+        if (material != nullptr) {
+            const vn::graphics::MaterialParameters& values      = material->values();
+            const auto                              refuse_slot = [&entry](vn::String text) {
+                entry.refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                                     contentRefusalCode(ContentRefusalCause::MaterialTextureSkipped),
+                                     std::move(text));
+            };
+            for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+                FrameHead::SlotBinding&                 binding = entry.slots[slot];
+                const vn::graphics::TextureSlotBinding& named   = values.textures[slot];
+                if (named.texture == nullptr) {
+                    continue;
+                }
+                // THE SLOT CONTRACT (graphics-material.md §2.9): the slot's identity owns the sampler kind and the
+                // transfer function. Only BaseColor may carry a cube map; the other four slots are 2D. BaseColor and
+                // Emissive are colour slots (sRGB formats, hardware-decoded); the three data slots are linear. A
+                // violation clears the presence bit (the shader's constant fallback) and reports once per episode
+                // through the existing MaterialTextureSkipped code, never binding a mismatched descriptor. The kind
+                // and format are fixed at texture construction, so they are checked before completeness: a texture
+                // still being filled already obeys or violates the slot contract.
+                const SlotContract contract = slotContractOf(static_cast<vn::graphics::TextureSlot>(slot));
+                if (!contract.allows_cube && named.texture->kind() != vn::graphics::Texture::Kind::D2) {
+                    refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " must be a 2D texture but names a " +
+                                                     vn::graphics::Texture::kindName(named.texture->kind()) +
+                                                     " texture; the slot samples its constant fallback"));
+                    continue;
+                }
+                if (vn::imaging::isSrgbFormat(named.texture->format()) != contract.wants_srgb) {
+                    refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " expects a " +
+                                                     (contract.wants_srgb ? "sRGB" : "linear") + " pixel format but names " +
+                                                     vn::imaging::formatName(named.texture->format()) +
+                                                     "; the slot samples its constant fallback"));
+                    continue;
+                }
+                if (!named.texture->isComplete()) {
+                    continue; // absent until its faces are filled
+                }
+                vn::String upload_why;
+                if (!bindUploadedTexture(images_, named.texture, context.commands, context.batch, context.held, binding, context.admissions, context.tally, &upload_why)) {
+                    refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
+                    continue;
+                }
+                applySlotSampler(images_, named.sampler, context.held, binding, entry.refusal);
+            }
         }
-        if (vn::imaging::isSrgbFormat(named.texture->format()) != contract.wants_srgb) {
-            refuse_slot(vn::String::fromUtf8("vk: material slot " + std::string(contract.name) + " expects a " + (contract.wants_srgb ? "sRGB" : "linear") +
-                                             " pixel format but names " + vn::imaging::formatName(named.texture->format()) +
-                                             "; the slot samples its constant fallback"));
-            continue;
+        for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+            if (entry.slots[slot].present) {
+                entry.texture_flags |= 1U << slot;
+            }
         }
-        if (!named.texture->isComplete()) {
-            continue; // absent until its faces are filled
-        }
-        vn::String upload_why;
-        if (!bindUploadedTexture(images_, named.texture, context.commands, context.batch, context.held, binding, context.admissions, context.tally, &upload_why)) {
-            refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
-            continue;
-        }
-        applySlotSampler(images_, named.sampler, context.held, binding, refusal);
+        (void)material_entries_.insertOrAssign(key, index);
+        ++material_resolutions_;
+        plan.material_entry = index;
+    }
+
+    const FrameHead::Material& resolved = head.materials()[plan.material_entry];
+    if (resolved.refusal.isRefused()) {
+        // The material's first refusal travels with every packet whose plan names this entry (first reason wins in
+        // the packet's draft, as everywhere else).
+        refusal.refuse(resolved.refusal.category(),
+                       resolved.refusal.code(),
+                       resolved.refusal.subject(),
+                       resolved.refusal.limit(),
+                       resolved.refusal.message());
     }
 }
 

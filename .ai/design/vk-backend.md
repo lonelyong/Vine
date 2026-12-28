@@ -1,7 +1,7 @@
 # the vk backend: a render backend straight onto Vulkan
 
 > **Status**: current
-> **Last verified**: 2026-12-28
+> **Last verified**: 2026-12-29
 > **Scope**: the `gfx_backend_vk` plugin (registered as `"vk"`) — a **straight-to-Vulkan** implementation of `RenderBackend`: device and queues,
 > targets and windows, content drawing, the device memory pool, the pipeline cache, reports and diagnostics. It does **not** cover the SDK seam itself (see `graphics-*`)
 > or the retired reference backend (record: `vsg-backend.md`).
@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **376 cases / 56 suites** (2026-12-28; 374 pass, 2 environment skips).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **377 cases / 56 suites** (2026-12-29; 375 pass, 2 environment skips in the last run).
 
 ### 1.2 Goals
 
@@ -112,8 +112,11 @@ and every cache has a witness a test can read.**
   9.03–9.23 ms to 8.16–8.30 ms (−10%).
 - **Boundary**: each of the four has a readable witness — `Device::contentCacheCounters()` (`ring_builds` / `set_builds` / `sets_live`), `Device::contentPipelines()`,
   `Device::memoryStats()`, `Device::pipelineCacheReport()`. **An optimisation without a witness has not landed.**
-  The per-frame ring is split by owner (`material` / `packet` / `draw` slices, F8) and `RecordingNumbers::material_packs`
-  counts one pack per distinct material key per frame, so repeated chunk draws share both the packed block and its slice.
+  The per-frame ring is split by owner (`material` / `packet` / `draw` slices, F8), the frame head resolves each material
+  declaration once (`FrameHead::Material`, F8) and `RecordingNumbers::material_packs` counts one pack per material entry
+  per frame, while `RecordingNumbers::content_set_reuses` counts the draws that reuse a material entry's content
+  descriptor set for the pass' shadow pair (F9). Repeated chunk draws therefore share the packed block, its ring slice
+  and its descriptor-set lookup.
 
 ### 2.5 Content identity, never content comparison
 
@@ -494,11 +497,12 @@ and every cache has a witness a test can read.**
 - **Cost (honestly)**: `ContentDraw`'s `record` pays one more pointer indirection per frame (two borrowed references), and what it buys is that "who owns in-frame state" can
   point at one object in one line.
 - **Lock and frame-head snapshot**: `ContentCaches` owns **one lock** (`ContentLock`, non-reentrant; its `ContentLock::Lock` guard is default-private, so only `lock()` can
-  make one) and a frame takes it **once, at the frame head**: `ContentPlanner::planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` write what each draw
-  call needs (pipeline, vertex / index / instance buffer handles, material, texture view / sampler, shadow sampler) **by value** into `FrameHead::DrawPlan` (the frame-level
-  texture / sampler facts hang off `FrameHead`), and texture uploads are recorded into the frame's own command buffer at the frame head (outside any rendering instance, the only
-  legal place). **The recording path afterwards takes no lock and touches no cache entry**; when an entry is replaced or released the old object **parks to the watermark**
-  through `ContentParkFn`, so "the values resolved at the frame head" stay valid for the whole frame (`G10`). The `ContentLock::Lock&` parameter turns "I hold the lock" into
+  make one) and a frame takes it **once, at the frame head**: `ContentPlanner::planCommand` / `planFullscreen` / `resolveFrameTextures` / `resolveTextures` / `resolveImports` write
+  what each draw call needs (pipeline, vertex / index / instance buffer handles, material, texture view / sampler, shadow sampler) **by value** into `FrameHead::DrawPlan` and
+  `FrameHead::Material` (the material declaration and its five resolved slots live on the frame-level entry; a plan names it by `material_entry`, and the frame-level texture /
+  sampler facts hang off `FrameHead`), and texture uploads are recorded into the frame's own command buffer at the frame head (outside any rendering instance, the only legal
+  place). **The recording path afterwards takes no lock and touches no cache entry**; when an entry is replaced or released the old object **parks to the watermark** through
+  `ContentParkFn`, so "the values resolved at the frame head" stay valid for the whole frame (`G10`). The `ContentLock::Lock&` parameter turns "I hold the lock" into
   compile-time evidence (`G4`).
 - **Observation point (T3's exact form)**: `Device::contentCacheCounters().cache_lock_acquisitions` is a cumulative count. A whole frame is a fixed **4** (1 at the frame head +
   1 each for the frame head's and the frame tail's content bookkeeping (`ContentCaches::numbers()` reads the three units once) + 1 in `endFrame`) and **does not grow with the draw
@@ -508,8 +512,8 @@ and every cache has a witness a test can read.**
 - **Observation point (the other half)**: `Device::contentCacheCounters()` is assembled from two halves — the ring / set numbers come from the device's **own driver**'s
   `FrameScratch`, the rest from `caches.numbers()` (one hold composing `ContentPrograms::Progress` / `ContentGeometry::Progress` / `ContentImages::Progress`). The
   single-session semantics are value for value what they were before the split (`test_vk` green).
-- **Frame-head storage reuse and its witness (I-02)**: `FrameHead`'s pass, packet and plan slots are `clear()`ed rather
-  than rebuilt (`storageGrows()` increases only when capacity is short; the packet and plan slots follow
+- **Frame-head storage reuse and its witness (I-02)**: `FrameHead`'s pass, packet, plan and material slots are `clear()`ed
+  rather than rebuilt (`storageGrows()` increases only when capacity is short; the packet, plan and material slots follow
   the same rule, so `clear()` keeps their element storage and a steady frame performs no allocation for the head);
   `Device::frameHeadStorageGrows()` exposes it to tests, and `VkFrameHeadTest.ASteadyFrameDoesNotGrowTheHeadsStorage`
   pins it with "3 warm-up frames, then 5 unchanged" while
@@ -517,16 +521,22 @@ and every cache has a witness a test can read.**
   stream-binding pointers survive `clear()`). **It proves the head's storage reuse only**, not a whole frame allocating
   nothing (pipeline keys and content caches have their own allocations, which this page neither claims nor measures).
   `planCommand` clears with `plan.clear()` rather than releasing and rebuilding the reused vector per command.
-- **Frame-level texture facts are resolved once per head**: the stand-ins, their sampler and the shadow
-  sampler are the same for every draw packet of one frame, so `ContentPlanner::resolveTextures` fills them on the head
+- **Frame-level texture facts and materials are resolved once per head**: the stand-ins, their sampler and the shadow
+  sampler are the same for every draw packet of one frame, so `ContentPlanner::resolveFrameTextures` fills them on the head
   once (`FrameHead::texture_facts_resolved`) and later packets reuse them; a shadow-sampler refusal is kept on the head
-  (`shadow_sampler_refusal`) so every packet still reports the same frame-level refusal. The image cache's own lookup
-  tables are hash tables now: samplers by value in `SamplerCache` (normalizing `-0.0F` to `+0.0F` so equal states share a
-  row) and each batch's pending uploads by texture identity / stream key, so a frame uploading many textures or streams
-  does not walk every earlier pending entry per draw. The geometry cache's live stream totals are maintained where the
-  stream table changes, so `contentNumbers()` (called twice per frame) is O(1), not a walk of every resident upload.
-  Witnesses: `VkContentPlannerTest.FrameLevelTextureFactsAreResolvedOncePerHead` (the `stand_in_requests` /
-  `sampler_lookups` counters), `VkContentImagesTest.SamplerCacheReusesEqualStatesAndRefusesInvalidOnes`,
+  (`shadow_sampler_refusal`) and merged into each packet's draft. `ContentPlanner::resolveTextures` is the material half:
+  it memoizes each `MaterialDescription` identity in an `EpochTable` (cleared when a new head starts) and resolves its
+  five slots and `texture_flags` once into `FrameHead::Material`; every later command of that material names the same
+  entry, so a frame with thousands of chunk placements over a few materials performs one slot/image/sampler resolution
+  per material rather than one per command, and `DrawPlan` carries only a 4-byte entry index instead of a 120-byte slot
+  array and a shared material handle. The image cache's own lookup tables are hash tables now: samplers by value in
+  `SamplerCache` (normalizing `-0.0F` to `+0.0F` so equal states share a row) and each batch's pending uploads by texture
+  identity / stream key, so a frame uploading many textures or streams does not walk every earlier pending entry per
+  draw. The geometry cache's live stream totals are maintained where the stream table changes, so `contentNumbers()`
+  (called twice per frame) is O(1), not a walk of every resident upload. Witnesses:
+  `VkContentPlannerTest.FrameLevelTextureFactsAreResolvedOncePerHead` (`stand_in_requests` / `sampler_lookups`),
+  `VkContentPlannerTest.MaterialSlotsAreResolvedOncePerHeadAndReusedByCommands` (`materialResolutions` and the head's
+  one material entry), `VkContentImagesTest.SamplerCacheReusesEqualStatesAndRefusesInvalidOnes`,
   `VkContentImagesTest.TwoTexturesInOneBatchAreBothPendingAndPublished`,
   `VkResidencyTest.AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem`.
 - **Cache and pool hot-path lookups are indexed**: `ContentPrograms` groups its variant rows and pipelines
@@ -543,10 +553,12 @@ and every cache has a witness a test can read.**
   block and recomputed only after a range change, and block ids resolve through `blocks_by_id` for `map` / `release` /
   `hostVisible`; `MemoryStats::range_probes` is the placement cost witness. `EpochTable` is the one reusable
   frame-scoped open-addressing index (SplitMix64-mixed keys, 70% growth without rehashing on updates, O(1) epoch
-  retirement, probe totals) behind `FrameAdmissions`' resolved-geometry memo and borrow set and `ContentDraw`'s
-  per-frame material-slice table, so one frame's thousands of chunk placements or repeated part occurrences resolve each
-  geometry/material once and deduplicate each share in O(1) rather than walking every earlier entry.
-  `FrameAdmissions::numbers()` and `RecordingNumbers::material_packs` expose the witnesses. Witnesses:
+  retirement, probe totals) behind `FrameAdmissions`' resolved-geometry memo and borrow set and `ContentPlanner`'s
+  per-head material memo, so one frame's thousands of chunk placements or repeated part occurrences resolve each
+  geometry/material once and deduplicate each share in O(1) rather than walking every earlier entry. `ContentDraw` then
+  indexes its per-frame material state (ring slice and last content descriptor set) by the plan's `material_entry` with
+  no hash lookup, reusing the set for the pass' shadow pair. `FrameAdmissions::numbers()`,
+  `RecordingNumbers::material_packs` and `RecordingNumbers::content_set_reuses` expose the witnesses. Witnesses:
   `VkResidencyTest.ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline`,
   `VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`,
   `VkContentImagesTest.PendingTotalsFollowCompletedAbandonedReleasedUploads`,
@@ -555,6 +567,7 @@ and every cache has a witness a test can read.**
   `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`,
   `VkMemoryAllocatorTest.PlacingManySlicesWalksFreeRunsNotLiveSlices`,
   `VkContentPlannerTest.FrameAdmissionsIndexesManyGeometriesAndBorrows`,
+  `VkContentPlannerTest.MaterialSlotsAreResolvedOncePerHeadAndReusedByCommands`,
   `VkUniformRingTest.AManyDrawsOfOneMaterialShareOneMaterialSlice`.
 - **Release, compiler and persistence edges**: `StreamCache::releaseBuffers` cancels pending stream copies
   in every active batch as well as resident rows (parking their buffers and counting releases), so a release announced
@@ -1441,24 +1454,24 @@ and every cache has a witness a test can read.**
 ### 3.1.8 F8 The constant ring
 
 - **Behaviour**: `beginFrame(SliceCounts)` (named `material_slices` / `draw_slices` / `packet_slices` fields) resets
-  the cursor to zero and sizes the ring for the frame BEFORE anything records: the frame head resolves its plans
-  first, then `FrameDriver::recordFrame` counts one MATERIAL slice per distinct `MaterialKey` (material identity + the
-  resolved texture-presence bits), one DRAW slice per resolved content DrawItem, and one PACKET slice per DrawPacket
-  (the packet's lights and shadow; a full-screen packet needs only its packet slice). A material slice is written ONCE
-  per distinct key per frame and shared by every draw that names it; the packet slice is written ONCE per packet and
-  shared by every command of that packet; every uniform binding is DYNAMIC, the offset travelling with
-  `vkCmdBindDescriptorSets`. A heavy frame is therefore complete on its first frame rather than skipping draws whose
-  slices did not fit, and `RecordingNumbers::material_packs` reports one pack per distinct material key per frame. A
-  frame that did not state its counts (or understated them) reserves one slice of the requested scope per use; a
-  rejected slice advances the cursor and records the frame's whole unmet extent, so `beginFrame` grows once to what the
-  frame asked for instead of one slice per frame.
+  the cursor to zero and sizes the ring for the frame BEFORE anything records: the frame head resolves its plans and
+  frame-level materials first (`FrameHead::Material`, one entry per distinct declaration), then
+  `FrameDriver::recordFrame` counts one MATERIAL slice per resolved material entry, one DRAW slice per resolved content
+  DrawItem, and one PACKET slice per DrawPacket (the packet's lights and shadow; a full-screen packet needs only its
+  packet slice). A material slice is written ONCE per material entry per frame and shared by every draw that names it;
+  the packet slice is written ONCE per packet and shared by every command of that packet; every uniform binding is
+  DYNAMIC, the offset travelling with `vkCmdBindDescriptorSets`. A heavy frame is therefore complete on its first frame
+  rather than skipping draws whose slices did not fit, and `RecordingNumbers::material_packs` reports one pack per
+  material entry per frame. A frame that did not state its counts (or understated them) reserves one slice of the
+  requested scope per use; a rejected slice advances the cursor and records the frame's whole unmet extent, so
+  `beginFrame` grows once to what the frame asked for instead of one slice per frame.
 - **Constraints**: `C5`, `N4`.
 - **Acceptance**: `VkUniformRingTest.ASteadyFrameCreatesNoRingAndBuildsNoSet`,
   `VkUniformRingTest.TwoDrawablesWithDifferentMaterialsShareTheRing`,
   `VkUniformRingTest.AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecording`,
   `VkUniformRingTest.AOnePacketOfManyDrawsSharesItsPacketConstants`,
   `VkUniformRingTest.AManyDrawsOfOneMaterialShareOneMaterialSlice` (1000 draws of one material fit the initial ring;
-  `material_packs` is 1 per frame),
+  `material_packs` is 1 per frame and `content_set_reuses` is 999),
   `VkFrameScratchTest.AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand` (rejected slices still advance the
   demand cursor so `beginFrame` grows to the whole frame's unmet need),
   `VkFrameScratchTest.APacketSliceOverflowGrowsTheRingToTheFramesWholeDemand` (the packet scope's own fallback),
@@ -1472,6 +1485,11 @@ and every cache has a witness a test can read.**
   ring generation; the pool is created with `FREE_DESCRIPTOR_SET`, entries are released one by one, and one unused for 600 frames is swept every 120 frames. The cache is a hash table keyed by the binding value, and
   its capacity is one `FrameScratch::create` parameter (`max_cached_sets`, default `detail::kMaxCachedSets`) that sizes the pool and triggers eviction: a miss at capacity evicts the least-recently-used set whose `last_frame` is
   older than the current frame, never a set the current command buffer already named; only a frame that used every cached set reports the pool exhausted (`VkFrameScratchTest.AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame`).
+  The content recorder adds one per-frame layer in front of this cache: a material entry's resolved slots and its
+  content set depend only on that entry and the pass' shadow pair, so `ContentDraw` builds the five-slot key and asks
+  this cache ONCE per material per pass's shadow pair and reuses the handle for every later draw of that material;
+  `RecordingNumbers::content_set_reuses` counts those reused draws, while `set_builds` still counts cross-frame cache
+  misses.
 - **Constraints**: `C5`, `N1`.
 - **Acceptance**: `VkUniformRingTest.*`; the mutation that turns the cache off makes both cost-model cases red at once; `VkFrameScratchTest.*` pins the capacity/eviction rule.
 - **Caveat**: `N1` (only a new ring generation empties it; a miss at capacity evicts a stale entry, never one used this frame).
@@ -1625,6 +1643,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `DiagnosticDraft` | the refusal accumulator (one shape, first reason wins) behind `ContentRefusal` | §2.14 |
 | `DrawState` | the pipeline-key identity vocabulary (`PipelineKey`, `DynamicState`, the compatibility types) and its audit table | §2.7 / `Topology.hpp` |
 | `DeviceWindows` | the window half, borrowing `DeviceCore`: the `WindowSystem`, the Probe own window, the `WindowTarget` list, the presentation state (the one source of `capabilities().presentation`) and the window report episodes; `prepare` / `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `pump` / `close` | §2.11 / §2.28 |
+| `FrameHead` | one frame's resolved values: pass / packet / plan slots and the frame-level `Material` entries (declaration, resolved slots, `texture_flags`) with the stand-in / sampler facts, all reused across frames; a plan references its material by `material_entry` | §2.16 / §2.20 |
 | `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, timestamp sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
 | `ContentCaches` | the device coordinator: one `ContentLock` (with its acquisition / wait counters), the three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame` (batch outcome then the three sweeps) and the numbers | §2.16 |
 | `ContentLock` / `ContentPark.hpp` (`ContentParkFn`, `ContentRetirement`) | the caches' one non-recursive lock with its `Lock` proof guard and atomic counters; the park seam every cache hands released objects through, and its one cache-side holder spelling "park now or destroy at once" | §2.15 / §2.16 |
@@ -1635,10 +1654,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `ContentBatch.hpp` (`ContentBatchId`) | the identity of one frame driver's upload batch, shared by `ContentImages` and `StreamCache` (through `ContentGeometry`): minted by `ContentImages::openBatch()` (`ContentCaches::openUploadBatch`), closed by `ContentCaches::endFrame`; neither unit includes the other | §2.16 / §2.21 |
 | `ContentUploadBatch.hpp` (`detail::UploadBatch<Key, Entry, Hash>`) | one driver's recorded-but-unproven uploads: the pending map and staging-buffer ledger shared by `ContentImages` and `StreamCache`, with the one staging destroy/park helper pair | §2.21 / §2.23 |
 | `DeviceReports.hpp` | the report values the device hands out (`ContentCacheCounters`, `RetirementNumbers`, `RecordingNumbers`, `PipelineCacheReport`), one definition shared by the owning unit (`DeviceCore` / `FrameDriver`) and the `Device` facade | §2.4 / §2.11 |
-| `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values; resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) | §2.16 / §2.20 |
-| `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring material / draw / packet slice writes and set-cache lookups (a per-frame `EpochTable` shares one material slice per `MaterialKey`); `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`) and `materialPacks()` are its witnesses; `DrawScope` is what one pass records with (§2.20) |
+| `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveFrameTextures` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values and the frame head's `FrameHead::Material` entries (one per distinct material declaration, memoized in an `EpochTable` per head); resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) | §2.16 / §2.20 |
+| `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring material / draw / packet slice writes and set-cache lookups (per-frame material state indexed by `material_entry` shares one slice and one content-set lookup per shadow pair); `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`), `materialPacks()` and `contentSetReuses()` are its witnesses; `DrawScope` is what one pass records with (§2.20) |
 | `FrameAdmissions` | one frame's residency admissions: reusable `EpochTable` indexes for the `Use` memo and borrow set (`numbers()` exposes their probes), `Build` claims, `Copy` temporaries; `begin` / `clear` retire the indexed rows by epoch and reuse their storage across frames | §2.16 / §2.17 / §2.21 |
-| `EpochTable.hpp` (`detail::EpochTable<Key, Value, Hash>`) | the reusable frame-scoped open-addressing index shared by `FrameAdmissions`, `ContentDraw`'s material-slice table and `FrameDriver`'s material-key count; SplitMix64 key mixing, 70% growth checked after lookup, O(1) epoch retirement and probe totals; one owner, no lock | F8 / §2.16 / §2.21 |
+| `EpochTable.hpp` (`detail::EpochTable<Key, Value, Hash>`) | the reusable frame-scoped open-addressing index shared by `FrameAdmissions`' geometry memo / borrow set and `ContentPlanner`'s material memo; SplitMix64 key mixing, 70% growth checked after lookup, O(1) epoch retirement and probe totals; one owner, no lock | F8 / §2.16 / §2.21 |
 | `DescriptorSetCache` | one driver's descriptor-set cache: the `FREE_DESCRIPTOR_SET` pool sized from `max_cached_sets`, content / full-screen sets keyed by views + samplers + shadow pair + layout kind, the ring-generation per-draw set, sweep/eviction policy and `set_builds` / `sets_live` witnesses; `FrameScratch` owns one and passes the current ring buffer only for set builds | F9 / §2.16 |
 | `ContentImages` | texture revisions (one resident row per `TextureId` via `resident_by_id`), the 2D/cube stand-ins (per-batch pending copies published on the first `batchCompleted`), the per-driver upload batch (pending copies keyed by `ContentRef`; incremental pending totals; ids minted by `openBatch()` / dropped by `closeBatch()`) and its two outcomes (`batchCompleted` / `batchAbandoned`); format-feature gate (`textureFormatFeatures` / `supportsTextureFormat`); table verbs take the `ContentLock` proof | F7 / §2.21 |
 | `SamplerCache` | the device sampler cache borrowed by `ContentImages`: one `VkSampler` per distinct `Sampler` value in a hash table, the default stand-in sampler, the anisotropy / LOD-bias / count / mirror-clamp limits, the refusal-by-name validation and the `sampler_lookups` witness | F7 / §2.27 |
@@ -1796,7 +1815,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - How it fails: destroying the ring inside a frame steps on a buffer a recorded command buffer already names.
 - How to detect it: validation's "destroyed while in use"; or a crash.
 - How to prevent it: the frame states its material, draw and packet slice counts at `beginFrame` - one material slice
-  per distinct `MaterialKey`, one draw slice per resolved content DrawItem and one packet slice per DrawPacket - so a
+  per resolved `FrameHead::Material` entry, one draw slice per resolved content DrawItem and one packet slice per DrawPacket - so a
   frame that knows its draws never runs short; a shortage that still happens inside a frame (no stated count, or one
   short) records `demand` and skips that draw or packet (reporting once), and `beginFrame` grows it.
 
@@ -2064,7 +2083,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 376 cases / 56 suites on 2026-12-28, 2 environment skips, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 377 cases / 56 suites on 2026-12-29, 2 environment skips in the last run, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2109,7 +2128,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **376 cases / 56 suites** (2026-12-28; 374 pass, 2 environment skips), `test_graphics` **907 / 92** (2026-12-28, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **377 cases / 56 suites** (2026-12-29; 375 pass, 2 environment skips in the last run), `test_graphics` **907 / 92** (2026-12-28, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

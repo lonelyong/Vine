@@ -17,7 +17,6 @@
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
 #include <vine/backend_vk/internal/DeviceReports.hpp>
-#include <vine/backend_vk/internal/EpochTable.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
@@ -659,8 +658,6 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// their storage between frames, so a steady frame allocates nothing here. `begin()` opens it and the guard on
     /// every frame path calls `clear()`, which is also where an early return withdraws an unresolved claim.
     FrameAdmissions frame_admissions_{};
-    /// Distinct material keys while sizing this frame's ring (see ContentDraw::materialKeyOf); cleared each frame.
-    detail::EpochTable<MaterialKey, std::uint8_t, MaterialKeyHash> material_key_count_{};
 };
 
 VN_BACKEND_VK_NS_END

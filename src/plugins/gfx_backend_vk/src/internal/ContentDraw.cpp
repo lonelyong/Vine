@@ -30,18 +30,6 @@ using detail::kFullscreenSamplerBindings;
 using detail::kTextureSlots;
 
 /**
- * @brief Hashes the identity half of a material slice key.
- *
- * @param key The material key.
- * @return The mixed hash.
- */
-std::size_t hashMaterialKey(const MaterialKey& key) noexcept
-{
-    const std::uint64_t identity = key.has_material ? key.ref.id.bits() ^ (key.ref.revision * 0x9E3779B97F4A7C15ULL) : 0U;
-    return detail::mixHash(identity ^ (static_cast<std::uint64_t>(key.texture_flags) << 32U) ^ (key.has_material ? 1U : 0U));
-}
-
-/**
  * @brief Copies a column-major double matrix into a column-major float array.
  *
  * @param source      The matrix (element (row, column) access).
@@ -238,36 +226,16 @@ ContentDraw::ContentDraw(ContentCaches& device_caches, FrameScratch& frame_scrat
 {
 }
 
-std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const noexcept
-{
-    return hashMaterialKey(key);
-}
-
-MaterialKey ContentDraw::materialKeyOf(const FrameHead::DrawPlan& plan) noexcept
-{
-    MaterialKey key;
-    if (plan.material == nullptr) {
-        return key; // the default material block: no description, no texture flags
-    }
-    key.has_material = true;
-    key.ref          = plan.material->ref();
-    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-        if (plan.slots[slot].present) {
-            key.texture_flags |= 1U << slot;
-        }
-    }
-    return key;
-}
-
-void ContentDraw::beginFrame() noexcept
+void ContentDraw::beginFrame(const std::size_t material_count) noexcept
 {
     // A NEW COMMAND BUFFER HOLDS NOTHING (see the header): what the last frame set is not a fact about this one.
     recorded_ = RecordedState{};
     // Clearing in place keeps the binding shadows' capacity across frames (they are compared and copied per draw).
     bound_buffers_.clear();
     bound_offsets_.clear();
-    // The material slices are rewritten in the new frame's ring; the keys keep their table storage via epoch retirement.
-    material_slices_.clear();
+    // The frame head's material entries are new values for the new ring; the states are one vector slot each, with
+    // capacity kept when the material count fits.
+    material_states_.assign(material_count, MaterialState{});
 }
 
 std::uint64_t ContentDraw::stateCommands() const noexcept
@@ -283,6 +251,11 @@ std::uint64_t ContentDraw::bufferBinds() const noexcept
 std::uint64_t ContentDraw::materialPacks() const noexcept
 {
     return material_packs_;
+}
+
+std::uint64_t ContentDraw::contentSetReuses() const noexcept
+{
+    return content_set_reuses_;
 }
 
 void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
@@ -598,40 +571,28 @@ void ContentDraw::record(const DrawScope&                         scope,
         if (plan.pipeline == VK_NULL_HANDLE) {
             continue;
         }
+        // THE MATERIAL ENTRY IS THE FRAME HEAD'S: one value per declaration, shared by every draw that names it.
+        // Its slots, presence bits and description were resolved once under the cache lock, so the recorder reads the
+        // entry directly by the plan's index and never copies a five-slot array per plan.
+        const FrameHead::Material& material_plan = head.materials()[plan.material_entry];
         // THE BASE COLOR SLOT IS THE ONLY ONE A CUBE BINDING CAN USE (see graphics-material.md §2.9): when its binding
         // is the stand-in rather than an uploaded cube, the cube stand-in must exist.
-        if (plan.variant.cube_texcoord && !plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
+        if (plan.variant.cube_texcoord && !material_plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
             out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                        contentRefusalCode(ContentRefusalCause::StandInMissing),
                        vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
             continue;
         }
         const vn::graphics::ResolvedCommandState& resolved = plan.resolved;
+        MaterialState&                            material_state = material_states_[plan.material_entry];
 
-        // THE MATERIAL: resolved by the plan (the same answer the variant was derived from), so the slots bound and
-        // the program compiled cannot describe two different materials.
-        const vn::graphics::MaterialParameters* material_values = plan.material != nullptr ? &plan.material->values() : nullptr;
-
-        // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are the
-        // shading's own switch - a slot the cache could not serve stays absent rather than reading stale bytes.
-        std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
-        for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
-            const FrameHead::SlotBinding& binding = plan.slots[slot_index];
-            slots[slot_index].sampler     = binding.sampler;
-            slots[slot_index].imageView   = binding.view;
-            slots[slot_index].imageLayout = sampled_layout;
-        }
-
-        // ONE MATERIAL SLICE PER DISTINCT MATERIAL KEY, SHARED BY EVERY DRAW OF THIS FRAME (see FrameScratch): the
+        // ONE MATERIAL SLICE PER RESOLVED MATERIAL ENTRY, SHARED BY EVERY DRAW OF THIS FRAME (see FrameScratch): the
         // material block is 80 B and is the same bytes for every chunk placement of one material, so packing and
-        // writing it once removes both the per-draw copy and most of the ring's per-draw growth. The key includes the
-        // texture-presence bits the shader reads, so two draws whose slots resolved differently never share bytes.
-        const MaterialKey material_key = materialKeyOf(plan);
-        VkDeviceSize      material_slice = 0;
-        if (const VkDeviceSize* const known = material_slices_.find(material_key)) {
-            material_slice = *known;
-        }
-        else {
+        // writing it once removes both the per-draw copy and most of the ring's per-draw growth. The entry's presence
+        // bits are part of what `packMaterialBlock` writes, so two draws whose slots resolved differently have two
+        // entries and never share bytes.
+        if (!material_state.slice_reserved) {
+            VkDeviceSize material_slice = 0;
             if (!scratch_.reserveMaterialSlice(material_slice)) {
                 refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                        contentRefusalCode(ContentRefusalCause::UniformRingFull),
@@ -641,13 +602,15 @@ void ContentDraw::record(const DrawScope&                         scope,
             // The material block's DEFAULTS are the default material's values, so a call with no material packs nothing
             // (see packMaterialBlock).
             vn::graphics::VineMaterialBlock material_block{};
-            if (material_values != nullptr) {
-                vn::graphics::packMaterialBlock(*material_values, material_key.texture_flags, material_block);
+            if (material_plan.description != nullptr) {
+                vn::graphics::packMaterialBlock(material_plan.description->values(), material_plan.texture_flags, material_block);
             }
             writeMaterialSlice(material_slice, material_block);
-            material_slices_.insertOrAssign(material_key, material_slice);
+            material_state.slice          = material_slice;
+            material_state.slice_reserved = true;
             ++material_packs_;
         }
+        const VkDeviceSize material_slice = material_state.slice;
 
         // ONE DRAW SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this
         // draw, and a frame that does not fit skips the draw and grows the ring before the next one.
@@ -665,8 +628,35 @@ void ContentDraw::record(const DrawScope&                         scope,
         (void)vn::graphics::packDrawBlock(command.model_matrix, model_view, command.opacity, resolved.state.pointSize, draw_block);
         writeDrawSlice(slice, draw_block);
 
-        const VkDescriptorSet content_set = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
-        const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
+        // THE CONTENT SET BELONGS TO THE MATERIAL ENTRY AND THE PASS' SHADOW PAIR: the first draw of a material in a
+        // pass builds the five-slot descriptor key and asks the set cache, and every later draw of that material in
+        // the same pass reuses the handle. The pass' shadow is constant across its draws, so the one cached set serves
+        // the whole pass without a per-draw hash lookup.
+        VkDescriptorSet content_set = VK_NULL_HANDLE;
+        if (material_state.set_attempted && material_state.set_shadow_view == shadow_view && material_state.set_shadow_sampler == shadow_sampler) {
+            content_set = material_state.content_set;
+            if (content_set != VK_NULL_HANDLE) {
+                ++content_set_reuses_;
+            }
+        }
+        else {
+            // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are
+            // the shading's own switch - a slot the cache could not serve stays absent rather than reading stale
+            // bytes.
+            std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
+            for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
+                const FrameHead::SlotBinding& binding = material_plan.slots[slot_index];
+                slots[slot_index].sampler     = binding.sampler;
+                slots[slot_index].imageView   = binding.view;
+                slots[slot_index].imageLayout = sampled_layout;
+            }
+            content_set                         = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
+            material_state.content_set          = content_set;
+            material_state.set_shadow_view      = shadow_view;
+            material_state.set_shadow_sampler   = shadow_sampler;
+            material_state.set_attempted        = true;
+        }
+        const VkDescriptorSet draw_set = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
         if (content_set == VK_NULL_HANDLE || draw_set == VK_NULL_HANDLE) {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),

@@ -11,7 +11,6 @@
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
-#include <vine/backend_vk/internal/EpochTable.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/graphics/DrawAbi.hpp>
@@ -27,34 +26,6 @@ VN_BACKEND_VK_NS_BEGIN
 
 class ContentCaches;
 class FrameScratch;
-
-/**
- * @brief The identity a packed material block is cached under within one frame.
- *
- * @details
- * - A material block is the packed `VineMaterialBlock` of one `MaterialDescription` plus the slots that actually
- *   carry a map (the flag row's presence bits). Two draws with the same identity write the SAME ring bytes, so the
- *   recorder packs and reserves one material slice for both and only each draw's own draw block stays per-draw.
- * - `has_material` distinguishes the implicit default material (no description) from a description that happens to
- *   carry a null ref; identity is the description's `ContentRef` otherwise.
- */
-struct MaterialKey {
-    vn::graphics::ContentRef ref{};
-    std::uint32_t           texture_flags{ 0 }; ///< Bits 0..4: the slots that carry a map (see `packMaterialBlock`).
-    bool                    has_material{ false }; ///< false = the default material block (no description).
-
-    friend bool operator==(const MaterialKey& lhs, const MaterialKey& rhs) noexcept = default;
-};
-
-/** @brief Hashes @ref MaterialKey for the per-frame material-slice table. */
-struct MaterialKeyHash {
-    /**
-     * @brief Returns the mixed key bits.
-     * @param key The key to hash.
-     * @return The slot hash.
-     */
-    std::size_t operator()(const MaterialKey& key) const noexcept;
-};
 
 /**
  * @brief The content path's RECORDER: the draw packets of one pass become indexed Vulkan draws, using what the
@@ -197,29 +168,19 @@ class VN_BACKEND_VK_API ContentDraw final {
 
   public:
     /**
-     * @brief Gets the per-frame material-slice key of @p plan.
-     *
-     * @details
-     * - ONE DEFINITION shared by the recorder and the frame head's slice sizing (see `FrameDriver::recordFrame`):
-     *   both must count the same material slices, or the ring would be sized for a different set of keys than the
-     *   recorder reserves.
-     * - The texture bits read `plan.slots[slot].present` - the resolved presence the shader also sees - so a slot
-     *   that failed to upload gets its own key instead of reusing a block with the bit set.
-     *
-     * @param plan The resolved content draw plan.
-     * @return The material slice key.
-     */
-    static MaterialKey materialKeyOf(const FrameHead::DrawPlan& plan) noexcept;
-
-    /**
-     * @brief Opens one recording run: forgets what the last frame left in its command buffer.
+     * @brief Opens one recording run: forgets what the last frame left in its command buffer and material state.
      *
      * @details
      * - DYNAMIC STATE IS COMMAND BUFFER STATE, and every frame begins a NEW command buffer (see `FrameDriver`),
      *   so what the last frame set is not a fact about this one. This call is where that boundary is stated, and it is
      *   why the recorder can skip a state command that has not changed.
+     * - @p material_count is the frame head's resolved material-entry count (`FrameHead::materials().size()`): the
+     *   recorder's per-frame material state is a parallel vector, so a draw reaches its material's ring slice and
+     *   cached content set by the plan's entry index with no per-draw material hash lookup.
+     *
+     * @param material_count Material entries the frame head resolved for this frame.
      */
-    void beginFrame() noexcept;
+    void beginFrame(std::size_t material_count) noexcept;
 
     /**
      * @brief Gets how many `vkCmdSet*` commands this recorder issued over its lifetime.
@@ -244,6 +205,19 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @return The cumulative count (0 before the first draw).
      */
     std::uint64_t materialPacks() const noexcept;
+
+    /**
+     * @brief Gets how many content descriptor sets this recorder reused from its per-frame material state.
+     *
+     * @details
+     * - THE WITNESS FOR DESCRIPTOR-SET REUSE: a draw whose material entry already looked up a content set for the
+     *   same shadow pair uses that handle without building the five-slot descriptor key or asking
+     *   `DescriptorSetCache` again; this number grows with those reused draws. `Device::recordingNumbers` publishes
+     *   it beside `material_packs`.
+     *
+     * @return The cumulative count (0 before the first reused draw).
+     */
+    std::uint64_t contentSetReuses() const noexcept;
 
     /**
      * @brief Gets how many `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` commands this recorder issued.
@@ -276,9 +250,13 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   on only when the map's light is one this call announced AND still casts, so a map nobody can name shades
      *   nothing rather than scaling a light it does not belong to.
      * - THE CONSTANTS GO INTO THE DRIVER'S RING (see FrameScratch): a material slice (material block) is written once
-     *   per distinct `MaterialKey` per frame, a packet slice (lights + shadow) once per packet, and a draw slice (draw
-     *   block) per call, all bound as dynamic offsets; a full ring skips the draw and grows before the next frame
-     *   rather than growing in place.
+     *   per resolved `FrameHead::Material` entry per frame, a packet slice (lights + shadow) once per packet, and a
+     *   draw slice (draw block) per call, all bound as dynamic offsets; a full ring skips the draw and grows before
+     *   the next frame rather than growing in place.
+     * - THE CONTENT DESCRIPTOR SET IS CACHED PER MATERIAL ENTRY FOR THE PASS' SHADOW PAIR: the set depends only on
+     *   the material entry's slots and the shadow view/sampler, so repeated draws of one material build the
+     *   five-slot key and ask the set cache once; the cached handle is reused for the rest of that pass (and until
+     *   the pass' shadow pair changes).
      *
      * @param scope   The pass' recording scope (see DrawScope): command buffer, rectangle, head and shadow.
      * @param draw    The draw to record (borrowed for the call).
@@ -483,14 +461,33 @@ class VN_BACKEND_VK_API ContentDraw final {
     std::vector<VkBuffer>     bound_buffers_{};
     /// The offsets that go with `bound_buffers_`.
     std::vector<VkDeviceSize> bound_offsets_{};
-    /// Per-frame material slices: one ring slice per distinct `MaterialKey`, retired by epoch each frame.
-    detail::EpochTable<MaterialKey, VkDeviceSize, MaterialKeyHash> material_slices_{};
+    /**
+     * @brief What this frame wrote and looked up for ONE `FrameHead::Material` entry.
+     *
+     * @details
+     * - The vector is parallel to `FrameHead::materials()` and reset by @ref beginFrame, so a draw reaches its
+     *   state by `plan.material_entry` directly. The material slice is fixed for the frame; the content set is valid
+     *   for `set_shadow_view` / `set_shadow_sampler`, the pass' shadow pair the last lookup used (a pass' shadow is
+     *   constant across its draws, so all draws of the pass reuse it).
+     */
+    struct MaterialState {
+        VkDeviceSize       slice{ 0 };
+        bool               slice_reserved{ false };
+        VkDescriptorSet    content_set{ VK_NULL_HANDLE };
+        VkImageView        set_shadow_view{ VK_NULL_HANDLE };
+        VkSampler          set_shadow_sampler{ VK_NULL_HANDLE };
+        bool               set_attempted{ false };
+    };
+    /// Per-frame material state, parallel to `FrameHead::materials()` and reset by @ref beginFrame.
+    std::vector<MaterialState> material_states_{};
     /// How many state commands this recorder issued (see @ref stateCommands).
     std::uint64_t  state_commands_{ 0U };
     /// How many buffer-binding commands this recorder issued (see @ref bufferBinds).
     std::uint64_t  buffer_binds_{ 0U };
-    /// How many material blocks this recorder PACKED over its lifetime (one per distinct material key per frame).
+    /// How many material blocks this recorder PACKED over its lifetime (one per material entry per frame).
     std::uint64_t  material_packs_{ 0U };
+    /// How many content descriptor sets this recorder reused from @ref material_states_ (see @ref contentSetReuses).
+    std::uint64_t  content_set_reuses_{ 0U };
 };
 
 VN_BACKEND_VK_NS_END

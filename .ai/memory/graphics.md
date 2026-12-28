@@ -6218,3 +6218,28 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Scope/verification**: no graphics SDK/framework plugin ABI change; additive `TessellationCache::retain()` only.
   `test_brepstudio` 24/24, `test_brep` 44/46 (2 environment skips), targeted B-rep `test_gui` 52/52,
   `test_graphics` 907/907; static/doc gates green.
+
+## 2026-12-29 — frame-level material entries and per-frame content-set reuse
+
+- **`FrameHead` owns frame-resolved materials**: `FrameHead::Material` stores one `MaterialDescription` lease, its
+  five resolved `SlotBinding`s, `texture_flags` (presence bits) and the material's own first `ContentRefusal`; a
+  `FrameHead::DrawPlan` names it by `material_entry` (4-byte index; `kNoMaterial` for full-screen) instead of copying
+  a 120-byte slot array and a material `sptr` per plan. The material list is a retained vector cleared per frame, so
+  a steady frame allocates nothing for it and `storageGrows()` counts its growth.
+- **`ContentPlanner` resolves each material declaration once per head**: `resolveFrameTextures` is the frame-level
+  stand-in/shadow-sampler half (and retires the material memo by epoch when a new head starts); `resolveTextures` is
+  the material half, looks up `(ContentRef, has_material)` in a reusable `EpochTable`, appends a `FrameHead::Material`
+  on a miss and assigns `plan.material_entry` on hit. `planCommand` now takes `FrameHead&` and resolves the material
+  before returning, so `FrameDriver` no longer calls `resolveTextures` per command; `materialResolutions()` is the
+  witness (one per distinct declaration per head). Full-screen packets call `resolveFrameTextures` and create no
+  material entry, so `frame_head_.materials().size()` is exactly the frame's MATERIAL slice count (no per-frame
+  material-key memo or `MaterialKey` hash table remains).
+- **`ContentDraw` indexes material state by entry**: `beginFrame(material_count)` assigns a vector of `MaterialState`
+  parallel to `FrameHead::materials()` (slice offset / reserved flag, last shadow pair, cached `VkDescriptorSet`).
+  Repeated draws of one material build the five-slot descriptor key and ask `DescriptorSetCache` only when the pass'
+  shadow pair changes; `contentSetReuses()` / `RecordingNumbers::content_set_reuses` count the reuse. The 1000-draw
+  ring case asserts 999 reuses per frame and one `material_packs`.
+- **Witnesses**: `VkContentPlannerTest.MaterialSlotsAreResolvedOncePerHeadAndReusedByCommands`,
+  `VkUniformRingTest.AManyDrawsOfOneMaterialShareOneMaterialSlice` (now checks `content_set_reuses`).
+  **Scope kept honest**: no public SDK/ABI change; `test_vk` 377 cases / 56 suites (375 passed, 2 environment skips in
+  the last run); static/doc gates green.

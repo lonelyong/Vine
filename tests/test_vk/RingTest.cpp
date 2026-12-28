@@ -391,11 +391,13 @@ TEST(VkUniformRingTest, AOnePacketOfManyDrawsSharesItsPacketConstants)
 
 TEST(VkUniformRingTest, AManyDrawsOfOneMaterialShareOneMaterialSlice)
 {
-    // THE MATERIAL BLOCK BELONGS TO THE MATERIAL, NOT TO A DRAW (see FrameScratch / ContentDraw::materialKeyOf): a
-    // large B-rep body's chunk placements all name one material, so its 80 B block is packed and written ONCE into one
-    // material slice and every draw's dynamic offsets point at it. The witnesses are the ring budget and the packing
-    // counter: 1000 draws fit the 256 KiB initial ring without a rebuild (a per-draw material block would need
-    // 256 KiB of material alone), and one frame packs one material block.
+    // THE MATERIAL BLOCK BELONGS TO THE MATERIAL, NOT TO A DRAW (see FrameScratch / FrameHead::Material): a large
+    // B-rep body's chunk placements all name one material, so its 80 B block is packed and written ONCE into one
+    // material slice and every draw's dynamic offsets point at it. The content descriptor set belongs to the same
+    // material entry and shadow pair, so the first draw builds its five-slot key and the rest reuse the handle. The
+    // witnesses are the ring budget, the packing counter and the set-reuse counter: 1000 draws fit the 256 KiB initial
+    // ring without a rebuild (a per-draw material block would need 256 KiB of material alone), one frame packs one
+    // material block, and 999 of its 1000 draws reuse the first draw's set instead of re-keying it.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
@@ -423,25 +425,31 @@ TEST(VkUniformRingTest, AManyDrawsOfOneMaterialShareOneMaterialSlice)
     const FrameDescription frame =
         drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
 
-    const std::uint64_t rings_before = device->contentCacheCounters().ring_builds;
-    const std::uint64_t packs_before = device->recordingNumbers().material_packs;
+    const std::uint64_t rings_before  = device->contentCacheCounters().ring_builds;
+    const std::uint64_t packs_before  = device->recordingNumbers().material_packs;
+    const std::uint64_t reuses_before = device->recordingNumbers().content_set_reuses;
     (void)backend->executeFrame(frame, nullptr);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     EXPECT_EQ(device->contentCacheCounters().ring_builds, rings_before)
         << "1000 draws sharing one material grew the 256 KiB initial ring";
     EXPECT_EQ(device->recordingNumbers().material_packs - packs_before, 1U)
         << "one shared material was packed once per draw instead of once per frame";
+    EXPECT_EQ(device->recordingNumbers().content_set_reuses - reuses_before, 999U)
+        << "repeated draws of one material re-keyed or re-looked-up the content descriptor set";
 
     const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
     EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
 
     const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
-    const std::uint64_t                        packs_after_first = device->recordingNumbers().material_packs;
+    const std::uint64_t                        packs_after_first  = device->recordingNumbers().material_packs;
+    const std::uint64_t                        reuses_after_first = device->recordingNumbers().content_set_reuses;
     (void)backend->executeFrame(frame, nullptr);
     EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady many-draw frame rebuilt the ring";
     EXPECT_EQ(device->recordingNumbers().material_packs - packs_after_first, 1U)
         << "a steady many-draw frame packed its material once for the whole frame";
+    EXPECT_EQ(device->recordingNumbers().content_set_reuses - reuses_after_first, 999U)
+        << "a steady many-draw frame re-looked-up the same content set per draw";
     backend->shutdown();
 }
 

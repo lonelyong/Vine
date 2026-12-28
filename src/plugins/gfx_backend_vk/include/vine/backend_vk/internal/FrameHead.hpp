@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <vector>
@@ -148,19 +149,42 @@ class FrameHead final {
         bool        present{ false }; ///< Whether the material really names this slot (the shading's bit).
     };
 
+    /// The sentinel of `DrawPlan::material_entry` for a full-screen plan (it names no material slots).
+    static constexpr std::uint32_t kNoMaterial = std::numeric_limits<std::uint32_t>::max();
+
+    /**
+     * @brief ONE MATERIAL RESOLVED FOR THIS FRAME: its declaration, the five slots as they resolved, and its bits.
+     *
+     * @details
+     * - ONE ENTRY PER DISTINCT DECLARATION PER FRAME (`G1` / `G10`): a large B-rep assembly places thousands of chunk
+     *   draws over a handful of materials, so resolving a declaration once and sharing its slot array saves both the
+     *   repeated image/sampler lookups at the head and ~120 bytes per plan in the recording loop. A `DrawPlan` names
+     *   this entry by index (`material_entry`), never by a copied slot array.
+     * - THE SLOTS ARE RESOLVED BEFORE THE RENDERING INSTANCE BEGINS, because a texture upload records a
+     *   buffer-to-image copy and an image barrier, neither of which is legal inside a rendering instance (the same rule
+     *   `ContentPlanner::resolveTextures` states for both frame verbs). The copies land on the frame's own command buffer,
+     *   ahead of every pass.
+     * - `refusal` is the material's own first refusal (a skipped slot contract or upload), propagated to every packet
+     *   whose plan names the entry; the frame-level shadow-sampler refusal stays on the head and is merged per call.
+     * - `texture_flags` is bits 0..4 of the slots that carry a map, the presence row `packMaterialBlock` reads; it is
+     *   precomputed once here so neither the resolution count nor the recorder re-derives it per draw.
+     */
+    struct Material {
+        vn::sptr<const vn::graphics::MaterialDescription> description{}; ///< Null for the default material entry.
+        std::array<SlotBinding, detail::kTextureSlots> slots{};            ///< The five resolved slots (stand-ins where absent).
+        std::uint32_t texture_flags{ 0 };                                 ///< Bits 0..4: the slots that carry a map.
+        ContentRefusal refusal{};                                         ///< The material's own first resolution refusal.
+    };
+
     /**
      * @brief ONE DRAW PACKET'S RESOLVED VALUE: everything recording it reads, and nothing recording it would ask.
      *
      * @details
      * - `pipeline == VK_NULL_HANDLE` means "this call cannot be recorded": the head already stated why in the drawing
      *   call's `ContentRefusal`, and the recorder skips exactly this plan.
-     * - THE ONE PAYLOAD THAT IS NOT SHARED is the content call's: material, variant and streams describe a
-     *   `DrawItem`, and a full-screen packet has none of them. The pipeline and the resolved state are what a screen
-     *   call uses beside its slots, which is why they are the common half of this value.
-     * - THE SLOTS ARE RESOLVED BEFORE THE RENDERING INSTANCE BEGINS, because a texture upload records a
-     *   buffer-to-image copy and an image barrier, neither of which is legal inside a rendering instance (the same rule
-     *   `ContentPlanner::resolveTextures` states for both frame verbs). The copies land on the frame's own command buffer,
-     *   ahead of every pass.
+     * - THE MATERIAL IS A FRAME-LEVEL ENTRY, NOT A PER-PLAN PAYLOAD: `material_entry` indexes `FrameHead::materials()`
+     *   for a content command; the declaration and its resolved slots live there ONCE for every draw that names it.
+     *   `variant` and streams still describe one `DrawItem`, and a full-screen packet has none of them.
      * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `VertexBinding`): two channels of one arena share ONE uploaded
      *   buffer and differ only where they start, so a `VkBuffer` alone cannot say what this draw reads.
      */
@@ -180,7 +204,7 @@ class FrameHead final {
         std::uint32_t color_attachments{ 0 };
 
         /// The content call's payload (empty for a full-screen packet).
-        vn::sptr<const vn::graphics::MaterialDescription> material{}; ///< The material it is shaded with, or null (defaults).
+        std::uint32_t                       material_entry{ kNoMaterial }; ///< Index into FrameHead::materials(); kNoMaterial for full-screen.
         vn::graphics::ProgramVariant         variant{};  ///< What the program was compiled under.
         std::vector<VertexBinding>           vertex_streams{}; ///< The geometry's non-empty channels, in binding order.
         std::uint32_t                        vertex_count{ 0 };
@@ -188,10 +212,6 @@ class FrameHead final {
         VkBuffer                             index_buffer{ VK_NULL_HANDLE };    ///< This command's primitive, or null.
         std::uint32_t                        index_count{ 0 };
         std::uint32_t                        first_index{ 0 }; ///< Where this primitive starts in the shared index upload.
-
-        /// The texture slots a CONTENT call binds (all of them absent for a full-screen packet, whose source and
-        /// imported textures are the two fields below).
-        std::array<SlotBinding, detail::kTextureSlots> slots{};
 
         /// A full-screen packet's imported textures, in declaration order (see ContentPlanner::resolveImports): an
         /// absent entry is one the cache could not serve, and its binding samples the stand-in. The capacity is the
@@ -207,14 +227,13 @@ class FrameHead final {
             pipeline          = VK_NULL_HANDLE;
             resolved          = {};
             color_attachments = 0;
-            material          = {};
+            material_entry    = kNoMaterial;
             variant           = {};
             vertex_count      = 0;
             instance_buffer   = VK_NULL_HANDLE;
             index_buffer      = VK_NULL_HANDLE;
             index_count       = 0;
             first_index       = 0;
-            slots             = {};
             imports           = {};
             import_count      = 0U;
             vertex_streams.clear();
@@ -406,9 +425,9 @@ class FrameHead final {
      * - THE WITNESS FOR THE FILE NOTE'S REUSE PROMISE (`G11`): "a steady frame resolves without growing the
      *   vectors" is a claim about capacity, and this is the number that moves when a vector is rebuilt instead of
      *   cleared. A steady frame must leave it unchanged; the first frames may grow it freely.
-     * - WHAT IT COUNTS: the pass slots, the packet slots and the plan slots - the storage this class owns. What it
-     *   does not count is `DrawPlan::vertex_streams`, which the planner reserves while it fills a plan, and the
-     *   pipeline key's channel list; both grow outside this class.
+     * - WHAT IT COUNTS: the pass slots, the packet slots, the plan slots and the material entries - the storage this
+     *   class owns. What it does not count is `DrawPlan::vertex_streams`, which the planner reserves while it fills a
+     *   plan, and the pipeline key's channel list; both grow outside this class.
      *
      * @return The cumulative growth count (0 before the first frame).
      */
@@ -421,6 +440,39 @@ class FrameHead final {
     std::span<const Pass> passes() const noexcept
     {
         return std::span<const Pass>(passes_.data(), used_);
+    }
+
+    /**
+     * @brief Adds one material entry for this frame and returns its index.
+     *
+     * @details
+     * - The storage is a retained vector: a steady frame reuses its capacity, while a new material still grows it
+     *   once (counted by @ref storageGrows). The caller fills the entry through @ref materialAt after this call.
+     *
+     * @param description The material declaration, or null for the default material.
+     * @return The new entry's index (valid until the next addMaterial or beginFrame).
+     */
+    std::uint32_t addMaterial(vn::sptr<const vn::graphics::MaterialDescription> description)
+    {
+        if (materials_.size() == materials_.capacity()) {
+            ++storage_grows_;
+        }
+        Material entry;
+        entry.description = std::move(description);
+        materials_.push_back(std::move(entry));
+        return static_cast<std::uint32_t>(materials_.size() - 1U);
+    }
+
+    /** @brief Gets the material entry at @p index for the planner filling it (see @ref addMaterial). */
+    Material& materialAt(const std::size_t index) noexcept
+    {
+        return materials_[index];
+    }
+
+    /** @brief Gets every resolved material entry of this frame, in creation order. */
+    std::span<const Material> materials() const noexcept
+    {
+        return std::span<const Material>(materials_.data(), materials_.size());
     }
 
     /**
@@ -445,6 +497,7 @@ class FrameHead final {
         for (Pass& slot : passes_) {
             slot.clear();
         }
+        materials_.clear();
         used_                  = 0;
         stand_in_view          = VK_NULL_HANDLE;
         stand_in_cube_view     = VK_NULL_HANDLE;
@@ -475,9 +528,10 @@ class FrameHead final {
     vn::String shadow_sampler_refusal{};
 
   private:
-    std::vector<Pass> passes_{};             ///< Slots, reused across frames (see beginPass).
-    std::size_t       used_{ 0 };            ///< Passes resolved since beginFrame.
-    std::uint64_t     storage_grows_{ 0 };   ///< How many times the reusable storage had to grow (see storageGrows).
+    std::vector<Pass>    passes_{};             ///< Slots, reused across frames (see beginPass).
+    std::vector<Material> materials_{};          ///< Frame-resolved materials, reused across frames (see addMaterial).
+    std::size_t          used_{ 0 };            ///< Passes resolved since beginFrame.
+    std::uint64_t        storage_grows_{ 0 };   ///< How many times the reusable storage had to grow (see storageGrows).
 };
 
 VN_BACKEND_VK_NS_END

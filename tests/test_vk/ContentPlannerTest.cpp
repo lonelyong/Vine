@@ -16,6 +16,7 @@
 #include <volk.h>
 
 #include <vine/graphics/ContentId.hpp>
+#include <vine/graphics/MaterialDescription.hpp>
 
 #include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
@@ -65,6 +66,65 @@ TEST(VkContentPlannerTest, FrameLevelTextureFactsAreResolvedOncePerHead)
     const ContentCaches::Numbers second = caches.numbers();
     EXPECT_EQ(second.images.stand_in_requests, 2U);
     EXPECT_EQ(second.images.sampler_lookups, 2U);
+}
+
+TEST(VkContentPlannerTest, MaterialSlotsAreResolvedOncePerHeadAndReusedByCommands)
+{
+    // THE MATERIAL IS A FRAME-LEVEL VALUE (see FrameHead::Material): thousands of chunk placements over one material
+    // resolve its five slots once per head and every later plan names the same entry. The material-resolutions counter
+    // is the witness: it grows with DISTINCT declarations per head, not with the commands that name one.
+    ContentCaches   caches;
+    ContentPlanner  planner(caches);
+    FrameHead       head;
+    FrameAdmissions admissions;
+    head.beginFrame(0U);
+    EXPECT_EQ(planner.materialResolutions(), 0U);
+
+    vn::graphics::ContentRef ref;
+    ref.id       = vn::graphics::Handle::make(7U, 1U, 4U);
+    ref.revision = 3U;
+    const vn::sptr<const vn::graphics::MaterialDescription> material =
+        vn::make_shared<vn::graphics::MaterialDescription>(ref, vn::graphics::MaterialParameters{});
+    const VkCommandBuffer commands = reinterpret_cast<VkCommandBuffer>(static_cast<std::uintptr_t>(1U));
+
+    FrameHead::DrawPlan first;
+    FrameHead::DrawPlan second;
+    FrameHead::DrawPlan default_material;
+    ContentRefusal      first_refusal;
+    ContentRefusal      second_refusal;
+    ContentRefusal      default_refusal;
+    {
+        const ContentLock::Lock        held = caches.lock();
+        const ContentPlanner::ResolveContext context{ held, commands, 1U, admissions, nullptr };
+        planner.resolveTextures(material, head, first, first_refusal, context);
+        planner.resolveTextures(material, head, second, second_refusal, context);
+        EXPECT_EQ(planner.materialResolutions(), 1U) << "the second command re-resolved the shared material";
+        EXPECT_EQ(head.materials().size(), 1U) << "two commands of one material created two entries";
+        ASSERT_LT(first.material_entry, head.materials().size());
+        EXPECT_EQ(second.material_entry, first.material_entry);
+        EXPECT_EQ(head.materials()[first.material_entry].description.get(), material.get());
+        EXPECT_EQ(head.materials()[first.material_entry].texture_flags, 0U);
+
+        // The implicit default material is its own declaration, not the named description's entry.
+        planner.resolveTextures(nullptr, head, default_material, default_refusal, context);
+        EXPECT_EQ(planner.materialResolutions(), 2U);
+        EXPECT_EQ(head.materials().size(), 2U);
+        EXPECT_NE(default_material.material_entry, first.material_entry);
+        EXPECT_EQ(head.materials()[default_material.material_entry].description, nullptr);
+    }
+
+    // A NEW HEAD IS A NEW FRAME: its material table starts empty and the named material is resolved fresh once.
+    head.beginFrame(0U);
+    FrameHead::DrawPlan next_frame;
+    ContentRefusal      next_refusal;
+    {
+        const ContentLock::Lock        held = caches.lock();
+        const ContentPlanner::ResolveContext context{ held, commands, 1U, admissions, nullptr };
+        planner.resolveTextures(material, head, next_frame, next_refusal, context);
+        EXPECT_EQ(planner.materialResolutions(), 3U) << "a new head reused the previous frame's material memo";
+        EXPECT_EQ(head.materials().size(), 1U);
+        EXPECT_EQ(next_frame.material_entry, 0U);
+    }
 }
 
 TEST(VkContentPlannerTest, FrameAdmissionsIndexesManyGeometriesAndBorrows)

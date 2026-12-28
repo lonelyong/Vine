@@ -327,6 +327,7 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.state_commands       = recorder_.stateCommands();
     numbers.buffer_binds         = recorder_.bufferBinds();
     numbers.material_packs       = recorder_.materialPacks();
+    numbers.content_set_reuses   = recorder_.contentSetReuses();
     numbers.debug_labels         = debug_labels_;
     return numbers;
 }
@@ -746,9 +747,9 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
                 FrameHead::DrawPlan& plan = head.beginPlans(packet, 1U).front();
                 (void)planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, resolve_context);
-                // The destination's stand-in and shadow sampler: a full-screen draw samples the target it names, so its
-                // slots are the source's views (assembled where the source is), not a material's.
-                planner_.resolveTextures(nullptr, head, plan, packet.refusal, resolve_context);
+                // The destination's stand-in, its sampler and the shadow sampler are frame facts; a full-screen draw
+                // samples the target it names (assembled where the source is), not a material's slots.
+                planner_.resolveFrameTextures(head, packet.refusal, resolve_context);
                 // AND THE PASS' DECLARED IMPORTS: the textures its input list names are uploaded here (a copy may not be
                 // recorded inside a rendering instance) and resolved into `plan.imports`; the recorder places them
                 // after the source's picture set, which is a fact only it holds (see ContentDraw::recordFullscreen).
@@ -767,13 +768,13 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
                                           pass_draw,
                                           head_program,
                                           pass_head.target.compatibility(),
+                                          head,
                                           plan,
                                           packet.refusal,
                                           resolve_context))
                 {
                     continue; // the plan stays empty and `record` skips exactly this command
                 }
-                planner_.resolveTextures(plan.material, head, plan, packet.refusal, resolve_context);
             }
         }
     }
@@ -932,13 +933,15 @@ bool FrameDriver::recordFrame()
     // (`N1`). What restarts is the uniform ring's write cursor, not the pool.
     // THE FRAME'S SLICE COUNTS ARE KNOWN BEFORE ANYTHING RECORDS: one PACKET slice per DrawPacket (its shared lights
     // and shadow blocks), one DRAW slice per resolved content DrawItem (its draw block), and one MATERIAL slice per
-    // distinct material key (the material block shared by every draw that names it - see ContentDraw::materialKeyOf).
-    // A full-screen packet binds neither draw nor material. Counting from the resolved plans uses the same predicates
+    // resolved material entry (the material block shared by every draw that names it - see FrameHead::Material). A
+    // full-screen packet binds neither draw nor material. Counting from the resolved plans uses the same predicates
     // the recorder does, so a skipped/resolved-nothing command cannot inflate the demand; the head has already claimed
     // the passes it will run, so the ring is sized for the whole frame HERE instead of discovering the shortage draw
     // by draw and skipping the rest of the picture (a skipped draw also reports `vk.content.uniform_ring_full`).
+    // Every material entry is created by a successful content planCommand (see ContentPlanner::resolveTextures), so
+    // the head's entry count IS the distinct-material count for this frame.
     FrameScratch::SliceCounts slice_counts{};
-    material_key_count_.clear();
+    slice_counts.material_slices = frame_head_.materials().size();
     for (const FrameHead::Pass& pass : frame_head_.passes()) {
         if (pass.draw == nullptr) {
             continue;
@@ -958,16 +961,14 @@ bool FrameDriver::recordFrame()
                     continue; // the recorder skips exactly this plan before reserving any slice
                 }
                 ++slice_counts.draw_slices;
-                if (material_key_count_.tryEmplace(ContentDraw::materialKeyOf(plan), std::uint8_t{ 0U }).inserted) {
-                    ++slice_counts.material_slices;
-                }
             }
         }
     }
     scratch_.beginFrame(slice_counts);
     // AND A NEW COMMAND BUFFER HOLDS NO STATE (see ContentDraw::beginFrame): the recorder's shadow of what is already
-    // stated starts empty, so the first draw of every frame states its own.
-    recorder_.beginFrame();
+    // stated starts empty, so the first draw of every frame states its own; its material state vector is sized to the
+    // head's material entries so each draw indexes it directly.
+    recorder_.beginFrame(frame_head_.materials().size());
     // The pass count was taken from the frame's shape above (a pass whose draws were all skipped is still a pass
     // that ran); what the loop below adds is the draw packets this backend actually recorded.
 

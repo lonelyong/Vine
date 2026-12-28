@@ -15,7 +15,9 @@
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
+#include <vine/backend_vk/internal/EpochTable.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
+#include <vine/graphics/ContentId.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/MaterialDescription.hpp>
@@ -89,12 +91,15 @@ class VN_BACKEND_VK_API ContentPlanner final {
 
   public:
     /**
-     * @brief Resolves ONE CONTENT COMMAND into @p plan: its program, streams, pipeline and resolved state, building
-     *        each on a miss.
+     * @brief Resolves ONE CONTENT COMMAND into @p plan: its program, streams, pipeline, state and material slots,
+     *        building each on a miss.
      *
      * @details
      * - The single resolution the recorder and the warm-up share: "what does this command draw with" is answered here
      *   once, so a warm-up cannot build something the frame would not ask for (and vice versa).
+     * - The material declaration is resolved through `resolveTextures` and stored ONCE in @p head's material table;
+     *   the plan names that entry by index, so a frame with thousands of chunk draws over one material resolves its
+     *   slots once and copies no slot array per command.
      * - A command the pass' SELECTION excludes (see PassSelection) answers false with @p refusal untouched: the pass
      *   asked for the content's opaque set, so nothing failed - the empty plan is how the recorder skips it.
      *
@@ -102,6 +107,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param pass              The pass drawing it (its program override and state are read).
      * @param default_program   The program content without one of its own is drawn with, or an empty handle.
      * @param compatibility     The target's pipeline compatibility (the attachment formats and the colour count).
+     * @param head              The frame's head (receives the resolved material entry and its slots).
      * @param plan              Receives what was resolved (cleared on entry).
      * @param refusal           Receives the reason a command could not be resolved, with its code and category.
      * @param context           The frame head's shared resolution inputs (lock proof, command buffer, batch,
@@ -112,6 +118,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                    const vn::graphics::PassDraw&                                 pass,
                                    const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
                                    const RenderPassCompatibility&                                compatibility,
+                                   FrameHead&                                                    head,
                                    FrameHead::DrawPlan&                                          plan,
                                    ContentRefusal&                                               refusal,
                                    const ResolveContext&                                         context);
@@ -142,21 +149,41 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                       const ResolveContext&                        context);
 
     /**
-     * @brief Resolves one draw packet's texture bindings into @p plan, recording every upload that is missing on
-     *        @p commands; the frame-level stand-in facts land on @p head.
+     * @brief Resolves the frame-level texture facts once per head and reports the shadow-sampler refusal.
      *
      * @details
-     * - THE FRAME HEAD'S TEXTURE HALF: a slot the material names is uploaded here (the copy is legal only outside a
-     *   rendering instance, which is where the head runs), and a slot it does not name answers the 1x1 stand-in with
-     *   `present == false`. A texture the cache cannot serve is reported through @p refusal and stays absent.
      * - THE FRAME-LEVEL FACTS ARE THE HEAD'S: the stand-in's view and sampler and the shadow sampler are the same for
      *   every call of one frame, so they are resolved onto @p head ONCE per head: `FrameHead` records
      *   `texture_facts_resolved`, and later packets of the same frame reuse the values instead of asking the cache
-     *   again. The slots are per call and stay in @p plan.
+     *   again. A fresh head also retires this planner's material lookup table by epoch, giving every frame a fresh
+     *   material table without allocating.
+     * - A shadow-sampler refusal is merged into @p refusal on EVERY call, because a host-facing report is per packet.
      *
-     * @param material   The material to resolve (its slots are read; null means "no material", everything absent).
      * @param head       The frame's head (its stand-in view/sampler and shadow sampler are (re)filled here).
-     * @param plan       Receives the slots (cleared on entry).
+     * @param refusal    Receives the frame-level sampler refusal when there is one (first reason wins).
+     * @param context    The frame head's shared resolution inputs: the lock proof, command buffer, batch,
+     *                   admissions book and barrier tally.
+     */
+    void resolveFrameTextures(FrameHead& head, ContentRefusal& refusal, const ResolveContext& context);
+
+    /**
+     * @brief Resolves one material declaration's slots into @p head ONCE per frame and points @p plan at the entry.
+     *
+     * @details
+     * - THE MATERIAL IS A FRAME-LEVEL VALUE: a slot the material names is uploaded here (the copy is legal only
+     *   outside a rendering instance, which is where the head runs), and a slot it does not name answers the 1x1
+     *   stand-in with `present == false`. A texture the cache cannot serve is reported through @p refusal and stays
+     *   absent. `FrameHead::Material` keeps the resolved slot array and its texture-presence bits, so every later
+     *   command of the frame naming the same declaration reuses the entry instead of resolving (or copying) slots.
+     * - The entry is looked up by declaration identity (`ContentRef`, plus `has_material` to distinguish the default
+     *   material from a named description whose ref happens to be null); the table is retired when the head starts a
+     *   new frame (see @ref resolveFrameTextures).
+     * - The frame-level stand-in facts are resolved first through @ref resolveFrameTextures.
+     *
+     * @param material   The material to resolve (null means the default material declaration).
+     * @param head       The frame's head (its material table and frame-level texture facts are filled here).
+     * @param plan       Receives the material entry index (`plan.material_entry`); its variant selects the BaseColor
+     *                   stand-in on first resolution.
      * @param refusal    Receives the first reason a texture could not be served (kept when already refused).
      * @param context    The frame head's shared resolution inputs: the lock proof, command buffer, batch,
      *                   admissions book and barrier tally.
@@ -166,6 +193,18 @@ class VN_BACKEND_VK_API ContentPlanner final {
                          FrameHead::DrawPlan&                                     plan,
                          ContentRefusal&                                          refusal,
                          const ResolveContext&                                    context);
+
+    /**
+     * @brief Gets how many material declarations this planner resolved into slot arrays over its lifetime.
+     *
+     * @details
+     * - THE WITNESS FOR ONE MATERIAL RESOLUTION PER FRAME (`G11`): this number grows with DISTINCT material
+     *   declarations resolved per head, not with the draws that name one, so a repeated resolve is visible as a
+     *   flat count while `FrameHead::materials()` stays one entry.
+     *
+     * @return The cumulative count of material slot resolutions (0 before the first).
+     */
+    std::uint64_t materialResolutions() const noexcept;
 
     /**
      * @brief Resolves a full-screen pass' IMPORTED inputs, in declaration order, into the bindings after its source.
@@ -196,9 +235,24 @@ class VN_BACKEND_VK_API ContentPlanner final {
                         const ResolveContext&                        context);
 
   private:
+    struct MaterialLookupKey {
+        vn::graphics::ContentRef ref{};
+        bool                     has_material{ false };
+
+        friend bool operator==(const MaterialLookupKey&, const MaterialLookupKey&) noexcept = default;
+    };
+
+    struct MaterialLookupHash {
+        std::size_t operator()(const MaterialLookupKey& key) const noexcept;
+    };
+
     ContentPrograms& programs_;
     ContentGeometry& geometry_;
     ContentImages&   images_;
+    /// Per-head material memo: declaration identity -> FrameHead::Material index, retired by epoch each frame.
+    detail::EpochTable<MaterialLookupKey, std::uint32_t, MaterialLookupHash> material_entries_{};
+    /// How many material declarations needed slot resolution (see materialResolutions).
+    std::uint64_t material_resolutions_{ 0U };
 };
 
 VN_BACKEND_VK_NS_END

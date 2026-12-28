@@ -112,12 +112,12 @@ class VN_BACKEND_VK_API FrameScratch final {
      * @details
      * - NAMED FIELDS, NOT POSITIONAL COUNTS: the three scopes have the same type, and a positional call could swap
      *   draw and packet counts silently. The frame head counts each from resolved plans (`FrameDriver::recordFrame`).
-     * - MATERIAL SLICES are the distinct material keys of the frame's content draws (see `MaterialKey`), DRAW
-     *   SLICES one per content DrawItem, and PACKET SLICES one per DrawPacket that records (a full-screen packet
-     *   reserves no draw or material slice).
+     * - MATERIAL SLICES are the frame's resolved material entries (`FrameHead::Material`), DRAW SLICES one per
+     *   content DrawItem, and PACKET SLICES one per DrawPacket that records (a full-screen packet reserves no draw or
+     *   material slice).
      */
     struct SliceCounts {
-        std::size_t material_slices{ 0 }; ///< Distinct material keys this frame will write (shared across draws).
+        std::size_t material_slices{ 0 }; ///< Resolved material entries this frame will write (shared across draws).
         std::size_t draw_slices{ 0 };     ///< Draw blocks this frame will write (one per content DrawItem).
         std::size_t packet_slices{ 0 };   ///< Packet blocks this frame will write (one per DrawPacket).
     };

@@ -69,8 +69,11 @@ struct RetirementNumbers {
  *     this number grows with distinct state, not with the draws that share one.
  *   * `buffer_binds` - vertex and index buffer bindings are shadowed by the same rule: a repeated stream set is no
  *     second `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer`.
- *   * `material_packs` - one material block is packed per distinct `(material identity, texture flags)` key per
- *     frame, not per draw (see `ContentDraw`), so repeated chunk draws share one material slice and one pack.
+ *   * `material_packs` - one material block is packed per resolved material entry per frame, not per draw (see
+ *     `ContentDraw` and `FrameHead::Material`), so repeated chunk draws share one material slice and one pack.
+ *   * `content_set_reuses` - a content descriptor set is looked up once per frame material entry and shadow pair, then
+ *     reused by the later draws of that pass (see `ContentDraw`), so repeated material draws skip the per-draw
+ *     five-slot set key and cache lookup.
  *   * `debug_labels` - the frame names itself and every pass to a capture tool (see `Device::debugMarkers`).
  * - CUMULATIVE, like `ContentCacheCounters`: a case takes the delta around a frame.
  */
@@ -79,7 +82,8 @@ struct RecordingNumbers {
     std::uint64_t barriers{ 0 };             ///< Barriers those calls carried (image and buffer barriers alike).
     std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
     std::uint64_t buffer_binds{ 0 };         ///< `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` calls the recorder issued.
-    std::uint64_t material_packs{ 0 };       ///< `VineMaterialBlock`s packed, cumulative (one per distinct material key per frame).
+    std::uint64_t material_packs{ 0 };       ///< `VineMaterialBlock`s packed, cumulative (one per material entry per frame).
+    std::uint64_t content_set_reuses{ 0 };   ///< Content descriptor sets reused from the frame's material state.
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
 };
 
