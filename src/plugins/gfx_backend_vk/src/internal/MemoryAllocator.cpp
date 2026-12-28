@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <mutex>
 #include <cstddef>
 #include <memory>
@@ -199,30 +200,27 @@ struct MemoryAllocator::Impl {
     mutable std::mutex lock{};
 
     /**
-     * @brief One contiguous stretch of a block: either handed to a resource (live) or available.
+     * @brief One LIVE range of a block: a resource's bytes, its tiling class and its generation token.
      *
      * @details
-     * - A BLOCK KEEPS EVERY RANGE, LIVE AND FREE, in one list sorted by offset - and therefore ALTERNATING: two free
-     *   neighbours are always merged into one, so a live range is only ever between two free ones (or the block's
-     *   ends). That is what makes a release local: it looks at its two neighbours and merges, no search.
-     * - `tiling` is the granularity class of a LIVE range (see MemoryTiling); a free range's is unused.
+     * - LIVE RANGES AND FREE RUNS LIVE IN TWO ORDERED MAPS (`Block::live` / `Block::free_runs`), so allocation walks
+     *   only FREE ranges, release finds its live row by offset in O(log R), and neighbouring frees merge through the
+     *   map iterator without a linear scan. The ordered maps preserve the original first-fit placement order, so
+     *   every offset this pool answers is deterministic.
      */
     struct Range {
-        VkDeviceSize offset{ 0 };
         VkDeviceSize size{ 0 };
         MemoryTiling tiling{ MemoryTiling::Optimal };
-        bool         live{ false };
-        std::uint64_t token{ 0 }; // Generation of this live range; 0 for free ranges.
-
-        /** @brief Gets the first byte past this range. */
-        VkDeviceSize end() const noexcept
-        {
-            return offset + size;
-        }
+        std::uint64_t token{ 0 }; ///< Generation of this live range (matches `MemorySlice::token`).
     };
 
     /**
      * @brief One `VkDeviceMemory`: the allocator's unit of allocation, a resource's unit of binding is a slice of it.
+     *
+     * @details
+     * - A BLOCK'S RANGES ALWAYS ALTERNATE LIVE AND FREE and cover `[0, size)` completely. `live` is keyed by offset
+     *   and holds only live ranges; `free_runs` is keyed by offset and holds only free runs (offset -> size). The two
+     *   maps are what make placement O(#free runs) instead of O(#ranges) and release O(log R) instead of a scan.
      */
     struct Block {
         std::uint32_t      id{ 0 };           // The allocator's own id (slices carry it; never reused).
@@ -230,7 +228,158 @@ struct MemoryAllocator::Impl {
         std::uint32_t      type_index{ 0 };
         VkDeviceSize       size{ 0 };
         void*              mapped{ nullptr }; // Non-null once the block was mapped (see map).
-        std::vector<Range> ranges{};
+        /// Live ranges, keyed by offset.
+        std::map<VkDeviceSize, Range> live{};
+        /// Free runs, keyed by offset (value = bytes). Disjoint from `live`, together they cover the block.
+        std::map<VkDeviceSize, VkDeviceSize> free_runs{};
+        /// Free-space totals are recomputed on read only after a range change; steady frames pay O(1).
+        mutable bool         free_stats_dirty{ true };
+        mutable VkDeviceSize free_bytes{ 0 };
+        mutable VkDeviceSize largest_free_run{ 0 };
+
+        /**
+         * @brief Answers the first byte where @p size bytes with @p alignment fit in a free run, or no placement.
+         *
+         * @details
+         * - Iterates FREE runs in offset order (first fit) and checks the same two constraints the original vector
+         *   implementation checked: the resource's alignment, and - only against a neighbour of the OTHER
+         *   `MemoryTiling` - `bufferImageGranularity`. A free run's neighbours are the nearest live ranges on each
+         *   side; because live and free ranges alternate, those are the only ranges that can share a granularity page.
+         *
+         * @param size Bytes wanted.
+         * @param alignment The resource's alignment.
+         * @param tiling The resource's tiling (see MemoryTiling).
+         * @param granularity `bufferImageGranularity` (>= 1).
+         * @return The offset and the free run it starts in, or nullopt when no free run holds it.
+         */
+        struct Placement {
+            VkDeviceSize offset{ 0 };
+            VkDeviceSize run_offset{ 0 };
+            VkDeviceSize run_size{ 0 };
+        };
+
+        std::optional<Placement> findPlace(const VkDeviceSize size,
+                                           const VkDeviceSize alignment,
+                                           const MemoryTiling tiling,
+                                           const VkDeviceSize granularity,
+                                           std::uint64_t&     probes) const noexcept
+        {
+            for (const auto& [run_offset, run_size] : free_runs) {
+                ++probes;
+                const auto next_live = live.lower_bound(run_offset);
+                const bool before_other = next_live != live.end() && next_live->second.tiling != tiling;
+                bool       has_prev     = false;
+                VkDeviceSize prev_end   = 0;
+                MemoryTiling prev_tiling{ MemoryTiling::Optimal };
+                if (next_live != live.begin()) {
+                    const auto prev = std::prev(next_live);
+                    if (prev->first + prev->second.size == run_offset) {
+                        has_prev    = true;
+                        prev_end    = prev->first + prev->second.size;
+                        prev_tiling = prev->second.tiling;
+                    }
+                }
+                const bool         after_other = has_prev && prev_tiling != tiling;
+                const VkDeviceSize after_limit = after_other ? alignedUp(prev_end, granularity) : 0U;
+                VkDeviceSize       offset      = alignedUp(std::max(run_offset, after_limit), alignment);
+                if (offset < after_limit) {
+                    continue; // alignment pushed the start back into the previous range's page
+                }
+                if (offset + size > run_offset + run_size) {
+                    continue;
+                }
+                if (before_other && alignedUp(offset + size, granularity) > next_live->first) {
+                    continue; // the end would share the next range's page
+                }
+                return Placement{ offset, run_offset, run_size };
+            }
+            return std::nullopt;
+        }
+
+        /**
+         * @brief Writes a live range into the free run @p placement names, leaving the remainders free.
+         *
+         * @param placement The placement `findPlace` answered.
+         * @param size      Bytes taken.
+         * @param tiling    The resource's tiling.
+         * @param token     The generation stamped on the live range.
+         */
+        void take(const Placement& placement, const VkDeviceSize size, const MemoryTiling tiling, const std::uint64_t token)
+        {
+            free_runs.erase(placement.run_offset);
+            if (placement.offset > placement.run_offset) {
+                free_runs.emplace(placement.run_offset, placement.offset - placement.run_offset);
+            }
+            const VkDeviceSize run_end = placement.run_offset + placement.run_size;
+            if (placement.offset + size < run_end) {
+                free_runs.emplace(placement.offset + size, run_end - (placement.offset + size));
+            }
+            live.emplace(placement.offset, Range{ size, tiling, token });
+            free_stats_dirty = true;
+        }
+
+        /**
+         * @brief Gives @p slice back: erases its live row and merges the new free run with any free neighbours.
+         *
+         * @param offset Slice offset (also the live map key).
+         * @param size   Slice size.
+         * @param token  Slice generation token.
+         * @return true when a matching live range existed and was released.
+         */
+        bool releaseRange(const VkDeviceSize offset, const VkDeviceSize size, const std::uint64_t token) noexcept
+        {
+            const auto live_it = live.find(offset);
+            if (live_it == live.end() || live_it->second.size != size || live_it->second.token != token) {
+                return false;
+            }
+            live.erase(live_it);
+            VkDeviceSize begin = offset;
+            VkDeviceSize end   = offset + size;
+            const auto   next_free = free_runs.find(end);
+            if (next_free != free_runs.end()) {
+                end = next_free->first + next_free->second;
+                free_runs.erase(next_free);
+            }
+            auto at_or_after = free_runs.lower_bound(begin);
+            if (at_or_after != free_runs.begin()) {
+                const auto prev = std::prev(at_or_after);
+                if (prev->first + prev->second == begin) {
+                    begin = prev->first;
+                    free_runs.erase(prev);
+                }
+            }
+            free_runs.emplace(begin, end - begin);
+            free_stats_dirty = true;
+            return true;
+        }
+
+        /** @brief Answers whether the block holds no live range. */
+        bool whollyFree() const noexcept
+        {
+            return live.empty();
+        }
+
+        /**
+         * @brief Gets the free totals, recomputing them from `free_runs` only after a range change.
+         *
+         * @param bytes   Receives the block's total free bytes.
+         * @param largest Receives the largest free run in the block.
+         */
+        void freeStats(VkDeviceSize& bytes, VkDeviceSize& largest) const noexcept
+        {
+            if (free_stats_dirty) {
+                free_bytes        = 0U;
+                largest_free_run  = 0U;
+                for (const auto& [offset, run_size] : free_runs) {
+                    (void)offset;
+                    free_bytes += run_size;
+                    largest_free_run = std::max(largest_free_run, run_size);
+                }
+                free_stats_dirty = false;
+            }
+            bytes   = free_bytes;
+            largest = largest_free_run;
+        }
     };
 
     const VolkDeviceTable*           table{ nullptr };
@@ -247,24 +396,25 @@ struct MemoryAllocator::Impl {
     std::uint32_t                            next_block_id{ 1 };
     /// Generation stamped on each live range and carried by its slice.
     std::uint64_t                            next_slice_token_{ 1 };
+    /// Free runs inspected by placement, cumulative (see MemoryStats::range_probes).
+    std::uint64_t                            range_probes_{ 0 };
 
     /**
      * @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
      */
     MemoryStats statsLocked() const noexcept
     {
-        // THE ROOM NUMBERS ARE WALKED, NOT MAINTAINED: `stats` is asked by a report or a test, never per allocation, and
-        // keeping a running "largest free run" correct across every split and merge would put bookkeeping on the hot
-        // path for a number nobody reads there.
+        // THE ROOM NUMBERS ARE CACHED PER BLOCK and recomputed only after a range change: a steady frame's report
+        // pays O(blocks), not a walk of every live resource. Keeping them updated per split would put bookkeeping
+        // on the allocation path for a number read once per frame.
         MemoryStats out = numbers;
+        out.range_probes = range_probes_;
         for (const auto& block : blocks) {
-            for (const Range& range : block->ranges) {
-                if (range.live) {
-                    continue;
-                }
-                out.free_bytes += range.size;
-                out.largest_free_run = std::max(out.largest_free_run, range.size);
-            }
+            VkDeviceSize free_bytes   = 0U;
+            VkDeviceSize largest_free = 0U;
+            block->freeStats(free_bytes, largest_free);
+            out.free_bytes += free_bytes;
+            out.largest_free_run = std::max(out.largest_free_run, largest_free);
         }
         return out;
     }
@@ -318,96 +468,6 @@ struct MemoryAllocator::Impl {
     }
 
     /**
-     * @brief Finds where @p size bytes with @p alignment fit inside the free range at @p index, or says there is no room.
-     *
-     * @details
-     * - TWO CONSTRAINTS, BOTH ABOUT THE RANGE'S NEIGHBOURS: the resource's alignment, and - only against a neighbour of
-     *   the OTHER MemoryTiling - `bufferImageGranularity`, because a linear and a non-linear resource may not share one
-     *   granularity-sized page of the same memory. Granularity is applied by starting at the page after the previous
-     *   range and ending the page before the next one, and alignment is re-applied afterwards (a driver is free to
-     *   make one a multiple of the other, not obliged to).
-     * - WHEN BOTH CANNOT HOLD AT ONCE the answer is "no room in this range", not a compromise: a placement that
-     *   violates the granularity rule is a validation error on every real driver.
-     *
-     * @param block     The block whose range is being filled.
-     * @param index     The free range's index in `block.ranges`.
-     * @param size      Bytes wanted.
-     * @param alignment The resource's alignment.
-     * @param tiling      The resource's tiling (see MemoryTiling).
-     * @return The offset the resource would start at, or nullopt when the range cannot hold it.
-     */
-    std::optional<VkDeviceSize> placeAt(const Block&     block,
-                                       const std::size_t index,
-                                       const VkDeviceSize size,
-                                       const VkDeviceSize alignment,
-                                       const MemoryTiling tiling) const noexcept
-    {
-        const Range&       free = block.ranges[index];
-        const bool         after_other = index > 0 && block.ranges[index - 1U].tiling != tiling;
-        const bool         before_other = index + 1U < block.ranges.size() && block.ranges[index + 1U].tiling != tiling;
-        const VkDeviceSize after_limit = after_other ? alignedUp(block.ranges[index - 1U].end(), granularity) : 0U;
-
-        VkDeviceSize offset = alignedUp(std::max(free.offset, after_limit), alignment);
-        if (offset < after_limit) {
-            return std::nullopt; // alignment pushed the start back into the previous range's page
-        }
-        if (offset + size > free.end()) {
-            return std::nullopt;
-        }
-        if (before_other && alignedUp(offset + size, granularity) > block.ranges[index + 1U].offset) {
-            return std::nullopt; // the end would share the next range's page
-        }
-        return offset;
-    }
-
-    /**
-     * @brief Writes the live range at @p offset into the free range at @p index, leaving the remainders free.
-     *
-     * @details
-     * - THREE SHAPES, and the invariant (alternating live/free) is what they restore: the live range may start at the
-     *   free range's start, end at its end, or sit strictly inside it - in which case the free range splits in two.
-     *
-     * @param block  The block to fill.
-     * @param index  The free range's index.
-     * @param offset The placement `placeAt` answered.
-     * @param size   Bytes taken.
-     * @param tiling   The resource's tiling.
-     */
-    static void takeAt(Block& block, const std::size_t index, const VkDeviceSize offset, const VkDeviceSize size, const MemoryTiling tiling, const std::uint64_t token = 0U)
-    {
-        const Range free = block.ranges[index];
-        const Range live{ offset, size, tiling, true, token };
-        const bool  leading  = offset > free.offset;
-        const bool  trailing = live.end() < free.end();
-        const auto  at       = block.ranges.begin() + static_cast<std::ptrdiff_t>(index);
-
-        // IN PLACE, WITH NO TEMPORARY ALLOCATION: the old body built a `std::vector<Range>` for every
-        // allocation. The three shapes are the same invariant the note states; an exact fit simply overwrites the row.
-        if (!leading && !trailing) {
-            *at = live;
-            return;
-        }
-        if (!leading) {
-            *at = live;
-            if (trailing) {
-                block.ranges.insert(at + 1, Range{ live.end(), free.end() - live.end(), tiling, false });
-            }
-            return;
-        }
-        *at = Range{ free.offset, offset - free.offset, tiling, false };
-        if (trailing) {
-            const std::array<Range, 2U> inserted{
-                live,
-                Range{ live.end(), free.end() - live.end(), tiling, false },
-            };
-            block.ranges.insert(at + 1, inserted.begin(), inserted.end());
-        }
-        else {
-            block.ranges.insert(at + 1, live);
-        }
-    }
-
-    /**
      * @brief Creates a block of @p type and @p purpose that can hold @p size bytes, and records it.
      *
      * @param type     The memory type index.
@@ -446,7 +506,7 @@ struct MemoryAllocator::Impl {
         block->id        = next_block_id++;
         block->type_index = type;
         block->size       = wanted;
-        block->ranges.push_back(Range{ 0U, wanted, MemoryTiling::Optimal, false });
+        block->free_runs.emplace(0U, wanted);
 
         // THE ONE DEVICE CALL THIS UNIT MAKES, AND THE ONLY PLACE IT CAN FAIL: through the injectable creator when a test
         // installed one (see MemoryBlockCreator), through the device table otherwise. Its answer is CLASSIFIED, not
@@ -504,6 +564,7 @@ bool MemoryAllocator::open(const VolkDeviceTable&                  table,
     impl->numbers        = MemoryStats{};
     impl->next_block_id  = 1;
     impl->next_slice_token_ = 1;
+    impl->range_probes_ = 0;
     return true;
 }
 
@@ -526,6 +587,7 @@ void MemoryAllocator::close() noexcept
     impl->blocks_by_id.clear();
     impl->next_block_id = 1;
     impl->next_slice_token_ = 1;
+    impl->range_probes_ = 0;
     impl->numbers       = MemoryStats{};
     impl->table         = nullptr;
     impl->device        = VK_NULL_HANDLE;
@@ -710,25 +772,23 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
             }
 
             // A BLOCK THAT FITS IS ALWAYS PREFERRED: reaching into one is a few comparisons; creating one is a device call.
+            // EACH BLOCK WALKS ONLY ITS FREE RUNS (see Block::findPlace): a live range is never inspected here, so
+            // uploading thousands of chunk buffers does not turn into a quadratic walk over every earlier slice.
             for (const auto& candidate : impl->blocks) {
                 if (candidate->type_index != *type) {
                     continue;
                 }
-                for (std::size_t index = 0; index < candidate->ranges.size(); ++index) {
-                    if (candidate->ranges[index].live) {
-                        continue;
-                    }
-                    const std::optional<VkDeviceSize> offset = impl->placeAt(*candidate, index, requirements.size, requirements.alignment, tiling);
-                    if (!offset.has_value()) {
-                        continue;
-                    }
-                    const std::uint64_t token = impl->next_slice_token_++;
-                    Impl::takeAt(*candidate, index, *offset, requirements.size, tiling, token);
-                    ++impl->numbers.allocations;
-                    impl->numbers.used_bytes += requirements.size;
-                    impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
-                    return succeed(MemorySlice{ candidate->memory, *offset, requirements.size, candidate->id, token });
+                const std::optional<Impl::Block::Placement> placement =
+                    candidate->findPlace(requirements.size, requirements.alignment, tiling, impl->granularity, impl->range_probes_);
+                if (!placement.has_value()) {
+                    continue;
                 }
+                const std::uint64_t token = impl->next_slice_token_++;
+                candidate->take(*placement, requirements.size, tiling, token);
+                ++impl->numbers.allocations;
+                impl->numbers.used_bytes += requirements.size;
+                impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
+                return succeed(MemorySlice{ candidate->memory, placement->offset, requirements.size, candidate->id, token });
             }
 
             MemoryRefusal refusal       = MemoryRefusal::Ok;
@@ -738,18 +798,19 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
                 return refuse(refusal, driver_result);
             }
 
-            // A FRESH BLOCK HOLDS EXACTLY ONE FREE RANGE, so the search has to succeed unless the allocator contradicts itself:
+            // A FRESH BLOCK HOLDS EXACTLY ONE FREE RUN, so the search has to succeed unless the allocator contradicts itself:
             // a placement at offset 0 satisfies every alignment, and there is no neighbour to share a page with.
-            const std::optional<VkDeviceSize> offset = impl->placeAt(*block, 0U, requirements.size, requirements.alignment, tiling);
-            if (!offset.has_value()) {
+            const std::optional<Impl::Block::Placement> fresh_placement =
+                block->findPlace(requirements.size, requirements.alignment, tiling, impl->granularity, impl->range_probes_);
+            if (!fresh_placement.has_value()) {
                 return refuse(MemoryRefusal::Internal, VK_SUCCESS);
             }
             const std::uint64_t token = impl->next_slice_token_++;
-            Impl::takeAt(*block, 0U, *offset, requirements.size, tiling, token);
+            block->take(*fresh_placement, requirements.size, tiling, token);
             ++impl->numbers.allocations;
             impl->numbers.used_bytes += requirements.size;
             impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
-            return succeed(MemorySlice{ block->memory, *offset, requirements.size, block->id, token });
+            return succeed(MemorySlice{ block->memory, fresh_placement->offset, requirements.size, block->id, token });
         };
         result = place();
     }
@@ -777,40 +838,18 @@ void MemoryAllocator::release(MemorySlice& slice) noexcept
         return;
     }
 
-    // THE LIVE RANGE IS FOUND BY ITS OFFSET: the list is sorted, and a slice names exactly one range.
-    std::size_t index = 0U;
-    bool        found = false;
-    for (; index < block->ranges.size(); ++index) {
-        const Impl::Range& range = block->ranges[index];
-        if (range.live && range.offset == slice.offset && range.size == slice.size && range.token == slice.token) {
-            found = true;
-            break;
-        }
-    }
-    if (!found) {
+    // RELEASE BY OFFSET: live ranges are keyed by offset, and a slice names exactly one range with its generation.
+    if (!block->releaseRange(slice.offset, slice.size, slice.token)) {
         slice = MemorySlice{};
         return;
     }
-
-    block->ranges[index].live = false;
     ++impl->numbers.releases;
     impl->numbers.used_bytes -= slice.size;
-
-    // MERGE INTO THE FREE NEIGHBOURS (the list alternates, so they are the two adjacent ranges when they are free).
-    if (index > 0U && !block->ranges[index - 1U].live) {
-        block->ranges[index - 1U].size += block->ranges[index].size;
-        block->ranges.erase(block->ranges.begin() + static_cast<std::ptrdiff_t>(index));
-        --index;
-    }
-    while (index + 1U < block->ranges.size() && !block->ranges[index + 1U].live) {
-        block->ranges[index].size += block->ranges[index + 1U].size;
-        block->ranges.erase(block->ranges.begin() + static_cast<std::ptrdiff_t>(index + 1U));
-    }
 
     // A BLOCK THAT BECAME ENTIRELY FREE IS DESTROYED WHEN ANOTHER OF ITS TYPE REMAINS: what a one-off large resource
     // (a big readback, a texture a host released) reserved does not stay reserved for the rest of the session. The
     // last block of a type stays warm, so "build, release, build" does not allocate twice.
-    if (block->ranges.size() == 1U && !block->ranges[0].live) {
+    if (block->whollyFree()) {
         const bool another = std::count_if(impl->blocks.begin(), impl->blocks.end(), [type = block->type_index](const auto& other) {
                                  return other->type_index == type;
                              }) > 1;

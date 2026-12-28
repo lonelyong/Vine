@@ -30,6 +30,18 @@ using detail::kFullscreenSamplerBindings;
 using detail::kTextureSlots;
 
 /**
+ * @brief Hashes the identity half of a material slice key.
+ *
+ * @param key The material key.
+ * @return The mixed hash.
+ */
+std::size_t hashMaterialKey(const MaterialKey& key) noexcept
+{
+    const std::uint64_t identity = key.has_material ? key.ref.id.bits() ^ (key.ref.revision * 0x9E3779B97F4A7C15ULL) : 0U;
+    return detail::mixHash(identity ^ (static_cast<std::uint64_t>(key.texture_flags) << 32U) ^ (key.has_material ? 1U : 0U));
+}
+
+/**
  * @brief Copies a column-major double matrix into a column-major float array.
  *
  * @param source      The matrix (element (row, column) access).
@@ -226,6 +238,27 @@ ContentDraw::ContentDraw(ContentCaches& device_caches, FrameScratch& frame_scrat
 {
 }
 
+std::size_t MaterialKeyHash::operator()(const MaterialKey& key) const noexcept
+{
+    return hashMaterialKey(key);
+}
+
+MaterialKey ContentDraw::materialKeyOf(const FrameHead::DrawPlan& plan) noexcept
+{
+    MaterialKey key;
+    if (plan.material == nullptr) {
+        return key; // the default material block: no description, no texture flags
+    }
+    key.has_material = true;
+    key.ref          = plan.material->ref();
+    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+        if (plan.slots[slot].present) {
+            key.texture_flags |= 1U << slot;
+        }
+    }
+    return key;
+}
+
 void ContentDraw::beginFrame() noexcept
 {
     // A NEW COMMAND BUFFER HOLDS NOTHING (see the header): what the last frame set is not a fact about this one.
@@ -233,6 +266,8 @@ void ContentDraw::beginFrame() noexcept
     // Clearing in place keeps the binding shadows' capacity across frames (they are compared and copied per draw).
     bound_buffers_.clear();
     bound_offsets_.clear();
+    // The material slices are rewritten in the new frame's ring; the keys keep their table storage via epoch retirement.
+    material_slices_.clear();
 }
 
 std::uint64_t ContentDraw::stateCommands() const noexcept
@@ -243,6 +278,11 @@ std::uint64_t ContentDraw::stateCommands() const noexcept
 std::uint64_t ContentDraw::bufferBinds() const noexcept
 {
     return buffer_binds_;
+}
+
+std::uint64_t ContentDraw::materialPacks() const noexcept
+{
+    return material_packs_;
 }
 
 void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
@@ -386,16 +426,22 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
     recorded_.blend_set         = true;
 }
 
-void ContentDraw::writeDrawSlice(const VkDeviceSize                    slice,
-                                 const vn::graphics::VineMaterialBlock& material,
-                                 const vn::graphics::VineDrawBlock&     draw) const noexcept
+void ContentDraw::writeMaterialSlice(const VkDeviceSize slice, const vn::graphics::VineMaterialBlock& material) const noexcept
 {
     std::byte* const bytes = scratch_.slicePointer(slice);
     if (bytes == nullptr) {
         return;
     }
     std::memcpy(bytes, &material, sizeof(material));
-    std::memcpy(bytes + scratch_.drawOffset(), &draw, sizeof(draw));
+}
+
+void ContentDraw::writeDrawSlice(const VkDeviceSize slice, const vn::graphics::VineDrawBlock& draw) const noexcept
+{
+    std::byte* const bytes = scratch_.slicePointer(slice);
+    if (bytes == nullptr) {
+        return;
+    }
+    std::memcpy(bytes, &draw, sizeof(draw));
 }
 
 void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
@@ -569,15 +615,38 @@ void ContentDraw::record(const DrawScope&                         scope,
         // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are the
         // shading's own switch - a slot the cache could not serve stays absent rather than reading stale bytes.
         std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
-        std::uint32_t                                    texture_flags = 0U;
         for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
             const FrameHead::SlotBinding& binding = plan.slots[slot_index];
             slots[slot_index].sampler     = binding.sampler;
             slots[slot_index].imageView   = binding.view;
             slots[slot_index].imageLayout = sampled_layout;
-            if (binding.present) {
-                texture_flags |= 1U << slot_index;
+        }
+
+        // ONE MATERIAL SLICE PER DISTINCT MATERIAL KEY, SHARED BY EVERY DRAW OF THIS FRAME (see FrameScratch): the
+        // material block is 80 B and is the same bytes for every chunk placement of one material, so packing and
+        // writing it once removes both the per-draw copy and most of the ring's per-draw growth. The key includes the
+        // texture-presence bits the shader reads, so two draws whose slots resolved differently never share bytes.
+        const MaterialKey material_key = materialKeyOf(plan);
+        VkDeviceSize      material_slice = 0;
+        if (const VkDeviceSize* const known = material_slices_.find(material_key)) {
+            material_slice = *known;
+        }
+        else {
+            if (!scratch_.reserveMaterialSlice(material_slice)) {
+                refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::UniformRingFull),
+                       vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
+                continue;
             }
+            // The material block's DEFAULTS are the default material's values, so a call with no material packs nothing
+            // (see packMaterialBlock).
+            vn::graphics::VineMaterialBlock material_block{};
+            if (material_values != nullptr) {
+                vn::graphics::packMaterialBlock(*material_values, material_key.texture_flags, material_block);
+            }
+            writeMaterialSlice(material_slice, material_block);
+            material_slices_.insertOrAssign(material_key, material_slice);
+            ++material_packs_;
         }
 
         // ONE DRAW SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this
@@ -589,18 +658,12 @@ void ContentDraw::record(const DrawScope&                         scope,
                    vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
             continue;
         }
-        // The material block's DEFAULTS are the default material's values, so a call with no material packs nothing
-        // (see packMaterialBlock).
-        vn::graphics::VineMaterialBlock material_block{};
-        if (material_values != nullptr) {
-            vn::graphics::packMaterialBlock(*material_values, texture_flags, material_block);
-        }
         // THE PLACEMENT, BUILT ONCE: `view * model` feeds the push range below and the draw block's normal matrix
         // (the inverse transpose of the same product), so the two consumers cannot see two placements.
         const vn::math::Mat4d       model_view = draw.view.camera.view * command.model_matrix;
         vn::graphics::VineDrawBlock draw_block{};
         (void)vn::graphics::packDrawBlock(command.model_matrix, model_view, command.opacity, resolved.state.pointSize, draw_block);
-        writeDrawSlice(slice, material_block, draw_block);
+        writeDrawSlice(slice, draw_block);
 
         const VkDescriptorSet content_set = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
         const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
@@ -619,11 +682,11 @@ void ContentDraw::record(const DrawScope&                         scope,
         recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, command.reversesWinding());
         const VkDescriptorSet sets[2]{ content_set, draw_set };
         // THE SLICES REACH THE SHADERS AS DYNAMIC OFFSETS, in binding order across both sets - the order the table in
-        // ContentAbi names: the material, the lights and the shadow block of set 0, then the draw block of set 1.
-        const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(slice),
+        // ContentAbi names: the material slice, the shared packet slice's lights and shadow, then this draw's block.
+        const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(material_slice),
                                         static_cast<std::uint32_t>(packet_slice),
                                         static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
-                                        static_cast<std::uint32_t>(slice + scratch_.drawOffset()) };
+                                        static_cast<std::uint32_t>(slice) };
         caches_.table().vkCmdBindDescriptorSets(commands,
                                              VK_PIPELINE_BIND_POINT_GRAPHICS,
                                              caches_.contentPipelineLayout(),

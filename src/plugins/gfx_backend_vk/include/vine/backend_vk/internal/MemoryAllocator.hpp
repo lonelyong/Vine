@@ -150,6 +150,7 @@ struct MemoryStats
     std::uint64_t peak_used_bytes{ 0 }; ///< The high-water mark of `used_bytes`.
     std::uint64_t allocations{ 0 };     ///< Slices handed out over this allocator's lifetime.
     std::uint64_t releases{ 0 };        ///< Slices released over this allocator's lifetime.
+    std::uint64_t range_probes{ 0 };    ///< Free runs inspected by placement over this allocator's lifetime.
 
     ///
     /// ROOM THE POOL STILL HAS, and the answer an "out of memory" report needs to be actionable: `free_bytes` is
@@ -257,11 +258,12 @@ struct MemoryBlockSizes
  * - WHAT IT OWNS. Every `VkDeviceMemory` it created, the free ranges inside each block, and the mappings of the
  *   host-visible blocks. What a caller owns is a MemorySlice: `release` gives the range back to the pool, `close`
  *   destroys the memory itself.
- * - PLACEMENT IS A RULE, NOT A SEARCH TUNED FOR SPEED. Blocks keep one sorted list of ranges (live and free, always
- *   alternating), so a release merges with its free neighbours and an allocation is a first fit that respects two
- *   constraints: the resource's own `alignment`, and - between ranges of different MemoryTiling - the device's
- *   `bufferImageGranularity` (a linear and a non-linear resource may not share one granularity-sized page). That is
- *   the whole algorithm; it is deterministic, and a test can predict every offset it produces.
+ * - PLACEMENT IS A RULE, NOT A SEARCH TUNED FOR SPEED. Each block keeps live ranges keyed by offset and free runs
+ *   keyed by offset (the two always alternate and cover the block), so release finds its live row and merges with
+ *   its free neighbours in O(log R), and allocation walks only FREE runs in offset order (O(#free runs), not every
+ *   live slice) while respecting the resource's `alignment` and - between ranges of different `MemoryTiling` - the
+ *   device's `bufferImageGranularity`. That is the whole algorithm; it is deterministic, and a test can predict every
+ *   offset it produces. `MemoryStats::range_probes` counts the free runs inspected as the cost witness.
  * - HOST-VISIBLE MEMORY IS MAPPED ONCE PER BLOCK, not once per slice (see @ref map): the blocks of that purpose must be
  *   `HOST_COHERENT` (see MemoryPurpose), so a mapping needs no flush and no invalidation, and the one mapping is the
  *   pointer every slice of that block is reached through.

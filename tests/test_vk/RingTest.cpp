@@ -310,11 +310,11 @@ TEST(VkUniformRingTest, AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecord
     const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
-    // 600 draws outgrow the 256 KiB initial ring on the shipped alignment (a draw slice is only material+draw, and the
-    // packet slice is written once for the whole packet).
+    // 1200 draws outgrow the 256 KiB initial ring even after a draw slice shrank to one draw block (material and packet
+    // slices are written once for the whole packet), so this case exercises the stated-count growth path.
     std::vector<DrawItem> commands;
-    commands.reserve(600U);
-    for (std::size_t index = 0U; index < 600U; ++index) {
+    commands.reserve(1200U);
+    for (std::size_t index = 0U; index < 1200U; ++index) {
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
         command.program              = program;
         command.program_description  = program->description();
@@ -386,6 +386,62 @@ TEST(VkUniformRingTest, AOnePacketOfManyDrawsSharesItsPacketConstants)
     (void)backend->executeFrame(frame, nullptr);
     EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady many-draw packet rebuilt the ring";
     EXPECT_EQ(device->contentCacheCounters().set_builds, first.set_builds) << "a steady many-draw packet built a set";
+    backend->shutdown();
+}
+
+TEST(VkUniformRingTest, AManyDrawsOfOneMaterialShareOneMaterialSlice)
+{
+    // THE MATERIAL BLOCK BELONGS TO THE MATERIAL, NOT TO A DRAW (see FrameScratch / ContentDraw::materialKeyOf): a
+    // large B-rep body's chunk placements all name one material, so its 80 B block is packed and written ONCE into one
+    // material slice and every draw's dynamic offsets point at it. The witnesses are the ring budget and the packing
+    // counter: 1000 draws fit the 256 KiB initial ring without a rebuild (a per-draw material block would need
+    // 256 KiB of material alone), and one frame packs one material block.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    std::vector<DrawItem> commands;
+    commands.reserve(1000U);
+    for (std::size_t index = 0U; index < 1000U; ++index) {
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands.push_back(std::move(command));
+    }
+    const FrameDescription frame =
+        drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
+
+    const std::uint64_t rings_before = device->contentCacheCounters().ring_builds;
+    const std::uint64_t packs_before = device->recordingNumbers().material_packs;
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    EXPECT_EQ(device->contentCacheCounters().ring_builds, rings_before)
+        << "1000 draws sharing one material grew the 256 KiB initial ring";
+    EXPECT_EQ(device->recordingNumbers().material_packs - packs_before, 1U)
+        << "one shared material was packed once per draw instead of once per frame";
+
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
+    const std::uint64_t                        packs_after_first = device->recordingNumbers().material_packs;
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady many-draw frame rebuilt the ring";
+    EXPECT_EQ(device->recordingNumbers().material_packs - packs_after_first, 1U)
+        << "a steady many-draw frame packed its material once for the whole frame";
     backend->shutdown();
 }
 

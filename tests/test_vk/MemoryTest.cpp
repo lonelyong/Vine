@@ -551,6 +551,42 @@ TEST(VkMemoryAllocatorTest, ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanl
     EXPECT_EQ(empty.blocks_live, 1U) << "the last block of a type stays warm";
 }
 
+TEST(VkMemoryAllocatorTest, PlacingManySlicesWalksFreeRunsNotLiveSlices)
+{
+    // A LARGE MODEL UPLOADS THOUSANDS OF CHUNK BUFFERS IN ONE FRAME (see backlog T125): placing the N-th slice must
+    // inspect FREE runs (one tail run here), not scan every live slice allocated before it. `range_probes` is the
+    // deterministic witness; the offsets stay sequential and deterministic, and one block serves the whole batch.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+    constexpr std::size_t  kCount = 512U;
+    constexpr VkDeviceSize kSlice = 1024U;
+    std::vector<vn::backend_vk::MemorySlice> slices;
+    slices.reserve(kCount);
+    const std::uint64_t probes_before = fixture.allocator.stats().range_probes;
+    for (std::size_t index = 0U; index < kCount; ++index) {
+        vn::backend_vk::MemorySlice slice = fixture.allocator.allocate(AllocationDevice::requirement(kSlice, 256U),
+                                                                       vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                       vn::backend_vk::MemoryTiling::Linear);
+        ASSERT_TRUE(slice.valid());
+        EXPECT_EQ(slice.offset, static_cast<VkDeviceSize>(index) * kSlice) << "placement stopped being deterministic";
+        slices.push_back(slice);
+    }
+    const vn::backend_vk::MemoryStats placed = fixture.allocator.stats();
+    EXPECT_EQ(placed.blocks_live, 1U) << "a batch of small slices needed more than one block";
+    EXPECT_EQ(placed.used_bytes, kCount * kSlice);
+    EXPECT_LE(placed.range_probes - probes_before, kCount * 2U)
+        << "placement scanned live slices instead of free runs (probes " << placed.range_probes - probes_before << ")";
+    for (vn::backend_vk::MemorySlice& slice : slices) {
+        fixture.allocator.release(slice);
+    }
+    const vn::backend_vk::MemoryStats empty = fixture.allocator.stats();
+    EXPECT_EQ(empty.used_bytes, 0U);
+    EXPECT_EQ(empty.free_bytes, AllocationDevice::kBlockBytes);
+    EXPECT_EQ(empty.largest_free_run, AllocationDevice::kBlockBytes) << "released slices did not merge back into the block";
+}
+
 TEST(VkMemoryAllocatorTest, AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation)
 {
     // `release` matched a live range only by (block, offset, size), so a copied slice of a released

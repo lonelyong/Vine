@@ -1165,7 +1165,8 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   open-addressing indexes (probe totals exposed as its `Numbers` witness), and `FrameScratch` splits the constant
   ring into a per-DrawItem draw slice (material+draw) and a per-DrawPacket packet slice (lights+shadow) so packet
   constants are written once and shared by its commands; `test_vk` 371/373 (2 environment skips), no public
-  SDK/ABI/core change, remaining per-material and memory-pool costs recorded as backlog `T124` / `T125`.
+  SDK/ABI/core change, remaining per-material and memory-pool costs recorded as backlog `T124` / `T125` (both landed
+  in the 2026-12-28 follow-up; `memory/graphics.md` records the shared material slice and free-run-indexed pool).
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

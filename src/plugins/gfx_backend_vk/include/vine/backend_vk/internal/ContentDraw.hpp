@@ -11,6 +11,7 @@
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
+#include <vine/backend_vk/internal/EpochTable.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/graphics/DrawAbi.hpp>
@@ -26,6 +27,34 @@ VN_BACKEND_VK_NS_BEGIN
 
 class ContentCaches;
 class FrameScratch;
+
+/**
+ * @brief The identity a packed material block is cached under within one frame.
+ *
+ * @details
+ * - A material block is the packed `VineMaterialBlock` of one `MaterialDescription` plus the slots that actually
+ *   carry a map (the flag row's presence bits). Two draws with the same identity write the SAME ring bytes, so the
+ *   recorder packs and reserves one material slice for both and only each draw's own draw block stays per-draw.
+ * - `has_material` distinguishes the implicit default material (no description) from a description that happens to
+ *   carry a null ref; identity is the description's `ContentRef` otherwise.
+ */
+struct MaterialKey {
+    vn::graphics::ContentRef ref{};
+    std::uint32_t           texture_flags{ 0 }; ///< Bits 0..4: the slots that carry a map (see `packMaterialBlock`).
+    bool                    has_material{ false }; ///< false = the default material block (no description).
+
+    friend bool operator==(const MaterialKey& lhs, const MaterialKey& rhs) noexcept = default;
+};
+
+/** @brief Hashes @ref MaterialKey for the per-frame material-slice table. */
+struct MaterialKeyHash {
+    /**
+     * @brief Returns the mixed key bits.
+     * @param key The key to hash.
+     * @return The slot hash.
+     */
+    std::size_t operator()(const MaterialKey& key) const noexcept;
+};
 
 /**
  * @brief The content path's RECORDER: the draw packets of one pass become indexed Vulkan draws, using what the
@@ -168,6 +197,21 @@ class VN_BACKEND_VK_API ContentDraw final {
 
   public:
     /**
+     * @brief Gets the per-frame material-slice key of @p plan.
+     *
+     * @details
+     * - ONE DEFINITION shared by the recorder and the frame head's slice sizing (see `FrameDriver::recordFrame`):
+     *   both must count the same material slices, or the ring would be sized for a different set of keys than the
+     *   recorder reserves.
+     * - The texture bits read `plan.slots[slot].present` - the resolved presence the shader also sees - so a slot
+     *   that failed to upload gets its own key instead of reusing a block with the bit set.
+     *
+     * @param plan The resolved content draw plan.
+     * @return The material slice key.
+     */
+    static MaterialKey materialKeyOf(const FrameHead::DrawPlan& plan) noexcept;
+
+    /**
      * @brief Opens one recording run: forgets what the last frame left in its command buffer.
      *
      * @details
@@ -188,6 +232,18 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @return The cumulative count (0 before the first draw).
      */
     std::uint64_t stateCommands() const noexcept;
+
+    /**
+     * @brief Gets how many material blocks this recorder packed over its lifetime.
+     *
+     * @details
+     * - THE WITNESS FOR MATERIAL-SLICE SHARING: one material reused by N draws of a frame packs ONCE, so this number
+     *   grows with distinct material keys per frame, not with draws. `Device::recordingNumbers` publishes it beside
+     *   `state_commands`.
+     *
+     * @return The cumulative count (0 before the first draw).
+     */
+    std::uint64_t materialPacks() const noexcept;
 
     /**
      * @brief Gets how many `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` commands this recorder issued.
@@ -219,9 +275,10 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   `VineShadowBlock` is packed per call from the map's own statement (see ShadowSource) - the block's switch is
      *   on only when the map's light is one this call announced AND still casts, so a map nobody can name shades
      *   nothing rather than scaling a light it does not belong to.
-     * - THE CONSTANTS GO INTO THE DRIVER'S RING (see FrameScratch): a packet slice (lights + shadow) is written once
-     *   per packet and a draw slice (material + draw block) per call, all bound as dynamic offsets; a full ring skips
-     *   the draw and grows before the next frame rather than growing in place.
+     * - THE CONSTANTS GO INTO THE DRIVER'S RING (see FrameScratch): a material slice (material block) is written once
+     *   per distinct `MaterialKey` per frame, a packet slice (lights + shadow) once per packet, and a draw slice (draw
+     *   block) per call, all bound as dynamic offsets; a full ring skips the draw and grows before the next frame
+     *   rather than growing in place.
      *
      * @param scope   The pass' recording scope (see DrawScope): command buffer, rectangle, head and shadow.
      * @param draw    The draw to record (borrowed for the call).
@@ -386,15 +443,20 @@ class VN_BACKEND_VK_API ContentDraw final {
 
   private:
     /**
-     * @brief Writes one call's material and draw blocks into @p slice at the offsets the scratch states.
+     * @brief Writes @p material into @p slice (a material slice starts at the block's offset 0).
      *
-     * @param slice    The draw slice's byte offset (see FrameScratch::reserveDrawSlice).
-     * @param material The material block (offset 0).
-     * @param draw     The per-draw block (offset `drawOffset`).
+     * @param slice    The material slice's byte offset (see FrameScratch::reserveMaterialSlice).
+     * @param material The packed material block.
      */
-    void writeDrawSlice(VkDeviceSize                            slice,
-                        const vn::graphics::VineMaterialBlock& material,
-                        const vn::graphics::VineDrawBlock&     draw) const noexcept;
+    void writeMaterialSlice(VkDeviceSize slice, const vn::graphics::VineMaterialBlock& material) const noexcept;
+
+    /**
+     * @brief Writes @p draw into @p slice (a draw slice starts at the draw block's offset 0).
+     *
+     * @param slice The draw slice's byte offset (see FrameScratch::reserveDrawSlice).
+     * @param draw  The per-draw block.
+     */
+    void writeDrawSlice(VkDeviceSize slice, const vn::graphics::VineDrawBlock& draw) const noexcept;
 
     /**
      * @brief Writes one packet's light and shadow blocks into @p slice at the offsets the scratch states.
@@ -421,10 +483,14 @@ class VN_BACKEND_VK_API ContentDraw final {
     std::vector<VkBuffer>     bound_buffers_{};
     /// The offsets that go with `bound_buffers_`.
     std::vector<VkDeviceSize> bound_offsets_{};
+    /// Per-frame material slices: one ring slice per distinct `MaterialKey`, retired by epoch each frame.
+    detail::EpochTable<MaterialKey, VkDeviceSize, MaterialKeyHash> material_slices_{};
     /// How many state commands this recorder issued (see @ref stateCommands).
     std::uint64_t  state_commands_{ 0U };
     /// How many buffer-binding commands this recorder issued (see @ref bufferBinds).
     std::uint64_t  buffer_binds_{ 0U };
+    /// How many material blocks this recorder PACKED over its lifetime (one per distinct material key per frame).
+    std::uint64_t  material_packs_{ 0U };
 };
 
 VN_BACKEND_VK_NS_END

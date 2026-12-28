@@ -60,8 +60,8 @@ struct RetirementNumbers {
  *        issued and the regions it named.
  *
  * @details
- * - THE WITNESSES FOR THREE PROPERTIES THAT WOULD OTHERWISE BE COMMENTS (`G11`, and §2.4's "an optimisation without a
- *   witness has not landed"):
+ * - THE WITNESSES FOR RECORDING PROPERTIES THAT WOULD OTHERWISE BE COMMENTS (`G11`, and §2.4's "an optimisation
+ *   without a witness has not landed"):
  *   * `barrier_dependencies` / `barriers` - a pass' entry is ONE dependency carrying its attachments (see
  *     `BarrierTally`), so a seven-attachment pass states one command with seven barriers in it; an implementation
  *     that stops batching grows the first number and leaves the second alone.
@@ -69,6 +69,8 @@ struct RetirementNumbers {
  *     this number grows with distinct state, not with the draws that share one.
  *   * `buffer_binds` - vertex and index buffer bindings are shadowed by the same rule: a repeated stream set is no
  *     second `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer`.
+ *   * `material_packs` - one material block is packed per distinct `(material identity, texture flags)` key per
+ *     frame, not per draw (see `ContentDraw`), so repeated chunk draws share one material slice and one pack.
  *   * `debug_labels` - the frame names itself and every pass to a capture tool (see `Device::debugMarkers`).
  * - CUMULATIVE, like `ContentCacheCounters`: a case takes the delta around a frame.
  */
@@ -77,6 +79,7 @@ struct RecordingNumbers {
     std::uint64_t barriers{ 0 };             ///< Barriers those calls carried (image and buffer barriers alike).
     std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
     std::uint64_t buffer_binds{ 0 };         ///< `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` calls the recorder issued.
+    std::uint64_t material_packs{ 0 };       ///< `VineMaterialBlock`s packed, cumulative (one per distinct material key per frame).
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
 };
 

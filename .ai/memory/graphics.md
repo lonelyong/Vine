@@ -6134,3 +6134,33 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   GPU raster/shadow/shading costs stay with the content benchmark (`backlog/brep.md` item 3). Remaining per-draw
   material-slice sharing and memory-pool range-scan costs are recorded as `backlog/graphics.md` `T124` / `T125`.
 - **Verification**: `test_vk` 371 passed / 373 (2 environment skips); static and doc gates green.
+
+## 2026-12-28 — vk backend large-STEP scale: reusable epoch index, shared material slices, free-run pool
+
+- **`EpochTable` (`include/vine/backend_vk/internal/EpochTable.hpp`)**: the frame-scoped open-addressing index is now
+  one reusable template (`Key`, `Value`, `Hash`): SplitMix64 mixing (`detail::mixHash`), power-of-two slots, 70% growth
+  after a miss (updating an existing key never reallocates), O(1) epoch retirement in `clear()` with storage kept,
+  64-bit epoch wrap handled once, and a `probes()` witness that does not count internal rehash. `FrameAdmissions`
+  uses it for the resolved-geometry memo and borrow set (`numbers()`), `ContentDraw` for per-frame material slices and
+  `FrameDriver` for the distinct-material key count used in ring sizing.
+- **Material slices share by identity + texture flags**: `ContentDraw::materialKeyOf(plan)` is the one definition of
+  the key (`MaterialKey`: `ContentRef` + resolved texture-presence bits + `has_material`); `FrameScratch` now has three
+  own-scope slices: material (`VineMaterialBlock` at offset 0), draw (`VineDrawBlock` at offset 0) and packet
+  (`VineLightsBlock` at 0 + `VineShadowBlock` at `shadowOffset()`). `FrameDriver::recordFrame` resolves the frame head
+  before sizing and calls `beginFrame(FrameScratch::SliceCounts{...})` with named fields; a full-screen packet only
+  reserves its packet slice. `RecordingNumbers::material_packs` is the one-pack-per-key-per-frame witness;
+  1000 draws of one material fit the 256 KiB initial ring without a rebuild.
+- **`MemoryAllocator` scales to thousands of chunk buffers**: each `Block` keeps live ranges (`offset -> Range`) and
+  free runs (`offset -> size`) in separate ordered maps; placement walks free runs only in offset order (first fit,
+  same deterministic offsets, alignment + `bufferImageGranularity` checks against the nearest live neighbours),
+  release finds its live row and merges free neighbours in O(log R), and per-block `free_bytes` / `largest_free_run`
+  are cached and recomputed only when `free_stats_dirty`. `MemoryStats::range_probes` is the placement witness (512
+  sequential slices in one block stay under 1 probe per slice).
+- **Witnesses**: `VkFrameScratchTest.AStatedSliceCountGrowsTheRingBeforeRecording`,
+  `VkFrameScratchTest.APacketSliceOverflowGrowsTheRingToTheFramesWholeDemand`,
+  `VkUniformRingTest.AManyDrawsOfOneMaterialShareOneMaterialSlice`,
+  `VkUniformRingTest.AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecording` (now 1200 draws),
+  `VkMemoryAllocatorTest.PlacingManySlicesWalksFreeRunsNotLiveSlices`,
+  `VkContentPlannerTest.FrameAdmissionsIndexesManyGeometriesAndBorrows`.
+- **Scope kept honest**: no public SDK/ABI/core change; `backlog/graphics.md` `T124` / `T125` are closed and removed.
+  **Verification**: `test_vk` 374 passed / 376 (2 environment skips); static/doc gates green after this batch.

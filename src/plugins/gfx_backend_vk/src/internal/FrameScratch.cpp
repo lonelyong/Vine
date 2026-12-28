@@ -51,22 +51,22 @@ struct FrameScratch::Impl {
 
     std::uint64_t ring_builds_{ 0 };
 
-    /** @brief Byte offset of the draw block inside a draw slice (material starts at 0). */
-    VkDeviceSize drawOffset() const noexcept
-    {
-        return detail::alignedUp(sizeof(vn::graphics::VineMaterialBlock), uniform_alignment);
-    }
-
     /** @brief Byte offset of the shadow block inside a packet slice (lights start at 0). */
     VkDeviceSize shadowOffset() const noexcept
     {
         return detail::alignedUp(sizeof(vn::graphics::VineLightsBlock), uniform_alignment);
     }
 
-    /** @brief Bytes one draw slice spans: material and draw block, rounded up so the next slice stays aligned. */
+    /** @brief Bytes one material slice spans: one material block, rounded up so the next slice stays aligned. */
+    VkDeviceSize materialSliceSize() const noexcept
+    {
+        return detail::alignedUp(sizeof(vn::graphics::VineMaterialBlock), uniform_alignment);
+    }
+
+    /** @brief Bytes one draw slice spans: one draw block, rounded up so the next slice stays aligned. */
     VkDeviceSize drawSliceSize() const noexcept
     {
-        return detail::alignedUp(drawOffset() + sizeof(vn::graphics::VineDrawBlock), uniform_alignment);
+        return detail::alignedUp(sizeof(vn::graphics::VineDrawBlock), uniform_alignment);
     }
 
     /** @brief Bytes one packet slice spans: lights and shadow block, rounded up so the next slice stays aligned. */
@@ -136,7 +136,7 @@ struct FrameScratch::Impl {
      * - A FULL RING DOES NOT GROW IN PLACE (see ensureRing): the demand is remembered and this call answers false, so
      *   the caller skips that draw or packet. beginFrame grows to the demand before the next frame records anything.
      *
-     * @param size  Bytes the slice spans (see drawSliceSize / packetSliceSize).
+     * @param size  Bytes the slice spans (see materialSliceSize / drawSliceSize / packetSliceSize).
      * @param slice Receives the slice's byte offset.
      * @return true when the slice was handed out.
      */
@@ -232,7 +232,12 @@ bool FrameScratch::ready() const noexcept
     return impl->device != VK_NULL_HANDLE && impl->table != nullptr;
 }
 
-void FrameScratch::beginFrame(const std::size_t draw_slices, const std::size_t packet_slices)
+void FrameScratch::beginFrame()
+{
+    beginFrame(SliceCounts{});
+}
+
+void FrameScratch::beginFrame(const SliceCounts& counts)
 {
     if (!ready()) {
         return;
@@ -242,11 +247,13 @@ void FrameScratch::beginFrame(const std::size_t draw_slices, const std::size_t p
     impl->ring.cursor = 0;
     // THE RING GROWS HERE, BETWEEN FRAMES: growing inside a frame would destroy a buffer the command buffer being
     // recorded already names (see ensureRing). Two asks meet in one capacity: the slices THIS frame says it will
-    // reserve (the head knows its draw and packet counts before recording starts, so a heavy frame is complete on its
-    // first frame) and what the previous frame reported when it did not fit. A growth that fails leaves the demand
-    // standing, so the next frame tries again and the draws that do not fit keep saying so.
-    const VkDeviceSize frame_bytes = impl->drawSliceSize() * static_cast<VkDeviceSize>(draw_slices) +
-                                     impl->packetSliceSize() * static_cast<VkDeviceSize>(packet_slices);
+    // reserve (the head resolves its plans first, so it knows its material, draw and packet counts before recording
+    // starts and a heavy frame is complete on its first frame) and what the previous frame reported when it did not
+    // fit. A growth that fails leaves the demand standing, so the next frame tries again and the draws that do not
+    // fit keep saying so.
+    const VkDeviceSize frame_bytes = impl->materialSliceSize() * static_cast<VkDeviceSize>(counts.material_slices) +
+                                     impl->drawSliceSize() * static_cast<VkDeviceSize>(counts.draw_slices) +
+                                     impl->packetSliceSize() * static_cast<VkDeviceSize>(counts.packet_slices);
     const VkDeviceSize needed = std::max(impl->ring.demand, frame_bytes);
     if (needed > impl->ring.capacity) {
         if (impl->ensureRing(needed)) {
@@ -258,14 +265,14 @@ void FrameScratch::beginFrame(const std::size_t draw_slices, const std::size_t p
     impl->sets.beginFrame();
 }
 
-VkDeviceSize FrameScratch::drawOffset() const noexcept
-{
-    return impl->drawOffset();
-}
-
 VkDeviceSize FrameScratch::shadowOffset() const noexcept
 {
     return impl->shadowOffset();
+}
+
+VkDeviceSize FrameScratch::materialSliceSize() const noexcept
+{
+    return impl->materialSliceSize();
 }
 
 VkDeviceSize FrameScratch::drawSliceSize() const noexcept
@@ -276,6 +283,11 @@ VkDeviceSize FrameScratch::drawSliceSize() const noexcept
 VkDeviceSize FrameScratch::packetSliceSize() const noexcept
 {
     return impl->packetSliceSize();
+}
+
+bool FrameScratch::reserveMaterialSlice(VkDeviceSize& slice) noexcept
+{
+    return impl->reserve(impl->materialSliceSize(), slice);
 }
 
 bool FrameScratch::reserveDrawSlice(VkDeviceSize& slice) noexcept

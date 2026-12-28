@@ -326,6 +326,7 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.barriers             = barrier_tally_.barriers;
     numbers.state_commands       = recorder_.stateCommands();
     numbers.buffer_binds         = recorder_.bufferBinds();
+    numbers.material_packs       = recorder_.materialPacks();
     numbers.debug_labels         = debug_labels_;
     return numbers;
 }
@@ -919,43 +920,56 @@ bool FrameDriver::recordFrame()
         owner_.device_table.vkCmdWriteTimestamp2(commands_, kFrameClockStartStage, timestamp_pool_, 0U);
     }
 
+    // THE HEAD RESOLVES EVERY PLAN AND RECORDS EVERY UPLOAD (see resolveFrameHead): one hold of the cache lock, and the
+    // recording below uses only the values it produced - so it takes no lock and names no cache entry. This runs
+    // BEFORE the ring is sized because the resolved plans are what say which material keys and content draws this
+    // frame will actually record; the cache lock is released before beginFrame can grow the ring.
+    resolveFrameHead(frame_head_, frame_admissions_);
+
     // THE RING'S CURSOR RESTARTS HERE; THE SET CACHE DOES NOT (see FrameScratch::beginFrame): the previous frame's
     // submission is complete by now (the device submits synchronously), but a CACHED descriptor set has to outlive the
     // frame that built it - the pool is never reset, entries are freed one at a time and swept after many frames
     // (`N1`). What restarts is the uniform ring's write cursor, not the pool.
     // THE FRAME'S SLICE COUNTS ARE KNOWN BEFORE ANYTHING RECORDS: one PACKET slice per DrawPacket (its shared lights
-    // and shadow blocks) and one DRAW slice per content DrawItem (its material and draw blocks; a full-screen packet
-    // binds neither, so it reserves only its packet slice). `drawItemsOf` is the SDK's one definition of a content
-    // packet's command count, so the sizing and the recorder cannot drift apart. The head has already CLAIMED the
-    // passes it will run, so the ring is sized for the whole frame HERE instead of discovering the shortage draw by
-    // draw and skipping the rest of the picture (a skipped draw also reports `vk.content.uniform_ring_full`). A
-    // command the head resolves to nothing over-counts and is harmless: the ring is simply a little larger.
-    std::size_t draw_slices   = 0U;
-    std::size_t packet_slices = 0U;
+    // and shadow blocks), one DRAW slice per resolved content DrawItem (its draw block), and one MATERIAL slice per
+    // distinct material key (the material block shared by every draw that names it - see ContentDraw::materialKeyOf).
+    // A full-screen packet binds neither draw nor material. Counting from the resolved plans uses the same predicates
+    // the recorder does, so a skipped/resolved-nothing command cannot inflate the demand; the head has already claimed
+    // the passes it will run, so the ring is sized for the whole frame HERE instead of discovering the shortage draw
+    // by draw and skipping the rest of the picture (a skipped draw also reports `vk.content.uniform_ring_full`).
+    FrameScratch::SliceCounts slice_counts{};
+    material_key_count_.clear();
     for (const FrameHead::Pass& pass : frame_head_.passes()) {
         if (pass.draw == nullptr) {
             continue;
         }
-        for (const vn::graphics::DrawPacket& packet : pass.draw->packets) {
-            if (!vn::graphics::packetDraws(packet)) {
+        const std::span<const FrameHead::Packet> packets = pass.packets();
+        for (std::size_t packet_index = 0U; packet_index < pass.draw->packets.size(); ++packet_index) {
+            const vn::graphics::DrawPacket& description = pass.draw->packets[packet_index];
+            if (!vn::graphics::packetDraws(description)) {
                 continue;
             }
-            ++packet_slices;
-            if (packet.kind != vn::graphics::DrawKind::Fullscreen) {
-                draw_slices += static_cast<std::size_t>(vn::graphics::drawItemsOf(packet));
+            ++slice_counts.packet_slices;
+            if (description.kind == vn::graphics::DrawKind::Fullscreen) {
+                continue;
+            }
+            for (const FrameHead::DrawPlan& plan : packets[packet_index].plans()) {
+                if (plan.pipeline == VK_NULL_HANDLE) {
+                    continue; // the recorder skips exactly this plan before reserving any slice
+                }
+                ++slice_counts.draw_slices;
+                if (material_key_count_.tryEmplace(ContentDraw::materialKeyOf(plan), std::uint8_t{ 0U }).inserted) {
+                    ++slice_counts.material_slices;
+                }
             }
         }
     }
-    scratch_.beginFrame(draw_slices, packet_slices);
+    scratch_.beginFrame(slice_counts);
     // AND A NEW COMMAND BUFFER HOLDS NO STATE (see ContentDraw::beginFrame): the recorder's shadow of what is already
     // stated starts empty, so the first draw of every frame states its own.
     recorder_.beginFrame();
     // The pass count was taken from the frame's shape above (a pass whose draws were all skipped is still a pass
     // that ran); what the loop below adds is the draw packets this backend actually recorded.
-
-    // THE HEAD RESOLVES EVERY PLAN AND RECORDS EVERY UPLOAD (see resolveFrameHead): one hold of the cache lock, and the
-    // recording below uses only the values it produced - so it takes no lock and names no cache entry.
-    resolveFrameHead(frame_head_, frame_admissions_);
 
     const std::span<const FrameHead::Pass> passes = frame_head_.passes();
     for (std::size_t pass_index = 0; pass_index < passes.size(); ++pass_index) {
