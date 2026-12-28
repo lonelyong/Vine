@@ -205,6 +205,56 @@ TEST(DockPanelSizingTest, ContentChangesDoNotResizeABottomPanel)
     EXPECT_EQ(pane->sizeHint().height(), initial_hint);
 }
 
+TEST(DockPanelSizingTest, ResizingTheWindowLeavesDockedPaneExtentsAlone)
+{
+    MainWindow window;
+    window.show();
+    settle();
+
+    // Dock in this order on purpose: Bottom, Right, Left puts the client branch two nested splitters below the root.
+    // The root's stretch factor has to follow the branch that contains the client; when it does not, QSplitter gives
+    // the extra window width to the left dock pane proportionally.
+    auto* bottom_page = new LabelPage(QStringLiteral("bottom"));
+    auto* bottom = window.dockPanelManager()->createPanel(
+      u8"test.dock.resize.bottom", u8"Output", bottom_page->control, DockAreas::Bottom);
+    ASSERT_NE(bottom, nullptr);
+
+    auto* right_page = new LabelPage(QStringLiteral("right"));
+    auto* right = window.dockPanelManager()->createPanel(
+      u8"test.dock.resize.right", u8"Information", right_page->control, DockAreas::Right);
+    ASSERT_NE(right, nullptr);
+
+    auto* left_page = new LabelPage(QStringLiteral("left"));
+    auto* left = window.dockPanelManager()->createPanel(
+      u8"test.dock.resize.left", u8"Structure", left_page->control, DockAreas::Left);
+    ASSERT_NE(left, nullptr);
+    settle();
+
+    QWidget* left_pane   = left->impl<QWidget>();
+    QWidget* right_pane  = right->impl<QWidget>();
+    QWidget* bottom_pane = bottom->impl<QWidget>();
+    ASSERT_NE(left_pane, nullptr);
+    ASSERT_NE(right_pane, nullptr);
+    ASSERT_NE(bottom_pane, nullptr);
+
+    const int left_width    = left_pane->width();
+    const int right_width   = right_pane->width();
+    const int bottom_height = bottom_pane->height();
+
+    auto* window_widget = window.impl<QWidget>();
+    ASSERT_NE(window_widget, nullptr);
+    const int window_width  = window_widget->width();
+    const int window_height = window_widget->height();
+    window_widget->resize(window_width + 400, window_height + 300);
+    settle();
+
+    EXPECT_GT(window_widget->width(), window_width) << "the regression needs the window to actually grow";
+    EXPECT_GT(window_widget->height(), window_height) << "the regression needs the window to actually grow";
+    EXPECT_EQ(left_pane->width(), left_width) << "maximizing must grow the central area, not the left dock pane";
+    EXPECT_EQ(right_pane->width(), right_width) << "maximizing must grow the central area, not the right dock pane";
+    EXPECT_EQ(bottom_pane->height(), bottom_height) << "growing the window must not stretch the bottom dock pane";
+}
+
 TEST(DockPanelSizingTest, AContentPageCannotOverrideThePaneExtentContract)
 {
     MainWindow window;

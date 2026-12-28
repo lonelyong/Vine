@@ -602,7 +602,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   sets `SetNoConstraint` on its outer layout, and `setPageWidget()`/the tab stack bind every client page.
   `DockPanelManager` passes defaultPaneSize(); the `DockPanel` adapter has no size-policy patch. A page cannot take its policy back or set a minimum that pushes the splitter
   (`DockPanelSizingTest.*`, `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`). Do not
-  move the rule back into a product page or a one-place setter content can undo.
+  move the rule back into a product page or a one-place setter content can undo. A window resize also leaves a
+  docked pane's width/height alone: `updateAllSplitters()` returns whether its splitter subtree holds the central
+  client and every parent marks that branch as the stretching one, so extra space goes to the central area, not to
+  the panels (`DockPanelSizingTest.ResizingTheWindowLeavesDockedPaneExtentsAlone`).
 - The managed set is derived from the live panes' `userData`: a pane destroyed with the window takes its entry with it
   (nothing to unregister); `removePanel()` clears the association before deleting a wrapper whose pane stays alive.
 - A pane is created WHERE IT DOCKS (`createPane(pos, neighbour)`), never floated and docked afterwards: the library's

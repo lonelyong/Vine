@@ -373,3 +373,14 @@
   - appfw `DockPanelManager` 使用 `defaultPaneSize()` 创建窗格，`DockPanel.cpp` 移除本地 size-policy 补丁。
 - 用例：`DockPanelSizingTest.*`（含内容重置 policy/显式 minimum 的恶意页）与
   `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`；既有 DockPanel/Flyout/Float 用例保持绿色。
+
+## 十六、第十四轮：窗口最大化/缩放把停靠窗格带宽（2026-12-28）
+
+- 主题：窗口最大化或拉大时，侧边停靠窗格跟着变宽（RobotStudio 的左侧列表组最明显），只有中央工作区应吃掉新增空间。
+- 根因：`DockingPaneManager::updateAllSplitters()` 递归子 splitter 时算出 `childContainsClient == true` 只设置了
+  当前 splitter 的 stretch factor，没有把这个结果继续向上返回。client 位于两层以上嵌套时，上层（含根）
+  splitter 把“含 client 的分支”也标成 stretch 0，`QSplitter` 于是把窗口新增的宽/高按比例分给侧栏。
+- 修复：`updateAllSplitters()` 改为返回“本 splitter 子树是否包含 client”，父层直接按子 splitter 的返回值设置
+  stretch factor；stretch 始终只落在通向中央 client 的整条分支上，停靠窗格保持既有尺寸。
+- 用例：`DockPanelSizingTest.ResizingTheWindowLeavesDockedPaneExtentsAlone`（按 Bottom→Right→Left 建出两层嵌套，
+  拉大窗口后断言左右窗格宽度、底部窗格高度不变）。

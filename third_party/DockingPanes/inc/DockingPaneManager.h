@@ -275,7 +275,7 @@ class DockingPaneManager : public QObject {
     void             setWidget(QWidget* widget);
     DockingPaneBase* getDockingParent(QWidget* widget);
 
-    void updateAllSplitters(DockingPaneSplitterContainer* parentSplitter = nullptr, bool* containsClient = nullptr);
+    bool updateAllSplitters(DockingPaneSplitterContainer* parentSplitter = nullptr);
     bool updateFloatingPane(DockingPaneBase* currentPane, QPoint cursorPos);
 
     /**

@@ -1793,52 +1793,45 @@ DockingPaneBase* DockingPaneManager::getDockingParent(QWidget* widget)
     return (nullptr);
 }
 
-void DockingPaneManager::updateAllSplitters(DockingPaneSplitterContainer* parentSplitter, bool* containsClient)
+bool DockingPaneManager::updateAllSplitters(DockingPaneSplitterContainer* parentSplitter)
 {
     Q_D(DockingPaneManager);
 
     if (!parentSplitter) {
         auto* rootSplitter = qobject_cast<DockingPaneSplitterContainer*>(d->m_rootPane);
-        bool  contains_client;
-
-        contains_client = false;
 
         if (rootSplitter) {
-            updateAllSplitters(rootSplitter, &contains_client);
+            updateAllSplitters(rootSplitter);
         }
 
-        return;
+        return (false);
     }
 
-    for (int i = 0; i < parentSplitter->m_splitterWidget->count(); i++) {
-        bool childContainsClient;
+    bool containsClient = false;
 
+    for (int i = 0; i < parentSplitter->m_splitterWidget->count(); i++) {
         auto*       childSplitter   = qobject_cast<DockingPaneSplitterContainer*>(parentSplitter->m_splitterWidget->widget(i));
         const auto* clientContainer = qobject_cast<DockingPaneClient*>(parentSplitter->m_splitterWidget->widget(i));
 
+        // A child splitter that holds the client stretches too, and this splitter reports that fact to its own parent:
+        // only the single branch leading to the central client absorbs extra window space.
+        bool childContainsClient = false;
+
         if (childSplitter) {
-            childContainsClient = false;
-
-            updateAllSplitters(childSplitter, &childContainsClient);
-
-            if (childContainsClient) {
-                parentSplitter->m_splitterWidget->setStretchFactor(i, 1);
-            }
-            else {
-                parentSplitter->m_splitterWidget->setStretchFactor(i, 0);
-            }
+            childContainsClient = updateAllSplitters(childSplitter);
         }
-        else {
-            if (clientContainer) {
-                *containsClient = true;
-
-                parentSplitter->m_splitterWidget->setStretchFactor(i, 1);
-            }
-            else {
-                parentSplitter->m_splitterWidget->setStretchFactor(i, 0);
-            }
+        else if (clientContainer) {
+            childContainsClient = true;
         }
+
+        if (childContainsClient) {
+            containsClient = true;
+        }
+
+        parentSplitter->m_splitterWidget->setStretchFactor(i, childContainsClient ? 1 : 0);
     }
+
+    return (containsClient);
 }
 
 bool DockingPaneManager::handleFrameEdgeHit(QPoint cursorPos)
