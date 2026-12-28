@@ -24,7 +24,10 @@
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/graphics/DrawAbi.hpp>
+#include <vine/graphics/LightAbi.hpp>
 #include <vine/graphics/RenderBackendRegistry.hpp>
+#include <vine/graphics/ShaderAbi.hpp>
 
 using vn::sptr;
 using vn::backend_vk::Device;
@@ -237,19 +240,20 @@ TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand
     scratch.beginFrame();
     VkDeviceSize first  = 0;
     VkDeviceSize second = 0;
-    ASSERT_TRUE(scratch.reserveSlice(first));
-    ASSERT_TRUE(scratch.reserveSlice(second));
+    ASSERT_TRUE(scratch.reserveDrawSlice(first));
+    ASSERT_TRUE(scratch.reserveDrawSlice(second));
+    EXPECT_EQ(second, first + scratch.drawSliceSize());
     ASSERT_GT(second, first);
 
     std::size_t accepted = 2U;
     VkDeviceSize ignored = 0;
-    while (scratch.reserveSlice(ignored)) {
+    while (scratch.reserveDrawSlice(ignored)) {
         ++accepted;
     }
     ASSERT_GT(accepted, 2U);
     const std::size_t extra_unmet = accepted * 2U;
     for (std::size_t index = 0U; index < extra_unmet; ++index) {
-        EXPECT_FALSE(scratch.reserveSlice(ignored));
+        EXPECT_FALSE(scratch.reserveDrawSlice(ignored));
     }
 
     const std::uint64_t builds_before = scratch.ringBuilds();
@@ -260,7 +264,7 @@ TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand
     const std::size_t total = accepted + extra_unmet;
     for (std::size_t index = 0U; index < total; ++index) {
         VkDeviceSize slice = 0;
-        ASSERT_TRUE(scratch.reserveSlice(slice)) << "slice " << index << " of the grown ring was refused";
+        ASSERT_TRUE(scratch.reserveDrawSlice(slice)) << "slice " << index << " of the grown ring was refused";
     }
 
     scratch.destroy();
@@ -268,9 +272,10 @@ TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand
 
 TEST(VkFrameScratchTest, AStatedSliceCountGrowsTheRingBeforeRecording)
 {
-    // A FRAME THAT KNOWS ITS DRAW COUNT STATES IT AT beginFrame (see FrameScratch::beginFrame): the ring is grown for
-    // the whole frame BEFORE a slice is handed out, so no draw of that frame is skipped and the fallback demand
-    // path is never reached.
+    // A FRAME THAT KNOWS ITS PACKET AND DRAW COUNTS STATES THEM AT beginFrame (see FrameScratch::beginFrame): the ring
+    // is grown for the whole frame BEFORE a slice is handed out, so no draw of that frame is skipped and the fallback
+    // demand path is never reached. The two slice scopes also keep their own aligned layouts: a draw slice carries
+    // only material+draw, and a packet slice only lights+shadow, so a packet's constants are written once.
     ScratchDevice fixture;
     if (!fixture.ready) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
@@ -285,18 +290,37 @@ TEST(VkFrameScratchTest, AStatedSliceCountGrowsTheRingBeforeRecording)
                                fixture.draw_layout,
                                fixture.fullscreen_layout));
 
-    const VkDeviceSize  slice         = vn::backend_vk::detail::alignedUp(scratch.uniformSize(), 256U);
-    const std::size_t   needed        = static_cast<std::size_t>(vn::backend_vk::detail::kInitialRingBytes / slice) + 2U;
+    const auto aligned = [](const VkDeviceSize value, const VkDeviceSize alignment) {
+        return vn::backend_vk::detail::alignedUp(value, alignment);
+    };
+    const VkDeviceSize material_offset = aligned(sizeof(vn::graphics::VineMaterialBlock), 256U);
+    const VkDeviceSize shadow_offset   = aligned(sizeof(vn::graphics::VineLightsBlock), 256U);
+    EXPECT_EQ(scratch.drawOffset(), material_offset);
+    EXPECT_EQ(scratch.drawSliceSize(), aligned(material_offset + sizeof(vn::graphics::VineDrawBlock), 256U));
+    EXPECT_EQ(scratch.shadowOffset(), shadow_offset);
+    EXPECT_EQ(scratch.packetSliceSize(), aligned(shadow_offset + sizeof(vn::graphics::VineShadowBlock), 256U));
+
+    const std::size_t  draw_slices   = 2U;
+    const std::size_t  packet_slices = static_cast<std::size_t>(vn::backend_vk::detail::kInitialRingBytes / scratch.packetSliceSize()) + 2U;
+    const VkDeviceSize frame_bytes   = scratch.drawSliceSize() * static_cast<VkDeviceSize>(draw_slices) +
+                                       scratch.packetSliceSize() * static_cast<VkDeviceSize>(packet_slices);
     const std::uint64_t builds_before = scratch.ringBuilds();
-    scratch.beginFrame(needed);
-    EXPECT_EQ(scratch.ringBuilds(), builds_before + 1U) << "beginFrame did not grow the ring to the frame's slice count";
-    for (std::size_t index = 0U; index < needed; ++index) {
+    scratch.beginFrame(draw_slices, packet_slices);
+    EXPECT_EQ(scratch.ringBuilds(), builds_before + 1U) << "beginFrame did not grow the ring to the frame's stated counts";
+    EXPECT_GT(frame_bytes, vn::backend_vk::detail::kInitialRingBytes);
+    for (std::size_t index = 0U; index < draw_slices; ++index) {
         VkDeviceSize slice_offset = 0;
-        ASSERT_TRUE(scratch.reserveSlice(slice_offset)) << "slice " << index << " of the stated count was refused";
+        ASSERT_TRUE(scratch.reserveDrawSlice(slice_offset)) << "draw slice " << index << " of the stated count was refused";
+        EXPECT_EQ(slice_offset % 256U, 0U);
+    }
+    for (std::size_t index = 0U; index < packet_slices; ++index) {
+        VkDeviceSize slice_offset = 0;
+        ASSERT_TRUE(scratch.reservePacketSlice(slice_offset)) << "packet slice " << index << " of the stated count was refused";
+        EXPECT_EQ(slice_offset % 256U, 0U);
     }
     const std::uint64_t builds_after = scratch.ringBuilds();
-    scratch.beginFrame(needed);
-    EXPECT_EQ(scratch.ringBuilds(), builds_after) << "a steady frame of the same slice count rebuilt the ring";
+    scratch.beginFrame(draw_slices, packet_slices);
+    EXPECT_EQ(scratch.ringBuilds(), builds_after) << "a steady frame of the same stated counts rebuilt the ring";
     scratch.destroy();
 }
 

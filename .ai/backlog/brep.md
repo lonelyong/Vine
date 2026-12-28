@@ -31,8 +31,10 @@
   budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
   Structural scale work has landed: chunk entries with spatial Morton packing, topology map, lazy triangle BVH,
   generic line picking with tolerance-aware hierarchical bounds rejection and local-space conformal walks,
-  shared per-body display range tables, node-entry placement lookup, owner-resolved bulk element visits, and an
-  address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2). The fixed-fixture
+  shared per-body display range tables, node-entry placement lookup, owner-resolved bulk element visits, an
+  address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2), and the vk backend's indexed
+  frame admissions plus shared packet-constant ring slices (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`).
+  The fixed-fixture
   200,000-face/edge benchmark (including the application-thread view build), chunk-budget tuning and the measured
   decision on a lazy generic line tree remain open.
 

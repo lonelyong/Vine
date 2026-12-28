@@ -923,22 +923,30 @@ bool FrameDriver::recordFrame()
     // submission is complete by now (the device submits synchronously), but a CACHED descriptor set has to outlive the
     // frame that built it - the pool is never reset, entries are freed one at a time and swept after many frames
     // (`N1`). What restarts is the uniform ring's write cursor, not the pool.
-    // THE FRAME'S SLICE COUNT IS KNOWN BEFORE ANYTHING RECORDS: a slice is one DRAW ITEM - every content command and
-    // every full-screen draw takes one - which is the SDK's `drawItemsOf` (the same count `FrameCounts::draws`
-    // reports, so the two cannot drift apart). The head has already CLAIMED the passes it will run, so the ring is
-    // sized for the whole frame HERE instead of discovering the shortage draw by draw and skipping the rest of the
-    // picture (a skipped draw also reports `vk.content.uniform_ring_full`). A command the head resolves to nothing
-    // over-counts and is harmless: the ring is simply a little larger.
-    std::size_t slices = 0U;
+    // THE FRAME'S SLICE COUNTS ARE KNOWN BEFORE ANYTHING RECORDS: one PACKET slice per DrawPacket (its shared lights
+    // and shadow blocks) and one DRAW slice per content DrawItem (its material and draw blocks; a full-screen packet
+    // binds neither, so it reserves only its packet slice). `drawItemsOf` is the SDK's one definition of a content
+    // packet's command count, so the sizing and the recorder cannot drift apart. The head has already CLAIMED the
+    // passes it will run, so the ring is sized for the whole frame HERE instead of discovering the shortage draw by
+    // draw and skipping the rest of the picture (a skipped draw also reports `vk.content.uniform_ring_full`). A
+    // command the head resolves to nothing over-counts and is harmless: the ring is simply a little larger.
+    std::size_t draw_slices   = 0U;
+    std::size_t packet_slices = 0U;
     for (const FrameHead::Pass& pass : frame_head_.passes()) {
         if (pass.draw == nullptr) {
             continue;
         }
         for (const vn::graphics::DrawPacket& packet : pass.draw->packets) {
-            slices += static_cast<std::size_t>(vn::graphics::drawItemsOf(packet));
+            if (!vn::graphics::packetDraws(packet)) {
+                continue;
+            }
+            ++packet_slices;
+            if (packet.kind != vn::graphics::DrawKind::Fullscreen) {
+                draw_slices += static_cast<std::size_t>(vn::graphics::drawItemsOf(packet));
+            }
         }
     }
-    scratch_.beginFrame(slices);
+    scratch_.beginFrame(draw_slices, packet_slices);
     // AND A NEW COMMAND BUFFER HOLDS NO STATE (see ContentDraw::beginFrame): the recorder's shadow of what is already
     // stated starts empty, so the first draw of every frame states its own.
     recorder_.beginFrame();

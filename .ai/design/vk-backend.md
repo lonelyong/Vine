@@ -1,7 +1,7 @@
 # the vk backend: a render backend straight onto Vulkan
 
 > **Status**: current
-> **Last verified**: 2026-12-24
+> **Last verified**: 2026-12-28
 > **Scope**: the `gfx_backend_vk` plugin (registered as `"vk"`) — a **straight-to-Vulkan** implementation of `RenderBackend`: device and queues,
 > targets and windows, content drawing, the device memory pool, the pipeline cache, reports and diagnostics. It does **not** cover the SDK seam itself (see `graphics-*`)
 > or the retired reference backend (record: `vsg-backend.md`).
@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **369 cases / 56 suites** (2026-12-24).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **373 cases / 56 suites** (2026-12-28; 371 pass, 2 environment skips).
 
 ### 1.2 Goals
 
@@ -479,7 +479,7 @@ and every cache has a witness a test can read.**
   `StreamCache` for the uploaded stream bytes (the stream table, pending batches, retirement, release/sweep and progress; its observer reports withdrawn
   entries before the geometry bindings are re-pointed at holes); `ContentImages` owns textures, the stand-ins and the driver batch (minting each driver's
   batch id in `openBatch`, dropping it in `closeBatch`) and borrows `SamplerCache` for the device samplers; `ContentPlanner` owns nothing (it borrows the
-  three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), `ring_builds`, and borrows `DescriptorSetCache` for the
+  three units). `FrameScratch` holds the constant ring (one host-visible buffer + a draw/packet slice cursor), `ring_builds`, and borrows `DescriptorSetCache` for the
   descriptor pool, the cached content / full-screen sets, the per-draw set and `set_builds` / `sets_live`.
 - **Why**: the caches are keyed by **host identity** (program revision / geometry revision / buffer address) and rebuilding them is expensive — a second driver wants to
   **find** them, not to copy them; while the ring and the set cache are written **per frame** (`beginFrame` hands out slices from zero and they grow inside a frame), so two
@@ -537,13 +537,18 @@ and every cache has a witness a test can read.**
   `StreamCache::WithdrawObserver` replaces every affected geometry binding in one pass) and then erase/park each stream
   (and `ContentGeometry::releaseGeometry` drops all of its shape's buffers in one call). `MemoryAllocator` splits a free
   range in place without a temporary `std::vector<Range>` per allocation, and
-  maps block ids to blocks through `blocks_by_id` for `map` / `release` / `hostVisible`. Witnesses:
+  maps block ids to blocks through `blocks_by_id` for `map` / `release` / `hostVisible`. `FrameAdmissions` keeps its
+  resolved-geometry memo and borrow set as reusable open-addressing indexes (keyed by `ContentRef` / entry address,
+  retired by epoch without clearing their storage), so one frame's thousands of chunk placements or repeated part
+  occurrences resolve each geometry once and deduplicate each share in O(1) rather than walking every earlier entry;
+  `FrameAdmissions::numbers()` exposes the two probe totals. Witnesses:
   `VkResidencyTest.ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline`,
   `VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`,
   `VkContentImagesTest.PendingTotalsFollowCompletedAbandonedReleasedUploads`,
   `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`,
   `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`,
-  `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`.
+  `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`,
+  `VkContentPlannerTest.FrameAdmissionsIndexesManyGeometriesAndBorrows`.
 - **Release, compiler and persistence edges**: `StreamCache::releaseBuffers` cancels pending stream copies
   in every active batch as well as resident rows (parking their buffers and counting releases), so a release announced
   before `batchCompleted` cannot be resurrected; `ContentImages::releaseTexture` adds every dropped entry to
@@ -1428,22 +1433,24 @@ and every cache has a witness a test can read.**
 
 ### 3.1.8 F8 The constant ring
 
-- **Behaviour**: `beginFrame(slices)` resets the cursor to zero and sizes the ring for the frame BEFORE anything records: the
-  frame head has already claimed the passes and their packets, so `FrameDriver::recordFrame` counts them and passes that
-  count - a slice is one DRAW ITEM (`FrameCounts::draws`, the SDK's `drawItemsOf`: a content packet's commands, one for a
-  full-screen packet), the one definition the count and the recorder share - so a heavy frame is complete on its first frame
-  rather than skipping draws whose slices did not fit. A frame that did not state its slice count (or understated it) takes
-  one `sliceSize()` slice per draw; the four blocks (material / lights / draw / shadow) are written at fixed offsets and
-  every uniform binding is DYNAMIC, the offset travelling with `vkCmdBindDescriptorSets`. A rejected slice advances the
-  cursor and records the frame's whole unmet extent, so `beginFrame` grows once to what the frame asked for instead of one
-  slice per frame.
+- **Behaviour**: `beginFrame(draw_slices, packet_slices)` resets the cursor to zero and sizes the ring for the frame
+  BEFORE anything records: the frame head has already claimed the passes and their packets, so
+  `FrameDriver::recordFrame` counts one PACKET slice per DrawPacket (its light and shadow blocks) and one DRAW slice per
+  content DrawItem (its material and draw blocks; `drawItemsOf` is the SDK's one command-count definition, and a
+  full-screen packet needs no draw slice) - so a heavy frame is complete on its first frame rather than skipping draws
+  whose slices did not fit. The packet slice is written ONCE per packet and shared by every command of that packet
+  through dynamic offsets; every uniform binding is DYNAMIC, the offset travelling with `vkCmdBindDescriptorSets`. A
+  frame that did not state its counts (or understated them) reserves one slice of the requested scope per use; a rejected
+  slice advances the cursor and records the frame's whole unmet extent, so `beginFrame` grows once to what the frame
+  asked for instead of one slice per frame.
 - **Constraints**: `C5`, `N4`.
 - **Acceptance**: `VkUniformRingTest.ASteadyFrameCreatesNoRingAndBuildsNoSet`,
   `VkUniformRingTest.TwoDrawablesWithDifferentMaterialsShareTheRing`,
   `VkUniformRingTest.AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecording`,
+  `VkUniformRingTest.AOnePacketOfManyDrawsSharesItsPacketConstants`,
   `VkFrameScratchTest.AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand` (rejected slices still advance the
   demand cursor so `beginFrame` grows to the whole frame's unmet need),
-  `VkFrameScratchTest.AStatedSliceCountGrowsTheRingBeforeRecording`.
+  `VkFrameScratchTest.AStatedSliceCountGrowsTheRingBeforeRecording` (the draw/packet layouts and their alignment).
 - **Caveat**: `P6`.
 
 ### 3.1.9 F9 Descriptor-set cache
@@ -1612,8 +1619,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `ContentUploadBatch.hpp` (`detail::UploadBatch<Key, Entry, Hash>`) | one driver's recorded-but-unproven uploads: the pending map and staging-buffer ledger shared by `ContentImages` and `StreamCache`, with the one staging destroy/park helper pair | §2.21 / §2.23 |
 | `DeviceReports.hpp` | the report values the device hands out (`ContentCacheCounters`, `RetirementNumbers`, `RecordingNumbers`, `PipelineCacheReport`), one definition shared by the owning unit (`DeviceCore` / `FrameDriver`) and the `Device` facade | §2.4 / §2.11 |
 | `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values; resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) | §2.16 / §2.20 |
-| `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring-slice writes and set-cache lookups; `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`, the recording path's witnesses) are its; `DrawScope` is what one pass records with (§2.20) |
-| `FrameAdmissions` | one frame's residency admissions: the `Use` memo, `Build` claims, `Copy` temporaries and borrowed entries; `begin` / `clear` reuse its storage across frames | §2.17 / §2.21 |
+| `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring draw/packet slice writes and set-cache lookups; `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`, the recording path's witnesses) are its; `DrawScope` is what one pass records with (§2.20) |
+| `FrameAdmissions` | one frame's residency admissions: the indexed `Use` memo and borrow set (`numbers()` exposes their probes), `Build` claims, `Copy` temporaries; `begin` / `clear` retire the indexed rows by epoch and reuse their storage across frames | §2.16 / §2.17 / §2.21 |
 | `DescriptorSetCache` | one driver's descriptor-set cache: the `FREE_DESCRIPTOR_SET` pool sized from `max_cached_sets`, content / full-screen sets keyed by views + samplers + shadow pair + layout kind, the ring-generation per-draw set, sweep/eviction policy and `set_builds` / `sets_live` witnesses; `FrameScratch` owns one and passes the current ring buffer only for set builds | F9 / §2.16 |
 | `ContentImages` | texture revisions (one resident row per `TextureId` via `resident_by_id`), the 2D/cube stand-ins (per-batch pending copies published on the first `batchCompleted`), the per-driver upload batch (pending copies keyed by `ContentRef`; incremental pending totals; ids minted by `openBatch()` / dropped by `closeBatch()`) and its two outcomes (`batchCompleted` / `batchAbandoned`); format-feature gate (`textureFormatFeatures` / `supportsTextureFormat`); table verbs take the `ContentLock` proof | F7 / §2.21 |
 | `SamplerCache` | the device sampler cache borrowed by `ContentImages`: one `VkSampler` per distinct `Sampler` value in a hash table, the default stand-in sampler, the anisotropy / LOD-bias / count / mirror-clamp limits, the refusal-by-name validation and the `sampler_lookups` witness | F7 / §2.27 |
@@ -1770,10 +1777,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 - How it fails: destroying the ring inside a frame steps on a buffer a recorded command buffer already names.
 - How to detect it: validation's "destroyed while in use"; or a crash.
-- How to prevent it: the frame states its slice count at `beginFrame` - one slice per draw item, `drawItemsOf` summed over
-  the head's claimed packets, the same definition `FrameCounts::draws` uses - so a frame that knows its draws never runs
-  short; a shortage that still happens inside a frame (no stated count, or one short) records `demand` and skips that draw
-  (reporting once), and `beginFrame` grows it.
+- How to prevent it: the frame states its draw and packet slice counts at `beginFrame` - one draw slice per content
+  DrawItem (`drawItemsOf` is the command-count definition `FrameCounts::draws` uses) and one packet slice per DrawPacket
+  - so a frame that knows its draws never runs short; a shortage that still happens inside a frame (no stated count, or
+  one short) records `demand` and skips that draw or packet (reporting once), and `beginFrame` grows it.
 
 ### 6.7 P7 Whether the pool can map is a property of the memory type
 
@@ -2039,7 +2046,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 369 cases / 56 suites on 2026-12-24, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 373 cases / 56 suites on 2026-12-28, 2 environment skips, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2084,7 +2091,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **369 cases / 56 suites** (2026-12-24; 367 pass, 2 environment skips), `test_graphics` **832 / 85** (2026-12-24, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **373 cases / 56 suites** (2026-12-28; 371 pass, 2 environment skips), `test_graphics` **832 / 85** (2026-12-24, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

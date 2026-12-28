@@ -310,10 +310,11 @@ TEST(VkUniformRingTest, AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecord
     const sptr<Material>      material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
 
-    // 300 slices outgrow the 256 KiB initial ring (one slice is 1.5 KiB with the content ABI's four blocks).
+    // 600 draws outgrow the 256 KiB initial ring on the shipped alignment (a draw slice is only material+draw, and the
+    // packet slice is written once for the whole packet).
     std::vector<DrawItem> commands;
-    commands.reserve(300U);
-    for (std::size_t index = 0U; index < 300U; ++index) {
+    commands.reserve(600U);
+    for (std::size_t index = 0U; index < 600U; ++index) {
         DrawItem command(geometry, nullptr, vn::math::Mat4d{});
         command.program              = program;
         command.program_description  = program->description();
@@ -337,6 +338,54 @@ TEST(VkUniformRingTest, AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecord
     (void)backend->executeFrame(frame, nullptr);
     EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady heavy frame replaced the ring";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkUniformRingTest, AOnePacketOfManyDrawsSharesItsPacketConstants)
+{
+    // ONE PACKET'S LIGHTS AND SHADOW BLOCKS ARE PACKET FACTS, NOT PER-DRAW DATA (see FrameScratch): they are written
+    // once into the packet slice and every draw slice's dynamic offsets point at it. The witness is the ring budget:
+    // 400 draws in one packet fit the 256 KiB initial ring under the split layout (400 draw slices + one packet
+    // slice), while the old per-draw four-block slice grew the ring mid-frame on the shipped alignment.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    std::vector<DrawItem> commands;
+    commands.reserve(400U);
+    for (std::size_t index = 0U; index < 400U; ++index) {
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands.push_back(std::move(command));
+    }
+    const FrameDescription frame =
+        drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
+
+    const std::uint64_t rings_before = device->contentCacheCounters().ring_builds;
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    EXPECT_EQ(device->contentCacheCounters().ring_builds, rings_before) << "one packet of 400 draws grew the initial ring";
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady many-draw packet rebuilt the ring";
+    EXPECT_EQ(device->contentCacheCounters().set_builds, first.set_builds) << "a steady many-draw packet built a set";
     backend->shutdown();
 }
 

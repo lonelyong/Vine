@@ -6110,3 +6110,27 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `BrepSelection::selectedElementIds()` exposes the stored sorted span for that path. Hidden pruning uses the same
   bulk visit; witnesses `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`,
   `BrepStudioTest.HighlightPlanSamplesPlacementVisibilityOncePerPlacement`.
+
+## 2026-12-28 — vk backend large-B-rep frame path: indexed admissions and split constant slices
+
+- **FrameAdmissions**: the resolved-geometry `Use` memo and borrow set are reusable open-addressing indexes
+  (`FrameAdmissions.cpp`, SplitMix64-mixed `ContentRef` / entry-address keys, 70% growth, epoch-retired in O(1) by
+  `begin`/`clear` while keeping storage; `Impl` is lazily allocated so constructors stay noexcept). One frame with N
+  distinct chunk geometry leaves / repeated part occurrences no longer pays O(N^2) in `entryOf` / `noteUsed` /
+  `noteCopy` / `borrow`. `FrameAdmissions::numbers()` exposes cumulative `resolved_probes` / `borrow_probes`; the
+  witness `VkContentPlannerTest.FrameAdmissionsIndexesManyGeometriesAndBorrows` inserts and looks up 4096 of each
+  with probes bounded under 8 per lookup (and checks updates, misses, copies, `use_count` dedupe and `begin` reset).
+- **FrameScratch**: the constant ring has two owned slice scopes instead of one combined four-block slice per draw.
+  A draw slice (material + draw; 512 B at 256-byte alignment) is reserved per content DrawItem, and a packet slice
+  (lights + shadow; 1024 B) once per DrawPacket and shared by its commands through the four dynamic offsets; a
+  full-screen packet reserves only its packet slice. `FrameDriver::recordFrame` counts both scopes
+  (`beginFrame(draw_slices, packet_slices)`); `ContentDraw` writes via `writeDrawSlice` / `writePacketSlice`. This
+  removes per-command copies/ring bytes of the 528 B light block and 80 B shadow block (400 draws in one packet fit
+  the 256 KiB initial ring at 205,824 B instead of growing past it at 614,400 B with the old 1536 B slice).
+  Witnesses: `VkFrameScratchTest.AStatedSliceCountGrowsTheRingBeforeRecording` (exact aligned layouts),
+  `VkUniformRingTest.AOnePacketOfManyDrawsSharesItsPacketConstants` (400 draws, `ring_builds` unchanged, picture
+  verified), and the 600-draw heavy-frame case.
+- **Scope kept honest**: no backend auto-merge/instancing or line-rasterisation rewrite (content/picture contracts);
+  GPU raster/shadow/shading costs stay with the content benchmark (`backlog/brep.md` item 3). Remaining per-draw
+  material-slice sharing and memory-pool range-scan costs are recorded as `backlog/graphics.md` `T124` / `T125`.
+- **Verification**: `test_vk` 371 passed / 373 (2 environment skips); static and doc gates green.

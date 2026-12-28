@@ -51,28 +51,28 @@ struct FrameScratch::Impl {
 
     std::uint64_t ring_builds_{ 0 };
 
-    /** @brief Byte offset of the light block inside one draw's uniform buffer (material starts at 0). */
-    VkDeviceSize lightsOffset() const noexcept
+    /** @brief Byte offset of the draw block inside a draw slice (material starts at 0). */
+    VkDeviceSize drawOffset() const noexcept
     {
         return detail::alignedUp(sizeof(vn::graphics::VineMaterialBlock), uniform_alignment);
     }
 
-    /** @brief Byte offset of the draw block inside one draw's uniform buffer. */
-    VkDeviceSize drawOffset() const noexcept
+    /** @brief Byte offset of the shadow block inside a packet slice (lights start at 0). */
+    VkDeviceSize shadowOffset() const noexcept
     {
-        return detail::alignedUp(lightsOffset() + sizeof(vn::graphics::VineLightsBlock), uniform_alignment);
+        return detail::alignedUp(sizeof(vn::graphics::VineLightsBlock), uniform_alignment);
     }
 
-    /** @brief Byte offset of the shadow block inside one draw's uniform buffer. */
-    VkDeviceSize shadowOffset() const noexcept
+    /** @brief Bytes one draw slice spans: material and draw block, rounded up so the next slice stays aligned. */
+    VkDeviceSize drawSliceSize() const noexcept
     {
         return detail::alignedUp(drawOffset() + sizeof(vn::graphics::VineDrawBlock), uniform_alignment);
     }
 
-    /** @brief Size of one draw's uniform buffer: material, lights, draw and the shadow block. */
-    VkDeviceSize uniformSize() const noexcept
+    /** @brief Bytes one packet slice spans: lights and shadow block, rounded up so the next slice stays aligned. */
+    VkDeviceSize packetSliceSize() const noexcept
     {
-        return shadowOffset() + sizeof(vn::graphics::VineShadowBlock);
+        return detail::alignedUp(shadowOffset() + sizeof(vn::graphics::VineShadowBlock), uniform_alignment);
     }
 
     [[nodiscard]] bool createHostBuffer(const VkDeviceSize size,
@@ -86,12 +86,6 @@ struct FrameScratch::Impl {
     void destroyBuffer(VkBuffer& buffer, MemorySlice& memory) const noexcept
     {
         detail::destroyBuffer(*table, device, *allocator, buffer, memory);
-    }
-
-    /** @brief Bytes one draw's slice occupies: the four blocks, padded so the next slice stays aligned. */
-    VkDeviceSize sliceSize() const noexcept
-    {
-        return detail::alignedUp(uniformSize(), uniform_alignment);
     }
 
     /**
@@ -136,18 +130,18 @@ struct FrameScratch::Impl {
     }
 
     /**
-     * @brief Hands out the next slice of the frame's ring.
+     * @brief Hands out the next slice of @p size bytes from the frame's ring.
      *
      * @details
      * - A FULL RING DOES NOT GROW IN PLACE (see ensureRing): the demand is remembered and this call answers false, so
-     *   the caller skips that draw. beginFrame grows to the demand before the next frame records anything.
+     *   the caller skips that draw or packet. beginFrame grows to the demand before the next frame records anything.
      *
+     * @param size  Bytes the slice spans (see drawSliceSize / packetSliceSize).
      * @param slice Receives the slice's byte offset.
      * @return true when the slice was handed out.
      */
-    [[nodiscard]] bool reserveSlice(VkDeviceSize& slice) noexcept
+    [[nodiscard]] bool reserve(const VkDeviceSize size, VkDeviceSize& slice) noexcept
     {
-        const VkDeviceSize size = sliceSize();
         if (ring.buffer == VK_NULL_HANDLE) {
             ring.demand = std::max(ring.demand, ring.cursor + size);
             return false;
@@ -238,7 +232,7 @@ bool FrameScratch::ready() const noexcept
     return impl->device != VK_NULL_HANDLE && impl->table != nullptr;
 }
 
-void FrameScratch::beginFrame(const std::size_t slices)
+void FrameScratch::beginFrame(const std::size_t draw_slices, const std::size_t packet_slices)
 {
     if (!ready()) {
         return;
@@ -248,23 +242,20 @@ void FrameScratch::beginFrame(const std::size_t slices)
     impl->ring.cursor = 0;
     // THE RING GROWS HERE, BETWEEN FRAMES: growing inside a frame would destroy a buffer the command buffer being
     // recorded already names (see ensureRing). Two asks meet in one capacity: the slices THIS frame says it will
-    // reserve (the head knows its draw count before recording starts, so a heavy frame is complete on its first
-    // frame) and what the previous frame reported when it did not fit. A growth that fails leaves the demand
+    // reserve (the head knows its draw and packet counts before recording starts, so a heavy frame is complete on its
+    // first frame) and what the previous frame reported when it did not fit. A growth that fails leaves the demand
     // standing, so the next frame tries again and the draws that do not fit keep saying so.
-    const VkDeviceSize needed = std::max(impl->ring.demand, impl->sliceSize() * static_cast<VkDeviceSize>(slices));
+    const VkDeviceSize frame_bytes = impl->drawSliceSize() * static_cast<VkDeviceSize>(draw_slices) +
+                                     impl->packetSliceSize() * static_cast<VkDeviceSize>(packet_slices);
+    const VkDeviceSize needed = std::max(impl->ring.demand, frame_bytes);
     if (needed > impl->ring.capacity) {
         if (impl->ensureRing(needed)) {
             impl->ring.demand = 0;
         }
         // A GROWTH THAT FAILED KEEPS THE DEMAND: the next frame tries again, and the draws that do not fit keep
-        // reporting through their own note (see reserveSlice).
+        // reporting through their own note (see reserve).
     }
     impl->sets.beginFrame();
-}
-
-VkDeviceSize FrameScratch::lightsOffset() const noexcept
-{
-    return impl->lightsOffset();
 }
 
 VkDeviceSize FrameScratch::drawOffset() const noexcept
@@ -277,14 +268,24 @@ VkDeviceSize FrameScratch::shadowOffset() const noexcept
     return impl->shadowOffset();
 }
 
-VkDeviceSize FrameScratch::uniformSize() const noexcept
+VkDeviceSize FrameScratch::drawSliceSize() const noexcept
 {
-    return impl->uniformSize();
+    return impl->drawSliceSize();
 }
 
-bool FrameScratch::reserveSlice(VkDeviceSize& slice) noexcept
+VkDeviceSize FrameScratch::packetSliceSize() const noexcept
 {
-    return impl->reserveSlice(slice);
+    return impl->packetSliceSize();
+}
+
+bool FrameScratch::reserveDrawSlice(VkDeviceSize& slice) noexcept
+{
+    return impl->reserve(impl->drawSliceSize(), slice);
+}
+
+bool FrameScratch::reservePacketSlice(VkDeviceSize& slice) noexcept
+{
+    return impl->reserve(impl->packetSliceSize(), slice);
 }
 
 std::byte* FrameScratch::slicePointer(const VkDeviceSize slice) const noexcept

@@ -2,9 +2,8 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <cstdint>
 #include <memory>
-#include <utility>
-#include <vector>
 
 #include <vine/backend_vk/internal/ContentGeometry.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
@@ -44,8 +43,10 @@ VN_BACKEND_VK_NS_BEGIN
  *   destruction is enough, which is why its destructor takes no lock and cannot run client code (see the callback
  *   rule in `.github/copilot-instructions.md`).
  * - IT IS A TOP-LEVEL UNIT, NOT A NESTED CLASS OF `ContentCaches`: the frame driver owns one and reuses it across
- *   frames, while the cache only answers its questions. The resolved-geometry memo and the claim, copy and borrow
- *   lists keep their capacity between frames, so a steady frame allocates nothing here.
+ *   frames, while the cache only answers its questions. The resolved-geometry memo and the borrow set are reusable
+ *   open-addressing indexes keyed by identity, so a frame with thousands of chunk placements pays one probe per
+ *   lookup instead of a linear walk; the indexes keep their storage between frames, so a steady frame allocates
+ *   nothing here.
  *
  * @warning NOT thread-safe and NOT shared: one frame driver creates it, on the thread that drives that frame.
  *          The table it talks to IS shared (its own lock), which is the point.
@@ -58,6 +59,20 @@ VN_BACKEND_VK_NS_BEGIN
  * @see `.ai/design/graphics-sessions.md` §2.4, §3.1.4 (F4).
  */
 class VN_BACKEND_VK_API FrameAdmissions final {
+  public:
+    /**
+     * @brief What the two indexed lookups inspected over this object's lifetime (the cost-model witness).
+     *
+     * @details
+     * - CUMULATIVE, so a caller takes the delta around a frame or a block of lookups. A linear memo would make the
+     *   totals grow with the square of the resolved geometry count; an indexed one stays close to one probe per
+     *   lookup (see `numbers`).
+     */
+    struct Numbers {
+        std::uint64_t resolved_probes{ 0 }; ///< Slots inspected by the resolved-geometry memo.
+        std::uint64_t borrow_probes{ 0 };   ///< Slots inspected by the borrow index.
+    };
+
   public:
     /** @brief Builds a value that owns nothing and publishes nothing (a caller with no device). */
     FrameAdmissions() noexcept;
@@ -133,10 +148,9 @@ class VN_BACKEND_VK_API FrameAdmissions final {
      *
      * @details
      * - ONE SHARE PER ENTRY, NOT PER DRAW (`G10`): a frame that draws one geometry two hundred times takes one
-     *   share, because the list is deduplicated by the entry's address. The entries a frame resolves are few (one
-     *   per distinct geometry, texture, instance buffer and pipeline), so the probe is a short walk.
-     * - IT TAKES A TYPE-ERASED `shared_ptr<const void>` because the four kinds of entry this backend retains have
-     *   nothing in common but their lifetime - the frame never reads one through this list, it only keeps it.
+     *   share, because the index deduplicates by the entry's address in O(1). It takes a type-erased
+     *   `shared_ptr<const void>` because the four kinds of entry this backend retains have nothing in common but
+     *   their lifetime - the frame never reads one through this list, it only keeps it.
      *
      * @param entry The entry to keep (empty is ignored).
      */
@@ -154,18 +168,16 @@ class VN_BACKEND_VK_API FrameAdmissions final {
      */
     void publishAll();
 
+    /** @brief Gets the lookup probe totals (see @ref Numbers). */
+    Numbers numbers() const noexcept;
+
   private:
+    struct Impl;
+
     /// The frame driver whose residency this book answers for (see `FrameDriverId`).
     FrameDriverId session_{ 0 };
-    /// A flat memo, not a hash map: a frame resolves a handful of geometries, and the vector keeps its capacity
-    /// across frames, so a steady frame allocates nothing here.
-    std::vector<std::pair<vn::graphics::ContentRef, ContentGeometry::GeometryEntry*>> resolved_{};
-    /// The `Build` claims this frame holds: published at its completion evidence, withdrawn when that is never reached.
-    std::vector<ResidencyClaims::Claim> claimed_{};
-    /// The `Copy` temporaries this frame owns: detached entries no cache table holds (see noteCopy).
-    std::vector<std::unique_ptr<ContentGeometry::GeometryEntry>> copies_{};
-    /// The entries this frame resolved and keeps alive until it ends (see borrow).
-    std::vector<std::shared_ptr<const void>> borrowed_{};
+    /// The reusable per-frame books; created on the first admission so an empty object costs no allocation.
+    std::unique_ptr<Impl> impl;
 };
 
 VN_BACKEND_VK_NS_END

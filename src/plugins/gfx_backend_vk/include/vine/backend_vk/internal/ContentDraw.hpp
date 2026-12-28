@@ -219,8 +219,9 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   `VineShadowBlock` is packed per call from the map's own statement (see ShadowSource) - the block's switch is
      *   on only when the map's light is one this call announced AND still casts, so a map nobody can name shades
      *   nothing rather than scaling a light it does not belong to.
-     * - THE CONSTANTS GO INTO THE DRIVER'S RING (see FrameScratch): one slice per call, bound as dynamic offsets, and
-     *   a full ring skips the draw and grows before the next frame rather than growing in place.
+     * - THE CONSTANTS GO INTO THE DRIVER'S RING (see FrameScratch): a packet slice (lights + shadow) is written once
+     *   per packet and a draw slice (material + draw block) per call, all bound as dynamic offsets; a full ring skips
+     *   the draw and grows before the next frame rather than growing in place.
      *
      * @param scope   The pass' recording scope (see DrawScope): command buffer, rectangle, head and shadow.
      * @param draw    The draw to record (borrowed for the call).
@@ -385,19 +386,26 @@ class VN_BACKEND_VK_API ContentDraw final {
 
   private:
     /**
-     * @brief Writes one call's four blocks into @p slice at the offsets the scratch states.
+     * @brief Writes one call's material and draw blocks into @p slice at the offsets the scratch states.
      *
-     * @param slice    The slice's byte offset (see FrameScratch::reserveSlice).
+     * @param slice    The draw slice's byte offset (see FrameScratch::reserveDrawSlice).
      * @param material The material block (offset 0).
-     * @param lights   The light block (offset `lightsOffset`).
      * @param draw     The per-draw block (offset `drawOffset`).
-     * @param shadow   The shadow block (offset `shadowOffset`).
      */
-    void writeSlice(VkDeviceSize                          slice,
-                    const vn::graphics::VineMaterialBlock& material,
-                    const vn::graphics::VineLightsBlock&   lights,
-                    const vn::graphics::VineDrawBlock&     draw,
-                    const vn::graphics::VineShadowBlock&   shadow) const noexcept;
+    void writeDrawSlice(VkDeviceSize                            slice,
+                        const vn::graphics::VineMaterialBlock& material,
+                        const vn::graphics::VineDrawBlock&     draw) const noexcept;
+
+    /**
+     * @brief Writes one packet's light and shadow blocks into @p slice at the offsets the scratch states.
+     *
+     * @param slice  The packet slice's byte offset (see FrameScratch::reservePacketSlice).
+     * @param lights The light block (offset 0).
+     * @param shadow The shadow block (offset `shadowOffset`).
+     */
+    void writePacketSlice(VkDeviceSize                          slice,
+                          const vn::graphics::VineLightsBlock&  lights,
+                          const vn::graphics::VineShadowBlock&  shadow) const noexcept;
 
   private:
     ContentCaches& caches_;

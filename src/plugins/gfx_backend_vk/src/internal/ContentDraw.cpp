@@ -386,19 +386,27 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
     recorded_.blend_set         = true;
 }
 
-void ContentDraw::writeSlice(const VkDeviceSize                    slice,
-                             const vn::graphics::VineMaterialBlock& material,
-                             const vn::graphics::VineLightsBlock&   lights,
-                             const vn::graphics::VineDrawBlock&     draw,
-                             const vn::graphics::VineShadowBlock&   shadow) const noexcept
+void ContentDraw::writeDrawSlice(const VkDeviceSize                    slice,
+                                 const vn::graphics::VineMaterialBlock& material,
+                                 const vn::graphics::VineDrawBlock&     draw) const noexcept
 {
     std::byte* const bytes = scratch_.slicePointer(slice);
     if (bytes == nullptr) {
         return;
     }
     std::memcpy(bytes, &material, sizeof(material));
-    std::memcpy(bytes + scratch_.lightsOffset(), &lights, sizeof(lights));
     std::memcpy(bytes + scratch_.drawOffset(), &draw, sizeof(draw));
+}
+
+void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
+                                   const vn::graphics::VineLightsBlock&  lights,
+                                   const vn::graphics::VineShadowBlock&  shadow) const noexcept
+{
+    std::byte* const bytes = scratch_.slicePointer(slice);
+    if (bytes == nullptr) {
+        return;
+    }
+    std::memcpy(bytes, &lights, sizeof(lights));
     // THE SHADOW BLOCK is the call's own statement (see buildShadowBlock); its `params.x = 0` is the engine's "no
     // shadow reached this pass" switch, which is what a pass that samples no map states.
     std::memcpy(bytes + scratch_.shadowOffset(), &shadow, sizeof(shadow));
@@ -525,6 +533,16 @@ void ContentDraw::record(const DrawScope&                         scope,
     // THE CAMERA IS THE PACKET'S TOO: folding its projection is one matrix product for the whole packet, not one per
     // command (see pushConstantsOf and foldToDeviceClip).
     const vn::math::Mat4d folded_projection = foldToDeviceClip(draw.view.camera.projection);
+    // THE PACKET'S CONSTANTS ARE WRITTEN ONCE (see FrameScratch): the light and shadow blocks belong to the packet,
+    // not to one of its commands, so every draw slice shares this packet slice through its dynamic offsets.
+    VkDeviceSize packet_slice = 0;
+    if (!scratch_.reservePacketSlice(packet_slice)) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::UniformRingFull),
+                   vn::String(u8"vk: the frame's uniform ring is full; this draw packet was skipped"));
+        return;
+    }
+    writePacketSlice(packet_slice, setup.lights_block, setup.shadow_block);
 
     for (std::size_t command_index = 0; command_index < draw.commands->size(); ++command_index) {
         const vn::graphics::DrawItem& command = (*draw.commands)[command_index];
@@ -562,10 +580,10 @@ void ContentDraw::record(const DrawScope&                         scope,
             }
         }
 
-        // ONE SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this draw, and
-        // a frame that does not fit skips the draw and grows the ring before the next one.
+        // ONE DRAW SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this
+        // draw, and a frame that does not fit skips the draw and grows the ring before the next one.
         VkDeviceSize slice = 0;
-        if (!scratch_.reserveSlice(slice)) {
+        if (!scratch_.reserveDrawSlice(slice)) {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::UniformRingFull),
                    vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
@@ -582,7 +600,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         const vn::math::Mat4d       model_view = draw.view.camera.view * command.model_matrix;
         vn::graphics::VineDrawBlock draw_block{};
         (void)vn::graphics::packDrawBlock(command.model_matrix, model_view, command.opacity, resolved.state.pointSize, draw_block);
-        writeSlice(slice, material_block, setup.lights_block, draw_block, setup.shadow_block);
+        writeDrawSlice(slice, material_block, draw_block);
 
         const VkDescriptorSet content_set = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
         const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
@@ -600,11 +618,11 @@ void ContentDraw::record(const DrawScope&                         scope,
         const DynamicState dynamic = resolveDynamicState(resolved);
         recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, command.reversesWinding());
         const VkDescriptorSet sets[2]{ content_set, draw_set };
-        // THE SLICE REACHES THE SHADERS AS A DYNAMIC OFFSET, in binding order across both sets - the order the table in
+        // THE SLICES REACH THE SHADERS AS DYNAMIC OFFSETS, in binding order across both sets - the order the table in
         // ContentAbi names: the material, the lights and the shadow block of set 0, then the draw block of set 1.
         const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(slice),
-                                        static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
-                                        static_cast<std::uint32_t>(slice + scratch_.shadowOffset()),
+                                        static_cast<std::uint32_t>(packet_slice),
+                                        static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
                                         static_cast<std::uint32_t>(slice + scratch_.drawOffset()) };
         caches_.table().vkCmdBindDescriptorSets(commands,
                                              VK_PIPELINE_BIND_POINT_GRAPHICS,
@@ -796,16 +814,17 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // DeviceCore::resolveShadowSource), packed into this call's block. An empty source packs the engine's "no shadow reaches
     // this pass" block (`params.x = 0`) and the set binds the white stand-in - which is what a full-screen pass that
     // declares the shadow ABI but resolved no map states.
-    // THE SAME RING AND THE SAME RULE as the content path: the constants are written into a slice and bound as dynamic
-    // offsets; the set itself depends only on the images it names.
-    VkDeviceSize slice = 0;
-    if (!scratch_.reserveSlice(slice)) {
+    // THE SAME RING AND THE SAME RULE as the content path: the packet's light and shadow blocks are written into one
+    // packet slice and bound as dynamic offsets; the set itself depends only on the images it names. A full-screen set
+    // binds neither a material nor a draw block, so it reserves no draw slice.
+    VkDeviceSize packet_slice = 0;
+    if (!scratch_.reservePacketSlice(packet_slice)) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::UniformRingFull),
                    vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
         return;
     }
-    writeSlice(slice, vn::graphics::VineMaterialBlock{}, setup.lights_block, vn::graphics::VineDrawBlock{}, setup.shadow_block);
+    writePacketSlice(packet_slice, setup.lights_block, setup.shadow_block);
 
     const VkDescriptorSet set = scratch_.fullscreenSetFor(slots, setup.shadow_view, setup.shadow_sampler);
     if (set == VK_NULL_HANDLE) {
@@ -823,8 +842,8 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     dynamic.polygon_offset = {}; // the canonical full-screen triangle states no depth bias
     recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, false);
     // The full-screen set's dynamic bindings are the lights and the shadow block, in binding order (see ContentAbi).
-    const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
-                                     static_cast<std::uint32_t>(slice + scratch_.shadowOffset()) };
+    const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(packet_slice),
+                                     static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()) };
     caches_.table().vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, caches_.fullscreenPipelineLayout(), 0U, 1U, &set, 2U, offsets);
     if (lights != nullptr) {
         *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
