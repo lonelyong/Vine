@@ -121,7 +121,7 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 ### 2.5 One box layout serves drawing and hit testing
 
 - What it is: `onSurfaceResized()` receives the host's logical surface size; the configured box side
-  (`kViewCubeBoxSize` / `setBoxSize`) and the shared HUD margin (`detail::kHudMarginPixels`, 16 logical pixels) are
+  (`kViewCubeBoxSize` / `setBoxSize`) and the shared HUD margin (`detail::kHudMarginPixels`, 12 logical pixels) are
   logical lengths too, and the configured DPR converts surface, side and margin once through `detail::toDeviceLength`
   / `detail::toDeviceSize` to derive the top-right device-pixel `boxViewport()`. `AxisGizmo` and `FpsOverlay` state
   their box sides and the same margin constant in logical pixels and convert them through the same helpers, so all
@@ -499,9 +499,9 @@ frame-rate readout).
   high DPI should pass the logical size instead. The header layout did not change. `AxisGizmo::setBoxSize()`,
   `AxisGizmoOptions::box_size`, `FpsOverlay::setSize()`, `FpsOverlayOptions::width_px` / `height_px` now state
   LOGICAL lengths through the same pixel ratio (they used to be device pixels), and all three HUD overlays share
-  `detail::kHudMarginPixels = 16` logical pixels (`FpsOverlay` used 8 device pixels); hosts that pre-scaled those
+  `detail::kHudMarginPixels = 12` logical pixels (`FpsOverlay` used 8 device pixels); hosts that pre-scaled those
   arguments for high DPI should pass logical values instead. The default boxes are now tight to the visible content:
-  `kViewCubeBoxSize = 88`, `kAxisGizmoBoxSize = 72`, FPS `56 x 27`; `AxisGizmo` and `FpsOverlay` use orthographic
+  `kViewCubeBoxSize = 64`, `kAxisGizmoBoxSize = 72`, FPS `56 x 27`; `AxisGizmo` and `FpsOverlay` use orthographic
   framing tight to their content bounds (fixed and centred for the rotating axis marker; anchored to the static digit
   row's right/bottom bounds for the readout), and the ViewCube window is tight to its half diagonal, so the margin is
   not inflated by oversized framing padding while the rotating indicators stay steady.

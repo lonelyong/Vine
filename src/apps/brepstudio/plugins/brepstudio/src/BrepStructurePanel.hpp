@@ -79,9 +79,10 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     explicit BrepStructurePanel(QWidget* parent = nullptr)
       : Control(new QWidget(parent))
     {
-        auto* root   = new QVBoxLayout(impl<QWidget>());
-        auto* layout = new QVBoxLayout();
-        layout->setContentsMargins(8, 8, 8, 8);
+        // One layout owns the panel inset; a nested layout used to stack the style's default margin on top of this
+        // 8 px, leaving a much wider gap between the pane header and the tree header.
+        auto* root = new QVBoxLayout(impl<QWidget>());
+        root->setContentsMargins(8, 8, 8, 8);
 
         tree_ = new QTreeWidget(impl<QWidget>());
         tree_->setColumnCount(2);
@@ -94,8 +95,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         header->setStretchLastSection(false); // the last column is a compact fact column, not spare working width
         header->setSectionResizeMode(0, QHeaderView::Stretch);
         header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-        layout->addWidget(tree_, 1);
-        root->addLayout(layout);
+        root->addWidget(tree_, 1);
 
         QObject::connect(tree_, &QTreeWidget::itemClicked, tree_, [this](QTreeWidgetItem* item, int) { onItemClicked(item); });
         QObject::connect(tree_, &QTreeWidget::itemChanged, tree_, [this](QTreeWidgetItem* item, int) { onItemChanged(item); });

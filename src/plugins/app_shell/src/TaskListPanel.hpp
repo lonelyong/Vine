@@ -66,6 +66,24 @@ class TaskListPanel final : public vn::appfw::gui::Control {
     void requestRefresh();
 
     /**
+     * @brief Schedules one `layoutColumns` pass on the next event-loop turn; repeated requests coalesce.
+     */
+    void scheduleColumnLayout();
+
+    /**
+     * @brief Shares the width left by the content-sized columns between the task and stage columns.
+     *
+     * @details
+     * - `QHeaderView` has no weighted stretch (its Stretch sections split evenly), so the task and stage columns are
+     *   Fixed and this method assigns them the leftover width in the `kTaskColumnWeight : kStageColumnWeight` ratio.
+     * - Both flexible columns share a minimum width (`kFlexibleColumnMinWidthPx`); when the panel is too narrow for
+     *   both, they stop at that minimum and the wider header makes the tree scroll horizontally rather than squeezing
+     *   the columns unreadable.
+     * - It runs on the next event-loop turn, after the header has recomputed the content-sized columns.
+     */
+    void layoutColumns();
+
+    /**
      * @brief One live row and the widgets it owns.
      */
     struct Row {
@@ -84,8 +102,11 @@ class TaskListPanel final : public vn::appfw::gui::Control {
      */
     void rebuildRows(const std::vector<vn::appfw::ProgressHost::Snapshot>& ordered, std::size_t chain_size);
 
-    QTreeWidget* tree_           = nullptr;
-    QLabel*      empty_hint_     = nullptr;
+    QTreeWidget* tree_       = nullptr;
+    QLabel*      empty_hint_ = nullptr;
+
+    /// Whether a scheduled column layout pass is pending; coalesces a burst of header resizes into one pass.
+    bool column_layout_scheduled_{ false };
 
     /// Rows in display order; the ids are what tells "the same row" from "a new one" across a refresh.
     std::vector<Row> rows_;

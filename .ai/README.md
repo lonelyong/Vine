@@ -1436,5 +1436,8 @@ its history marker, an unfixed one states its status.
   and planar frame types.
 - `robotics-workcell-reinit-keeps-previous-kind.md` — a re-init with an unkinded definition kept the previous
   definition's `DeviceKind` instead of restoring the subclass default.
+- `brepio-first-step-read-zeroed-statics.md` — `stepReadParameters()` read OCCT's `Interface_Static` values before
+  any STEP controller had registered them, so a fresh process' first STEP read got zeroed parameters and answered
+  `InvalidData` while a retry in the same process worked; the helper now initializes both STEP controllers first.
 
 Note: `memory/` stays terse and fact-shaped; detailed design goes to `design/`; one file per bug.
