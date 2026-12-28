@@ -40,16 +40,17 @@ constexpr const char8_t* kSelectionModeStatusItemId = u8"app_shell.statusbar.sel
 /// One menu choice's presentation facts; the typed mode value lives in `BrepDisplayMode.hpp`.
 struct DisplayModeChoice
 {
-    const char8_t*  id;   ///< Stable ASCII option id used by tests and menu actions.
-    BrepDisplayMode mode; ///< Mode activated by the option.
-    const char8_t*  icon; ///< Product resource icon path.
+    const char8_t*  id;    ///< Stable ASCII option id used by tests and menu actions.
+    BrepDisplayMode mode;  ///< Mode activated by the option.
+    const char8_t*  icon;  ///< Product resource icon path.
+    const char8_t*  label; ///< Translation source text for the menu entry and tooltip.
 };
 
-/// The presenter's one ordered menu table: option order, ids and icons cannot drift from the menu or mirror.
+/// The presenter's one ordered menu table: option order, ids, icons and labels cannot drift from the menu or mirror.
 inline constexpr DisplayModeChoice kDisplayModeChoices[] = {
-    { u8"edge", BrepDisplayMode::Edge, u8":/brepstudio/icons/display_edge.svg" },
-    { u8"face", BrepDisplayMode::Face, u8":/brepstudio/icons/display_face.svg" },
-    { u8"edge_face", BrepDisplayMode::EdgeAndFace, u8":/brepstudio/icons/display_edge_face.svg" },
+    { u8"edge", BrepDisplayMode::Edge, u8":/brepstudio/icons/display_edge.svg", u8"Edge" },
+    { u8"face", BrepDisplayMode::Face, u8":/brepstudio/icons/display_face.svg", u8"TopoDS_Face" },
+    { u8"edge_face", BrepDisplayMode::EdgeAndFace, u8":/brepstudio/icons/display_edge_face.svg", u8"Edge + Face" },
 };
 
 const DisplayModeChoice* choiceFor(const BrepDisplayMode mode) noexcept
@@ -60,16 +61,6 @@ const DisplayModeChoice* choiceFor(const BrepDisplayMode mode) noexcept
         }
     }
     return nullptr;
-}
-
-vn::String labelFor(const BrepDisplayMode mode)
-{
-    switch (mode) {
-    case BrepDisplayMode::Edge: return vn::appfw::translate("brepstudio", "Edge");
-    case BrepDisplayMode::Face: return vn::appfw::translate("brepstudio", "TopoDS_Face");
-    case BrepDisplayMode::EdgeAndFace: return vn::appfw::translate("brepstudio", "Edge + Face");
-    }
-    return {};
 }
 
 QString textOf(const vn::String& text)
@@ -260,7 +251,8 @@ struct BrepDisplayStatusPresenter::Impl {
         }
 
         for (const DisplayModeChoice& choice : kDisplayModeChoices) {
-            QAction* action = menu_->addAction(iconOf(choice), textOf(labelFor(choice.mode)));
+            QAction* action =
+              menu_->addAction(iconOf(choice), textOf(vn::appfw::translate(u8"brepstudio", choice.label)));
             action->setCheckable(true);
             action->setData(textOf(vn::String(choice.id)));
             const BrepDisplayMode mode = choice.mode;

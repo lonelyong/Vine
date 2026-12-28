@@ -598,7 +598,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             return false;
         }
         const std::optional<std::uint32_t> index = projectedNodeIndex(path);
-        return index.has_value() && scene_.hasNode(*index);
+        return index.has_value() && scene_.hasVisibleNode(*index);
     }
 
     bool elementHasVisiblePlacement(const ElementAddress& address) const

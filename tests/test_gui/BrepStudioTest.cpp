@@ -99,7 +99,7 @@ struct BoxScene {
     vn::sptr<const vn::brep::TessellatedAssembly> display;
 };
 
-BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0)
+BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0, const bool with_edges = true)
 {
     vn::models::Box box(2.0f, 2.0f, 2.0f);
     box.setName(vn::String::fromUtf8("box body"));
@@ -134,7 +134,7 @@ BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0)
     auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
 
     vn::brep::TessellationOptions options;
-    options.edges = true;
+    options.edges = with_edges;
     auto display = vn::brep::tessellateToAssembly(*assembly, options);
     return BoxScene{ std::move(assembly), std::move(display) };
 }
@@ -642,6 +642,31 @@ TEST(BrepStudioTest, DisplayModeGatesRenderedKindPickingAndSelection)
     EXPECT_EQ(changes.back(), BrepDisplayMode::EdgeAndFace);
 }
 
+TEST(BrepStudioTest, DisplayModePrunesOccurrenceWhenNoShownGeometryRemains)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1, 4.0, false));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    const vn::brep::OccurrencePath path = BrepStudioFixture::nodePath(1u);
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    fixture.view_->selectOccurrence(path, SelectionMode::Replace);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+
+    fixture.view_->setDisplayMode(BrepDisplayMode::Edge);
+    EXPECT_FALSE(fixture.view_->isOccurrenceVisible(path))
+      << "an edge-less projection shows no geometry in Edge mode";
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty())
+      << "an occurrence with no visible placement is pruned like a hidden occurrence";
+    fixture.view_->selectOccurrence(path, SelectionMode::Replace);
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty()) << "a fully hidden occurrence is not selectable";
+
+    fixture.view_->setDisplayMode(BrepDisplayMode::Face);
+    EXPECT_TRUE(fixture.view_->isOccurrenceVisible(path));
+    fixture.view_->selectOccurrence(path, SelectionMode::Replace);
+    EXPECT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+}
+
 TEST(BrepDisplayStatusPresenterTest, FollowsCurrentViewAndSyncsAcrossDocuments)
 {
     BrepStudioFixture fixture;
@@ -777,6 +802,18 @@ TEST(BrepDisplayStatusPresenterTest, FollowsCurrentViewAndSyncsAcrossDocuments)
     EXPECT_EQ(bar->findItem(vn::String(kBrepDisplayModeStatusItemId)), nullptr);
     presenter.reset();
     EXPECT_EQ(bar->numItems(), 0);
+}
+
+TEST(BrepDisplayStatusPresenterTest, OutlivesItsWindowAfterExternalRemoval)
+{
+    std::unique_ptr<BrepDisplayStatusPresenter> presenter;
+    {
+        auto window = std::make_unique<vn::appfw::gui::MainWindow>();
+        presenter   = std::make_unique<BrepDisplayStatusPresenter>(*window, nullptr);
+        ASSERT_NE(window->statusBar(), nullptr);
+        EXPECT_EQ(window->statusBar()->removeItems(vn::String(kBrepStudioStatusProvider)), 1);
+    }
+    presenter.reset();
 }
 
 TEST(BrepDisplayStatusPresenterTest, PlacesItsActionAfterTheSelectionModeAction)

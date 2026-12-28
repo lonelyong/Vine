@@ -498,16 +498,18 @@ flowchart LR
 
 - **What**: `BrepRenderView` owns one temporary `BrepDisplayMode` with three values: `Edge` (edges only), `Face`
   (faces only, offered as `TopoDS_Face`) and `EdgeAndFace` (the default). `BrepDisplayMode.hpp` holds only the typed
-  enum and default (view/scene vocabulary, no appfw UI text or resources); `BrepDisplayStatusPresenter` owns the one
-  ordered menu table for the status action (ids `edge`/`face`/`edge_face`, translated labels and product icons).
-  `BrepScene` keeps the built face and edge roots separately; `build(assembly, display, mode)` takes the view's mode
-  and `setDisplayMode()` switches root visibility (`Edge` hides the face root, `Face` hides the edge root,
-  `EdgeAndFace` shows both), so no tessellation, document edit, model rebuild, undo entry, dirty flag or revision
-  change is involved. The renderer and picker already read the scene visibility
-  gate, so hidden-kind placements are not drawn or picked; `BrepRenderView::setDisplayMode()` also runs the existing
-  selection-visibility pruning (selected elements of the hidden kind are dropped like hidden-occurrence selections
-  while visible occurrence/body/element selections stay) and refreshes highlight, then fires `displayModeChanged` once
-  per actual change. `buildScene()` re-applies the view's mode after every edit/undo/redo/reload. The product plugin
+  enum, its default and `brepDisplayKinds()` (the face/edge visibility meaning of each mode; no appfw UI text or
+  resources); `BrepDisplayStatusPresenter` owns the one ordered menu table for the status action (ids
+  `edge`/`face`/`edge_face`, translated labels and product icons). `BrepScene` keeps the built face and edge roots
+  separately; `build(assembly, display, mode)` takes the view's mode and `setDisplayMode()` applies
+  `brepDisplayKinds()` to those roots (`Edge` hides the face root, `Face` hides the edge root, `EdgeAndFace` shows
+  both), so no tessellation, document edit, model rebuild, undo entry, dirty flag or revision change is involved. The
+  renderer and picker already read the scene visibility gate, so hidden-kind placements are not drawn or picked, and
+  `BrepScene::hasVisibleNode()`/`nodeForFrame()` respect the visible roots;
+  `BrepRenderView::setDisplayMode()` also runs the existing selection-visibility pruning (selections whose placements
+  are hidden or gone are dropped like hidden-occurrence selections, while occurrence/body/element selections with a
+  remaining visible placement stay) and refreshes highlight, then fires `displayModeChanged` once per actual change.
+  `buildScene()` re-applies the view's mode after every edit/undo/redo/reload. The product plugin
   owns `BrepDisplayStatusPresenter`: it registers one right-side `StatusBarItem`
   `brepstudio.statusbar.display_mode` (role `Document`, title `Display mode`, provider `brepstudio`, overflow
   priority `kOverflowPriorityAction`) placed after `app_shell.statusbar.selection_mode`, with an icon-only
@@ -788,9 +790,9 @@ flowchart LR
 - **Behaviour**: each `BrepRenderView` starts in `EdgeAndFace` and exposes `displayMode()` /
   `setDisplayMode(BrepDisplayMode)` / `displayModeChanged`. `Edge` hides faces and shows edges, `Face` (`TopoDS_Face`)
   shows faces and hides edges, and `EdgeAndFace` shows both by toggling the already-built face/edge scene roots; the
-  display map, meshes and document are untouched. Hidden-kind placements become unpickable and their selected elements
-  are pruned on the switch; occurrence/body selections with visible placements stay. Content edits, undo/redo and
-  reload rebuild the scene and re-apply the current view mode. `BrepDisplayStatusPresenter` registers the right-side
+  display map, meshes and document are untouched. Hidden-kind placements become unpickable and selections with no
+  remaining visible placement are pruned on the switch; occurrence/body selections with visible placements stay.
+  Content edits, undo/redo and reload rebuild the scene and re-apply the current view mode. `BrepDisplayStatusPresenter` registers the right-side
   status action `brepstudio.statusbar.display_mode` (role `Document`, title `Display mode`, provider `brepstudio`,
   overflow priority action) after the shell's selection-mode action; its icon-only popup button offers `Edge`,
   `TopoDS_Face` and `Edge + Face` with icons and a check mark on the current mode. The presenter follows
@@ -802,8 +804,10 @@ flowchart LR
 - **Requirements** (`R15`): default `EdgeAndFace`, visibility/picking/selection consistency, document-switch mirror,
   temporary non-persisted state.
 - **Acceptance** (`T14`): `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`,
-  `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments` and
-  `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction`.
+  `BrepStudioTest.DisplayModePrunesOccurrenceWhenNoShownGeometryRemains`,
+  `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments`,
+  `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction` and
+  `BrepDisplayStatusPresenterTest.OutlivesItsWindowAfterExternalRemoval`.
 - **Caveats** (`N13`): switching to a mode that hides a selected element kind drops those selections like hiding an
   occurrence; switching back does not restore them.
 
@@ -848,7 +852,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | `frame_selection` | command: frame the union of selected occurrences and occurrences containing selected elements | implemented; view-only |
 | `reload_document` | command: reread recorded source on worker; replace source+projection only on success | implemented; product document command |
 | `installBrepStudioRibbon()` | installs the Edit tab and the product's View page (`brepstudio.tab.view`) with one `Document` group of `DockPanelToggles` for the docked Information/Structure panels; returns the toggle owner, or nullptr when no panel docked | implemented in `BrepStudioRibbon.hpp/.cpp`; icons in `BrepPanelIcons.hpp`; installed by `BrepStudioPlugin::installGuiContributions()` |
-| `BrepDisplayMode` / `BrepRenderView::displayMode()` / `setDisplayMode()` / `displayModeChanged` | per-view temporary display mode (`Edge`, `Face` labeled `TopoDS_Face`, default `EdgeAndFace`): hides the unused face/edge scene root, prunes hidden-kind selections, preserves the mode across scene rebuilds; typed enum/default only in `BrepDisplayMode.hpp`; `BrepScene::build(assembly, display, mode)` applies the initial mode and `setDisplayMode()` switches it live | implemented plugin-private; no config, payload, STEP or framework ABI field |
+| `BrepDisplayMode` / `BrepRenderView::displayMode()` / `setDisplayMode()` / `displayModeChanged` | per-view temporary display mode (`Edge`, `Face` labeled `TopoDS_Face`, default `EdgeAndFace`): `BrepDisplayMode.hpp` owns the typed enum, default and face/edge visibility mapping; hides the unused face/edge scene root, prunes selections with no remaining visible placement, preserves the mode across scene rebuilds; `BrepScene::build(assembly, display, mode)` applies the initial mode and `setDisplayMode()` switches it live | implemented plugin-private; no config, payload, STEP or framework ABI field |
 | `BrepDisplayStatusPresenter` | registers right-side status item `brepstudio.statusbar.display_mode` (title `Display mode`, role `Document`, provider `brepstudio`, overflow priority action) after the selection-mode action with an icon-only popup menu; owns the ordered option table (ids/labels/icons), follows `CentralDocumentHost` current view and syncs on document switches | implemented plugin-private (`BrepDisplayStatusPresenter.hpp/.cpp`); installed by `BrepStudioPlugin::installGuiContributions()`, withdrawn by `removeItems("brepstudio")` on unload |
 
 ## 5. Constraints, Requirements and Invariants
@@ -1088,7 +1092,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T12 | Display precision config/read parameters: config defaults seed the prepared declaration/dialog, accepted values apply to that document only (config unchanged), cancel opens nothing, invalid stored config falls back, non-interactive/programmatic opens use defaults, edit/reload keep document options and reload does not prompt or take current config | `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`, `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`, `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` |
 | T13 | The View page sits after Edit and offers both panels with icons; clicking a toggle hides/restores its panel, a panel collapsed by itself unchecks its toggle, no View page is added without a docked panel, and both panel icon paths resolve | `BrepStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `BrepStudioRibbonTest.NoViewPageWithoutADockedPanel`, `BrepStudioRibbonTest.EveryPanelPictureResolves` |
-| T14 | Display mode switches Edge/TopoDS_Face/Edge+Face over the built face/edge scene roots, hides the unused kind from rendering/picking/selection, survives a content rebuild, and the right-side status-bar action sits after the selection-mode action, follows the current B-rep view, syncs across document switches, hides for non-B-rep/no view and changes no config/document state | `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`, `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments`, `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction` |
+| T14 | Display mode switches Edge/TopoDS_Face/Edge+Face over the built face/edge scene roots, hides the unused kind from rendering/picking/selection, prunes occurrences with no remaining visible placement, survives a content rebuild, and the right-side status-bar action sits after the selection-mode action, follows the current B-rep view, syncs across document switches, hides for non-B-rep/no view, outlives window teardown and changes no config/document state | `BrepStudioTest.DisplayModeGatesRenderedKindPickingAndSelection`, `BrepStudioTest.DisplayModePrunesOccurrenceWhenNoShownGeometryRemains`, `BrepDisplayStatusPresenterTest.FollowsCurrentViewAndSyncsAcrossDocuments`, `BrepDisplayStatusPresenterTest.PlacesItsActionAfterTheSelectionModeAction`, `BrepDisplayStatusPresenterTest.OutlivesItsWindowAfterExternalRemoval` |
 
 ## 9. Status and Evolution
 

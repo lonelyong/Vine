@@ -141,9 +141,21 @@ class BrepScene {
      * @brief Answers whether @p index has at least one scene node.
      *
      * @param index Model node index.
-     * @return true when the node draws faces or edges.
+     * @return true when the node draws faces or edges, regardless of current display mode or visibility flags.
      */
     [[nodiscard]] bool hasNode(std::uint32_t index) const noexcept;
+
+    /**
+     * @brief Answers whether @p index draws a geometry kind the current display mode shows.
+     *
+     * @details
+     * - Used by occurrence visibility/selection so a node with only hidden kinds (for example an edge-less projection
+     *   in `Edge` mode) is treated like a hidden occurrence.
+     *
+     * @param index Model node index.
+     * @return true when a face or edge node exists under a visible display-mode root.
+     */
+    [[nodiscard]] bool hasVisibleNode(std::uint32_t index) const noexcept;
 
     /**
      * @brief Applies one node's visibility to both scene trees that hold it.
@@ -154,10 +166,10 @@ class BrepScene {
     void setNodeVisible(std::uint32_t index, bool visible);
 
     /**
-     * @brief Returns the scene node the camera should frame for @p index.
+     * @brief Returns the visible scene node the camera should frame for @p index.
      *
      * @param index Model node index.
-     * @return Face scene node when present, else edge scene node, else empty.
+     * @return A face or edge scene node shown by the current display mode, else empty.
      */
     [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
@@ -222,13 +234,12 @@ inline void BrepScene::clear()
 
 inline void BrepScene::setDisplayMode(const BrepDisplayMode mode)
 {
-    const bool show_faces = mode != BrepDisplayMode::Edge;
-    const bool show_edges = mode != BrepDisplayMode::Face;
+    const BrepDisplayKinds kinds = brepDisplayKinds(mode);
     if (face_root_ != nullptr) {
-        face_root_->setVisible(show_faces);
+        face_root_->setVisible(kinds.faces);
     }
     if (edge_root_ != nullptr) {
-        edge_root_->setVisible(show_edges);
+        edge_root_->setVisible(kinds.edges);
     }
 }
 
@@ -348,6 +359,14 @@ inline bool BrepScene::hasNode(const std::uint32_t index) const noexcept
            (index < edge_nodes_.size() && edge_nodes_[index] != nullptr);
 }
 
+inline bool BrepScene::hasVisibleNode(const std::uint32_t index) const noexcept
+{
+    const bool show_faces = face_root_ != nullptr && face_root_->isVisible();
+    const bool show_edges = edge_root_ != nullptr && edge_root_->isVisible();
+    return (show_faces && index < face_nodes_.size() && face_nodes_[index] != nullptr) ||
+           (show_edges && index < edge_nodes_.size() && edge_nodes_[index] != nullptr);
+}
+
 inline void BrepScene::setNodeVisible(const std::uint32_t index, const bool visible)
 {
     if (index < face_nodes_.size() && face_nodes_[index] != nullptr) {
@@ -360,10 +379,12 @@ inline void BrepScene::setNodeVisible(const std::uint32_t index, const bool visi
 
 inline vn::sptr<vn::graphics::Node> BrepScene::nodeForFrame(const std::uint32_t index) const
 {
-    if (index < face_nodes_.size() && face_nodes_[index] != nullptr) {
+    if (face_root_ != nullptr && face_root_->isVisible() && index < face_nodes_.size() &&
+        face_nodes_[index] != nullptr) {
         return face_nodes_[index];
     }
-    if (index < edge_nodes_.size()) {
+    if (edge_root_ != nullptr && edge_root_->isVisible() && index < edge_nodes_.size() &&
+        edge_nodes_[index] != nullptr) {
         return edge_nodes_[index];
     }
     return {};
