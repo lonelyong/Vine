@@ -19,7 +19,13 @@
 #    include <memory>
 
 #    include <BRepPrimAPI_MakeBox.hxx>
+#    include <BRep_Builder.hxx>
+#    include <TopoDS_Compound.hxx>
 #    include <TopoDS_Shape.hxx>
+
+#    include <vine/brep/Assembly.hpp>
+#    include <vine/brep/Body.hpp>
+#    include <vine/brep/Part.hpp>
 #endif
 
 using vn::brepio::BrepExporter;
@@ -376,6 +382,48 @@ std::filesystem::path writeLargeBoxStep(const std::filesystem::path& dir)
     return large_path;
 }
 
+/**
+ * @brief Writes a STEP assembly with one part holding two bodies and returns its bytes.
+ *
+ * @details
+ * - Two bodies give the assembly conversion two progress steps after the parse (0.15) and transfer (0.75), so a
+ *   stop requested at 0.92 lands inside conversion rather than after the whole read.
+ *
+ * @return The STEP bytes, or empty when the fixture could not be built.
+ */
+std::string twoBodyAssemblyStep()
+{
+    const auto box_body = [](const vn::brep::BodyId id, const double size) -> vn::sptr<const vn::brep::Body> {
+        auto shape = vn::make_shared<vn::models::BrepShape>();
+        shape->setShape(std::make_shared<const TopoDS_Shape>(BRepPrimAPI_MakeBox(size, size, size).Shape()));
+        return vn::brep::makeBody(id, shape);
+    };
+    const vn::sptr<const vn::brep::Body> first  = box_body(vn::brep::BodyId(1u), 2.0);
+    const vn::sptr<const vn::brep::Body> second = box_body(vn::brep::BodyId(2u), 4.0);
+    if (first == nullptr || second == nullptr) {
+        return {};
+    }
+
+    const auto part = vn::make_shared<vn::brep::Part>(
+      vn::brep::PartId(1u), vn::String::fromUtf8("two_body_part"),
+      std::vector<vn::sptr<const vn::brep::Body>>{ first, second });
+    vn::brep::Occurrence occurrence;
+    occurrence.id     = vn::brep::OccurrenceId(1u);
+    occurrence.target = part->id();
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("root"),
+      std::vector<vn::brep::Occurrence>{ occurrence });
+    std::vector<vn::sptr<const vn::brep::Part>> parts{ part };
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions{ root };
+    const auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
+
+    std::ostringstream step;
+    if (BrepExporter().exportAssembly(*assembly, BrepFormat::Step, step) != IoError::Ok) {
+        return {};
+    }
+    return step.str();
+}
+
 } // namespace
 
 TEST(BrepIoTest, ReadingAStepFileReportsProgressBetweenTheEndpoints)
@@ -618,5 +666,112 @@ TEST(BrepIoTest, CancellingBeforeTheReadAnswersCancelled)
     EXPECT_EQ(by_stream.error(), IoError::Cancelled);
 
     std::filesystem::remove_all(dir);
+}
+
+TEST(BrepIoTest, AssemblyReadReportsProgressInItsConversionBand)
+{
+    // Parse owns 0.15 and transfer 0.75 of an assembly read; conversion owns the last 0.10 and reports per body, so
+    // a two-body assembly announces a position inside that band before reaching the end.
+    constexpr double kConversionStart = 1.0 - 0.10;
+    const std::string step = twoBodyAssemblyStep();
+    ASSERT_FALSE(step.empty());
+
+    ProgressTrace      trace;
+    BrepLoader         loader;
+    std::istringstream image(step, std::ios::binary);
+    auto               loaded = loader.loadAssembly(image, BrepFormat::Step, trace.start());
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    EXPECT_TRUE(loaded.value() != nullptr);
+
+    bool in_conversion = false;
+    for (const double position : trace.positions()) {
+        if (position > kConversionStart + 1e-9 && position < 1.0) {
+            in_conversion = true;
+        }
+    }
+    EXPECT_TRUE(in_conversion) << "the assembly conversion reported nothing before its share ended";
+    (void)expectInteriorProgress(trace);
+}
+
+TEST(BrepIoTest, CancellingInsideTheAssemblyConversionAnswersCancelledAndCachesNothing)
+{
+    // Conversion owns [0.90, 1.0]; completed body progress crosses 0.92 and requests the stop, so the conversion
+    // refuses the snapshot and caches nothing.
+    const std::string step = twoBodyAssemblyStep();
+    ASSERT_FALSE(step.empty());
+
+    ProgressTrace trace;
+    trace.stopAt(0.92);
+    BrepLoader loader;
+    {
+        std::istringstream image(step, std::ios::binary);
+        auto               loaded = loader.loadAssembly(image, BrepFormat::Step, trace.start());
+        ASSERT_FALSE(loaded.ok());
+        EXPECT_EQ(loaded.error(), IoError::Cancelled);
+    }
+
+    bool reached_conversion = false;
+    for (const double position : trace.positions()) {
+        if (position >= 0.90 - 1e-9 && position < 1.0) {
+            reached_conversion = true;
+        }
+    }
+    EXPECT_TRUE(reached_conversion) << "the stop was requested inside conversion, not before or after it";
+
+    std::istringstream again(step, std::ios::binary);
+    auto               after_cancel = loader.loadAssembly(again, BrepFormat::Step);
+    ASSERT_TRUE(after_cancel) << vn::io::ioErrorName(after_cancel.error());
+    EXPECT_TRUE(after_cancel.value() != nullptr);
+}
+
+TEST(BrepIoTest, BrepAssemblyReportsConversionProgressAndCancelsAndCachesNothing)
+{
+    TopoDS_Compound compound;
+    BRep_Builder    builder;
+    builder.MakeCompound(compound);
+    builder.Add(compound, BRepPrimAPI_MakeBox(2.0, 2.0, 2.0).Shape());
+    builder.Add(compound, BRepPrimAPI_MakeBox(4.0, 4.0, 4.0).Shape());
+    auto solid = vn::make_shared<vn::models::BrepShape>();
+    solid->setShape(std::make_shared<const TopoDS_Shape>(compound));
+
+    std::ostringstream bytes;
+    ASSERT_EQ(BrepExporter().exportAs(*solid, BrepFormat::Brep, bytes), IoError::Ok);
+    const std::string image = bytes.str();
+
+    ProgressTrace trace;
+    BrepLoader    loader;
+    {
+        std::istringstream input(image, std::ios::binary);
+        auto               loaded = loader.loadAssembly(input, BrepFormat::Brep, trace.start());
+        ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+        const vn::sptr<const vn::brep::Assembly> assembly = *loaded;
+        ASSERT_EQ(assembly->parts().size(), 1u);
+        ASSERT_EQ(assembly->parts()[0]->bodies().size(), 2u);
+        EXPECT_EQ(assembly->parts()[0]->bodies()[0]->id(), vn::brep::BodyId(1u));
+        EXPECT_EQ(assembly->parts()[0]->bodies()[1]->id(), vn::brep::BodyId(2u));
+
+        bool in_conversion = false;
+        for (const double position : trace.positions()) {
+            if (position > 0.90 + 1e-9 && position < 1.0) {
+                in_conversion = true;
+            }
+        }
+        EXPECT_TRUE(in_conversion) << "the BREP conversion reported nothing before its share ended";
+    }
+
+    BrepLoader     cancel_loader;
+    ProgressTrace cancel_trace;
+    cancel_trace.stopAt(0.92);
+    {
+        std::istringstream input(image, std::ios::binary);
+        auto               cancelled = cancel_loader.loadAssembly(input, BrepFormat::Brep, cancel_trace.start());
+        ASSERT_FALSE(cancelled.ok());
+        EXPECT_EQ(cancelled.error(), IoError::Cancelled);
+    }
+
+    std::istringstream again(image, std::ios::binary);
+    auto               after_cancel = cancel_loader.loadAssembly(again, BrepFormat::Brep);
+    ASSERT_TRUE(after_cancel) << vn::io::ioErrorName(after_cancel.error());
+    EXPECT_TRUE(after_cancel.value() != nullptr);
 }
 #endif

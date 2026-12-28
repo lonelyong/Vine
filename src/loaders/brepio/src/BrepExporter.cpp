@@ -27,14 +27,14 @@
 #    include <TCollection_ExtendedString.hxx>
 #    include <TDataStd_Name.hxx>
 #    include <TDF_Label.hxx>
-#    include <TDocStd_Document.hxx>
 #    include <TopLoc_Location.hxx>
 #    include <TopoDS_Compound.hxx>
 #    include <TopoDS_Shape.hxx>
-#    include <XCAFApp_Application.hxx>
 #    include <XCAFDoc_DocumentTool.hxx>
 #    include <XCAFDoc_ShapeTool.hxx>
 #    include <gp_Trsf.hxx>
+
+#    include "XcafSupport.hpp"
 #endif
 
 VN_BREPIO_NS_BEGIN
@@ -209,39 +209,6 @@ vn::io::IoError writeStream(const TopoDS_Shape& shape, BrepFormat format, std::o
     }
     return vn::io::IoError::Unsupported;
 }
-
-/**
- * @brief Restores the process-wide XCAF auto-naming switch after one source write.
- */
-struct AutoNamingRestorer {
-    bool previous{ XCAFDoc_ShapeTool::AutoNaming() };
-
-    AutoNamingRestorer()
-    {
-        XCAFDoc_ShapeTool::SetAutoNaming(false);
-    }
-
-    ~AutoNamingRestorer()
-    {
-        XCAFDoc_ShapeTool::SetAutoNaming(previous);
-    }
-};
-
-/**
- * @brief Closes an XCAF document when one write finishes, including on an early refusal.
- */
-struct XcafDocumentCloser {
-    occ::handle<TDocStd_Document> document;
-
-    ~XcafDocumentCloser()
-    {
-        if (!document.IsNull()) {
-            if (const auto application = XCAFApp_Application::GetApplication(); !application.IsNull()) {
-                application->Close(document);
-            }
-        }
-    }
-};
 
 /**
  * @brief Writes one source name onto an XCAF label when it is non-empty.
@@ -461,17 +428,11 @@ vn::io::IoError writeAssemblyStream(const vn::brep::Assembly& assembly, BrepForm
         return vn::io::IoError::InvalidData;
     }
 
-    const auto application = XCAFApp_Application::GetApplication();
-    if (application.IsNull()) {
+    detail::XcafDocumentScope xcaf;
+    if (!xcaf.isValid()) {
         return vn::io::IoError::IoFailure;
     }
-    occ::handle<TDocStd_Document> document;
-    application->NewDocument("MDTV-XCAF", document);
-    if (document.IsNull()) {
-        return vn::io::IoError::IoFailure;
-    }
-    XcafDocumentCloser closer{ document };
-    AutoNamingRestorer naming;
+    const auto& document = xcaf.document();
 
     const occ::handle<XCAFDoc_ShapeTool> shape_tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
     if (shape_tool.IsNull()) {

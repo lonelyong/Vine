@@ -10,13 +10,9 @@
 #include <vine/brep/Topology.hpp>
 
 #if defined(VN_BREP_HAS_OCCT)
-#    include <NCollection_DataMap.hxx>
-#    include <TopTools_ShapeMapHasher.hxx>
-#    include <TopoDS_Edge.hxx>
-#    include <TopoDS_Face.hxx>
 #    include <TopoDS_Shape.hxx>
-#    include <TopoDS_Shell.hxx>
-#    include <TopoDS_Vertex.hxx>
+
+#    include "TopologyOrder.hpp"
 #endif
 
 namespace vn::brep::detail
@@ -55,29 +51,19 @@ class TopologyAccess {
 
 #if defined(VN_BREP_HAS_OCCT)
 
-/// Orientation-free shape key -> stable element id map used while mapping one backend shape.
-using ShapeIdMap = NCollection_DataMap<TopoDS_Shape, ElementId, TopTools_ShapeMapHasher>;
-
 /**
  * @brief The mapped subshapes and stable ids of one body revision.
  *
  * @details
- * - Shape vectors follow the same `mapVertices`/`mapEdges`/`mapFaces`/`mapShells` order used by tessellation, so
- *   ordinals in the source tables and display maps cannot disagree. The per-kind id maps let an edit look up a new
- *   shape's preserved old identity through backend shape identity (`IsSame`, orientation-independent).
+ * - `subshapes` is the single ordered map produced by `mapOrderedSubshapes()` (same order tessellation consumes),
+ *   so ordinals in the source tables and display maps cannot disagree. Its per-kind shape indexes already hold the
+ *   encounter-order lookup an edit uses to find a new shape's preserved old identity (`IsSame`,
+ *   orientation-independent).
  */
 struct ShapeElementBinding {
-    std::vector<TopoDS_Vertex> vertices;
-    std::vector<TopoDS_Edge>   edges;
-    std::vector<TopoDS_Face>   faces;
-    std::vector<TopoDS_Shell>  shells;
+    OrderedSubshapes subshapes;
 
     std::array<std::vector<ElementId>, kElementKinds.size()> ids;
-
-    ShapeIdMap vertex_ids;
-    ShapeIdMap edge_ids;
-    ShapeIdMap face_ids;
-    ShapeIdMap shell_ids;
 
     /// Next id to hand to a newly created element; above every existing id.
     ElementId::Value next_id{ 1 };
@@ -93,7 +79,7 @@ struct ShapeElementBinding {
  *
  * @param shape    Body shape to bind; borrowed.
  * @param topology Body topology paired with @p shape; borrowed.
- * @param out      Receives the shape vectors, id tables and shape-to-id maps; must start empty.
+ * @param out      Receives the ordered subshapes, shape indexes and id tables; must start empty.
  * @param reason   Receives an English diagnostic when binding refuses.
  * @return true when the topology tables describe the same element counts as @p shape.
  */

@@ -146,9 +146,9 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids,
         }
 
         BRepTools_ReShape reshaper;
-        for (std::size_t face_index = 0u; face_index < previous.faces.size(); ++face_index) {
+        for (std::size_t face_index = 0u; face_index < previous.subshapes.faces.size(); ++face_index) {
             if (remove_face[face_index]) {
-                reshaper.Remove(previous.faces[face_index]);
+                reshaper.Remove(previous.subshapes.faces[face_index]);
             }
         }
         TopoDS_Shape edited_shape = reshaper.Apply(source_shape);
@@ -259,12 +259,12 @@ EditResult offsetFace(const Body& body, const ElementId face_id, const double di
             result.reason = std::move(binding_reason);
             return result;
         }
-        if (*ordinal >= previous.faces.size()) {
+        if (*ordinal >= previous.subshapes.faces.size()) {
             result.reason = vn::String::fromUtf8("the body topology does not match its shape");
             return result;
         }
 
-        const TopoDS_Face& face = previous.faces[*ordinal];
+        const TopoDS_Face& face = previous.subshapes.faces[*ordinal];
         BRepAdaptor_Surface surface(face);
         if (surface.GetType() != GeomAbs_Plane) {
             result.reason = vn::String::fromUtf8("the face offset supports only a planar face");

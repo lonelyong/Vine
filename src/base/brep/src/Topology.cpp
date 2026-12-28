@@ -37,18 +37,61 @@ void Topology::buildIndexes()
 {
     const auto sort_rows = [](const std::vector<std::uint32_t>& offsets, std::vector<ElementId>& values) {
         for (std::size_t row = 0u; row + 1u < offsets.size(); ++row) {
-            std::sort(values.begin() + offsets[row], values.begin() + offsets[row + 1u]);
+            if (offsets[row + 1u] - offsets[row] > 1u) {
+                std::sort(values.begin() + offsets[row], values.begin() + offsets[row + 1u]);
+            }
         }
     };
+    const auto by_id = [](const IdOrdinal& left, const IdOrdinal& right) { return left.id < right.id; };
 
     for (std::size_t kind = 0u; kind < tables_.size(); ++kind) {
-        id_index_[kind].resize(tables_[kind].size());
+        std::vector<IdOrdinal>& index = id_index_[kind];
+        index.resize(tables_[kind].size());
         for (std::uint32_t ordinal = 0u; ordinal < tables_[kind].size(); ++ordinal) {
-            id_index_[kind][ordinal] = IdOrdinal{ tables_[kind][ordinal], ordinal };
+            index[ordinal] = IdOrdinal{ tables_[kind][ordinal], ordinal };
         }
-        std::sort(id_index_[kind].begin(), id_index_[kind].end(),
-                  [](const IdOrdinal& left, const IdOrdinal& right) { return left.id < right.id; });
+        if (!std::is_sorted(index.begin(), index.end(), by_id)) {
+            std::sort(index.begin(), index.end(), by_id);
+        }
     }
+
+    // Build-time lookup: dense ids (the normal fresh-topology case and moderate edit history) resolve in O(1)
+    // through a temporary table; a sparse history falls back to the same binary search as ordinalOf().
+    const auto buildOrdinalTable = [](const std::vector<IdOrdinal>& index) {
+        std::vector<std::uint32_t> dense;
+        if (!index.empty()) {
+            const std::uint64_t max_id = index.back().id.value();
+            const std::uint64_t limit  = static_cast<std::uint64_t>(index.size()) * 8u + 1024u;
+            if (max_id <= limit) {
+                dense.assign(static_cast<std::size_t>(max_id + 1u), kNoIndex);
+                for (const IdOrdinal& entry : index) {
+                    dense[static_cast<std::size_t>(entry.id.value())] = entry.ordinal;
+                }
+            }
+        }
+        return dense;
+    };
+    const auto findOrdinal = [](const std::vector<IdOrdinal>& index, const std::vector<std::uint32_t>& dense,
+                                const ElementId id) -> std::optional<std::uint32_t> {
+        if (!dense.empty()) {
+            const ElementId::Value value = id.value();
+            if (value < dense.size()) {
+                const std::uint32_t ordinal = dense[static_cast<std::size_t>(value)];
+                if (ordinal != kNoIndex) {
+                    return ordinal;
+                }
+            }
+            return std::nullopt;
+        }
+        const auto found = std::lower_bound(index.begin(), index.end(), id,
+                                            [](const IdOrdinal& entry, const ElementId wanted) {
+                                                return entry.id < wanted;
+                                            });
+        if (found == index.end() || found->id != id) {
+            return std::nullopt;
+        }
+        return found->ordinal;
+    };
 
     const std::size_t vertex_count = elementCount(ElementKind::Vertex);
     const std::size_t edge_count   = elementCount(ElementKind::Edge);
@@ -56,16 +99,23 @@ void Topology::buildIndexes()
     const std::size_t shell_count  = elementCount(ElementKind::Shell);
 
     {
-        std::vector<std::uint32_t> degrees(vertex_count, 0u);
+        const std::vector<std::uint32_t> vertex_ordinals = buildOrdinalTable(id_index_[static_cast<std::size_t>(ElementKind::Vertex)]);
+        const std::vector<IdOrdinal>&    vertex_index    = id_index_[static_cast<std::size_t>(ElementKind::Vertex)];
+        std::vector<std::uint32_t>       start_ordinals(edge_count, kNoIndex);
+        std::vector<std::uint32_t>       end_ordinals(edge_count, kNoIndex);
+        std::vector<std::uint32_t>       degrees(vertex_count, 0u);
         for (std::size_t edge_index = 0u; edge_index < edge_count; ++edge_index) {
             const EdgeEndpoints& endpoints = edge_endpoints_[edge_index];
-            if (const std::optional<std::uint32_t> ordinal = ordinalOf(ElementKind::Vertex, endpoints.start);
+            if (const std::optional<std::uint32_t> ordinal = findOrdinal(vertex_index, vertex_ordinals, endpoints.start);
                 ordinal.has_value()) {
+                start_ordinals[edge_index] = *ordinal;
                 ++degrees[*ordinal];
             }
             if (endpoints.end != endpoints.start) {
-                if (const std::optional<std::uint32_t> ordinal = ordinalOf(ElementKind::Vertex, endpoints.end);
+                if (const std::optional<std::uint32_t> ordinal =
+                      findOrdinal(vertex_index, vertex_ordinals, endpoints.end);
                     ordinal.has_value()) {
+                    end_ordinals[edge_index] = *ordinal;
                     ++degrees[*ordinal];
                 }
             }
@@ -77,23 +127,29 @@ void Topology::buildIndexes()
         vertex_edges_.assign(vertex_edge_offsets_.back(), ElementId{});
         std::vector<std::uint32_t> cursor = vertex_edge_offsets_;
         for (std::size_t edge_index = 0u; edge_index < edge_count; ++edge_index) {
-            const EdgeEndpoints& endpoints = edge_endpoints_[edge_index];
-            const ElementId      edge_id   = tables_[static_cast<std::size_t>(ElementKind::Edge)][edge_index];
-            const auto append_to_vertex = [&](ElementId vertex) {
-                if (const std::optional<std::uint32_t> ordinal = ordinalOf(ElementKind::Vertex, vertex);
-                    ordinal.has_value()) {
-                    vertex_edges_[cursor[*ordinal]++] = edge_id;
-                }
-            };
-            append_to_vertex(endpoints.start);
-            if (endpoints.end != endpoints.start) {
-                append_to_vertex(endpoints.end);
+            const ElementId edge_id = tables_[static_cast<std::size_t>(ElementKind::Edge)][edge_index];
+            if (start_ordinals[edge_index] != kNoIndex) {
+                vertex_edges_[cursor[start_ordinals[edge_index]]++] = edge_id;
+            }
+            if (end_ordinals[edge_index] != kNoIndex) {
+                vertex_edges_[cursor[end_ordinals[edge_index]]++] = edge_id;
             }
         }
         sort_rows(vertex_edge_offsets_, vertex_edges_);
     }
 
     {
+        const std::vector<IdOrdinal>&    edge_index    = id_index_[static_cast<std::size_t>(ElementKind::Edge)];
+        const std::vector<std::uint32_t> edge_ordinals = buildOrdinalTable(edge_index);
+        std::vector<std::uint32_t>       coedge_edge_ordinals(coedges_.size(), kNoIndex);
+        for (std::size_t coedge_index = 0u; coedge_index < coedges_.size(); ++coedge_index) {
+            if (const std::optional<std::uint32_t> edge =
+                  findOrdinal(edge_index, edge_ordinals, coedges_[coedge_index].edge);
+                edge.has_value()) {
+                coedge_edge_ordinals[coedge_index] = *edge;
+            }
+        }
+
         std::vector<std::uint32_t> degrees(edge_count, 0u);
         std::vector<std::uint32_t> last_face(edge_count, kNoIndex);
         for (std::uint32_t face_index = 0u; face_index < face_count; ++face_index) {
@@ -102,13 +158,12 @@ void Topology::buildIndexes()
                 const Wire& wire = wires_[wire_index];
                 for (std::uint32_t coedge_index = wire.first_coedge;
                      coedge_index < wire.first_coedge + wire.coedge_count; ++coedge_index) {
-                    const std::optional<std::uint32_t> edge =
-                      ordinalOf(ElementKind::Edge, coedges_[coedge_index].edge);
-                    if (!edge.has_value() || last_face[*edge] == face_index) {
+                    const std::uint32_t edge = coedge_edge_ordinals[coedge_index];
+                    if (edge == kNoIndex || last_face[edge] == face_index) {
                         continue;
                     }
-                    last_face[*edge] = face_index;
-                    ++degrees[*edge];
+                    last_face[edge] = face_index;
+                    ++degrees[edge];
                 }
             }
         }
@@ -126,13 +181,12 @@ void Topology::buildIndexes()
                 const Wire& wire = wires_[wire_index];
                 for (std::uint32_t coedge_index = wire.first_coedge;
                      coedge_index < wire.first_coedge + wire.coedge_count; ++coedge_index) {
-                    const std::optional<std::uint32_t> edge =
-                      ordinalOf(ElementKind::Edge, coedges_[coedge_index].edge);
-                    if (!edge.has_value() || last_face[*edge] == face_index) {
+                    const std::uint32_t edge = coedge_edge_ordinals[coedge_index];
+                    if (edge == kNoIndex || last_face[edge] == face_index) {
                         continue;
                     }
-                    last_face[*edge] = face_index;
-                    edge_faces_[cursor[*edge]++] = face_id;
+                    last_face[edge] = face_index;
+                    edge_faces_[cursor[edge]++] = face_id;
                 }
             }
         }
@@ -140,18 +194,28 @@ void Topology::buildIndexes()
     }
 
     {
+        const std::vector<IdOrdinal>&    face_index    = id_index_[static_cast<std::size_t>(ElementKind::Face)];
+        const std::vector<std::uint32_t> face_lookup   = buildOrdinalTable(face_index);
+        std::vector<std::uint32_t>       face_ordinals(shell_face_uses_.size(), kNoIndex);
+        for (std::size_t use_index = 0u; use_index < shell_face_uses_.size(); ++use_index) {
+            if (const std::optional<std::uint32_t> face =
+                  findOrdinal(face_index, face_lookup, shell_face_uses_[use_index].face);
+                face.has_value()) {
+                face_ordinals[use_index] = *face;
+            }
+        }
+
         std::vector<std::uint32_t> degrees(face_count, 0u);
         std::vector<std::uint32_t> last_shell(face_count, kNoIndex);
         for (std::uint32_t shell_index = 0u; shell_index < shell_count; ++shell_index) {
             for (std::uint32_t use_index = shell_face_offsets_[shell_index];
                  use_index < shell_face_offsets_[shell_index + 1u]; ++use_index) {
-                const std::optional<std::uint32_t> face =
-                  ordinalOf(ElementKind::Face, shell_face_uses_[use_index].face);
-                if (!face.has_value() || last_shell[*face] == shell_index) {
+                const std::uint32_t face = face_ordinals[use_index];
+                if (face == kNoIndex || last_shell[face] == shell_index) {
                     continue;
                 }
-                last_shell[*face] = shell_index;
-                ++degrees[*face];
+                last_shell[face] = shell_index;
+                ++degrees[face];
             }
         }
         face_shell_offsets_.assign(face_count + 1u, 0u);
@@ -165,13 +229,12 @@ void Topology::buildIndexes()
             const ElementId shell_id = tables_[static_cast<std::size_t>(ElementKind::Shell)][shell_index];
             for (std::uint32_t use_index = shell_face_offsets_[shell_index];
                  use_index < shell_face_offsets_[shell_index + 1u]; ++use_index) {
-                const std::optional<std::uint32_t> face =
-                  ordinalOf(ElementKind::Face, shell_face_uses_[use_index].face);
-                if (!face.has_value() || last_shell[*face] == shell_index) {
+                const std::uint32_t face = face_ordinals[use_index];
+                if (face == kNoIndex || last_shell[face] == shell_index) {
                     continue;
                 }
-                last_shell[*face] = shell_index;
-                face_shells_[cursor[*face]++] = shell_id;
+                last_shell[face] = shell_index;
+                face_shells_[cursor[face]++] = shell_id;
             }
         }
         sort_rows(face_shell_offsets_, face_shells_);

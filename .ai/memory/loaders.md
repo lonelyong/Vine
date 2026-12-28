@@ -53,15 +53,27 @@ therefore never see them and are never forced to build them.
   OCCT 8's stream read is `ReadStream(fileName, stream)` (no single-argument form); the path entry goes through
   `ReadFile`; `BRepTools`' Read/Write return `void`; `BRepBuilderAPI_*::Shape()` is **non-const**, so a constructor
   cannot be declared const.
+- **STEP read modes**: both STEP entries use `stepReadParameters()` (`ReadTessellated=OnNoBRep`, UTF-8,
+  `ReadSubshapeNames=false`); the XCAF assembly reader disables the unused color/layer/props/metadata/GDT/material/
+  view/SHUO/product-metadata passes (`STEPCAFControl_Reader` defaults metadata/GDT/material/view to on). OCCT's
+  single-file parse (`StepFile_Read`) and transfer are single-threaded; separate `STEPControl_Reader`/stream pairs
+  can run in parallel after controller init (OCCT test `OCC33657_ParallelReadersFromStream`), while XCAF document
+  work is serialized by `XcafDocumentScope`. `IMeshTools_Parameters::InParallel` is already enabled by tessellation.
 - **How `BrepLoader` reports progress**: `XSControl_Reader::ReadFile` / `ReadStream` take no progress range, so a
   STEP parse reports its `kParseShare` (0.15) by the bytes OCCT's scanner pulls through the `std::istream` it is
-  handed (`CountingStreamBuf` wraps the stream buffer: a block read reports its length, a one-byte pull reports 1).
+  handed (`CountingStreamBuf` wraps the stream buffer with a 64 KiB get area: a refill reports its bytes, and
+  consumption from the get area costs no progress step or cancellation check).
   The wrapper is installed for every STEP parse, known length or 0: when the length is unknown the bytes do not
   advance the stage (the share still reports as one step when `ReadStream` returns), but cancellation is checked on
-  every read either way. It checks `ProgressScope::isCancelled()` on each read and ends the stream there (block reads
-  move at most `kStreamChunk`, 64 KiB, between checks), so a stop inside a STEP parse stops reading at the next chunk;
-  OCCT then logs a truncated-stream parse diagnostic through its default messenger before the loader answers
-  `Cancelled`.
+  every refill either way. It checks `ProgressScope::isCancelled()` on each refill (at most 64 KiB of input between
+  checks) and ends the stream there, so a stop inside a STEP parse stops reading at the next refill; OCCT then logs a
+  truncated-stream parse diagnostic through its default messenger before the loader answers `Cancelled`.
+  An assembly read reserves `kAssemblyConversionShare` (0.10) for converting XCAF labels/body shapes into
+  `brep::Assembly` values: STEP/IGES use parse 0.15, transfer 0.75, conversion 0.10; BREP uses shape read 0.90,
+  conversion 0.10. Conversion walks the product graph into a `PendingAssembly` first, releases the XCAF document and
+  its lock, then materializes one `Body`/`Topology` per body on the process-wide thread pool (serial for one body),
+  reporting one step per completed body and draining queued tasks on cancellation; a single body's topology build is
+  not cancellable inside `makeBody()`.
   For the path entry the loader opens the `std::ifstream` itself (from `std::filesystem::path`, so a non-ASCII path
   needs no UTF-8 trick) and calls `ReadStream`. IGES has no `ReadStream` in OCCT 8.0's `IGESSelect_WorkLibrary`, so
   its parse stays `ReadFile` with one stated step and a stop inside it lands when the read returns. A BREP read has no
@@ -70,6 +82,12 @@ therefore never see them and are never forced to build them.
   `GetPosition()` deltas, `UserBreak()` answers the range's cancellation, and a break leaves `OneShape()` null/partial
   (check `isCancelled()` after `TransferRoots`, before wrapping or caching). Measured on a 112 MB STEP: parse 7.7 s,
   translation 48.3 s with ~177k `Show` calls; a stop at 50 % returned in 24 s.
+- **XCAF documents serialize**: `XcafDocumentScope` (private `XcafSupport.hpp`) holds one process-local mutex from
+  `XCAFApp_Application::NewDocument()` through close, with `XCAFDoc_ShapeTool::AutoNaming()` disabled for the
+  lifetime; the XCAF application and auto-naming switch are process-wide, so dedicated loader instances cannot run
+  XCAF reads/writes concurrently with each other. The lock covers parse, transfer and label-graph extraction only;
+  body topology materialization runs after release on copied shape handles. The stream entry moves its drained bytes
+  into the parsing `istringstream` for both solid and assembly loads.
 - **Two `vn_link_opencascade` traps (fixed 2026-11-04)**: vcpkg's `OpenCASCADEConfig.cmake` only sets variables
   (`OpenCASCADE_INCLUDE_DIR` / `OpenCASCADE_LIBRARY_DIR` / `OpenCASCADE_BINARY_DIR`), and the directory-scoped
   effect and imported targets belong only to **the directory that ran find_package**, while

@@ -1,7 +1,7 @@
 # meshio / brepio - the public face of shape I/O
 
 > **Status**: current (the public face is implemented as described here; the OCCT backend is still missing, see 9.2)
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-28
 > **Scope**: the public API of `src/loaders/meshio` and `src/loaders/brepio`: the format vocabulary, the loaders, the
 > exporters, failure and caching.
 > Excludes the geometry data itself (see `graphics-geometry.md`) and the definition of VFS / Stream (see
@@ -138,14 +138,23 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 - **What**: `BrepLoader::load(path, ProgressRange = {})` and `load(istream&, BrepFormat, ProgressRange = {})` take
   the same move-only `ProgressRange` as `MeshLoader`. The loader opens its own `ProgressScope` from it; the parse owns
   a stated share (`kParseShare`, 0.15) that a STEP file fills by the bytes OCCT's scanner pulls through the stream.
-  `CountingStreamBuf` is installed for every STEP parse (known or unknown byte length): it checks the range's
-  cancellation on reads (at most every 64 KiB) and ends the stream at the next read when cancelled, and reports each
-  block's bytes into the parse stage when the length is known (when unknown, the share reports as one step when the
-  parse returns). An IGES parse reports its share as one step when the file read returns, and the translation
-  (`TransferRoots`) reports OCCT's own position through an adapter over `Message_ProgressIndicator` that answers
-  OCCT's `UserBreak()` from the range's cancellation. A BREP read has no translation phase: `BRepTools::Read` receives
-  the adapter's own range and reports its read through it. A stopped read answers `IoError::Cancelled`, produces no
-  solid and caches nothing.
+  `CountingStreamBuf` is installed for every STEP parse (known or unknown byte length): it refills a 64 KiB get area
+  from the inner stream, checks the range's cancellation on every refill (at most every 64 KiB of input consumed),
+  ends the stream at the next refill when cancelled, and reports each refilled block into the parse stage when the
+  length is known (when unknown, the share reports as one step when the parse returns). An IGES parse reports its
+  share as one step when the file read returns, and the translation (`TransferRoots`) reports OCCT's own position
+  through an adapter over `Message_ProgressIndicator` that answers OCCT's `UserBreak()` from the range's
+  cancellation. A BREP read has no translation phase: `BRepTools::Read` receives the adapter's own range and reports
+  its read through it. An assembly read reserves a conversion share (`kAssemblyConversionShare`, 0.10) after the
+  reader: STEP/IGES use parse 0.15, transfer 0.75 and conversion 0.10; BREP uses shape read 0.90 and conversion 0.10.
+  The XCAF product graph is first walked into shared part references and body shapes, then the XCAF document and its
+  process lock are released before each body is indexed into a `brep::Body`/`Topology`. Body materialization runs on
+  the process-wide thread pool for more than one body, writes deterministic per-body slots, reports one conversion
+  step per completed body and drains every queued task on cancellation. Both STEP entries pass `stepReadParameters()`
+  (`ReadTessellated = OnNoBRep`, UTF-8, no sub-shape names); the XCAF reader disables the unused
+  color/layer/props/metadata/GDT/material/view/SHUO/product-metadata passes because the source consumes only names,
+  transforms and geometry. A stopped read answers `IoError::Cancelled`, produces no solid or assembly and caches
+  nothing.
 - **Why**: `G1`, `G6` - one progress vocabulary: the caller (BrepStudio's assembly read/convert path) carves the
   read band once and the loader decides how its work divides it, as `MeshLoader` reports its read and build shares.
   `G10` - the reader knows where it is (OCCT reports entity-level progress through its own scope, and a STEP parse
@@ -156,14 +165,18 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 - **Boundary and price**: the range is passed by value and consumed; an empty range is unobserved (detached scope).
   OCCT 8's `XSControl_Reader::ReadFile` / `ReadStream` take no progress range (only `TransferRoots` does), so a STEP
   parse is reported by the bytes its scanner pulls through `CountingStreamBuf` (installed unconditionally, known or
-  unknown length) and cancelled by ending that stream at the next chunk check
+  unknown length) and cancelled by ending that stream at the next 64 KiB refill check
   (`../decisions/ADR-2026-12-27-step-parse-cancels-through-its-stream.md`); an IGES parse reports its share as one
   step when the file read returns, and a stop arriving inside it is answered after the read returns because OCCT 8's
   work library has no stream read there. The price (`G10`) is a truncated parse: OCCT may report a parse failure
   diagnostic through its default messenger before the loader maps the cancelled read to `Cancelled`, and the loader
   caches nothing; muting the process-wide messenger to hide that line would also hide real parse failures (`G11`).
   `BrepExporter` takes no progress parameter (neither does `MeshExporter`; the band closes after the write returns).
-  `MeshStudio` is mesh-only and does not consume `brepio` (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
+  `MeshStudio` is mesh-only and does not consume `brepio` (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). XCAF document
+  creation, transfer, label-graph extraction and close run under one process-local lock because `XCAFApp_Application`
+  and `XCAFDoc_ShapeTool::AutoNaming()` are process-wide; body topology materialization runs after the lock is
+  released because it only reads copied shape handles (`G10`, `G11`). Concurrent XCAF assembly reads/writes serialize
+  at the document boundary.
 
 ### 2.8 Comparison with VMR
 
@@ -348,12 +361,14 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 - `N6` `aiProcess_PreTransformVertices` appears only in `loadMerged()`'s post-processing; `load()` with it would destroy
   the node tree.
 - `N7` `XSControl_Reader::ReadFile` / `ReadStream` take no progress range: a STEP parse is reported by the bytes the
-  scanner pulls through the stream it is handed (`CountingStreamBuf`, installed for both known and unknown lengths)
-  and cancelled by ending that stream at the next 64 KiB check; OCCT's translation and `BRepTools::Read` report
-  through `Message_ProgressIndicator`. IGES has no stream read in OCCT 8's work library, so its parse reports the
-  share as one step when the read returns and a stop arriving inside it is answered after it returns. The parse share
-  `kParseShare` (0.15) is still a stated split estimate; OCCT logs a parse failure diagnostic for the truncated STEP
-  stream before the loader answers `Cancelled`.
+  scanner pulls through the stream it is handed (`CountingStreamBuf`, installed for both known and unknown lengths,
+  refilling a 64 KiB get area) and cancelled by ending that stream at the next refill check; OCCT's translation and
+  `BRepTools::Read` report through `Message_ProgressIndicator`. IGES has no stream read in OCCT 8's work library, so
+  its parse reports the share as one step when the read returns and a stop arriving inside it is answered after it
+  returns. The parse share `kParseShare` (0.15) and assembly conversion share `kAssemblyConversionShare` (0.10) are
+  stated split estimates; conversion reports per body and checks cancellation only between bodies, so one very large
+  body's topology build is not interruptible inside `makeBody()`. OCCT logs a parse failure diagnostic for the
+  truncated STEP stream before the loader answers `Cancelled`.
 
 ## 6. Caveats and Traps
 
@@ -402,6 +417,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | T12 | a STEP read reports monotonic progress between the endpoints and reaches 1.0 on both the path and the stream entry | `BrepIoTest.ReadingAStepFileReportsProgressBetweenTheEndpoints`, `BrepIoTest.ReadingAStepStreamReportsProgressBetweenTheEndpoints` |
 | T13 | a stop requested before the read, inside the STEP parse or inside the OCCT translation answers `Cancelled`, returns no solid and caches nothing | `BrepIoTest.CancellingBeforeTheReadAnswersCancelled`, `BrepIoTest.CancellingInsideTheStepParseStopsTheScanBeforeTheParseShareEnds` (both `load()` and `loadAssembly()`), `BrepIoTest.CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNothing` |
 | T14 | a STEP parse reports positions inside its 0.15 share before it ends (bytes pulled through the stream) on both the path and the stream entry; a BREP read reports OCCT's own interior progress | `BrepIoTest.ReadingALargeStepFileReportsProgressInsideTheParse`, `BrepIoTest.ReadingALargeStepStreamReportsProgressInsideTheParse`, `BrepIoTest.ReadingABrepFileReportsProgressThroughItsReader` |
+| T15 | an assembly read reports progress inside its 0.10 conversion band before 1.0, and a stop requested in that band answers `Cancelled` without caching the refused snapshot | `BrepIoTest.AssemblyReadReportsProgressInItsConversionBand`, `BrepIoTest.CancellingInsideTheAssemblyConversionAnswersCancelledAndCachesNothing`, `BrepIoTest.BrepAssemblyReportsConversionProgressAndCancelsAndCachesNothing` |
 
 ## 9. Status and Evolution
 

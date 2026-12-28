@@ -9,7 +9,7 @@
 > (`brepstudio.md`); arbitrary surface/body replacement remains backlog `BS8`; MeshStudio is mesh-only and no longer
 > consumes the single-shape B-rep path (`ADR-2026-12-27-meshstudio-is-mesh-only.md`), while the single-shape library
 > contract remains in `brep-operations.md` + `brep-display.md`)
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-28
 > **Scope**: the editable B-rep source model a future editing product (`brepstudio.md`) owns: assembly/part/body
 > ownership, immutable body revisions, stable element identity, product structure read from STEP, edits that produce
 > new revisions, and the derived tessellation projection into a generic `models::Model` plus sidecars. It excludes
@@ -242,14 +242,15 @@ flowchart LR
       orientation relative to the body shape (so winding/outward-normal decisions need no second orientation table).
     - Subshape locations are composed when incidence traversal descends into a face's wires or a shell's faces, so a
       located subshape emitted by a backend edit (for example an offset face) resolves against the same located
-      element table that `mapVertices`/`mapEdges`/`mapFaces`/`mapShells` indexed.
+      element table that the ordered shape index of `mapOrderedSubshapes()` indexed.
     - Reverse adjacency `vertexEdges()`, `edgeFaces()`, `faceShells()` (each row in ascending `ElementId` order,
       duplicates removed) plus indexed `ordinalOf()`; loop, coedge and shell-use order are revision-local incidence
       indices, not stable identities, and are rebuilt with every body revision. Missing incidence is represented as
       empty (free edge, face without shell, unused vertex).
   - **Construction and edit identity**: one internal shape-to-topology builder (`brep`'s `TopologyBuild`) extracts the
-    element tables, boundary incidence and id maps from the backend shape using the same traversal order
-    (`mapVertices`/`mapEdges`/`mapFaces`/`mapShells`) that tessellation consumes. `makeBody()` builds fresh ids
+    element tables, boundary incidence and id maps from the backend shape using the shared ordered traversal
+    (`mapOrderedSubshapes()` for the four source kinds, `mapFacesAndEdges()` for tessellation) so the element vectors
+    and their shape-to-ordinal indexes come from one pass. `makeBody()` builds fresh ids
     from one and returns the complete topology. An edit binds the old shape/topology, applies the backend operation to
     a new shape, and rebuilds: each new subshape that is `IsSame` to a previous element of the same kind keeps its
     old `ElementId`, every new subshape gets a fresh id above the old maximum, and old ids absent from the result are

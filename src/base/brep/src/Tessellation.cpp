@@ -798,8 +798,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
     }
     try {
         const std::lock_guard<std::mutex> mesh_lock(occtTessellationMutex());
-        std::vector<TopoDS_Face> faces = detail::mapFaces(solid);
-        std::vector<TopoDS_Edge> edges = detail::mapEdges(solid);
+        const detail::OrderedFacesAndEdges shapes = detail::mapFacesAndEdges(solid);
+        const std::vector<TopoDS_Face>&     faces  = shapes.faces;
+        const std::vector<TopoDS_Edge>&     edges  = shapes.edges;
 
         std::vector<ElementRecord> face_records(faces.size());
         std::vector<ElementRecord> edge_records(edges.size());
