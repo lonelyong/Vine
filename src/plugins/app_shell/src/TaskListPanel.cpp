@@ -3,16 +3,27 @@
 #include <algorithm>
 #include <utility>
 
-#include <QHeaderView>
+#include <QColor>
+#include <QEvent>
 #include <QFont>
+#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
 #include <QMetaObject>
+#include <QPainter>
+#include <QPalette>
+#include <QPixmap>
+#include <QPointF>
+#include <QPen>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QThread>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QtGlobal>
 
 #include <vine/appfw/ProgressHost.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -48,6 +59,79 @@ enum Column
     kProgressColumn,
     kRoleColumn,
     kCancelColumn,
+};
+
+/// Narrow fixed action column holding one compact glyph button, not a text button that widens the column.
+constexpr int kCancelColumnWidthPx = 32;
+/// Square glyph button inside a row, matching the status bar's cancel control.
+constexpr int kCancelButtonSizePx = 20;
+/// Row height with breathing room around the compact cell widgets, so neither stretches to the cell's edge.
+constexpr int kRowHeightPx = 26;
+/// Slim progress track; the percentage is a fixed-width readout beside it like the status bar's cluster.
+constexpr int kProgressBarHeightPx = 10;
+constexpr int kProgressBarMinWidthPx = 120;
+/// Horizontal inset between a progress cell's edge and its track/readout.
+constexpr int kProgressCellPaddingPx = 6;
+
+/**
+ * @brief Paints the close glyph in the palette's text colours so it stays legible across light and dark themes.
+ *
+ * The same glyph as the status bar's cancel control: an icon instead of a text label keeps the action column narrow,
+ * while the translated tooltip and accessible name still spell out the action.
+ *
+ * @param palette Palette whose normal and disabled text colours draw the icon modes.
+ * @return The icon; never null.
+ */
+QIcon makeCloseIcon(const QPalette& palette)
+{
+    constexpr int kGlyphCanvasPx = 64;
+
+    auto render = [](const QColor& color) {
+        QPixmap pixmap(kGlyphCanvasPx, kGlyphCanvasPx);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 7.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawLine(QPointF(19, 19), QPointF(45, 45));
+        painter.drawLine(QPointF(45, 19), QPointF(19, 45));
+        return pixmap;
+    };
+
+    QIcon icon;
+    icon.addPixmap(render(palette.color(QPalette::WindowText)), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(render(palette.color(QPalette::Disabled, QPalette::WindowText)), QIcon::Disabled, QIcon::Off);
+    return icon;
+}
+
+/**
+ * @brief Flat cancel button whose close glyph follows the palette (light/dark switches re-tint it).
+ */
+class CancelButton final : public QPushButton {
+  public:
+    explicit CancelButton(QWidget* parent)
+      : QPushButton(parent)
+    {
+        setFlat(true);
+        setCursor(Qt::PointingHandCursor);
+        setIconSize(QSize(13, 13));
+        setFixedSize(kCancelButtonSizePx, kCancelButtonSizePx);
+        refreshIcon();
+    }
+
+  protected:
+    void changeEvent(QEvent* event) override
+    {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+            refreshIcon();
+        }
+    }
+
+  private:
+    void refreshIcon()
+    {
+        setIcon(makeCloseIcon(palette()));
+    }
 };
 
 /**
@@ -100,24 +184,27 @@ QString roleText(int depth, bool drives_bar)
 }
 
 /**
- * @brief Draws a snapshot's progress into a row's bar.
+ * @brief Draws a snapshot's progress into a row's track and percentage readout.
  *
- * `position == 0` means "no progress reported yet" and is shown as an indeterminate bar - the same rule the status
+ * `position == 0` means "no progress reported yet" and is shown as an indeterminate track - the same rule the status
  * bar uses, so the two cannot disagree about a task that has not started reporting.
  *
- * @param bar      Bar widget of the row.
+ * @param bar      Progress track of the row.
+ * @param percent  Fixed-width percentage readout beside the track.
  * @param snapshot Snapshot to draw.
  */
-void drawProgress(QProgressBar& bar, const ProgressHost::Snapshot& snapshot)
+void drawProgress(QProgressBar& bar, QLabel& percent, const ProgressHost::Snapshot& snapshot)
 {
     if (snapshot.position > 0.0) {
+        const int value = qBound(0, static_cast<int>(snapshot.position * 1000.0), 1000);
         bar.setRange(0, 1000);
-        bar.setValue(static_cast<int>(snapshot.position * 1000.0));
-        bar.setTextVisible(true);
+        bar.setValue(value);
+        percent.setText(QStringLiteral("%1%").arg(qRound(value / 10.0)));
     }
     else {
         bar.setRange(0, 0);
-        bar.setTextVisible(false);
+        bar.setValue(0);
+        percent.clear();
     }
 }
 
@@ -139,11 +226,30 @@ TaskListPanel::TaskListPanel(QWidget* parent)
     tree_->setAlternatingRowColors(true);
     tree_->setSelectionMode(QAbstractItemView::NoSelection);
     tree_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tree_->header()->setSectionResizeMode(kTaskColumn, QHeaderView::Stretch);
-    tree_->header()->setSectionResizeMode(kStageColumn, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(kProgressColumn, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(kRoleColumn, QHeaderView::ResizeToContents);
-    tree_->header()->setSectionResizeMode(kCancelColumn, QHeaderView::ResizeToContents);
+
+    // Palette-driven flat chrome matching the status bar's progress cluster: slim track, fixed-width percentage
+    // readout, borderless cancel glyph. Neutral translucent greys read on light and dark themes.
+    tree_->setStyleSheet(QStringLiteral(
+      "QProgressBar#taskProgress { border: 1px solid rgba(127, 127, 127, 70); border-radius: 0px;"
+      " background-color: rgba(127, 127, 127, 28); }"
+      "QProgressBar#taskProgress::chunk { border-radius: 0px; background-color: palette(highlight); }"
+      "QLabel#taskPercent { color: palette(window-text); }"
+      "QPushButton#taskCancel { border: none; border-radius: 4px; padding: 0; background-color: transparent; }"
+      "QPushButton#taskCancel:hover { background-color: rgba(127, 127, 127, 40); }"
+      "QPushButton#taskCancel:pressed { background-color: rgba(127, 127, 127, 70); }"
+      "QPushButton#taskCancel:disabled { background-color: transparent; }"));
+
+    QHeaderView* header = tree_->header();
+    header->setStretchLastSection(false);
+    header->setHighlightSections(false);
+    header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    header->setSectionResizeMode(kTaskColumn, QHeaderView::Stretch);
+    header->setSectionResizeMode(kStageColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(kProgressColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(kRoleColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(kCancelColumn, QHeaderView::Fixed);
+    header->resizeSection(kCancelColumn, kCancelColumnWidthPx);
+
     tree_->setHeaderLabels({ toQString(vn::appfw::translate("app_shell", "Task")),
                              toQString(vn::appfw::translate("app_shell", "Stage")),
                              toQString(vn::appfw::translate("app_shell", "Progress")),
@@ -259,7 +365,7 @@ void TaskListPanel::refresh()
             row.item->setFont(kTaskColumn, font);
         }
 
-        drawProgress(*row.bar, snapshot);
+        drawProgress(*row.bar, *row.percent, snapshot);
 
         // The cancel button holds the snapshot's shared stop state by value: it stays meaningful while the row is
         // shown, and a click after the host ended can only stop an operation that already stopped.
@@ -283,20 +389,49 @@ void TaskListPanel::rebuildRows(const std::vector<ProgressHost::Snapshot>& order
     // order was built from, so the nesting and the order cannot describe two different registries.
     QTreeWidgetItem* parent = nullptr;
 
+    const int     percent_width = QFontMetrics(tree_->font()).horizontalAdvance(QStringLiteral("100%")) + 2;
+    const QString cancel_action = toQString(vn::appfw::translate("app_shell", "Cancel operation"));
+
     for (std::size_t index = 0; index < ordered.size(); ++index) {
         auto* item = parent != nullptr && index < chain_size ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
+        item->setSizeHint(kTaskColumn, QSize(0, kRowHeightPx));
         if (index < chain_size) {
             parent = item;
         }
 
-        auto* bar = new QProgressBar(tree_);
-        bar->setTextVisible(false);
-        bar->setMinimumWidth(120);
-        tree_->setItemWidget(item, kProgressColumn, bar);
+        // Cell widgets are stretched to the cell's rectangle by the view, so each sits inside a container that centres
+        // or pads it: otherwise the slim track and the compact cancel glyph would paint edge to edge at full height.
+        auto* progress_cell   = new QWidget(tree_);
+        auto* progress_layout = new QHBoxLayout(progress_cell);
+        progress_layout->setContentsMargins(kProgressCellPaddingPx, 0, kProgressCellPaddingPx, 0);
+        progress_layout->setSpacing(6);
 
-        auto* cancel = new QPushButton(toQString(vn::appfw::translate("app_shell", "Cancel operation")), tree_);
-        cancel->setFlat(true);
-        tree_->setItemWidget(item, kCancelColumn, cancel);
+        auto* bar = new QProgressBar(progress_cell);
+        bar->setObjectName(QStringLiteral("taskProgress"));
+        bar->setTextVisible(false);
+        bar->setMinimumWidth(kProgressBarMinWidthPx);
+        bar->setFixedHeight(kProgressBarHeightPx);
+        progress_layout->addWidget(bar, 1, Qt::AlignVCenter);
+
+        auto* percent = new QLabel(progress_cell);
+        percent->setObjectName(QStringLiteral("taskPercent"));
+        percent->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
+        percent->setTextFormat(Qt::PlainText);
+        percent->setFixedWidth(percent_width);
+        progress_layout->addWidget(percent, 0, Qt::AlignVCenter);
+        tree_->setItemWidget(item, kProgressColumn, progress_cell);
+
+        auto* cancel_cell   = new QWidget(tree_);
+        auto* cancel_layout = new QHBoxLayout(cancel_cell);
+        cancel_layout->setContentsMargins(0, 0, 0, 0);
+        cancel_layout->setSpacing(0);
+
+        auto* cancel = new CancelButton(cancel_cell);
+        cancel->setObjectName(QStringLiteral("taskCancel"));
+        cancel->setToolTip(cancel_action);
+        cancel->setAccessibleName(cancel_action);
+        cancel_layout->addWidget(cancel, 0, Qt::AlignCenter);
+        tree_->setItemWidget(item, kCancelColumn, cancel_cell);
 
         // Captured by value: the source is shared stop state, so the click stays safe after the snapshot is gone.
         // The copy is non-const and the lambda is mutable, because a capture copies the variable's type including
@@ -314,7 +449,7 @@ void TaskListPanel::rebuildRows(const std::vector<ProgressHost::Snapshot>& order
             QMetaObject::invokeMethod(root, [this] { refresh(); }, Qt::QueuedConnection);
         });
 
-        rows_.push_back(Row{ ordered[index].id, item, bar, cancel });
+        rows_.push_back(Row{ ordered[index].id, item, bar, percent, cancel });
     }
 
     tree_->expandAll();

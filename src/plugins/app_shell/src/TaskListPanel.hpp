@@ -69,10 +69,11 @@ class TaskListPanel final : public vn::appfw::gui::Control {
      * @brief One live row and the widgets it owns.
      */
     struct Row {
-        std::uint64_t    id{ 0 };           ///< Host identity the row belongs to.
-        QTreeWidgetItem* item{ nullptr };   ///< Tree item; owned by the tree.
-        QProgressBar*    bar{ nullptr };    ///< Progress cell widget; owned by the tree (the cell widget).
-        QPushButton*     cancel{ nullptr }; ///< Cancel cell widget; owned by the tree (the cell widget).
+        std::uint64_t    id{ 0 };            ///< Host identity the row belongs to.
+        QTreeWidgetItem* item{ nullptr };    ///< Tree item; owned by the tree.
+        QProgressBar*    bar{ nullptr };     ///< Progress track cell widget; owned by the tree (the cell widget).
+        QLabel*          percent{ nullptr }; ///< Percentage readout beside the track; owned by the tree.
+        QPushButton*     cancel{ nullptr };  ///< Cancel glyph cell widget; owned by the tree (the cell widget).
     };
 
     /**
