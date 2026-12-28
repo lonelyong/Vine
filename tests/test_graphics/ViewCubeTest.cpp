@@ -530,17 +530,17 @@ TEST(ViewCubeTest, BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall)
     const auto box = cube->boxViewport();
     EXPECT_EQ(box.width, vn::graphics::kViewCubeBoxSize);
     EXPECT_EQ(box.height, vn::graphics::kViewCubeBoxSize);
-    EXPECT_EQ(box.x, 800 - 16 - vn::graphics::kViewCubeBoxSize);
-    EXPECT_EQ(box.y, 16);
+    EXPECT_EQ(box.x, 800 - 12 - vn::graphics::kViewCubeBoxSize);
+    EXPECT_EQ(box.y, 12);
 
-    cube->onSurfaceResized(100, 30);
+    cube->onSurfaceResized(100, 24);
     EXPECT_EQ(cube->boxViewport().width, 0);
     EXPECT_EQ(cube->boxViewport().height, 0);
-    cube->onSurfaceResized(100, 200);
-    EXPECT_EQ(cube->boxViewport().width, 68);
-    EXPECT_EQ(cube->boxViewport().height, 68);
-    EXPECT_EQ(cube->boxViewport().x, 16);
-    EXPECT_EQ(cube->boxViewport().y, 16);
+    cube->onSurfaceResized(80, 200);
+    EXPECT_EQ(cube->boxViewport().width, 56);
+    EXPECT_EQ(cube->boxViewport().height, 56);
+    EXPECT_EQ(cube->boxViewport().x, 12);
+    EXPECT_EQ(cube->boxViewport().y, 12);
     cube->onSurfaceResized(0, 200);
     EXPECT_EQ(cube->boxViewport().width, 0);
 }
@@ -746,8 +746,8 @@ TEST(ViewCubeTest, HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio)
     const int  side_at_ratio = vn::graphics::kViewCubeBoxSize * 3 / 2;
     EXPECT_EQ(box.width, side_at_ratio) << "the logical box side keeps its apparent size at 1.5 DPR";
     EXPECT_EQ(box.height, side_at_ratio);
-    EXPECT_EQ(box.x, 600 - 24 - side_at_ratio) << "the margin is a logical length too";
-    EXPECT_EQ(box.y, 24);
+    EXPECT_EQ(box.x, 600 - 18 - side_at_ratio) << "the margin is a logical length too";
+    EXPECT_EQ(box.y, 18);
     const auto window = cube->camera()->orthographicWindow();
     ASSERT_TRUE(window.has_value());
     const double centre_x = (static_cast<double>(box.x) + (0.0 - window->left) / window->width() * box.width) / 1.5;
@@ -1024,8 +1024,8 @@ TEST(ViewCubePipelineTest, TheBuilderRegistersTheSuppliedCubeAsATerminalHudOverl
     EXPECT_EQ(pass->viewport()->y, box.y);
     EXPECT_EQ(pass->viewport()->width, box.width);
     EXPECT_EQ(pass->viewport()->height, box.height);
-    EXPECT_EQ(box.x, 800 - 16 - vn::graphics::kViewCubeBoxSize);
-    EXPECT_EQ(box.y, 16);
+    EXPECT_EQ(box.x, 800 - 12 - vn::graphics::kViewCubeBoxSize);
+    EXPECT_EQ(box.y, 12);
 
     // A rebuilt chain re-registers the SAME cube instance; it does not mint a replacement.
     auto second = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());

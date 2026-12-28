@@ -24,7 +24,7 @@ class Scene;
 
 /// @brief Default side of the ViewCube's square box, in LOGICAL pixels (converted to device pixels through the
 /// configured pixel ratio when the box is laid out).
-inline constexpr int kViewCubeBoxSize = 88;
+inline constexpr int kViewCubeBoxSize = 64;
 
 /**
  * @brief One hit region of the ViewCube: a face, an edge or a corner, named by its outward axis signs.

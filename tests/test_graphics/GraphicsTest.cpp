@@ -7193,12 +7193,12 @@ TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
 
     view->resize(400, 300, 1.0);
 
-    // The default gizmo still sits in the bottom-left corner of the surface with its 16 px margin: a full
+    // The default gizmo still sits in the bottom-left corner of the surface with its 12 px margin: a full
     // viewport must not move anything.
     const std::optional<Viewport> box = pipeline->pass(BuiltinPipeline::kGizmoRole)->viewport();
     ASSERT_TRUE(box.has_value());
-    EXPECT_EQ(box->x, 16);
-    EXPECT_EQ(box->y, 300 - 16 - kAxisGizmoBoxSize);
+    EXPECT_EQ(box->x, 12);
+    EXPECT_EQ(box->y, 300 - 12 - kAxisGizmoBoxSize);
     EXPECT_EQ(box->width, kAxisGizmoBoxSize);
 }
 
@@ -11204,8 +11204,8 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     ASSERT_TRUE(gizmo_pass->viewport().has_value());
     const Viewport gizmo_rect = *gizmo_pass->viewport();
     EXPECT_EQ(gizmo_rect.width, 256) << "the box side is a logical length converted once through the ratio";
-    EXPECT_EQ(gizmo_rect.x, 32) << "the shared HUD margin is a logical length too";
-    EXPECT_EQ(gizmo_rect.y, 600 * 2 - 32 - 256) << "anchored on the LOGICAL surface (600), ratio applied once";
+    EXPECT_EQ(gizmo_rect.x, 24) << "the shared HUD margin is a logical length too";
+    EXPECT_EQ(gizmo_rect.y, 600 * 2 - 24 - 256) << "anchored on the LOGICAL surface (600), ratio applied once";
 }
 
 /**
@@ -11429,8 +11429,8 @@ TEST(FpsOverlayTest, BoxAndMarginScaleTogetherThroughThePixelRatio)
     const Viewport box = overlay->boxViewport();
     EXPECT_EQ(box.width, 240) << "the logical box side keeps its apparent size at 1.5 DPR";
     EXPECT_EQ(box.height, 60);
-    EXPECT_EQ(box.x, 600 - 24 - 240) << "the shared HUD margin converts through the same ratio";
-    EXPECT_EQ(box.y, 450 - 24 - 60);
+    EXPECT_EQ(box.x, 600 - 18 - 240) << "the shared HUD margin converts through the same ratio";
+    EXPECT_EQ(box.y, 450 - 18 - 60);
     EXPECT_DOUBLE_EQ(overlay->camera()->aspect(), 240.0 / 60.0);
 }
 
@@ -11770,8 +11770,8 @@ TEST(AxisGizmoTest, ViewportPlacedBottomLeft)
     const Viewport vp = gizmo->boxViewport();
     EXPECT_EQ(vp.width, kAxisGizmoBoxSize);
     EXPECT_EQ(vp.height, kAxisGizmoBoxSize);
-    EXPECT_EQ(vp.x, 16);
-    EXPECT_EQ(vp.y, 600 - 16 - kAxisGizmoBoxSize);
+    EXPECT_EQ(vp.x, 12);
+    EXPECT_EQ(vp.y, 600 - 12 - kAxisGizmoBoxSize);
     // The box is square, so the camera that frames the marker is projected for a square picture - stated where the
     // camera is made (see Camera and AxisGizmo's constructor) rather than derived from this rectangle later.
     EXPECT_DOUBLE_EQ(gizmo->camera()->aspect(), 1.0);
@@ -11786,8 +11786,8 @@ TEST(AxisGizmoTest, BoxAndMarginScaleTogetherThroughThePixelRatio)
     const Viewport vp = gizmo->boxViewport();
     EXPECT_EQ(vp.width, kAxisGizmoBoxSize * 3 / 2) << "the logical box side keeps its apparent size at 1.5 DPR";
     EXPECT_EQ(vp.height, kAxisGizmoBoxSize * 3 / 2);
-    EXPECT_EQ(vp.x, 24) << "the shared HUD margin converts through the same ratio";
-    EXPECT_EQ(vp.y, 450 - 24 - kAxisGizmoBoxSize * 3 / 2);
+    EXPECT_EQ(vp.x, 18) << "the shared HUD margin converts through the same ratio";
+    EXPECT_EQ(vp.y, 450 - 18 - kAxisGizmoBoxSize * 3 / 2);
 }
 
 TEST(AxisGizmoTest, FramingWindowIsCentredAndStaysFixedWhileOrbiting)
@@ -11830,31 +11830,31 @@ TEST(AxisGizmoTest, FramingWindowIsCentredAndStaysFixedWhileOrbiting)
 
 TEST(AxisGizmoTest, ASurfaceTooSmallForTheBoxNeverYieldsANegativeViewport)
 {
-    // A window mid-layout can be smaller than the corner box plus its margins: measured 100x30 on the
-    // demo's first shown frame, where the naive fit computed -2 pixels for the box side. "No room" must be spelled as a zero-area rectangle
-    // - the backend's empty-rectangle rule then skips the draw packet - never as a negative one.
+    // A window mid-layout can be smaller than the corner box plus its margins: a surface 24 logical pixels tall
+    // leaves no room after both margins. "No room" must be spelled as a zero-area rectangle - the backend's
+    // empty-rectangle rule then skips the draw packet - never as a negative one.
     auto gizmo = vn::make_shared<AxisGizmo>();
-    gizmo->onSurfaceResized(100, 30);
+    gizmo->onSurfaceResized(100, 24);
 
     const Viewport vp = gizmo->boxViewport();
     EXPECT_EQ(vp.width, 0);
     EXPECT_EQ(vp.height, 0);
 
-    // THE WIDTH CLAMPS TOO: the box is square and anchored bottom-left, so 100 logical pixels minus both margins leaves 68
+    // THE WIDTH CLAMPS TOO: the box is square and anchored bottom-left, so 80 logical pixels minus both margins leaves 56
     // pixels of side - the old height-only clamp kept 128 and pushed the right edge outside the surface.
-    gizmo->onSurfaceResized(100, 200);
+    gizmo->onSurfaceResized(80, 200);
     const Viewport narrow = gizmo->boxViewport();
-    EXPECT_EQ(narrow.width, 68);
-    EXPECT_EQ(narrow.height, 68);
-    EXPECT_EQ(narrow.x, 16);
-    EXPECT_EQ(narrow.y, 200 - 16 - 68);
+    EXPECT_EQ(narrow.width, 56);
+    EXPECT_EQ(narrow.height, 56);
+    EXPECT_EQ(narrow.x, 12);
+    EXPECT_EQ(narrow.y, 200 - 12 - 56);
 
     // A surface that DOES fit the box in both directions still gets the full box.
     gizmo->onSurfaceResized(200, 200);
     const Viewport fitted = gizmo->boxViewport();
     EXPECT_EQ(fitted.width, kAxisGizmoBoxSize);
     EXPECT_EQ(fitted.height, kAxisGizmoBoxSize);
-    EXPECT_EQ(fitted.y, 200 - 16 - kAxisGizmoBoxSize);
+    EXPECT_EQ(fitted.y, 200 - 12 - kAxisGizmoBoxSize);
 
     // A degenerate surface clears the old rectangle instead of leaving it standing.
     gizmo->onSurfaceResized(0, 200);

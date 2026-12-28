@@ -101,7 +101,7 @@ constexpr int toDeviceLength(int logical, PixelRatio ratio) noexcept
 }
 
 /// Margin between a HUD overlay's box and its area edge, in LOGICAL pixels (converted through the pixel ratio).
-inline constexpr int kHudMarginPixels = 16;
+inline constexpr int kHudMarginPixels = 12;
 
 } // namespace detail
 
