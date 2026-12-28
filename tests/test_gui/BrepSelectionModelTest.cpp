@@ -266,6 +266,12 @@ TEST(BrepSelectionModelTest, PerOwnerCountsAndVisitsReadTheSelectedStorage)
         visited.push_back(id);
     });
     EXPECT_EQ(visited, (std::vector<vn::brep::ElementId>{ ElementId(2u), ElementId(7u) }));
+    const std::span<const vn::brep::ElementId> stored = selection.selectedElementIds(owner, ElementKind::Face);
+    ASSERT_EQ(stored.size(), 2u);
+    EXPECT_EQ(stored[0], ElementId(2u));
+    EXPECT_EQ(stored[1], ElementId(7u));
+    EXPECT_TRUE(selection.selectedElementIds(owner, ElementKind::Edge).empty());
+    EXPECT_TRUE(selection.selectedElementIds(PlacedBody{ path(3u), PartId(1u), BodyId(1u) }, ElementKind::Face).empty());
     std::vector<vn::brep::ElementId> none;
     selection.forEachSelectedElement(owner, ElementKind::Edge, [&](const vn::brep::ElementId id) {
         none.push_back(id);

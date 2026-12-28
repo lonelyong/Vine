@@ -125,10 +125,11 @@ remain green.
 Two costs were observed during this pass and deliberately left unchanged because the code fixes would change a public
 contract or the conversion boundary ahead of a measurement:
 
-1. **`SceneBuild` validates a shared mesh once per placement.** `sceneFromModel()` calls
-   `geometryFromShape(*entry.mesh)` for every placement of an entry, and `TriangleMesh::isValid()` /
-   `LineMesh::isValid()` scan all indices; a shared part placed N times pays N scans of the same buffer. Recorded as
-   `.ai/backlog/graphics.md` item `T122`.
+1. **`SceneBuild` validates a shared mesh once per placement** *(resolved 2026-12-28: it converts the entry once
+   and clones the placements' streams; the remaining per-placement derived bounds/pick caches are recorded as
+   `.ai/backlog/graphics.md` `T123`)*. `sceneFromModel()` called `geometryFromShape(*entry.mesh)` for every
+   placement of an entry, and `TriangleMesh::isValid()` / `LineMesh::isValid()` scan all indices; a shared part
+   placed N times paid N scans of the same buffer.
 2. **`TessellationCache` copies per-body `TopologyMap` records on cache hits under its mutex, and the projection
    copies them again to rebase entry indices.** Removing the copy requires relative spans (a `TopologyMap` contract
    change) or a shared immutable projection (a cache API change). Recorded as `.ai/backlog/brep.md` item 4, whose
@@ -141,4 +142,4 @@ contract or the conversion boundary ahead of a measurement:
 - Tests: `tests/test_gui/BrepStudioTest.cpp`, `tests/test_graphics/PickerTest.cpp`.
 - Design: `.ai/design/brep-display.md` 2.7–2.8 / R4 / T6–T7, `.ai/design/brep-operations.md` 2.12,
   `.ai/design/brepstudio.md` 3.5 / T14, `.ai/design/graphics-scene.md` F25 / T1.
-- Backlog: `.ai/backlog/brep.md` items 3–4, `.ai/backlog/graphics.md` `T122`.
+- Backlog: `.ai/backlog/brep.md` items 3–4, `.ai/backlog/graphics.md` `T123`.

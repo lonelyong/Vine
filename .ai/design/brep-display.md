@@ -158,11 +158,15 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   over `OccurrencePath`, `PlacedBody` and stable source `ElementId`s; its display map resolves a picked leaf to that
   address. The shared mode algebra, domain layout/state machine, deterministic sets and change delta live in
   `appfw` (`appfw-selection.md`). BrepStudio's view maps `SelectionChange` to its selection/highlight signals.
-  `BrepDisplayMap` builds one shared range table per `(body entry, kind)` and indexes placements by model node, so
-  repeated occurrences of one part share element ranges instead of duplicating them per placement; address lookup
-  resolves the occurrence node and the body's `ElementSpan` and filters that node's placements. `BrepSelection`
-  selects all visible elements by gathering and sorting once per owner (no per-element insertion into a growing
-  sorted vector) and exposes per-owner counts and visits for the highlight planner.
+  `BrepDisplayMap` builds one shared range table per `(body entry, kind)` and indexes placements by model node and
+  per node by entry, so repeated occurrences of one part share element ranges instead of duplicating them per
+  placement; address lookup resolves the occurrence node and the body's `ElementSpan` and finds the node's placement
+  by one binary search instead of scanning every chunk placement. One owner-context resolver (node, body record,
+  topology map, source body, body table) serves body placement visits, element lookup and element counts; a bulk
+  element visit resolves that context once per owner/kind and reuses it across the element span, which is what the
+  highlight planner and hidden-selection pruning call. `BrepSelection` selects all visible elements by gathering and
+  sorting once per owner (no per-element insertion into a growing sorted vector) and exposes per-owner counts and
+  zero-copy id spans for the highlight planner.
 - **Why**: `G1`, `G4`, `G10`, `G12`, `G13` - selection is view state; source identities are stable across edits
   while display ordinals are revision-local; shared range tables keep display-map build time and memory
   O(elements + placements) instead of O(occurrences x elements); sharing mechanics avoids duplicated
@@ -178,7 +182,9 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   selected occurrence covers its descendant placements, so selecting an assembly branch highlights the parts under
   it. The planner is driven by the selected bodies/owners/elements: it visits only affected placements, detects a
   complete body selection from the per-owner count (marking all its placements `All` without walking every element),
-  and otherwise resolves each selected element to its placement/span and coalesces sorted spans.
+  otherwise visits each owner/kind's selected id span through the display map's bulk lookup, and coalesces sorted
+  spans. Placement visibility is sampled once per affected placement (the view's walk up the node chain is not
+  repeated for every element of that placement).
 - **Why**: `G10`, `G11` - highlight cost is bounded by selected elements plus affected placements, not every
   placement's range table; the view owns every mutation and can restore the base binding.
 - **Boundary**: overlays are view-owned scene content, never document/model state and never shared mesh bytes; a
@@ -188,15 +194,16 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 ### 2.8 Picking is lazy and shares the scene picker
 
 - **What**: `graphics::Picker` resolves ordinary scene hits (with lazy per-draw triangle BVHs built on demand) and
-  exposes a generic line/segment query (`pickLine` / `LineIntersectionResult`). The triangle walk rejects each
-  placement by the geometry's cached local bounds before preparing a lazy draw tree, so one pick does not build the
-  trees of distant chunks; the line walk uses the same cached bounds for a conservative world-space bounding-sphere
-  reject, queries conformal placements (rigid/uniform-scale) in local space without transforming both endpoints of
-  every segment, and keeps the exact world-space walk for non-uniform/sheared placements with the same
-  `LineIntersectionResult` contract. BrepStudio's pick tool maps the hit through its display map to a source element
-  address; part and body picking resolve the nearest visible face or edge placement (so an Edge-mode view or an edge
-  silhouette outside the faces still picks), and MeshStudio maps its hits through `MeshScene`'s placement table to
-  `(node, entry)`/triangle.
+  exposes a generic line/segment query (`pickLine` / `LineIntersectionResult`). One shared scene walk applies the
+  collection's visibility/opacity/layer gates, accumulates world transforms top-down, and rejects each container's
+  cached `subtreeBounds()` before entering its children; the triangle query rejects each placement by the geometry's
+  cached local bounds before preparing a lazy draw tree, so one pick does not build the trees of distant chunks; the
+  line query uses a tolerance-inflated transformed box reject at container and geometry level, queries conformal
+  placements (rigid/uniform-scale) in local space without transforming both endpoints of every segment, and keeps the
+  exact world-space walk for non-uniform/sheared placements with the same `LineIntersectionResult` contract.
+  BrepStudio's pick tool maps the hit through its display map to a source element address; part and body picking
+  resolve the nearest visible face or edge placement (so an Edge-mode view or an edge silhouette outside the faces
+  still picks), and MeshStudio maps its hits through `MeshScene`'s placement table to `(node, entry)`/triangle.
 - **Why**: `G2`, `G10`, `G1` - ray/line intersection stays in graphics; product picking policy stays in the product;
   opening a large model does not build a whole-model triangle BVH, and edge picks reject distant spatial chunks
   before walking their segments.
@@ -287,8 +294,9 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   each included node reference to a chunk entry into one ordinary `Geometry` leaf sharing the entry's buffers;
   `SceneBuild::leaf_entries` records the `(node, entry)` row and `SceneBuild::leaves` holds the leaf. BrepStudio
   builds its product display map from those placements plus `AssemblyTopology`/per-body `TopologyMap`, storing shared
-  per-body-entry range tables and resolving a geometry hit to its occurrence-qualified source element address and an
-  address back to its placements without a per-placement element index.
+  per-body-entry range tables, a per-node entry-to-placement index and bulk owner-resolved element visits, resolving a
+  geometry hit to its occurrence-qualified source element address and an address back to its placements without a
+  per-placement element index.
 - **Constraints**: `C3`, `C4`, `C6`.
 - **Requirements**: `R2`, `R3`.
 - **Acceptance**: `T4`.
@@ -297,11 +305,11 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 - **Behaviour**: `graphics::Picker` resolves hits on ordinary geometries with lazy per-draw triangle BVHs prepared
   only when the ray reaches the draw's cached bounds; edge selection uses the generic line/segment query
-  (`Picker::pickLine` / `LineIntersectionResult` with a segment ordinal), which rejects geometries by conservative
-  transformed bounds and walks conformal placements in local space (falling back to the exact world-space walk for
-  non-uniform/sheared placements). BrepStudio maps the hit through its display map, resolving occurrence and body
-  clicks from the nearest visible face or edge hit (so Edge mode and edge silhouettes stay pickable); MeshStudio maps
-  mesh hits through `MeshScene` to `(node, entry)`/triangle.
+  (`Picker::pickLine` / `LineIntersectionResult` with a segment ordinal), which prunes container subtrees by cached
+  boxes, rejects geometries by tolerance-inflated transformed bounds and walks conformal placements in local space
+  (falling back to the exact world-space walk for non-uniform/sheared placements). BrepStudio maps the hit through its
+  display map, resolving occurrence and body clicks from the nearest visible face or edge hit (so Edge mode and edge
+  silhouettes stay pickable); MeshStudio maps mesh hits through `MeshScene` to `(node, entry)`/triangle.
 - **Constraints**: `C6`, `C7`.
 - **Requirements**: `R4`.
 - **Acceptance**: `T7`.
@@ -322,7 +330,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 - **Behaviour**: BrepStudio's `BrepHighlight`/planner classifies each placement as `None`, `All` or `Partial`: an
   all-selected placement gets a view-owned material binding (no extra draw), and a partially selected placement
   gets one overlay sharing the leaf's vertex channels and a dedicated overlay layer; selected runs coalesce. The
-  planner visits selected owners/elements and affected placements only, with a complete-body count shortcut.
+  planner visits selected owners/elements and affected placements only, with a complete-body count shortcut, a single
+  owner-context resolution per owner/kind and one cached visibility sample per affected placement.
 - **Constraints**: `C6`, `N2`, `N6`.
 - **Requirements**: `R3`.
 - **Acceptance**: `T6`.
@@ -535,10 +544,10 @@ must not include a triangle BVH build.
 | T1 | Generic `Model` stays topology-free; mesh loaders/exporters/`SceneBuild` tests unchanged; MeshStudio is mesh-only with no B-rep dependency | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_meshstudio` (`MeshOperationsTest.DoesNotClaimBrepFileExtensions`), `tests/test_gui/MeshSceneTest.cpp` |
 | T2 | Topology map covers all face/edge ordinals, `matchesModel()` checks span ranges against the paired model, and untessellated records carry no span | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`) |
 | T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match the direct mesh; spatial packing groups far-apart clusters into localized chunks; edge chunks use `Lines` pairs and coincide with face boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.edgesCoincideWithTessellatedFaceBoundaries`), `tests/test_brepstudio/BrepStudioKitTest.cpp` (`BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`) |
-| T4 | Filtered `SceneBuild` reuses the model tree without copying; chunk placements map leaves to model entries and element records; BrepStudio's `BrepDisplayMap` shares per-body-entry range tables across occurrences, resolves hits to occurrence/part/body/element addresses and back to placements; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
+| T4 | Filtered `SceneBuild` reuses the model tree without copying and converts a shared entry once before cloning its placements; chunk placements map leaves to model entries and element records; BrepStudio's `BrepDisplayMap` shares per-body-entry range tables across occurrences, resolves hits to occurrence/part/body/element addresses and back to placements through the node-entry index and bulk owner-resolved lookups; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`, `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
 | T5 | BrepStudio selection uses stable owner/address identity, placement/body/element groups, pure Remove, visibility pruning and edit retargeting; shared framework mechanics drive the state machine | `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_appfw/SelectionTest.cpp` |
-| T6 | Product highlight switches material for all-selected placements, creates at most one overlay for partial placements with coalesced spans, lets a selected assembly occurrence highlight its descendant placements, preserves base culling/alpha, and hides/restores without touching shared mesh bytes | `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`), `tests/test_gui/MeshStudioTest.cpp` |
-| T7 | Picking uses lazy per-draw triangle BVHs only for draws whose bounds the ray reaches, finds known elements and occurrence/body owners through the product display map (including visible edge hits in Edge mode and edge silhouettes), excludes hidden placements and overlay layers, and edge picking uses the generic line query through conformal, non-uniform and singular placements | `tests/test_graphics/PickerTest.cpp` (`PickerTest.ALinePickHonorsConformalAndNonUniformPlacements`, `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`), `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`), `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
+| T6 | Product highlight switches material for all-selected placements, creates at most one overlay for partial placements with coalesced spans, samples placement visibility once per placement, lets a selected assembly occurrence highlight its descendant placements, preserves base culling/alpha, and hides/restores without touching shared mesh bytes | `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.HighlightPlanSamplesPlacementVisibilityOncePerPlacement`), `tests/test_gui/MeshStudioTest.cpp` |
+| T7 | Picking uses lazy per-draw triangle BVHs only for draws whose bounds the ray reaches, prunes container subtrees by cached bounds with top-down transforms, finds known elements and occurrence/body owners through the product display map (including visible edge hits in Edge mode and edge silhouettes), excludes hidden placements and overlay layers, and edge picking uses the generic line query through conformal, non-uniform and singular placements | `tests/test_graphics/PickerTest.cpp` (`PickerTest.ALinePickHonorsConformalAndNonUniformPlacements`, `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`, `PickerTest.APickPrunesASubtreeWhoseCachedBoxMissesTheRay`, `PickerTest.ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance`, `PickerTest.APickAccumulatesNestedTransforms`), `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`), `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
 | T8 | Source edits return new immutable body revisions/topology/element maps; BrepStudio rejects stale source/projection pairs and installs coherent revisions; MeshStudio has no topology-map pair | `tests/test_brepstudio/BrepStudioKitTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_brep/BrepSourceTest.cpp`, `tests/test_gui/MeshStudioTest.*` |
 | T9 | Edge element records exist without an `ElementSpan` when `edges` is false; `edges` produces `LineMesh` chunks with `Lines` pairs and edge spans; line entries are omitted from triangle export | `tests/test_brep/TessellationTest.cpp`, `tests/test_graphics/MeshShapeTest.cpp`, `tests/test_meshio/MeshIoTest.cpp` |
 
@@ -570,9 +579,12 @@ mesh model.
   consumer exists (`../backlog/graphics.md` `T121`).
 - Per-element hide and a view-owned filtered index stream wait for a product command (`N2`, `P5`); visibility in this
   design is the node/scene gate.
-- Two structural costs wait for the large-assembly benchmark: the tessellation cache's per-body record copies on
-  cache hits (`../backlog/brep.md` item 4) and `SceneBuild` re-validating a shared mesh per placement
-  (`../backlog/graphics.md` `T122`).
+- Structural costs that wait for the large-assembly benchmark: the tessellation cache's per-body record copies on
+  cache hits (`../backlog/brep.md` item 4), the per-placement derived caches (local bounds and lazy pick trees) of
+  cloned `Geometry` leaves (`../backlog/graphics.md` `T123`), and the application-thread `BrepScene::build()` /
+  `BrepDisplayMap::build()` run from `BrepRenderView::activate()` and `onContentChanged()`. `SceneBuild` itself now
+  converts a shared entry once and clones its placements' streams, so it no longer re-validates a shared mesh per
+  placement.
 - B-rep vertex/shell display records remain future work (`../backlog/brep.md` item 2); source `Topology` already
   indexes them with stable ids.
 - GPU ID-buffer picking, bindless/indirect submission and backend stream-arena packing have no measured trigger yet;

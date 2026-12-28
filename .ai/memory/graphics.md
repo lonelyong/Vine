@@ -6090,3 +6090,23 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   identity-stream changes and tests; `Buffer.hpp`, geometry description cache, `DrawListBake`, vk StreamCache /
   ContentGeometry and ValueChannelTest returned to their prior state.
 - **Verification**: rebuild and targeted new tests green; docs/gates and full test runs recorded in the final batch.
+
+## 2026-12-28 — hierarchical picking, shared-entry cloning and B-rep bulk selection lookup
+
+- **Picking walk**: `RayIntersection` scene queries share one `walkPickableGeometry` carrying the visibility,
+  opacity, layer, top-down transform (`parent_world * localTransformMatrix()`) and container-bounds gates; geometry
+  leaves keep their per-placement local-bounds reject inside the geometry query. Container pruning tests cached
+  `subtreeBounds()` only; the line walk uses a tolerance-inflated transformed box at container and geometry level
+  instead of a bounding sphere. A node with unknown/empty subtree bounds stays conservative (no prune). Witnesses:
+  `PickerTest.APickPrunesASubtreeWhoseCachedBoxMissesTheRay`,
+  `ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance`, `APickAccumulatesNestedTransforms`.
+- **SceneBuild**: converts each model entry once per `sceneFromModel()` call and clones the configured leaf's streams
+  (`addBuffer` + primitive copy, metadata included) for additional placements; an invalid shared entry is remembered
+  and counted per placement. Leaves still own fresh bounds/pick caches (`backlog/graphics.md` T123). Witnesses:
+  `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`, `ASharedRefusedEntryIsCountedForEveryPlacement`.
+- **BrepStudio display map**: placements are indexed per node in placement order and in entry order (binary search
+  per element); one `resolveOwnerContext()` serves body placement visits, element lookup and element counts, bulk
+  visits resolve it once per owner/kind, and the highlight planner samples placement visibility once per placement;
+  `BrepSelection::selectedElementIds()` exposes the stored sorted span for that path. Hidden pruning uses the same
+  bulk visit; witnesses `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`,
+  `BrepStudioTest.HighlightPlanSamplesPlacementVisibilityOncePerPlacement`.

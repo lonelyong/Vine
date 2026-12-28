@@ -13,6 +13,7 @@
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
+#include <vine/graphics/MatrixTransform.hpp>
 #include <vine/graphics/Picker.hpp>
 #include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/Scene.hpp>
@@ -184,6 +185,28 @@ constexpr double centreY(int height)
     return static_cast<double>(height) / 2.0 - 0.5;
 }
 
+/**
+ * @brief A Group whose placement calls are counted, to witness that a pruned subtree is never entered.
+ *
+ * @details
+ * - `localTransformMatrix()` is the one virtual call the scene walk makes on a node before testing its cached bounds;
+ *   a pruned subtree must not reach its child's call. Its own transform is a pure translation, so the subtree box
+ *   stays a valid world frame.
+ */
+class CountingGroup final : public vn::graphics::Group
+{
+  public:
+    vn::math::Mat4d transform{};
+    mutable std::uint64_t matrix_calls{ 0 };
+
+  public:
+    vn::math::Mat4d localTransformMatrix() const override
+    {
+        ++matrix_calls;
+        return transform;
+    }
+};
+
 } // namespace
 
 // A pick is one ray through the pixel's centre, and the element it reports is the one the picture shows there - the
@@ -233,6 +256,68 @@ TEST(PickerTest, APickBoundsRejectsALargeDrawBeforeBuildingItsTree)
     ASSERT_TRUE(far_hit.hit);
     EXPECT_EQ(far_hit.geometry, far);
     EXPECT_TRUE(far->hasBvh(0u)) << "the first ray that reaches the large draw prepares its tree lazily";
+}
+
+// A pick uses the cached subtree box as a hierarchical reject: a branch whose box the ray misses is never entered,
+// so a large assembly does not pay a leaf walk (or a parent-chain worldMatrix() per leaf) for branches off the ray.
+TEST(PickerTest, APickPrunesASubtreeWhoseCachedBoxMissesTheRay)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"near"));
+
+    auto far = vn::make_shared<CountingGroup>();
+    far->transform = vn::math::translate(100.0, 0.0, 0.0);
+    auto inner = vn::make_shared<CountingGroup>();
+    inner->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"far"));
+    far->addChild(inner);
+    root->addChild(far);
+
+    ASSERT_TRUE(far->subtreeBounds().has_value()) << "warm the cached boxes before measuring the walk";
+    inner->matrix_calls = 0;
+
+    const vn::geom::spatial::Rayd near_ray(vn::math::Point3d(0.5, 0.5, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::graphics::RayIntersectionResult near_hit = vn::graphics::RayIntersection::intersectScene(near_ray, &scene);
+    ASSERT_TRUE(near_hit.hit);
+    EXPECT_EQ(near_hit.geometry->name(), u8"near");
+    EXPECT_EQ(inner->matrix_calls, 0u) << "the missing far subtree box stops the walk before its child";
+
+    const vn::geom::spatial::Rayd far_ray(vn::math::Point3d(100.5, 0.5, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::graphics::RayIntersectionResult far_hit = vn::graphics::RayIntersection::intersectScene(far_ray, &scene);
+    ASSERT_TRUE(far_hit.hit);
+    EXPECT_EQ(far_hit.geometry->name(), u8"far");
+    EXPECT_GT(inner->matrix_calls, 0u) << "a ray through the subtree still visits it";
+}
+
+// The traversal accumulates child_world = parent_world * localTransform top-down; nested transforms must agree with
+// the leaf's worldMatrix() and place the hit in world space. Translation outside rotation is non-commuting, so a
+// reversed multiplication order places the quad elsewhere and fails the hit.
+TEST(PickerTest, APickAccumulatesNestedTransforms)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+    auto translate = vn::make_shared<vn::graphics::MatrixTransform>();
+    translate->setMatrix(vn::math::translate(2.0, 3.0, 0.0));
+    auto rotate = vn::make_shared<vn::graphics::MatrixTransform>();
+    rotate->setMatrix(vn::math::rotate(vn::math::Vec3d(0.0, 0.0, 1.0), vn::math::PI_HALF));
+    translate->addChild(rotate);
+    auto quad = makeQuad(0.0, 1.0, 0.0, 1.0, u8"nested");
+    rotate->addChild(quad);
+    root->addChild(translate);
+
+    // Local (0.6, 0.4) rotates to (-0.4, 0.6), then translates to (1.6, 3.6).
+    auto camera = makeCamera(Vec3d(1.6, 3.6, 0.0));
+    const vn::graphics::RayIntersectionResult hit =
+      vn::graphics::Picker(camera.get(), &scene, Vec2i(800, 600)).pick(centreX(800), centreY(600));
+    ASSERT_TRUE(hit.hit);
+    EXPECT_EQ(hit.geometry, quad);
+    EXPECT_EQ(hit.triangleIndex, 0U);
+    EXPECT_NEAR(hit.point.x, 1.6, 1e-6);
+    EXPECT_NEAR(hit.point.y, 3.6, 1e-6);
+    EXPECT_NEAR(hit.point.z, 0.0, 1e-6);
+    EXPECT_NEAR(hit.normal.z, 1.0, 1e-6);
 }
 
 // The layer mask is the CALLER's: the framework adds no bits, so a tool can exclude its own highlight overlay and the
@@ -461,4 +546,35 @@ TEST(PickerTest, ALinePickSupportsLineStripsAndIgnoresTrianglePrimitives)
     ASSERT_TRUE(hit.hit);
     EXPECT_EQ(hit.geometry, strip);
     EXPECT_EQ(hit.segmentIndex, 1u);
+}
+
+// The line walk has the same hierarchical reject: a far branch whose cached box misses the ray is not entered, while
+// the leaf's tolerance-aware slab reject still finds a segment near the pointer.
+TEST(PickerTest, ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+    root->addChild(makeLines({ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f }, { 0u, 1u }, u8"near"));
+
+    auto far = vn::make_shared<CountingGroup>();
+    far->transform = vn::math::translate(100.0, 0.0, 0.0);
+    auto inner = vn::make_shared<CountingGroup>();
+    inner->addChild(makeLines({ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f }, { 0u, 1u }, u8"far"));
+    far->addChild(inner);
+    root->addChild(far);
+
+    ASSERT_TRUE(far->subtreeBounds().has_value());
+    inner->matrix_calls = 0;
+
+    auto camera = makeCamera(Vec3d(0.5, 0.0, 0.0), 5.0);
+    const vn::graphics::Picker picker(camera.get(), &scene, Vec2i(800, 800));
+    const vn::graphics::LineIntersectionResult hit = picker.pickLine(centreX(800), centreY(800), 2.0);
+    ASSERT_TRUE(hit.hit);
+    EXPECT_EQ(hit.geometry->name(), u8"near");
+    EXPECT_EQ(inner->matrix_calls, 0u) << "the far branch's box does not reach the tolerant ray";
+
+    // The tolerance is real at the near geometry too: two pixels off the line still hits with radius 4.
+    const double off_y = centreY(800) - 2.0;
+    EXPECT_TRUE(picker.pickLine(centreX(800), off_y, 4.0).hit);
 }

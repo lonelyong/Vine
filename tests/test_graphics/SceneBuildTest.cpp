@@ -23,6 +23,7 @@
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/ColorMaterial.hpp>
+#include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/models/Material.hpp>
 #include <vine/models/Model.hpp>
@@ -220,6 +221,83 @@ TEST(SceneBuildTest, AMeshUsedTwiceIsOneAllocationBehindTwoLeaves)
     ASSERT_NE(first_positions, nullptr);
     ASSERT_NE(second_positions, nullptr);
     EXPECT_EQ(first_positions->values.get(), second_positions->values.get()) << "the vertex data is ONE allocation, shared by both leaves";
+}
+
+TEST(SceneBuildTest, ASharedEntryIsConvertedOnceAndClonedForEachPlacement)
+{
+    // A node referenced twice has two leaves over the same entry. The entry's streams are converted once (a polygon
+    // mesh's triangulation is new data, so sharing it proves the clone came from one template rather than from two
+    // conversions), and the two leaves still share every buffer.
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
+    quad->setPositions({ vn::math::Vec3f{ 0.0F, 0.0F, 0.0F }, vn::math::Vec3f{ 1.0F, 0.0F, 0.0F },
+                         vn::math::Vec3f{ 1.0F, 1.0F, 0.0F }, vn::math::Vec3f{ 0.0F, 1.0F, 0.0F } });
+    quad->setName(u8"quad");
+    auto material = vn::make_shared<PbrMaterial>(vn::Colorf(0.8F, 0.3F, 0.2F, 1.0F), 0.0F, 0.4F, 0.35F);
+    material->setName(u8"paint");
+
+    Model       model;
+    Model::Node root;
+    root.name     = u8"root";
+    root.children = { 1U, 2U };
+    Model::Node left;
+    left.name   = u8"left";
+    left.meshes = { 0U };
+    Model::Node right;
+    right.name      = u8"right";
+    right.transform = vn::math::translate<double>(5.0, 0.0, 0.0);
+    right.meshes    = { 0U };
+    model.setNodes({ root, left, right });
+    model.setRoot(0U);
+    Model::Entry entry;
+    entry.mesh     = quad;
+    entry.material = material;
+    model.setMeshes({ entry });
+
+    const vn::graphics::SceneBuild scene = sceneFromModel(model);
+    ASSERT_NE(scene.root, nullptr);
+    ASSERT_EQ(scene.geometries, 2U);
+    const auto* group = dynamic_cast<const Group*>(scene.root.get());
+    ASSERT_NE(group, nullptr);
+    ASSERT_EQ(group->children().size(), 2U);
+    const Geometry* first  = firstGeometry(*dynamic_cast<const Group*>(group->children()[0].get()));
+    const Geometry* second = firstGeometry(*dynamic_cast<const Group*>(group->children()[1].get()));
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_NE(first, second);
+    ASSERT_NE(first->buffer(0U), nullptr);
+    ASSERT_NE(second->buffer(0U), nullptr);
+    EXPECT_EQ(first->buffer(0U)->values.get(), second->buffer(0U)->values.get());
+    ASSERT_TRUE(first->primitive(0U)->isIndexed());
+    ASSERT_TRUE(second->primitive(0U)->isIndexed());
+    EXPECT_EQ(first->primitive(0U)->indices.span().data(), second->primitive(0U)->indices.span().data())
+      << "one triangulation behind both placements";
+    EXPECT_EQ(first->name(), vn::String(u8"quad"));
+    EXPECT_EQ(second->name(), vn::String(u8"quad"));
+    EXPECT_EQ(first->material(), second->material());
+    EXPECT_EQ(second->material().name(), vn::String(u8"paint"));
+    EXPECT_FLOAT_EQ(first->opacity(), 0.35F);
+    EXPECT_FLOAT_EQ(second->opacity(), 0.35F);
+}
+
+TEST(SceneBuildTest, ASharedRefusedEntryIsCountedForEveryPlacement)
+{
+    auto        invalid = vn::make_shared<TriangleMesh>(); // no positions/indices: refused by the converter
+    Model       model;
+    Model::Node root;
+    root.children = { 1U, 2U };
+    Model::Node first;
+    first.meshes = { 0U };
+    Model::Node second;
+    second.meshes = { 0U };
+    model.setNodes({ root, first, second });
+    model.setRoot(0U);
+    Model::Entry entry;
+    entry.mesh = invalid;
+    model.setMeshes({ entry });
+
+    const vn::graphics::SceneBuild scene = sceneFromModel(model);
+    EXPECT_EQ(scene.geometries, 0U);
+    EXPECT_EQ(scene.skipped_meshes, 2U) << "both placements still report the refused entry";
 }
 
 TEST(SceneBuildTest, TheThreeSourceMaterialsBecomePbrFactorsAndPbrOpacityBecomesLeafOpacity)

@@ -246,13 +246,28 @@ class BrepSelection {
     template <typename Visitor>
     void forEachSelectedElement(const PlacedBody& owner, const ElementKind kind, Visitor&& visitor) const
     {
-        const auto found = findOwner(owner);
-        if (found == elements_.end()) {
-            return;
-        }
-        for (const vn::brep::ElementId id : found->second.elements[kindIndex(kind)]) {
+        for (const vn::brep::ElementId id : selectedElementIds(owner, kind)) {
             visitor(id);
         }
+    }
+
+    /**
+     * @brief Returns the stored element ids of one owner/kind without copying them.
+     *
+     * @details
+     * - The ids are sorted ascending and the borrowed span stays valid until the selection mutates; it is the
+     *   zero-copy input for bulk display-map queries.
+     *
+     * @param owner Placed body owner context.
+     * @param kind  Element kind.
+     * @return Borrowed element ids, empty when the owner/kind has no selection.
+     */
+    [[nodiscard]] std::span<const vn::brep::ElementId> selectedElementIds(const PlacedBody& owner,
+                                                                          ElementKind kind) const noexcept
+    {
+        const auto found = findOwner(owner);
+        return found != elements_.end() ? std::span<const vn::brep::ElementId>(found->second.elements[kindIndex(kind)])
+                                        : std::span<const vn::brep::ElementId>{};
     }
 
     /// @return True when no element of any kind is selected.
@@ -983,14 +998,25 @@ inline SelectionChange BrepSelection::pruneHidden(
                     continue;
                 }
                 const std::size_t before = ids.size();
-                const vn::brep::OccurrencePath& occurrence = it->first.occurrence;
-                const vn::brep::PartId         part       = it->first.part;
-                const vn::brep::BodyId         body       = it->first.body;
-                std::erase_if(ids, [&](const vn::brep::ElementId id) {
-                    return !map.anyPlacement(occurrence, part, body, kind, id, [&](const std::uint32_t placement) {
-                        return placement < visible.size() && visible[placement];
-                    });
-                });
+                std::vector<char> kept(ids.size(), 0);
+                map.forEachElementPlacements(
+                  it->first, kind, ids, [&](const std::uint32_t placement, const BrepDisplayRange& range) {
+                      if (placement >= visible.size() || !visible[placement]) {
+                          return;
+                      }
+                      // ids is sorted, so the visitor's stable element id names its slot in the selection span.
+                      const auto id = std::lower_bound(ids.begin(), ids.end(), range.element);
+                      if (id != ids.end() && *id == range.element) {
+                          kept[static_cast<std::size_t>(id - ids.begin())] = 1;
+                      }
+                  });
+                std::size_t write = 0u;
+                for (std::size_t read = 0u; read < ids.size(); ++read) {
+                    if (kept[read] != 0) {
+                        ids[write++] = ids[read];
+                    }
+                }
+                ids.resize(write);
                 if (ids.size() != before) {
                     element_counts_[index] -= before - ids.size();
                     change.markDomainChanged(selectionDomainOf(kind));

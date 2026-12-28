@@ -213,6 +213,156 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
 }
 
 /**
+ * @brief Conservative world-space rejection of one container subtree against a triangle ray.
+ *
+ * @details
+ * - The container's cached `subtreeBounds()` is kept in its own frame; placing it once with the traversal's
+ *   accumulated world matrix gives the box of everything below. A ray that misses that box cannot touch a triangle
+ *   of the subtree and a miss costs no leaf traversal (`G10`).
+ * - A subtree whose bounds are unknown (a custom node that answers only in world space) or empty answers "may hit":
+ *   the walk stays correct for every node kind, and only loses pruning where it has no trusted box.
+ *
+ * @param node  Container to test; borrowed.
+ * @param world Accumulated world matrix of @p node.
+ * @param ray   World-space ray.
+ * @return true when the subtree may contain a hit.
+ */
+bool nodeMayHitTriangleRay(const Node& node, const Mat4d& world, const vn::geom::spatial::Rayd& ray)
+{
+    const std::optional<Aabbd> local_bounds = node.subtreeBounds();
+    if (!local_bounds.has_value() || !local_bounds->isValid()) {
+        return true;
+    }
+    const Aabbd world_bounds = local_bounds->transformed(world);
+    if (!world_bounds.isValid()) {
+        return true;
+    }
+    vn::geom::spatial::RayHitd hit;
+    return world_bounds.intersectWith(ray, hit);
+}
+
+/**
+ * @brief Conservative rejection of an axis-aligned box for a tolerant line query.
+ *
+ * @details
+ * - A line hit may lie outside the exact zero-thickness ray, so the box is inflated by the tolerance at its farthest
+ *   point along the ray before the slab test. For any point inside the box with a non-negative ray projection `t`,
+ *   `t <= t_far`; a monotone tolerance satisfies `radiusAt(t) <= radiusAt(max(0, t_far))`, so inflating by that one
+ *   value contains every point that can hit while staying tighter than a bounding sphere on an elongated chunk.
+ * - Non-negative screen-derived tolerance coefficients are clamped to zero here, so a direct caller's negative field
+ *   cannot shrink the inflation below the exact walk's acceptance radius.
+ *
+ * @param local_bounds Box in the geometry's/placement's local frame.
+ * @param world        Placement of @p local_bounds.
+ * @param ray          World-space ray (unit direction).
+ * @param tolerance    World tolerance attached to the ray.
+ * @return true when the placed box may contain a segment within @p tolerance.
+ */
+bool lineBoxMayHit(const Aabbd& local_bounds, const Mat4d& world, const vn::geom::spatial::Rayd& ray,
+                   const LinePickTolerance& tolerance)
+{
+    if (!local_bounds.isValid()) {
+        return true;
+    }
+    const Aabbd world_bounds = local_bounds.transformed(world);
+    if (!world_bounds.isValid()) {
+        return true;
+    }
+    const vn::math::Point3d center = world_bounds.center();
+    const auto              size   = world_bounds.size();
+    const Vec3d             origin(ray.origin.x, ray.origin.y, ray.origin.z);
+    const Vec3d             direction(ray.direction.x, ray.direction.y, ray.direction.z);
+    const Vec3d             to_center(center.x - origin.x, center.y - origin.y, center.z - origin.z);
+    const double            half_x = 0.5 * size.x;
+    const double            half_y = 0.5 * size.y;
+    const double            half_z = 0.5 * size.z;
+    const double            t_far  = to_center.dot(direction) + std::abs(direction.x) * half_x +
+                                     std::abs(direction.y) * half_y + std::abs(direction.z) * half_z;
+    const double            radius = std::max(0.0, tolerance.constant) +
+                                     std::max(0.0, tolerance.per_distance) * std::max(0.0, t_far);
+    const vn::math::Point3d minimum = world_bounds.min();
+    const vn::math::Point3d maximum = world_bounds.max();
+    const Aabbd             inflated(vn::math::Point3d(minimum.x - radius, minimum.y - radius, minimum.z - radius),
+                                     vn::math::Point3d(maximum.x + radius, maximum.y + radius, maximum.z + radius));
+    vn::geom::spatial::RayHitd hit;
+    return inflated.intersectWith(ray, hit);
+}
+
+/**
+ * @brief Conservative world-space rejection of one container subtree against a tolerant line query.
+ *
+ * @param node      Container to test; borrowed.
+ * @param world     Accumulated world matrix of @p node.
+ * @param ray       World-space ray.
+ * @param tolerance World tolerance attached to the ray.
+ * @return true when the node's subtree may contain a line hit within tolerance.
+ */
+bool nodeMayHitLineRay(const Node& node, const Mat4d& world, const vn::geom::spatial::Rayd& ray,
+                       const LinePickTolerance& tolerance)
+{
+    const std::optional<Aabbd> local_bounds = node.subtreeBounds();
+    return !local_bounds.has_value() || lineBoxMayHit(*local_bounds, world, ray, tolerance);
+}
+
+/**
+ * @brief Walks the visible geometry leaves under a node, applying the collection's folding gates once.
+ *
+ * @details
+ * - ONE place states the walk every scene query shares: visibility, folded opacity, subtree layer union, resolved
+ *   layers, top-down world accumulation and container bounds pruning. A Geometry leaf must match the layer mask; a
+ *   container stands for structure and is never pruned by the mask, only its subtree union gate applies.
+ * - The placement is accumulated as `child_world = parent_world * localTransformMatrix()`, one product per node,
+ *   instead of a `worldMatrix()` ancestor walk per leaf. A container's cached `subtreeBounds()` is tested in world
+ *   space before its children are entered; a Geometry leaf leaves its own bounds test to the geometry query, which
+ *   also knows the per-primitive and per-instance placements and the lazy draw tree.
+ * - A container whose subtree bounds are unknown or empty is not pruned, so the walk stays sound for every node kind.
+ *
+ * @tparam NodeMayHit     Callable `(const Node&, const Mat4d&) -> bool` answering whether a container may contain a hit.
+ * @tparam VisitGeometry  Callable `(const sptr<Geometry>&, const Mat4d&)` receiving each matching leaf and its world.
+ * @param node              Subtree root; null is ignored.
+ * @param parent_world      Accumulated world transform of @p node's parent.
+ * @param inherited_layers  Layers inherited from ancestors (kDefaultLayer at the top).
+ * @param layer_mask        Layers this query picks.
+ * @param inherited_opacity Opacity folded above @p node (Scene::opacity() at the top).
+ * @param node_may_hit      Container bounds reject.
+ * @param visit_geometry    Leaf callback.
+ */
+template <typename NodeMayHit, typename VisitGeometry>
+void walkPickableGeometry(const sptr<Node>& node, const Mat4d& parent_world, const std::uint32_t inherited_layers,
+                          const std::uint32_t layer_mask, const float inherited_opacity,
+                          const NodeMayHit& node_may_hit, VisitGeometry&& visit_geometry)
+{
+    if (node == nullptr || !node->isVisible()) {
+        return;
+    }
+    // A FULLY FADED SUBTREE IS NOT PICKED: the fold multiplies every ancestor's multiplier into this value, so a zero
+    // is zero for everything below (see the bake's own prune) - a faded-out part must not catch clicks.
+    const float opacity = inherited_opacity * node->opacity();
+    if (opacity <= 0.0F) {
+        return;
+    }
+    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0u) {
+        return; // no resolved layer in this subtree can match: skip it whole (see Node::subtreeLayerUnion)
+    }
+    const std::uint32_t layers = node->layers().value_or(inherited_layers);
+    const Mat4d         world  = parent_world * node->localTransformMatrix();
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+        if ((layers & layer_mask) == 0u) {
+            return;
+        }
+        visit_geometry(geometry, world);
+        return;
+    }
+    const auto* group = obj_cast<Group>(node.get());
+    if (group == nullptr || !node_may_hit(*node, world)) {
+        return;
+    }
+    for (const auto& child : group->children()) {
+        walkPickableGeometry(child, world, layers, layer_mask, opacity, node_may_hit, visit_geometry);
+    }
+}
+
+/**
  * @brief Builds the world-space hit record for a triangle that was hit.
  *
  * @param a               Triangle vertex A (local).
@@ -366,160 +516,6 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
     }
     return walk;
 }
-
-/**
- * @brief Recursively keeps the closest hit of a ray over a node subtree.
- *
- * @param ray                The ray.
- * @param node               Node to traverse.
- * @param inherited_layers   Layers @p node inherits from its ancestors (kDefaultLayer at the top).
- * @param layer_mask         Layers this query picks (see Node::setLayers).
- * @param inherited_opacity  Opacity folded above @p node (Scene::opacity() at the top); a subtree that multiplies to
- *                           zero is not picked, exactly as it is not drawn.
- * @param best               Closest intersection found so far (in/out).
- */
-void intersectNode(const vn::geom::spatial::Rayd& ray,
-                   const sptr<Node>&             node,
-                   std::uint32_t                 inherited_layers,
-                   std::uint32_t                 layer_mask,
-                   float                         inherited_opacity,
-                   RayIntersectionResult&        best)
-{
-    if (node == nullptr || !node->isVisible()) {
-        return;
-    }
-    // A FULLY FADED SUBTREE IS NOT PICKED: the fold multiplies every ancestor's multiplier into this value, so a zero
-    // is zero for everything below (see the bake's own prune) - a faded-out part must not catch clicks.
-    const float opacity = inherited_opacity * node->opacity();
-    if (opacity <= 0.0F) {
-        return;
-    }
-    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
-        return; // no resolved layer in this subtree can match: skip it whole (see Node::subtreeLayerUnion)
-    }
-    const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
-        // The content selection, taken at the drawn node like the collection walk (see
-        // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
-        if ((layers & layer_mask) == 0) {
-            return;
-        }
-        // Leaf geometry: test against its data placed by the ancestor
-        // MatrixTransform chain.
-        const Mat4d world = node->worldMatrix();
-        forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
-            if (hit.distance < best.distance) {
-                best = std::move(hit);
-            }
-        });
-        return;
-    }
-    if (const auto* group = obj_cast<Group>(node.get())) {
-        for (const auto& child : group->children()) {
-            intersectNode(ray, child, layers, layer_mask, opacity, best);
-        }
-    }
-}
-
-/**
- * @brief Recursively collects the closest hit of each geometry in a subtree.
- *
- * @param ray              The ray.
- * @param node             Node to traverse.
- * @param inherited_layers Layers @p node inherits from its ancestors (kDefaultLayer at the top).
- * @param layer_mask       Layers this query picks (see Node::setLayers).
- * @param out              Output result list (one entry per geometry that was hit).
- */
-void collectNodeNearest(const vn::geom::spatial::Rayd& ray,
-                        const sptr<Node>&             node,
-                        std::uint32_t                 inherited_layers,
-                        std::uint32_t                 layer_mask,
-                        float                         inherited_opacity,
-                        std::vector<RayIntersectionResult>& out)
-{
-    if (node == nullptr || !node->isVisible()) {
-        return;
-    }
-    const float opacity = inherited_opacity * node->opacity();
-    if (opacity <= 0.0F) {
-        return; // fully faded: neither drawn nor picked (see intersectNode)
-    }
-    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
-        return;
-    }
-    const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
-        // The content selection, taken at the drawn node like the collection walk (see
-        // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
-        if ((layers & layer_mask) == 0) {
-            return;
-        }
-        const Mat4d           world = node->worldMatrix();
-        RayIntersectionResult best;
-        forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
-            if (hit.distance < best.distance) {
-                best = std::move(hit);
-            }
-        });
-        if (best.hit) {
-            out.push_back(std::move(best));
-        }
-        return;
-    }
-    if (const auto* group = obj_cast<Group>(node.get())) {
-        for (const auto& child : group->children()) {
-            collectNodeNearest(ray, child, layers, layer_mask, opacity, out);
-        }
-    }
-}
-
-/**
- * @brief Recursively collects every triangle hit over a node subtree.
- *
- * @param ray              The ray.
- * @param node             Node to traverse.
- * @param inherited_layers Layers @p node inherits from its ancestors (kDefaultLayer at the top).
- * @param layer_mask       Layers this query picks (see Node::setLayers).
- * @param out              Output result list (multiple entries per geometry possible).
- */
-void collectNodeHits(const vn::geom::spatial::Rayd& ray,
-                     const sptr<Node>&             node,
-                     std::uint32_t                 inherited_layers,
-                     std::uint32_t                 layer_mask,
-                     float                         inherited_opacity,
-                     std::vector<RayIntersectionResult>& out)
-{
-    if (node == nullptr || !node->isVisible()) {
-        return;
-    }
-    const float opacity = inherited_opacity * node->opacity();
-    if (opacity <= 0.0F) {
-        return; // fully faded: neither drawn nor picked (see intersectNode)
-    }
-    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
-        return;
-    }
-    const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
-        // The content selection, taken at the drawn node like the collection walk (see
-        // Scene::collectDrawItems): a container stands for structure, so it is never pruned.
-        if ((layers & layer_mask) == 0) {
-            return;
-        }
-        const Mat4d world = node->worldMatrix();
-        forEachTriangleHit(geometry, ray, world, HitPolicy::kAll, [&](RayIntersectionResult hit) {
-            RayIntersectionResult copy = std::move(hit);
-            out.push_back(std::move(copy));
-        });
-        return;
-    }
-    if (const auto* group = obj_cast<Group>(node.get())) {
-        for (const auto& child : group->children()) {
-            collectNodeHits(ray, child, layers, layer_mask, opacity, out);
-        }
-    }
-}
-
 
 /**
  * @brief Computes the closest approach between a ray and one world-space segment.
@@ -694,38 +690,6 @@ double closestLocalRaySegment(const Vec3d& origin,
 }
 
 /**
- * @brief Rejects a line geometry whose transformed local bounds cannot contain a hit under @p tolerance.
- *
- * @details
- * - Conservative bounding-sphere test: for any point P inside the box, its closest ray parameter is at most
- *   `t_c + R` and its distance to the ray is at least `d - R`, where `C` is the box center, `R` its half-diagonal,
- *   `d` the ray-to-C distance and `t_c` the clamped projection of `C - ray.origin` onto the unit ray direction.
- */
-bool lineBoundsMayHit(const Aabbd& local_bounds,
-                      const Mat4d& placement,
-                      const vn::geom::spatial::Rayd& ray,
-                      const LinePickTolerance& tolerance)
-{
-    if (!local_bounds.isValid()) {
-        return true;
-    }
-    const Aabbd world_bounds = local_bounds.transformed(placement);
-    if (!world_bounds.isValid()) {
-        return true;
-    }
-    const vn::math::Point3d center_point = world_bounds.center();
-    const auto              size         = world_bounds.size();
-    const Vec3d             center(center_point.x, center_point.y, center_point.z);
-    const Vec3d             origin(ray.origin.x, ray.origin.y, ray.origin.z);
-    const Vec3d             direction(ray.direction.x, ray.direction.y, ray.direction.z);
-    const double            radius = 0.5 * std::sqrt(size.x * size.x + size.y * size.y + size.z * size.z);
-    const Vec3d             to_center = center - origin;
-    const double            t_center  = std::max(0.0, to_center.dot(direction));
-    const double            distance  = (to_center - direction * t_center).length();
-    return distance <= radius + tolerance.radiusAt(t_center + radius);
-}
-
-/**
  * @brief Walks every line/segment primitive of @p geometry and reports each hit within @p tolerance.
  *
  * @details
@@ -734,9 +698,8 @@ bool lineBoundsMayHit(const Aabbd& local_bounds,
  *   endpoints of every segment. A conformal placement preserves closest-point pairs and scales distances by one
  *   factor, so its local distance is multiplied back by that factor before the world tolerance test; non-conformal
  *   placements take the exact world-space walk.
- * - The geometry's cached local bounds give a conservative world-space bounding-sphere rejection before any
- *   segment is read, which keeps chunks far from the pointer out of the walk (spatial chunking makes those boxes
- *   tight).
+ * - The geometry's cached local bounds give a conservative tolerance-aware slab rejection before any segment is
+ *   read, which keeps chunks far from the pointer out of the walk (spatial chunking makes those boxes tight).
  *
  * @param geometry  Geometry to intersect.
  * @param ray       World-space ray.
@@ -804,7 +767,7 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
             visit(hit);
         };
         const auto walk = [&](const Mat4d& placement, const std::uint32_t instance) {
-            if (!lineBoundsMayHit(local_bounds, placement, ray, tolerance)) {
+            if (!lineBoxMayHit(local_bounds, placement, ray, tolerance)) {
                 return;
             }
             Mat4d inv = placement;
@@ -872,55 +835,6 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
     }
 }
 
-/**
- * @brief Recursively keeps the closest line hit of a ray over a node subtree.
- *
- * @param ray                The ray.
- * @param node               Node to traverse.
- * @param inherited_layers   Layers @p node inherits from its ancestors (kDefaultLayer at the top).
- * @param layer_mask         Layers this query picks.
- * @param inherited_opacity  Opacity folded above @p node.
- * @param tolerance          Screen-derived world tolerance.
- * @param best               Closest line intersection found so far (in/out).
- */
-void intersectLineNode(const vn::geom::spatial::Rayd& ray,
-                       const sptr<Node>&              node,
-                       std::uint32_t                  inherited_layers,
-                       std::uint32_t                  layer_mask,
-                       float                          inherited_opacity,
-                       const LinePickTolerance&       tolerance,
-                       LineIntersectionResult&        best)
-{
-    if (node == nullptr || !node->isVisible()) {
-        return;
-    }
-    const float opacity = inherited_opacity * node->opacity();
-    if (opacity <= 0.0F) {
-        return;
-    }
-    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
-        return;
-    }
-    const std::uint32_t layers = node->layers().value_or(inherited_layers);
-    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
-        if ((layers & layer_mask) == 0) {
-            return;
-        }
-        const Mat4d world = node->worldMatrix();
-        forEachLineHit(geometry, ray, world, tolerance, [&](LineIntersectionResult hit) {
-            if (hit.distance < best.distance) {
-                best = std::move(hit);
-            }
-        });
-        return;
-    }
-    if (const auto* group = obj_cast<Group>(node.get())) {
-        for (const auto& child : group->children()) {
-            intersectLineNode(ray, child, layers, layer_mask, opacity, tolerance, best);
-        }
-    }
-}
-
 } // namespace
 
 RayIntersectionResult RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world)
@@ -976,12 +890,23 @@ RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::R
         return best;
     }
     if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
-        intersectNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), best);
+        walkPickableGeometry(
+          root, Mat4d(), kDefaultLayer, layer_mask, scene->opacity(),
+          [&](const Node& node, const Mat4d& world) { return nodeMayHitTriangleRay(node, world, ray); },
+          [&](const sptr<Geometry>& geometry, const Mat4d& world) {
+              forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
+                  if (hit.distance < best.distance) {
+                      best = std::move(hit);
+                  }
+              });
+          });
     }
     return best;
 }
 
-std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, Mode mode, std::uint32_t layer_mask)
+std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::geom::spatial::Rayd& ray,
+                                                                       rptr<Scene> scene, Mode mode,
+                                                                       std::uint32_t layer_mask)
 {
     std::vector<RayIntersectionResult> results;
     if (scene == nullptr) {
@@ -993,14 +918,29 @@ std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::
         return results;
     }
     if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
-        if (mode == Mode::Nearest) {
-            collectNodeNearest(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
-        }
-        else {
-            collectNodeHits(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
-        }
+        walkPickableGeometry(
+          root, Mat4d(), kDefaultLayer, layer_mask, scene->opacity(),
+          [&](const Node& node, const Mat4d& world) { return nodeMayHitTriangleRay(node, world, ray); },
+          [&](const sptr<Geometry>& geometry, const Mat4d& world) {
+              if (mode == Mode::Nearest) {
+                  RayIntersectionResult best;
+                  forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
+                      if (hit.distance < best.distance) {
+                          best = std::move(hit);
+                      }
+                  });
+                  if (best.hit) {
+                      results.push_back(std::move(best));
+                  }
+                  return;
+              }
+              forEachTriangleHit(geometry, ray, world, HitPolicy::kAll, [&](RayIntersectionResult hit) {
+                  results.push_back(std::move(hit));
+              });
+          });
     }
-    std::sort(results.begin(), results.end(), [](const RayIntersectionResult& lhs, const RayIntersectionResult& rhs) { return lhs.distance < rhs.distance; });
+    std::sort(results.begin(), results.end(),
+              [](const RayIntersectionResult& lhs, const RayIntersectionResult& rhs) { return lhs.distance < rhs.distance; });
     return results;
 }
 
@@ -1031,7 +971,16 @@ LineIntersectionResult RayIntersection::intersectSceneLine(const vn::geom::spati
         return best;
     }
     if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
-        intersectLineNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), tolerance, best);
+        walkPickableGeometry(
+          root, Mat4d(), kDefaultLayer, layer_mask, scene->opacity(),
+          [&](const Node& node, const Mat4d& world) { return nodeMayHitLineRay(node, world, ray, tolerance); },
+          [&](const sptr<Geometry>& geometry, const Mat4d& world) {
+              forEachLineHit(geometry, ray, world, tolerance, [&](LineIntersectionResult hit) {
+                  if (hit.distance < best.distance) {
+                      best = std::move(hit);
+                  }
+              });
+          });
     }
     return best;
 }

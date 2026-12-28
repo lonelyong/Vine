@@ -76,6 +76,20 @@ planBrepPlacementHighlights(const BrepSelection& selection, const BrepDisplayMap
         std::size_t        selected_ranges{ 0 };
     };
 
+    // Visibility is a placement fact, not an element fact: one selection with many elements on the same placement
+    // must not repeat the view's parent-chain visibility walk for every element.
+    std::vector<std::optional<bool>> visibility(map.placements().size());
+    const auto                        placement_visible = [&](const std::uint32_t placement) {
+        if (placement >= visibility.size()) {
+            return false;
+        }
+        std::optional<bool>& cached = visibility[placement];
+        if (!cached.has_value()) {
+            cached = visible(placement);
+        }
+        return *cached;
+    };
+
     std::vector<Entry>                                 entries;
     std::unordered_map<std::uint32_t, std::size_t>     by_placement;
     const auto entry_for = [&](const std::uint32_t placement) -> Entry& {
@@ -91,7 +105,7 @@ planBrepPlacementHighlights(const BrepSelection& selection, const BrepDisplayMap
         return entries.back();
     };
     const auto mark_all = [&](const std::uint32_t placement) {
-        if (!visible(placement) || map.placementRanges(placement).empty()) {
+        if (!placement_visible(placement) || map.placementRanges(placement).empty()) {
             return;
         }
         Entry& entry = entry_for(placement);
@@ -119,21 +133,20 @@ planBrepPlacementHighlights(const BrepSelection& selection, const BrepDisplayMap
                 });
                 continue;
             }
-            selection.forEachSelectedElement(owner, kind, [&](const vn::brep::ElementId element) {
-                map.forEachElementPlacement(owner, kind, element, [&](const std::uint32_t placement,
-                                                                       const BrepDisplayRange& range) {
-                    if (!visible(placement) || map.placementRanges(placement).empty()) {
-                        return;
-                    }
-                    Entry& entry = entry_for(placement);
-                    if (entry.highlight.state == HighlightState::All) {
-                        return;
-                    }
-                    entry.highlight.state = HighlightState::Partial;
-                    entry.highlight.spans.push_back(HighlightSpan{ range.first_ordinal, range.count });
-                    ++entry.selected_ranges;
-                });
-            });
+            map.forEachElementPlacements(
+              owner, kind, selection.selectedElementIds(owner, kind),
+              [&](const std::uint32_t placement, const BrepDisplayRange& range) {
+                  if (!placement_visible(placement) || map.placementRanges(placement).empty()) {
+                      return;
+                  }
+                  Entry& entry = entry_for(placement);
+                  if (entry.highlight.state == HighlightState::All) {
+                      return;
+                  }
+                  entry.highlight.state = HighlightState::Partial;
+                  entry.highlight.spans.push_back(HighlightSpan{ range.first_ordinal, range.count });
+                  ++entry.selected_ranges;
+              });
         }
     });
 
@@ -307,7 +320,7 @@ inline void BrepHighlight::removeHighlight()
 inline void BrepHighlight::removeOverlays()
 {
     for (const auto& node : overlay_nodes_) {
-        auto* group = node != nullptr ? dynamic_cast<vn::graphics::Group*>(node->parent()) : nullptr;
+        auto* group = node != nullptr ? vn::obj_cast<vn::graphics::Group>(node->parent()) : nullptr;
         if (group != nullptr) {
             group->removeChild(node.get());
         }
@@ -320,7 +333,7 @@ inline void BrepHighlight::collectSubtreeLeaves(
   vn::graphics::Node& node, const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
   std::vector<vn::sptr<vn::graphics::Geometry>>& out)
 {
-    auto* group = dynamic_cast<vn::graphics::Group*>(&node);
+    auto* group = vn::obj_cast<vn::graphics::Group>(&node);
     if (group == nullptr) {
         return;
     }
@@ -410,14 +423,14 @@ inline vn::graphics::Group* BrepHighlight::overlayParent(const BrepHighlightCont
     if (leaf == nullptr) {
         return nullptr;
     }
-    if (auto* parent = dynamic_cast<vn::graphics::Group*>(leaf->parent()); parent != nullptr) {
+    if (auto* parent = vn::obj_cast<vn::graphics::Group>(leaf->parent()); parent != nullptr) {
         return parent;
     }
     if (node < context.face_nodes.size() && context.face_nodes[node] != nullptr) {
-        return dynamic_cast<vn::graphics::Group*>(context.face_nodes[node].get());
+        return vn::obj_cast<vn::graphics::Group>(context.face_nodes[node].get());
     }
     if (node < context.edge_nodes.size() && context.edge_nodes[node] != nullptr) {
-        return dynamic_cast<vn::graphics::Group*>(context.edge_nodes[node].get());
+        return vn::obj_cast<vn::graphics::Group>(context.edge_nodes[node].get());
     }
     return nullptr;
 }

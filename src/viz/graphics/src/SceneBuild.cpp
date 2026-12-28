@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -39,6 +40,40 @@ float roughnessFromShininess(float shininess) noexcept
 }
 
 /**
+ * @brief Creates one placement Geometry from an already-converted source geometry of the same entry.
+ *
+ * @details
+ * - A scene graph is a strict tree, so one entry placed by several nodes needs several Geometry leaves; the DATA is
+ *   shared, not copied: every attribute channel and primitive is copied as a value that keeps the same buffers.
+ * - Reusing the entry's first leaf as a template is what keeps `SceneBuild` from validating a shared mesh (and
+ *   triangulating a polygon mesh) once per placement: one conversion, N leaves. The derived caches (local bounds,
+ *   pick tree) start fresh per leaf because each Geometry owns its own revision and lifetime.
+ *
+ * @param prototype Configured leaf of the entry (name, material, program, opacity and streams already set).
+ * @return A new leaf reading the same streams.
+ */
+sptr<Geometry> cloneGeometryPlacement(const Geometry& prototype)
+{
+    auto clone = vn::make_shared<Geometry>();
+    for (const std::uint32_t location : prototype.bufferLocations()) {
+        if (const AttributeChannel* channel = prototype.buffer(location); channel != nullptr) {
+            clone->addBuffer(location, *channel);
+        }
+    }
+    // addBuffer() installs the default triangle draw when positions arrive; the source's primitives are the whole
+    // draw set, so clear the placeholder before copying them one for one.
+    clone->clearPrimitives();
+    for (const Primitive& primitive : prototype.primitives()) {
+        clone->addPrimitive(primitive);
+    }
+    clone->setName(prototype.name());
+    clone->setMaterial(prototype.material());
+    clone->setProgram(prototype.program());
+    clone->setOpacity(prototype.opacity());
+    return clone;
+}
+
+/**
  * @brief One conversion's state: the model, the result being filled and the caches that make it a tree.
  *
  * @details
@@ -49,12 +84,70 @@ float roughnessFromShininess(float shininess) noexcept
  *   second visit and counted.
  */
 struct Conversion {
-    const vn::models::Model&                                     model;
-    SceneBuild&                                                  scene;
+    const vn::models::Model&                                        model;
+    SceneBuild&                                                     scene;
     /// One flag per model entry; null includes every entry.
-    const std::vector<bool>*                                     included{ nullptr };
+    const std::vector<bool>*                                        included{ nullptr };
     std::unordered_map<const vn::models::Material*, sptr<Material>> materials;
-    std::vector<bool>                                              on_path;
+    /// One conversion per model entry, so a shared mesh is validated/triangulated once and every placement clones the
+    /// data streams instead of repeating the work. The optional distinguishes "not tried yet" from a refused mesh.
+    std::vector<std::optional<sptr<Geometry>>>                      entry_templates;
+    std::vector<bool>                                               on_path;
+
+    Conversion(const vn::models::Model& model, SceneBuild& scene, const std::vector<bool>* included)
+      : model(model)
+      , scene(scene)
+      , included(included)
+      , entry_templates(model.meshes().size())
+      , on_path(model.nodes().size(), false)
+    {}
+
+    /**
+     * @brief Returns a leaf for one model entry, converting the shared entry once and cloning later placements.
+     *
+     * @details
+     * - A refused mesh is remembered as an engaged empty optional, so every later placement of that entry counts one
+     *   skip without validating or converting the shared mesh again.
+     *
+     * @param entry_index Index into model.meshes(); the caller has bounds-checked it.
+     * @return A leaf for this placement, or null when @p entry_index has no convertible mesh.
+     */
+    sptr<Geometry> leafForEntry(const std::uint32_t entry_index)
+    {
+        const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+        if (entry.mesh == nullptr) {
+            return {};
+        }
+        std::optional<sptr<Geometry>>& prototype = entry_templates[entry_index];
+        if (!prototype.has_value()) {
+            // A mesh the converter cannot triangulate yields no geometry; one bad part must not cost the rest of
+            // the model. The attempt is remembered per entry, so a shared invalid mesh is refused as often as it
+            // is referenced without converting it twice.
+            sptr<Geometry> leaf = geometryFromShape(*entry.mesh);
+            if (leaf == nullptr) {
+                prototype = sptr<Geometry>{};
+                return {};
+            }
+            leaf->setName(entry.mesh->name());
+            if (entry.material != nullptr) {
+                leaf->setMaterial(sharedMaterial(*entry.material));
+                // PBR carries a per-material opacity; the engine's transparency is the NODE's (a shared
+                // material's alpha would make every drawable translucent), so it is put on the leaf here.
+                if (const auto* pbr = obj_cast<vn::models::PbrMaterial>(entry.material.get())) {
+                    const float opacity = std::clamp(pbr->opacity(), 0.0F, 1.0F);
+                    if (opacity < 1.0F) {
+                        leaf->setOpacity(opacity);
+                    }
+                }
+            }
+            prototype = leaf;
+            return leaf;
+        }
+        if (*prototype == nullptr) {
+            return {};
+        }
+        return cloneGeometryPlacement(**prototype);
+    }
 
     /**
      * @brief Builds one node and its subtree, or returns null for a reference that cannot be built.
@@ -95,34 +188,15 @@ struct Conversion {
             if (included != nullptr && !(*included)[entry_index]) {
                 continue; // deliberately outside this partition, not a malformed reference
             }
-            const vn::models::Model::Entry& entry = model.meshes()[entry_index];
-            if (entry.mesh == nullptr) {
-                ++scene.skipped_meshes;
-                continue;
-            }
-            // A mesh the converter cannot triangulate yields no geometry; one bad part must not cost the rest of
-            // the model.
-            sptr<Geometry> leaf = geometryFromShape(*entry.mesh);
+            sptr<Geometry> leaf = leafForEntry(entry_index);
             if (leaf == nullptr) {
                 ++scene.skipped_meshes;
                 continue;
             }
-            leaf->setName(entry.mesh->name());
             // The leaf's model address, recorded where it is created: a pick returns the geometry and a triangle
             // ordinal, and an element edit needs the entry behind it (SceneBuild::LeafEntry).
             scene.leaf_entries.push_back({ index, entry_index });
             scene.leaves.push_back(leaf);
-            if (entry.material != nullptr) {
-                leaf->setMaterial(sharedMaterial(*entry.material));
-                // PBR carries a per-material opacity; the engine's transparency is the NODE's (a shared material's
-                // alpha would make every drawable translucent), so it is put on the leaf here.
-                if (const auto* pbr = obj_cast<vn::models::PbrMaterial>(entry.material.get())) {
-                    const float opacity = std::clamp(pbr->opacity(), 0.0F, 1.0F);
-                    if (opacity < 1.0F) {
-                        leaf->setOpacity(opacity);
-                    }
-                }
-            }
             group->addChild(leaf);
             ++scene.geometries;
         }
@@ -165,7 +239,7 @@ SceneBuild buildScene(const vn::models::Model& model, const std::vector<bool>* i
         return scene;
     }
 
-    Conversion conversion{ model, scene, included, {}, std::vector<bool>(model.nodes().size(), false) };
+    Conversion conversion{ model, scene, included };
     scene.root = conversion.node(model.root());
     return scene;
 }
