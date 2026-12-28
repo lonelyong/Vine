@@ -2,7 +2,7 @@
 
 > **Status**: current (all three interfaces, both branches and the OpenCASCADE bodies are in place; the backend branch
 > is verified in a build with OpenCASCADE 8.0.2, see 9.1)
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-28
 > **Scope**: `src/base/brep`: where the runtime operations on a B-rep live (tessellation into a model, building a
 > solid from a primitive, and progress/cancellation of runtime operations) and what their contract is.
 > Excludes the data definition of `BrepShape` (see `graphics-geometry.md` §3.5), STEP/IGES reading and writing (see
@@ -255,7 +255,9 @@ flowchart LR
   never enters `TessellationOptions` (`G14`; `brep-source.md` 2.5, 5.1 `C13`). Because OCCT's
   `BRepMesh_IncrementalMesh` mutates triangulations attached to shared `TopoDS_TShape`s, concurrent tessellation calls
   serialize the OCCT mesh + extraction section with one process-local lock; extraction tasks inside one body still run
-  in parallel.
+  in parallel. Face chunk extraction reuses one scratch block and normal-accumulation buffer per task (instead of
+  allocating per face) and reuses the planning pass's face bounds for each span, so a body with hundreds of thousands
+  of faces does not pay per-face heap traffic in extraction.
 - **Boundary**: no per-face or per-edge node/mesh/future; a face or edge that produced no geometry keeps its topology
   record with no span and never renumbers later elements. Extraction tasks work over bounded face/edge ranges rather
   than one task per element. Chunk budgets are display-model policy values, not mesh-format constants or public ABI

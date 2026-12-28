@@ -1,7 +1,7 @@
 # graphics scene graph: nodes, state, collection, layers, picking
 
 > **Status**: current (the relation between collection and snapshots is in `graphics-threading.md` §2.2; the backface-culling pass override, §2.13 / §4.2, is specified 2026-12-21 and landed with `T119`)
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-28
 > **Scope**: strict tree, state folding, collection memo, layers and picking.
 > **Sources**: `Node.hpp` / `Group.hpp` / `StateNode.hpp` / `RenderState.hpp` / `StateResolution.hpp` /
 > `Scene.hpp` / `Camera.hpp` / `RayIntersection.hpp`; the derived half lives in `src/viz/graphics/src/ScenePublisher.hpp`.
@@ -168,7 +168,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | F13 | Command snapshot | geometry, primitive, model matrix, opacity, draw_order, state, material, program, instance. |
 | F14 | memo | Key = published revision + the view's whole camera value (`projection` / `view` / `eye` / `target` / `up`) + layer_mask (+ viewport when needed); a product-only key was the defect in `../bugs/graphics-scene-memo-key-missing-view-basis.md`. Invalidated automatically when a new publication is created because the picture/box/value changed. |
 | F15 | Frustum culling | The subtree box `subtreeBounds` is cached persistently in the node's own frame; moving the camera does not recompute. |
-| F16 | Sorting | `detail::SortKey` total order: drawOrder → layer → opaque/transparent segment → quantised camera depth → row/primitive index; the representative point is the world box centre. Classification is evaluated when a publication is built, so the order is a property of that publication: a material edited through its live object is re-taken into the next one (`refreshValues`), which moves the publication's revision - the memo key - and the table is re-sorted, as `SceneContentCacheTest.AMaterialAlphaModeEditRebatchesAndReorders` requires. The content query and the frame's source use the same `selectSnapshot`. |
+| F16 | Sorting | `detail::SortKey` total order: drawOrder → layer → opaque/transparent segment → quantised camera depth → row/primitive index; the representative point is the world box centre. Classification is evaluated when a publication is built, so the order is a property of that publication: a material edited through its live object is re-taken into the next one (`refreshValues`), which moves the publication's revision - the memo key - and the table is re-sorted, as `SceneContentCacheTest.AMaterialAlphaModeEditRebatchesAndReorders` requires. `sortCollected` applies its permutation in place (one index array, one move per command, no second command vector). The content query and the frame's source use the same `selectSnapshot`. |
 | F17 | Scene box | `Scene::boundingBox(mask)` counts only visible content that hits the layer mask. |
 
 ### 3.4 Layers and view context

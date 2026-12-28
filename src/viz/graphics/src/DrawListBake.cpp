@@ -591,12 +591,25 @@ void sortCollected(std::vector<DrawItem>& commands, std::span<const SortKey> key
     }
     std::sort(order.begin(), order.end(), [&keys](std::uint32_t lhs, std::uint32_t rhs) { return keys[lhs] < keys[rhs]; });
 
-    std::vector<DrawItem> ordered;
-    ordered.reserve(commands.size());
-    for (const std::uint32_t index : order) {
-        ordered.push_back(std::move(commands[index]));
+    // APPLY THE PERMUTATION IN PLACE, cycle by cycle: `order[destination]` names the source command, so one held
+    // command and one move per command replace the second full-size command vector a copy-out used to allocate on
+    // every select. A large draw list is selected on every camera move, so that allocation and its traffic are
+    // per-frame cost on the moving-camera path.
+    for (std::uint32_t start = 0; start < order.size(); ++start) {
+        if (order[start] == start) {
+            continue;
+        }
+        DrawItem      held   = std::move(commands[start]);
+        std::uint32_t cursor = start;
+        while (order[cursor] != start) {
+            const std::uint32_t source = order[cursor];
+            order[cursor]              = cursor;
+            commands[cursor]           = std::move(commands[source]);
+            cursor                     = source;
+        }
+        order[cursor]    = cursor;
+        commands[cursor] = std::move(held);
     }
-    commands = std::move(ordered);
 }
 
 } // namespace detail

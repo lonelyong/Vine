@@ -143,11 +143,13 @@ class OcctProgress final : public Message_ProgressIndicator {
  * @param triangulation The face's triangulation, one node per entry of the block.
  * @param location      Placement of the triangulation inside the solid.
  * @param normals       Output array; the face's block is appended at its end.
+ * @param incident      Reusable per-node accumulation scratch; resized to the face's node count and overwritten.
  */
 void appendFaceNormals(const TopoDS_Face&                     face,
                        const Handle(Poly_Triangulation) &      triangulation,
                        const TopLoc_Location&                 location,
-                       vn::models::Vec3fArray&               normals)
+                       vn::models::Vec3fArray&               normals,
+                       std::vector<gp_XYZ>&                  incident)
 {
     const std::size_t block_begin = normals.size();
     const int         node_count  = triangulation->NbNodes();
@@ -165,7 +167,7 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 
     // Sum the unit normals of the triangles around each node in one pass, so a large triangle does not outweigh a
     // small one; the sums also give the winding direction each node normal must agree with.
-    std::vector<gp_XYZ> incident(static_cast<std::size_t>(node_count), gp_XYZ(0.0, 0.0, 0.0));
+    incident.assign(static_cast<std::size_t>(node_count), gp_XYZ(0.0, 0.0, 0.0));
     for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
         int first  = 0;
         int second = 0;
@@ -239,29 +241,46 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 }
 
 /**
- * @brief Copies one meshed face's triangulation into a block, in the solid's own space.
+ * @brief One extraction task's reusable buffers: avoids a heap allocation per face across a chunk.
+ *
+ * @details
+ * - `block` is cleared and refilled for every face (its vector capacities are kept), and `incident` is the normal
+ *   accumulation scratch `appendFaceNormals` overwrites. A large model has hundreds of thousands of faces, so
+ *   allocating four vectors per face was a visible part of the extraction cost.
+ */
+struct FaceExtractionScratch {
+    detail::FaceTriangulation block;
+    std::vector<gp_XYZ>       incident;
+};
+
+/**
+ * @brief Refills @p block with one meshed face's triangulation, in the solid's own space.
  *
  * @details
  * - A read-only walk over the meshed shape: the triangulation is already attached to the face, so several faces
- *   are extracted concurrently; the returned block is the only state this call creates.
+ *   are extracted concurrently; `scratch` is this task's own reusable storage.
  *
  * @param face            Face whose triangulation the mesher produced.
  * @param compute_normals Whether one normal per vertex is produced.
- * @return The face's positions, zero-based indices and, when requested, normals; empty when the face holds no triangle.
+ * @param scratch         Reusable buffers; @ref FaceExtractionScratch::block holds the answer on true.
+ * @return true when the face holds triangles and the block was filled.
  */
-[[nodiscard]] std::optional<detail::FaceTriangulation> extractFace(const TopoDS_Face& face, bool compute_normals)
+[[nodiscard]] bool extractFaceInto(const TopoDS_Face& face, bool compute_normals, FaceExtractionScratch& scratch)
 {
-    TopLoc_Location location;
+    detail::FaceTriangulation& block = scratch.block;
+    block.positions.clear();
+    block.indices.clear();
+    block.normals.clear();
 
+    TopLoc_Location location;
     const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(face, location);
     if (triangulation.IsNull()) {
-        return std::nullopt; // a face the mesher could not triangulate contributes nothing
+        return false; // a face the mesher could not triangulate contributes nothing
     }
     if (triangulation->NbTriangles() == 0) {
-        return std::nullopt; // no triangle means no drawable face: an empty block would make an invalid mesh
+        return false; // no triangle means no drawable face: an empty block would make an invalid mesh
     }
 
-    detail::FaceTriangulation block;
     block.positions.reserve(static_cast<std::size_t>(triangulation->NbNodes()));
     block.indices.reserve(static_cast<std::size_t>(triangulation->NbTriangles()) * 3u);
 
@@ -287,10 +306,29 @@ void appendFaceNormals(const TopoDS_Face&                     face,
     }
 
     if (compute_normals) {
-        appendFaceNormals(face, triangulation, location, block.normals);
+        appendFaceNormals(face, triangulation, location, block.normals, scratch.incident);
     }
+    return true;
+}
 
-    return block;
+/**
+ * @brief Copies one meshed face's triangulation into a block, in the solid's own space.
+ *
+ * @details
+ * - The per-face owning form for callers that keep every block; the chunk path uses `extractFaceInto` with one
+ *   reusable scratch so a large body does not allocate per face.
+ *
+ * @param face            Face whose triangulation the mesher produced.
+ * @param compute_normals Whether one normal per vertex is produced.
+ * @return The face's positions, zero-based indices and, when requested, normals; empty when the face holds no triangle.
+ */
+[[nodiscard]] std::optional<detail::FaceTriangulation> extractFace(const TopoDS_Face& face, bool compute_normals)
+{
+    FaceExtractionScratch scratch;
+    if (!extractFaceInto(face, compute_normals, scratch)) {
+        return std::nullopt;
+    }
+    return std::move(scratch.block);
 }
 
 /**
@@ -719,47 +757,50 @@ struct FacePlacement {
  * @param faces          Solid faces in face order.
  * @param chunk          Chunk being filled; its vectors are pre-sized.
  * @param placements     Per-face landing coordinates.
+ * @param face_bounds    Per-face bounds measured while planning the chunks; span bounds reuse them.
  * @param compute_normals Whether normals are produced.
  * @param begin          First face-slot position in the chunk.
  * @param end            One past the last face-slot position.
+ * @param cancel_scope   Optional cancellation scope polled between faces.
  */
 void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
                         FaceChunkBuild&                 chunk,
                         const std::vector<FacePlacement>& placements,
+                        const std::vector<vn::geom::spatial::Aabbf>& face_bounds,
                         bool                            compute_normals,
                         std::size_t                     begin,
                         std::size_t                     end,
                         const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
+    FaceExtractionScratch scratch;
     for (std::size_t slot = begin; slot < end; ++slot) {
         if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
             return;
         }
         const std::uint32_t face_index = chunk.face_indices[slot];
         const FacePlacement& placement = placements[face_index];
-        const std::optional<detail::FaceTriangulation> block = extractFace(faces[face_index], compute_normals);
-        if (!block.has_value() || block->positions.empty() || block->indices.empty()) {
+        if (!extractFaceInto(faces[face_index], compute_normals, scratch)) {
+            continue;
+        }
+        const detail::FaceTriangulation& block = scratch.block;
+        if (block.positions.empty() || block.indices.empty()) {
             continue;
         }
 
-        std::copy(block->positions.begin(), block->positions.end(), chunk.positions.begin() + placement.position_base);
-        for (std::size_t corner = 0u; corner < block->indices.size(); ++corner) {
+        std::copy(block.positions.begin(), block.positions.end(), chunk.positions.begin() + placement.position_base);
+        for (std::size_t corner = 0u; corner < block.indices.size(); ++corner) {
             chunk.indices[placement.index_base + corner] =
-              placement.position_base + block->indices[corner];
+              placement.position_base + block.indices[corner];
         }
-        if (compute_normals && block->normals.size() == block->positions.size()) {
-            std::copy(block->normals.begin(), block->normals.end(), chunk.normals.begin() + placement.normal_base);
+        if (compute_normals && block.normals.size() == block.positions.size()) {
+            std::copy(block.normals.begin(), block.normals.end(), chunk.normals.begin() + placement.normal_base);
         }
 
-        vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
-        for (const vn::math::Vec3f& point : block->positions) {
-            bounds.expandBy(point);
-        }
         ElementSpan span;
         span.entry          = placement.chunk_index;
         span.first_ordinal  = placement.first_triangle;
-        span.count          = static_cast<std::uint32_t>(block->indices.size() / 3u);
-        span.bounds         = bounds;
+        span.count          = static_cast<std::uint32_t>(block.indices.size() / 3u);
+        span.bounds         = face_bounds[face_index];
         chunk.spans[slot]   = span;
     }
 }
@@ -954,7 +995,7 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 vn::progress::ProgressScope extract_stage(faces_stage.next(0.35), {}, 1.0);
                 runExtractionTasks(chunk_tasks.size(), [&](const std::size_t task_index) {
                     const FaceChunkTask& task = chunk_tasks[task_index];
-                    fillFaceChunkRange(faces, chunks[task.chunk_index], placements, options.compute_normals,
+                    fillFaceChunkRange(faces, chunks[task.chunk_index], placements, face_bounds, options.compute_normals,
                                        task.begin, task.end, &extract_stage);
                 }, &extract_stage);
                 if (extract_stage.isCancelled() || faces_stage.isCancelled()) {

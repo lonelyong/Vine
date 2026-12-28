@@ -49,6 +49,7 @@ using vn::graphics::detail::makeSortKey;
 using vn::graphics::detail::Row;
 using vn::graphics::detail::SceneRows;
 using vn::graphics::detail::selectSnapshot;
+using vn::graphics::detail::sortCollected;
 using vn::graphics::detail::SnapshotSource;
 using vn::graphics::detail::SortKey;
 using vn::sptr;
@@ -212,6 +213,36 @@ TEST(SelectTest, TheSortKeyIsATotalOrder)
         std::shuffle(shuffled.begin(), shuffled.end(), rng);
         std::sort(shuffled.begin(), shuffled.end());
         EXPECT_EQ(shuffled, expected) << "round " << round << ": a permutation is not a different picture";
+    }
+}
+
+TEST(SelectTest, SortCollectedAppliesItsPermutationInPlace)
+{
+    // The in-place cycle walk must produce the same order as sorting keys then copying commands out: a key sequence
+    // with fixed points, a two-cycle, a longer cycle and the last-swap edge exercises every branch.
+    std::vector<DrawItem> commands(8);
+    for (std::uint32_t index = 0; index < commands.size(); ++index) {
+        commands[index].draw_order = static_cast<std::int32_t>(index);
+    }
+    const std::vector<SortKey> keys{
+        key(0, 0, false, 5, 0),
+        key(0, 0, false, 1, 1),
+        key(0, 0, false, 7, 2),
+        key(0, 0, false, 0, 3),
+        key(0, 0, false, 4, 4),
+        key(0, 0, false, 2, 5),
+        key(0, 0, false, 6, 6),
+        key(0, 0, false, 3, 7),
+    };
+    std::vector<std::uint32_t> expected(keys.size());
+    for (std::uint32_t index = 0; index < expected.size(); ++index) {
+        expected[index] = index;
+    }
+    std::sort(expected.begin(), expected.end(), [&keys](std::uint32_t lhs, std::uint32_t rhs) { return keys[lhs] < keys[rhs]; });
+
+    sortCollected(commands, keys);
+    for (std::size_t index = 0; index < commands.size(); ++index) {
+        EXPECT_EQ(commands[index].draw_order, static_cast<std::int32_t>(expected[index])) << "position " << index;
     }
 }
 

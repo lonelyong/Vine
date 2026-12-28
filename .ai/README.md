@@ -1147,6 +1147,13 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   delegates to `resolveRenderState`; `SceneView` null-scene rebind and `CameraManipulator::setScene` hook; callback
   snapshots in `ResizeParticipant`/`PassChain` and per-cause `RenderArea` episodes. `test_graphics` 843/843 cases,
   `test_vk` 367/369 (2 environment skips), `VN_RENDER_BACKEND_ABI_VERSION` 41u.
+- `graphics-2026-12-28-review-62-large-model-sorting-and-extraction.md` — the sixty-second pass, on large-model
+  rendering cost without new state: `sortCollected` applies its permutation in place with no second `DrawItem` vector,
+  and B-rep face chunk extraction reuses one scratch block/incident buffer per task and the planning pass's face bounds
+  instead of allocating four vectors per face and rescanning bounds. A steady-publication skip was considered and
+  rejected because it would need a process-wide change clock or a duplicated per-row dependency index; the row scan
+  stays the one simple source of truth. `test_graphics` 901/901, `test_brep` 44/46 (2 skips), `test_vk` 369/371
+  (2 environment skips), no public SDK/ABI/core change.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

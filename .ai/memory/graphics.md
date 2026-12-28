@@ -138,6 +138,12 @@
   `releaseContent`) are still between-frame calls.
 - Collection memo: `detail::DrawListMemo` is shared by `Scene` and `RenderWorldSource` (key = view projection / eye point / viewport / layer mask, state =
   table revision, token = frame number, one frame of grace; token 0 = do not record). The witness is on the engine side: `RenderEngine::contentCollectCount/ReuseCount`.
+- **`sortCollected` permutes in place (2026-12-28)**: the selection sort walks the index permutation cycle by cycle with one held
+  `DrawItem` and one move per command instead of allocating and filling a second full command vector on every camera move.
+  Witness: `SelectTest.SortCollectedAppliesItsPermutationInPlace`.
+- **Face chunk extraction reuses its scratch (2026-12-28)**: `fillFaceChunkRange` keeps one `FaceExtractionScratch` per task
+  (block vectors plus the per-node normal accumulation) and uses the planning pass's face bounds for `ElementSpan::bounds`,
+  so a body with hundreds of thousands of faces does not allocate four vectors per face or rescan positions for bounds.
 - Race / lifetime gate: `scripts/tsan_check.sh` (`build-tsan`, `-fsanitize=thread`; only **0 warnings** passes). It has caught
   the use-after-free in `removePass` and "`*collectRenderCommands(...)` straight into a range-for" (the temporary `shared_ptr` dies when the range
   initialisation ends).
