@@ -39,8 +39,9 @@ constexpr double kCubeHalf = 1.0;
 /// Framing distance; chosen so the eye-to-target distance keeps the cube between the parallel planes.
 constexpr double kFramingDistance = 4.6;
 /// Half extent of the square orthographic window: the cube's half diagonal (sqrt(3)) plus a tiny anti-clipping
-/// margin. The cube is contained at every orientation, and the window is anchored to its silhouette (see
-/// anchorFramingWindow) so no square-box padding sits between the visible cube and the top-right area edges.
+/// margin. The window stays fixed while the orientation changes: re-anchoring it to the projected silhouette every
+/// frame would slide the visible cube around as the extent changes (the orbit wobble), so the minimal bounding extent
+/// is the padding floor for a stable indicator.
 constexpr double kCubeHalfDiagonal = 1.7320508075688772;
 constexpr double kOrthoHalfExtent  = kCubeHalfDiagonal + 1.0e-3;
 static_assert(kOrthoHalfExtent > kCubeHalf * 1.732, "the parallel window must contain the cube at every orientation");
@@ -599,7 +600,6 @@ ViewCube::ViewCube()
     key_light_->setIntensity(0.65f);
 
     rebuild();
-    applyMirror();
     applyHoverVisual();
 }
 
@@ -812,34 +812,10 @@ void ViewCube::applyMirror()
     if (const sptr<Camera> source = source_camera_.lock(); source != nullptr) {
         applyCameraMirror(camera_.get(), source.get(), MirrorMode::Orientation);
     }
-    anchorFramingWindow();
 
     // The key light follows the framing camera, so the faces the user sees stay lit from every orbit.
     key_light_->setDirection((camera_->target() - camera_->eye()).normalized());
     updateVisibility();
-}
-
-void ViewCube::anchorFramingWindow()
-{
-    const Vec3d forward = (camera_->target() - camera_->eye()).normalized();
-    Vec3d       right   = forward.cross(camera_->up());
-    if (right.length2() <= 1.0e-18) {
-        return;
-    }
-    right = right.normalized();
-    const Vec3d up = right.cross(forward).normalized();
-
-    // A cube's projection half-extent along a screen axis n is |n.x| + |n.y| + |n.z| (the support of [-1, 1]^3).
-    // Anchoring the window's right/top bounds to those maxima pins the visible silhouette to the top-right corner
-    // of the box at every orientation without clipping the opposite sides (the window side is 2 * sqrt(3)).
-    const double half_x = std::abs(right.x) + std::abs(right.y) + std::abs(right.z);
-    const double half_y = std::abs(up.x) + std::abs(up.y) + std::abs(up.z);
-    camera_->setOrthographic(half_x - 2.0 * kOrthoHalfExtent,
-                             half_x,
-                             half_y - 2.0 * kOrthoHalfExtent,
-                             half_y,
-                             kNearPlane,
-                             kFarPlane);
 }
 
 void ViewCube::updateVisibility()

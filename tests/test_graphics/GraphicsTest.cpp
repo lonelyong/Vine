@@ -11732,16 +11732,9 @@ TEST(AxisGizmoTest, BoxAndMarginScaleTogetherThroughThePixelRatio)
     EXPECT_EQ(vp.y, 450 - 24 - kAxisGizmoBoxSize * 3 / 2);
 }
 
-TEST(AxisGizmoTest, MarkerTouchesBottomLeftEdgesOfItsFramingWindow)
+TEST(AxisGizmoTest, FramingWindowIsCentredAndStaysFixedWhileOrbiting)
 {
     auto gizmo = vn::make_shared<AxisGizmo>();
-    auto src   = vn::make_shared<Camera>();
-    src->lookAt(Vec3d(2.0, 3.0, 6.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
-    gizmo->setSourceCamera(src);
-    gizmo->onFrame(FrameContext{});
-
-    const auto            window = gizmo->camera()->orthographicWindow();
-    ASSERT_TRUE(window.has_value());
     const auto* content = dynamic_cast<const Group*>(gizmo->content()->root().get());
     ASSERT_NE(content, nullptr);
     ASSERT_EQ(content->children().size(), 1u);
@@ -11749,27 +11742,32 @@ TEST(AxisGizmoTest, MarkerTouchesBottomLeftEdgesOfItsFramingWindow)
     ASSERT_NE(marker, nullptr);
     const AttributeChannel* positions = marker->buffer(0);
     ASSERT_NE(positions, nullptr);
-
-    const Vec3d forward = (gizmo->camera()->target() - gizmo->camera()->eye()).normalized();
-    const Vec3d right   = forward.cross(gizmo->camera()->up()).normalized();
-    const Vec3d up      = right.cross(forward).normalized();
-    double      min_x   = std::numeric_limits<double>::infinity();
-    double      min_y   = std::numeric_limits<double>::infinity();
-    double      max_x   = -std::numeric_limits<double>::infinity();
-    double      max_y   = -std::numeric_limits<double>::infinity();
+    double max_radius = 0.0;
     for (const vn::math::Vec3f& vertex : positions->vec3View()) {
-        const Vec3d offset = Vec3d(vertex.x, vertex.y, vertex.z) - gizmo->camera()->eye();
-        const double x = offset.dot(right);
-        const double y = offset.dot(up);
-        min_x          = std::min(min_x, x);
-        max_x          = std::max(max_x, x);
-        min_y          = std::min(min_y, y);
-        max_y          = std::max(max_y, y);
+        const double x = static_cast<double>(vertex.x);
+        const double y = static_cast<double>(vertex.y);
+        const double z = static_cast<double>(vertex.z);
+        max_radius     = std::max(max_radius, std::sqrt(x * x + y * y + z * z));
     }
-    EXPECT_NEAR(window->left, min_x, 1.0e-9) << "the marker's projected left bound touches the box edge";
-    EXPECT_NEAR(window->bottom, min_y, 1.0e-9) << "the marker's projected bottom bound touches the box edge";
-    EXPECT_LE(max_x, window->right);
-    EXPECT_LE(max_y, window->top);
+
+    const auto window = gizmo->camera()->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    EXPECT_DOUBLE_EQ(window->width(), window->height());
+    EXPECT_DOUBLE_EQ(window->left, -window->right) << "the fixed centred window keeps the marker origin steady while orbiting";
+    EXPECT_DOUBLE_EQ(window->bottom, -window->top);
+    EXPECT_GT(window->width() * 0.5, max_radius) << "the window contains the whole marker";
+    EXPECT_LE(window->width() * 0.5, max_radius * 1.02) << "the framing is tight to the marker's bounding radius";
+
+    auto src = vn::make_shared<Camera>();
+    src->lookAt(Vec3d(2.0, 3.0, 6.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    gizmo->setSourceCamera(src);
+    gizmo->onFrame(FrameContext{});
+    const auto window_after = gizmo->camera()->orthographicWindow();
+    ASSERT_TRUE(window_after.has_value());
+    EXPECT_DOUBLE_EQ(window_after->left, window->left);
+    EXPECT_DOUBLE_EQ(window_after->right, window->right);
+    EXPECT_DOUBLE_EQ(window_after->bottom, window->bottom);
+    EXPECT_DOUBLE_EQ(window_after->top, window->top);
 }
 
 TEST(AxisGizmoTest, ASurfaceTooSmallForTheBoxNeverYieldsANegativeViewport)

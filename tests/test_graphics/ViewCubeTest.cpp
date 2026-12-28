@@ -479,8 +479,10 @@ TEST(ViewCubeTest, FramingCameraIsAParallelProjectionThatContainsEveryCubeOrient
     const auto window = cube->camera()->orthographicWindow();
     ASSERT_TRUE(window.has_value());
     EXPECT_DOUBLE_EQ(window->width(), window->height());
+    EXPECT_DOUBLE_EQ(window->left, -window->right) << "a fixed centred window keeps the cube's centre steady while orbiting";
+    EXPECT_DOUBLE_EQ(window->bottom, -window->top);
     EXPECT_GT(window->width() * 0.5, std::sqrt(3.0)) << "the square window contains the unit cube at every orientation";
-    EXPECT_LE(window->left, -1.0) << "the cube stays inside the parallel window";
+    EXPECT_LE(window->left, -1.0);
     EXPECT_LE(window->bottom, -1.0);
     EXPECT_GE(window->right, 1.0);
     EXPECT_GE(window->top, 1.0);
@@ -513,15 +515,12 @@ TEST(ViewCubeTest, FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera)
     EXPECT_NEAR(cube->camera()->up().z, 0.6, 1.0e-9);
     const auto window_after = cube->camera()->orthographicWindow();
     ASSERT_TRUE(window_after.has_value());
-    EXPECT_DOUBLE_EQ(window_after->width(), window_before->width()) << "mirroring preserves the cube's parallel window size";
+    EXPECT_DOUBLE_EQ(window_after->width(), window_before->width()) << "mirroring preserves the cube's parallel framing window";
     EXPECT_DOUBLE_EQ(window_after->height(), window_before->height());
-    const Vec3d forward_after = (cube->camera()->target() - cube->camera()->eye()).normalized();
-    const Vec3d right_after   = forward_after.cross(cube->camera()->up()).normalized();
-    const Vec3d up_after      = right_after.cross(forward_after).normalized();
-    const double expect_right = std::abs(right_after.x) + std::abs(right_after.y) + std::abs(right_after.z);
-    const double expect_top   = std::abs(up_after.x) + std::abs(up_after.y) + std::abs(up_after.z);
-    EXPECT_DOUBLE_EQ(window_after->right, expect_right) << "the silhouette stays anchored against the window's top-right edges";
-    EXPECT_DOUBLE_EQ(window_after->top, expect_top);
+    EXPECT_DOUBLE_EQ(window_after->left, window_before->left);
+    EXPECT_DOUBLE_EQ(window_after->right, window_before->right);
+    EXPECT_DOUBLE_EQ(window_after->bottom, window_before->bottom);
+    EXPECT_DOUBLE_EQ(window_after->top, window_before->top);
 }
 
 TEST(ViewCubeTest, BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall)

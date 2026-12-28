@@ -12,7 +12,6 @@
 VN_GRAPHICS_NS_BEGIN
 
 class Camera;
-class Geometry;
 class Scene;
 
 /// @brief Default side of the gizmo's square box, in LOGICAL pixels (converted to device pixels through the
@@ -35,9 +34,9 @@ inline constexpr int kAxisGizmoBoxSize = 72;
  * - Surface layout is creator-managed: the object's owner reports the surface size on every resize
  *   (onSurfaceResized) and points it at the corner of the area it lays out in (setAreaOrigin). The
  *   chain does both for the standard case (PassChain::resize), and a view states the area origin
- *   (SceneView). The framing camera is ORTHOGRAPHIC, fitted tightly to the marker's bounding radius, and its
- *   window is shifted each frame so the projected marker touches the bottom-left edges of the box: no square framing
- *   padding sits between the visible arrows and the area corner.
+ *   (SceneView). The framing camera is ORTHOGRAPHIC and fixed to the marker's minimal bounding extent, so the
+ *   indicator's centre stays steady while orbiting (a window re-anchored to the moving silhouette would slide the
+ *   arrows around as they turn).
  *
  * Example:
  * \code
@@ -209,8 +208,6 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
     sptr<Camera> camera_;
     /// Content scene holding the marker (owned).
     sptr<Scene> content_;
-    /// The marker geometry whose projected bounds anchor the framing window (shared with the content scene).
-    sptr<Geometry> marker_;
     /// Half extent of the square orthographic framing window, fitted to the marker's bounding radius.
     double frame_half_extent_ = 1.0;
     /// The box the marker is drawn into, in device pixels (see boxViewport).

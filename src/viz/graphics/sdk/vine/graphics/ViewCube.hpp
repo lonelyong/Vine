@@ -107,10 +107,10 @@ VN_GRAPHICS_API std::optional<ViewOrientation> viewCubeOrientation(ViewCubeCell 
  *   `ViewOrientation` through the `ViewNavigation` bound at `onAttach()` and forwards it to
  *   `CameraManipulator::orientTo()`. The cube stores no second camera orientation and never writes the main camera
  *   itself.
- * - PARALLEL SHADED PRESENTATION: the private framing camera is an ORTHOGRAPHIC square camera whose window contains
- *   the unit cube at every orientation and is anchored to its projected silhouette's top/right bounds, so the visible
- *   cube touches the box's top/right edges and the shared margin is the visible gap to the area corner. The cube is
- *   shaded normally: six pastel axis faces with dark stroke axis letters, plus the twelve cube edges drawn as dark
+ * - PARALLEL SHADED PRESENTATION: the private framing camera is an ORTHOGRAPHIC square camera whose window is the
+ *   cube's minimal bounding extent (half diagonal plus a tiny anti-clipping margin), so the cube reads as a clean
+ *   parallel-projection diagram with minimum padding at every orientation and a stable centre while rotating. The cube
+ *   is shaded normally: six pastel axis faces with dark stroke axis letters, plus the twelve cube edges drawn as dark
  *   bars. No face grid is shown at rest. While a face/edge/corner block is hovered, the block is filled amber on the
  *   faces it touches, its outer boundary is outlined in dark ink, and the cube-edge segments passing through that
  *   block are hidden, so the wrapped block reads as one whole piece. Back faces and edges are withdrawn each frame.
@@ -316,9 +316,6 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
     /// Mirrors the source camera's orientation (roll included) onto the framing camera, lights the visible side and
     /// refreshes hidden-line visibility.
     void applyMirror();
-
-    /// Places the cube's projected silhouette against the top-right edges of the square framing window.
-    void anchorFramingWindow();
 
     /// Shows front-facing face geometry and the cube-edge segments adjacent to a visible face, except the segments
     /// passing through the hovered block.
