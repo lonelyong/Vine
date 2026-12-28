@@ -15,7 +15,7 @@ class Camera;
 class Scene;
 
 /// @brief Default side of the gizmo's square box, in DEVICE pixels (the unit the readout next door states).
-inline constexpr int kAxisGizmoBoxSize = 128;
+inline constexpr int kAxisGizmoBoxSize = 96;
 
 /**
  * @brief The axis-gizmo HUD's CONTENT: one coordinate-frame marker, and the camera that frames it.
@@ -59,7 +59,7 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
      * @details
      * - The declaration a caller writes for it clears the WHOLE DEPTH ATTACHMENT and keeps the colour picture it is
      *   drawn over (see the class example and AttachmentPolicy: a clear is an attachment load op, not scoped to the
-     *   box' viewport). Its sub-viewport defaults to a 128px box at the origin corner until its owner reports a
+     *   box' viewport). Its sub-viewport defaults to a 96px box at the origin corner until its owner reports a
      *   surface size (see onSurfaceResized).
      */
     AxisGizmo();

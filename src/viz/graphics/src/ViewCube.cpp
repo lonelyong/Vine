@@ -58,7 +58,7 @@ constexpr double kFeatureExtent       = kCubeHalf * kFeatureBand;
 constexpr double kFaceHighlightOffset = 0.008;
 constexpr double kFaceBoundaryOffset  = 0.020;
 constexpr double kFaceLabelOffset     = 0.016;
-/// Dark cube-edge stroke width in world units (the default 128 px box draws about 34 px per world unit).
+/// Dark cube-edge stroke width in world units (the default 96 px box draws about 25 px per world unit).
 constexpr double kEdgeWidth           = 0.045;
 constexpr double kEdgeHalf            = kEdgeWidth * 0.5;
 /// Dark outline width of a hovered block's outer boundary.
