@@ -43,7 +43,7 @@ struct VN_GRAPHICS_API AxisGizmoOptions {
      */
     double pixel_ratio = 1.0;
 
-    /** @brief Side length of the square gizmo viewport, in device pixels; 0 keeps the gizmo's own default
+    /** @brief Side length of the square gizmo viewport, in LOGICAL pixels; 0 keeps the gizmo's own default
      *  (`kAxisGizmoBoxSize`). */
     int box_size = 0;
 
@@ -80,11 +80,11 @@ struct VN_GRAPHICS_API FpsOverlayOptions {
      */
     double pixel_ratio = 1.0;
 
-    /** @brief Readout box width in device pixels (default 105). */
-    int width_px = 105;
+    /** @brief Readout box width in LOGICAL pixels (default 56). */
+    int width_px = 56;
 
-    /** @brief Readout box height in device pixels (default 36). */
-    int height_px = 36;
+    /** @brief Readout box height in LOGICAL pixels (default 27). */
+    int height_px = 27;
 
     /** @brief Stacking offset inside the HUD stage (default 30, above the gizmo). */
     int order = 30;

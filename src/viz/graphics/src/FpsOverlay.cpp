@@ -40,18 +40,30 @@ constexpr std::size_t kIndicesPerBar  = 36u;
 /// sky or a mid-tone surface.
 constexpr Colorf kLit{ 0.70f, 1.00f, 0.75f, 1.0f };
 
+/// Seven-segment cell proportions in the z == 0 plane (the row is rebuilt from these; the framing derives from them).
+constexpr double kCellW       = 0.60;
+constexpr double kCellH       = 1.00;
+constexpr double kBarT        = 0.12;
+constexpr double kBarD        = 0.06;
+constexpr double kGap         = 0.14;
+constexpr double kRowWidth    = 3.0 * kCellW + 2.0 * kGap;
+constexpr double kRowHeight   = kCellH;
+/// Half height of the tight orthographic framing window: the digit row plus a small anti-clipping safety margin.
+constexpr double kFramingHalfHeight = kRowHeight * 0.5 * 1.01;
+/// Orthographic framing depth range around the readout plane.
+constexpr double kNearPlane = 0.05;
+constexpr double kFarPlane  = 20.0;
+
 } // namespace
 
 FpsOverlay::FpsOverlay()
 {
-    // Framing camera: the digit row lies in the z == 0 plane; the camera
-    // looks down -z from a distance that fits the row. The shape of the picture belongs to THIS camera (see
-    // Camera) and is the shape of the box the readout draws into, so it is pushed whenever that box is laid out
-    // (see onSurfaceResized) - the box is fitted and scaled there, and a picture projected for a shape the box
-    // does not have is a stretched readout.
+    // Framing camera: the digit row lies in the z == 0 plane; the framing window is set per layout (see frameRow)
+    // so the row touches the bottom-right edges of its box and the shared HUD margin is the visible gap to the
+    // area corner. The shape of the picture belongs to THIS camera (see Camera), so it is pushed with the window.
     camera_ = vn::make_shared<Camera>();
     camera_->lookAt(vn::math::Vec3d(0.0, 0.0, 1.6), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
-    camera_->setPerspective(45.0, 0.05, 20.0);
+    frameRow(static_cast<double>(box_width_px_) / static_cast<double>(box_height_px_));
     rebuild();
 }
 
@@ -132,24 +144,27 @@ void FpsOverlay::onSurfaceResized(int width, int height)
         return;
     }
     // Convert the host's logical surface size into device pixels, the space the backend's native surface
-    // uses for viewports.
-    const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ surface_w_, surface_h_ }, detail::PixelRatio{ pixel_ratio_ });
+    // uses for viewports. The box size and the shared HUD margin are logical lengths too, converted once
+    // through the same ratio.
+    const detail::PixelRatio ratio{ pixel_ratio_ };
+    const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ surface_w_, surface_h_ }, ratio);
     if (!device.isValid()) {
         box_ = Viewport{};
         return;
     }
+    const int margin_px = detail::toDeviceLength(detail::kHudMarginPixels, ratio);
 
     // Fit the readout box into the surface (minus the margin), preserving its aspect so the digits are never
     // stretched or clipped. A surface that cannot hold the margins at all is a zero-area box: keeping the previous
     // rectangle would leave a stale viewport on screen after the area shrank.
-    const int available_width  = device.width - 2 * margin_px_;
-    const int available_height = device.height - 2 * margin_px_;
+    const int available_width  = device.width - 2 * margin_px;
+    const int available_height = device.height - 2 * margin_px;
     if (available_width <= 0 || available_height <= 0) {
         box_ = Viewport{};
         return;
     }
-    int w = box_width_px_;
-    int h = box_height_px_;
+    int w = detail::toDeviceLength(box_width_px_, ratio);
+    int h = detail::toDeviceLength(box_height_px_, ratio);
     if (w > available_width) {
         const double scale = static_cast<double>(available_width) / w;
         w                  = static_cast<int>(w * scale);
@@ -166,12 +181,22 @@ void FpsOverlay::onSurfaceResized(int width, int height)
     }
 
     // Bottom-right corner of this overlay's area, in top-left-origin device coordinates.
-    box_ = Viewport{ area_x_ + device.width - margin_px_ - w, area_y_ + device.height - margin_px_ - h, w, h };
+    box_ = Viewport{ area_x_ + device.width - margin_px - w, area_y_ + device.height - margin_px - h, w, h };
     // The box above IS the picture's shape, and the projection is built from the camera's (see Camera) - so the
     // camera is given it here, where the box was last decided. The readout is content laid out for its own box,
     // not a scene culled against a frustum, so this changes nothing about what it holds - only that the row is
     // projected for the rectangle it actually draws into.
-    camera_->setAspect(static_cast<double>(w) / static_cast<double>(h));
+    frameRow(static_cast<double>(w) / static_cast<double>(h));
+}
+
+void FpsOverlay::frameRow(const double aspect)
+{
+    camera_->setAspect(aspect);
+    const double half_height = kFramingHalfHeight;
+    const double half_width  = half_height * aspect;
+    const double right       = kRowWidth * 0.5;
+    const double bottom      = -kRowHeight * 0.5;
+    camera_->setOrthographic(right - 2.0 * half_width, right, bottom, bottom + 2.0 * half_height, kNearPlane, kFarPlane);
 }
 
 void FpsOverlay::setAreaOrigin(int x, int y)
@@ -270,12 +295,7 @@ void FpsOverlay::rebuild()
 
     // Seven-segment geometry in the z == 0 plane. Order: a b c d e f g =
     // top, upper-right, lower-right, bottom, lower-left, upper-left, middle.
-    static constexpr double kCellW       = 0.60;
-    static constexpr double kCellH       = 1.00;
-    static constexpr double kBarT        = 0.12; // bar thickness in-plane
-    static constexpr double kBarD        = 0.06; // bar depth out of plane
-    static constexpr double kGap         = 0.14;
-    static const BarSpec    kSegments[7] = {
+    static const BarSpec kSegments[7] = {
         { kCellW / 2.0, kCellH,        (kCellW - kBarT) / 2.0, kBarT / 2.0                  }, // a
         { kCellW,       kCellH * 0.75, kBarT / 2.0,            (kCellH / 2.0 - kBarT) / 2.0 }, // b
         { kCellW,       kCellH * 0.25, kBarT / 2.0,            (kCellH / 2.0 - kBarT) / 2.0 }, // c
@@ -284,10 +304,9 @@ void FpsOverlay::rebuild()
         { 0.0,          kCellH * 0.75, kBarT / 2.0,            (kCellH / 2.0 - kBarT) / 2.0 }, // f
         { kCellW / 2.0, kCellH / 2.0,  (kCellW - kBarT) / 2.0, kBarT / 2.0                  }, // g
     };
-    // Centre the 3-digit row on the origin.
-    const double row_width = 3.0 * kCellW + 2.0 * kGap;
-    const double x0        = -row_width / 2.0;
-    const double y0        = -kCellH / 2.0;
+    // Centre the 3-digit row on the origin (kRowWidth / kRowHeight are the framing's own row bounds).
+    const double x0 = -kRowWidth / 2.0;
+    const double y0 = -kCellH / 2.0;
 
     // The row is built with EVERY segment lit: this is the template writePattern() copies its lit bars
     // from, and it is what fixes the geometry's vertex and index count for the rest of its life -- what a

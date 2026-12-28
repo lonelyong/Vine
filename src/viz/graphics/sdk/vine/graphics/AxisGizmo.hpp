@@ -12,10 +12,12 @@
 VN_GRAPHICS_NS_BEGIN
 
 class Camera;
+class Geometry;
 class Scene;
 
-/// @brief Default side of the gizmo's square box, in DEVICE pixels (the unit the readout next door states).
-inline constexpr int kAxisGizmoBoxSize = 96;
+/// @brief Default side of the gizmo's square box, in LOGICAL pixels (converted to device pixels through the
+/// configured pixel ratio when the box is laid out).
+inline constexpr int kAxisGizmoBoxSize = 72;
 
 /**
  * @brief The axis-gizmo HUD's CONTENT: one coordinate-frame marker, and the camera that frames it.
@@ -23,8 +25,9 @@ inline constexpr int kAxisGizmoBoxSize = 96;
  * @details
  * - What this owns is the half a pass cannot: its content scene (a marker built by makeAxesMarker - three
  *   arrows along +X red, +Y green, +Z blue), the light rig that shades it, the framing camera they are drawn with,
- *   and the BOX (a device-pixel rectangle in the bottom-left corner of the area it belongs to) they are projected
- *   into. It is deliberately NOT a pass: a pass is a DECLARATION now (see PassDesc), so whoever shows this gizmo
+ *   and the BOX (anchored to the bottom-left corner of the area it belongs to; its size and the shared HUD margin
+ *   are logical lengths converted to device pixels through the pixel ratio) they are projected into. It is
+ *   deliberately NOT a pass: a pass is a DECLARATION now (see PassDesc), so whoever shows this gizmo
  *   declares one -
  *   `content` = this object's scene, `camera` = this object's camera, `viewport` = boxViewport() -
  *   and registers this object with the chain as the overlay whose onFrame() mirrors the source camera's
@@ -32,7 +35,9 @@ inline constexpr int kAxisGizmoBoxSize = 96;
  * - Surface layout is creator-managed: the object's owner reports the surface size on every resize
  *   (onSurfaceResized) and points it at the corner of the area it lays out in (setAreaOrigin). The
  *   chain does both for the standard case (PassChain::resize), and a view states the area origin
- *   (SceneView).
+ *   (SceneView). The framing camera is ORTHOGRAPHIC, fitted tightly to the marker's bounding radius, and its
+ *   window is shifted each frame so the projected marker touches the bottom-left edges of the box: no square framing
+ *   padding sits between the visible arrows and the area corner.
  *
  * Example:
  * \code
@@ -59,8 +64,8 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
      * @details
      * - The declaration a caller writes for it clears the WHOLE DEPTH ATTACHMENT and keeps the colour picture it is
      *   drawn over (see the class example and AttachmentPolicy: a clear is an attachment load op, not scoped to the
-     *   box' viewport). Its sub-viewport defaults to a 96px box at the origin corner until its owner reports a
-     *   surface size (see onSurfaceResized).
+     *   box' viewport). Its sub-viewport defaults to a 72 logical-pixel box at the origin corner until its owner
+     *   reports a surface size (see onSurfaceResized).
      */
     AxisGizmo();
 
@@ -104,23 +109,22 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
      */
     void setThickness(double thickness);
 
-    /** @brief Sets the on-screen box size in DEVICE pixels.
+    /** @brief Sets the on-screen box size in LOGICAL pixels.
      *
      * @details
-     * - The same unit the FPS readout states its box in: the surface size is converted to device pixels with the
-     *   pixel ratio (see onSurfaceResized), and this box is fitted inside it as stated - a host on a high-DPI
-     *   display that wants a larger gizmo states a larger number here.
+     * - The side and the shared HUD margin are converted once through the configured pixel ratio when the
+     *   device-pixel box is laid out, so the gizmo keeps the same apparent size on high-DPI displays.
      *
-     * @param size Side length of the square gizmo viewport (default kAxisGizmoBoxSize).
+     * @param size Side length of the square gizmo viewport in logical pixels (default kAxisGizmoBoxSize).
      */
     void setBoxSize(int size);
 
     /** @brief Sets the ratio between logical surface size and device pixels.
      *
      * @details
-     * - The gizmo is positioned in device pixels because the render backend draws into a native surface
-     *   sized in device pixels. Qt reports logical sizes, so hosts on high-DPI displays must supply
-     *   their devicePixelRatio (default 1).
+     * - The box side and margin are logical lengths; the render backend draws into a native surface sized in
+     *   device pixels. Qt reports logical sizes, so hosts on high-DPI displays must supply their devicePixelRatio
+     *   (default 1).
      *
      * @param ratio Device pixel ratio (> 0).
      */
@@ -205,6 +209,10 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
     sptr<Camera> camera_;
     /// Content scene holding the marker (owned).
     sptr<Scene> content_;
+    /// The marker geometry whose projected bounds anchor the framing window (shared with the content scene).
+    sptr<Geometry> marker_;
+    /// Half extent of the square orthographic framing window, fitted to the marker's bounding radius.
+    double frame_half_extent_ = 1.0;
     /// The box the marker is drawn into, in device pixels (see boxViewport).
     Viewport box_{};
     /// Source camera followed each frame (weak; the view or host owns it).
@@ -214,13 +222,12 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
     sptr<Light> key_light_;
     /// How the marker looks; the content is rebuilt when it changes (see setStyle).
     AxesStyle style_{};
-    double    pixel_ratio_ = 1.0;
-    int             margin_px_     = 16;
-    int             size_px_       = kAxisGizmoBoxSize;
-    int             surface_w_     = 0;
-    int             surface_h_     = 0;
-    int             area_x_        = 0;
-    int             area_y_        = 0;
+    double pixel_ratio_ = 1.0;
+    int    size_px_     = kAxisGizmoBoxSize; ///< Logical box side.
+    int    surface_w_   = 0;
+    int    surface_h_   = 0;
+    int    area_x_      = 0;
+    int    area_y_      = 0;
 };
 
 VN_GRAPHICS_NS_END

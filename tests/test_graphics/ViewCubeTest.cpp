@@ -90,12 +90,11 @@ std::pair<double, double> topViewPoint(const vn::graphics::ViewCube& cube, doubl
 {
     const auto   box    = cube.boxViewport();
     const auto   window = cube.camera()->orthographicWindow();
-    const double half   = window.has_value() ? window->height() * 0.5 : 0.0;
-    if (!(half > 0.0)) {
+    if (!window.has_value() || !(window->width() > 0.0) || !(window->height() > 0.0)) {
         return { 0.0, 0.0 };
     }
-    return { static_cast<double>(box.x) + (world_x / half + 1.0) * 0.5 * static_cast<double>(box.width),
-             static_cast<double>(box.y) + (1.0 - world_y / half) * 0.5 * static_cast<double>(box.height) };
+    return { static_cast<double>(box.x) + (world_x - window->left) / window->width() * static_cast<double>(box.width),
+             static_cast<double>(box.y) + (window->top - world_y) / window->height() * static_cast<double>(box.height) };
 }
 
 /// A recording manipulator for router tests (no camera is touched).
@@ -480,9 +479,11 @@ TEST(ViewCubeTest, FramingCameraIsAParallelProjectionThatContainsEveryCubeOrient
     const auto window = cube->camera()->orthographicWindow();
     ASSERT_TRUE(window.has_value());
     EXPECT_DOUBLE_EQ(window->width(), window->height());
-    EXPECT_DOUBLE_EQ(window->left, -window->right);
-    EXPECT_DOUBLE_EQ(window->bottom, -window->top);
     EXPECT_GT(window->width() * 0.5, std::sqrt(3.0)) << "the square window contains the unit cube at every orientation";
+    EXPECT_LE(window->left, -1.0) << "the cube stays inside the parallel window";
+    EXPECT_LE(window->bottom, -1.0);
+    EXPECT_GE(window->right, 1.0);
+    EXPECT_GE(window->top, 1.0);
 }
 
 TEST(ViewCubeTest, FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera)
@@ -512,10 +513,15 @@ TEST(ViewCubeTest, FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera)
     EXPECT_NEAR(cube->camera()->up().z, 0.6, 1.0e-9);
     const auto window_after = cube->camera()->orthographicWindow();
     ASSERT_TRUE(window_after.has_value());
-    EXPECT_DOUBLE_EQ(window_after->left, window_before->left) << "mirroring preserves the cube's parallel framing window";
-    EXPECT_DOUBLE_EQ(window_after->right, window_before->right);
-    EXPECT_DOUBLE_EQ(window_after->bottom, window_before->bottom);
-    EXPECT_DOUBLE_EQ(window_after->top, window_before->top);
+    EXPECT_DOUBLE_EQ(window_after->width(), window_before->width()) << "mirroring preserves the cube's parallel window size";
+    EXPECT_DOUBLE_EQ(window_after->height(), window_before->height());
+    const Vec3d forward_after = (cube->camera()->target() - cube->camera()->eye()).normalized();
+    const Vec3d right_after   = forward_after.cross(cube->camera()->up()).normalized();
+    const Vec3d up_after      = right_after.cross(forward_after).normalized();
+    const double expect_right = std::abs(right_after.x) + std::abs(right_after.y) + std::abs(right_after.z);
+    const double expect_top   = std::abs(up_after.x) + std::abs(up_after.y) + std::abs(up_after.z);
+    EXPECT_DOUBLE_EQ(window_after->right, expect_right) << "the silhouette stays anchored against the window's top-right edges";
+    EXPECT_DOUBLE_EQ(window_after->top, expect_top);
 }
 
 TEST(ViewCubeTest, BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall)
@@ -743,12 +749,14 @@ TEST(ViewCubeTest, HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio)
     EXPECT_EQ(box.height, side_at_ratio);
     EXPECT_EQ(box.x, 600 - 24 - side_at_ratio) << "the margin is a logical length too";
     EXPECT_EQ(box.y, 24);
-    const double logical_centre_x = (static_cast<double>(box.x) + static_cast<double>(box.width) * 0.5) / 1.5;
-    const double logical_centre_y = (static_cast<double>(box.y) + static_cast<double>(box.height) * 0.5) / 1.5;
-    const auto   centre           = cube->cellAt(logical_centre_x, logical_centre_y);
+    const auto window = cube->camera()->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    const double centre_x = (static_cast<double>(box.x) + (0.0 - window->left) / window->width() * box.width) / 1.5;
+    const double centre_y = (static_cast<double>(box.y) + (window->top - 0.0) / window->height() * box.height) / 1.5;
+    const auto   centre   = cube->cellAt(centre_x, centre_y);
     ASSERT_TRUE(centre.has_value());
     EXPECT_EQ(*centre, (vn::graphics::ViewCubeCell{ 0, 0, 1 }));
-    EXPECT_FALSE(cube->cellAt(logical_centre_x + 80.0, logical_centre_y).has_value());
+    EXPECT_FALSE(cube->cellAt(centre_x + 60.0, centre_y).has_value());
 }
 
 TEST(ViewCubeTest, ClickSubmitsTheReleaseCellAndPressDoesNotApplyAnything)
@@ -964,10 +972,15 @@ TEST(ViewCubeSceneTest, ClickThroughSceneViewOrientsTheCurrentManipulator)
     ASSERT_EQ(view->navigationChrome(), cube.get());
     EXPECT_TRUE(view->hasNavigationChrome());
 
-    // The box centre looks at the cube's +Z face from the diagonal source view; clicking it must orient the view
-    // to the canonical top view (up +Y), not merely move the framing camera.
-    view->pushEvent(pressAt(320.0, 80.0));
-    view->pushEvent(releaseAt(320.0, 80.0));
+    // The silhouette centre looks at the cube's +Z face from the diagonal source view; clicking it must orient the
+    // view to the canonical top view (up +Y), not merely move the framing camera.
+    const vn::graphics::Viewport box = cube->boxViewport();
+    const auto                   window = cube->camera()->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    const double centre_x = static_cast<double>(box.x) + (0.0 - window->left) / window->width() * box.width;
+    const double centre_y = static_cast<double>(box.y) + (window->top - 0.0) / window->height() * box.height;
+    view->pushEvent(pressAt(centre_x, centre_y));
+    view->pushEvent(releaseAt(centre_x, centre_y));
 
     const auto camera = view->camera();
     EXPECT_NEAR(camera->eye().x, 0.0, 1.0e-9);

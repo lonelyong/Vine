@@ -22,8 +22,10 @@ class Scene;
  *
  * @details
  * - What this owns is the half a pass cannot: the content scene (thin bars, one geometry for all three
- *   digits), the static framing camera, the BOX (a device-pixel rectangle anchored to the bottom-right
- *   corner of the area it belongs to) and the measurement. It is deliberately NOT a pass - whoever
+ *   digits), the static ORTHOGRAPHIC framing camera, the BOX (anchored to the bottom-right corner of the area it
+ *   belongs to; its size and the shared HUD margin are logical lengths converted to device pixels through the pixel
+ *   ratio) and the measurement. The framing window is fitted tightly to the digit row and anchored to its
+ *   right/bottom bounds, so the shared margin is the visible gap to the area corner. It is deliberately NOT a pass - whoever
  *   shows it declares one (see PassDesc): `content` = content(), `camera` = camera(), `viewport` =
  *   boxViewport(), and registers this object with the chain as the overlay whose onFrame() repaints it
  *   (see FrameUpdate).
@@ -94,22 +96,24 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
     /** @brief Sets the ratio between logical surface size and device pixels.
      *
      * @details
-     * - The readout is positioned in device pixels because the render backend draws into a native
-     *   surface sized in device pixels. Qt reports logical sizes, so hosts on high-DPI displays must
-     *   supply their devicePixelRatio (default 1).
+     * - The box size and the shared HUD margin are logical lengths; the render backend draws into a native
+     *   surface sized in device pixels. Qt reports logical sizes, so hosts on high-DPI displays must supply
+     *   their devicePixelRatio (default 1).
      *
      * @param ratio Device pixel ratio (> 0).
      */
     void setPixelRatio(double ratio);
 
-    /** @brief Sets the on-screen box size in device pixels.
+    /** @brief Sets the on-screen box size in LOGICAL pixels.
      *
      * @details
-     * - The box is wide (a 3-digit row); its aspect also frames the overlay camera so the digits fill
-     *   the box without distortion. Defaults to a compact 105 x 36 box (bottom-right); see setSize.
+     * - The box is wide (a 3-digit row) and framed tightly around the digits, which sit against its bottom-right
+     *   edges; the shared HUD margin is then the visible gap to the area corner. Defaults to 56 x 27 (bottom-right);
+     *   see setSize.
+     * - The side is converted once through the configured pixel ratio when the device-pixel box is laid out.
      *
-     * @param width  Box width in device pixels (default 105).
-     * @param height Box height in device pixels (default 36).
+     * @param width  Box width in logical pixels (default 56).
+     * @param height Box height in logical pixels (default 27).
      */
     void setSize(int width, int height);
 
@@ -234,6 +238,9 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
     /** @brief Rebuilds the seven-segment content scene. */
     void rebuild();
 
+    /// Frames the digit row tightly against the bottom-right edges of a box of @p aspect.
+    void frameRow(double aspect);
+
     /** @brief Feeds one frame delta to the rate window and repaints the row when a window closes.
      *
      * @details
@@ -270,10 +277,9 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
     // box to drop, instead of a mesh built from a bar spec.
     std::vector<vn::math::Vec3f> row_positions_;
 
-    double pixel_ratio_   = 1.0;
-    int    box_width_px_  = 105;
-    int    box_height_px_ = 36;
-    int    margin_px_     = 8;
+    double pixel_ratio_ = 1.0;
+    int    box_width_px_  = 56; ///< Logical box width.
+    int    box_height_px_ = 27; ///< Logical box height.
     int    surface_w_     = 0;
     int    surface_h_     = 0;
     int    area_x_        = 0;

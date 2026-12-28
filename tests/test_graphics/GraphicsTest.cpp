@@ -11145,9 +11145,9 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
 
     ASSERT_TRUE(gizmo_pass->viewport().has_value());
     const Viewport gizmo_rect = *gizmo_pass->viewport();
-    EXPECT_EQ(gizmo_rect.width, 128) << "the box is stated in device pixels and must not be scaled twice";
-    EXPECT_EQ(gizmo_rect.x, 16);
-    EXPECT_EQ(gizmo_rect.y, 600 * 2 - 16 - 128) << "anchored on the LOGICAL surface (600), ratio applied once";
+    EXPECT_EQ(gizmo_rect.width, 256) << "the box side is a logical length converted once through the ratio";
+    EXPECT_EQ(gizmo_rect.x, 32) << "the shared HUD margin is a logical length too";
+    EXPECT_EQ(gizmo_rect.y, 600 * 2 - 32 - 256) << "anchored on the LOGICAL surface (600), ratio applied once";
 }
 
 /**
@@ -11344,6 +11344,7 @@ TEST(FpsOverlayTest, TheReadoutCameraIsShapedForTheBoxItDrawsInto)
 
     const Viewport box = overlay->boxViewport();
     ASSERT_GT(box.height, 0);
+    EXPECT_EQ(overlay->camera()->projectionType(), Camera::ProjectionType::Orthographic);
     EXPECT_DOUBLE_EQ(overlay->camera()->aspect(), static_cast<double>(box.width) / box.height);
 
     // A surface too narrow for the box scales BOTH sides down, and the shape the camera projects for follows it.
@@ -11358,6 +11359,21 @@ TEST(FpsOverlayTest, TheReadoutCameraIsShapedForTheBoxItDrawsInto)
     const Viewport none = overlay->boxViewport();
     EXPECT_EQ(none.width, 0);
     EXPECT_EQ(none.height, 0);
+}
+
+TEST(FpsOverlayTest, BoxAndMarginScaleTogetherThroughThePixelRatio)
+{
+    auto overlay = vn::make_shared<FpsOverlay>();
+    overlay->setPixelRatio(1.5);
+    overlay->setSize(160, 40);
+    overlay->onSurfaceResized(400, 300);
+
+    const Viewport box = overlay->boxViewport();
+    EXPECT_EQ(box.width, 240) << "the logical box side keeps its apparent size at 1.5 DPR";
+    EXPECT_EQ(box.height, 60);
+    EXPECT_EQ(box.x, 600 - 24 - 240) << "the shared HUD margin converts through the same ratio";
+    EXPECT_EQ(box.y, 450 - 24 - 60);
+    EXPECT_DOUBLE_EQ(overlay->camera()->aspect(), 240.0 / 60.0);
 }
 
 TEST(FpsOverlayTest, TheFigureAveragesFramesOverWallTimeAndPublishesAtAboutTwoHertz)
@@ -11701,6 +11717,59 @@ TEST(AxisGizmoTest, ViewportPlacedBottomLeft)
     // The box is square, so the camera that frames the marker is projected for a square picture - stated where the
     // camera is made (see Camera and AxisGizmo's constructor) rather than derived from this rectangle later.
     EXPECT_DOUBLE_EQ(gizmo->camera()->aspect(), 1.0);
+}
+
+TEST(AxisGizmoTest, BoxAndMarginScaleTogetherThroughThePixelRatio)
+{
+    auto gizmo = vn::make_shared<AxisGizmo>();
+    gizmo->setPixelRatio(1.5);
+    gizmo->onSurfaceResized(400, 300);
+
+    const Viewport vp = gizmo->boxViewport();
+    EXPECT_EQ(vp.width, kAxisGizmoBoxSize * 3 / 2) << "the logical box side keeps its apparent size at 1.5 DPR";
+    EXPECT_EQ(vp.height, kAxisGizmoBoxSize * 3 / 2);
+    EXPECT_EQ(vp.x, 24) << "the shared HUD margin converts through the same ratio";
+    EXPECT_EQ(vp.y, 450 - 24 - kAxisGizmoBoxSize * 3 / 2);
+}
+
+TEST(AxisGizmoTest, MarkerTouchesBottomLeftEdgesOfItsFramingWindow)
+{
+    auto gizmo = vn::make_shared<AxisGizmo>();
+    auto src   = vn::make_shared<Camera>();
+    src->lookAt(Vec3d(2.0, 3.0, 6.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    gizmo->setSourceCamera(src);
+    gizmo->onFrame(FrameContext{});
+
+    const auto            window = gizmo->camera()->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    const auto* content = dynamic_cast<const Group*>(gizmo->content()->root().get());
+    ASSERT_NE(content, nullptr);
+    ASSERT_EQ(content->children().size(), 1u);
+    const auto* marker = dynamic_cast<const Geometry*>(content->children().front().get());
+    ASSERT_NE(marker, nullptr);
+    const AttributeChannel* positions = marker->buffer(0);
+    ASSERT_NE(positions, nullptr);
+
+    const Vec3d forward = (gizmo->camera()->target() - gizmo->camera()->eye()).normalized();
+    const Vec3d right   = forward.cross(gizmo->camera()->up()).normalized();
+    const Vec3d up      = right.cross(forward).normalized();
+    double      min_x   = std::numeric_limits<double>::infinity();
+    double      min_y   = std::numeric_limits<double>::infinity();
+    double      max_x   = -std::numeric_limits<double>::infinity();
+    double      max_y   = -std::numeric_limits<double>::infinity();
+    for (const vn::math::Vec3f& vertex : positions->vec3View()) {
+        const Vec3d offset = Vec3d(vertex.x, vertex.y, vertex.z) - gizmo->camera()->eye();
+        const double x = offset.dot(right);
+        const double y = offset.dot(up);
+        min_x          = std::min(min_x, x);
+        max_x          = std::max(max_x, x);
+        min_y          = std::min(min_y, y);
+        max_y          = std::max(max_y, y);
+    }
+    EXPECT_NEAR(window->left, min_x, 1.0e-9) << "the marker's projected left bound touches the box edge";
+    EXPECT_NEAR(window->bottom, min_y, 1.0e-9) << "the marker's projected bottom bound touches the box edge";
+    EXPECT_LE(max_x, window->right);
+    EXPECT_LE(max_y, window->top);
 }
 
 TEST(AxisGizmoTest, ASurfaceTooSmallForTheBoxNeverYieldsANegativeViewport)

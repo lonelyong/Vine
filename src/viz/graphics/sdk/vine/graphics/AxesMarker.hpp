@@ -28,7 +28,7 @@ inline constexpr double kAxesShaftToTipRatio = 0.4;
  * - The shape is the one VTK's axes actor describes (total length, shaft radius, tip radius, tip length, resolution),
  *   and the convention is the one a robot visualiser uses for a joint frame: three arrows in arrow-colour order
  *   X = red, Y = green, Z = blue, of one length, drawn as ONE geometry.
- * - The radii and the tip length are FRACTIONS OF `length`, so one style describes a marker at any scale: a 96-pixel
+ * - The radii and the tip length are FRACTIONS OF `length`, so one style describes a marker at any scale: a 72-pixel
  *   HUD gizmo and a 0.1 m joint frame are the same values in a different unit.
  * - `length` is the distance from the origin to an arrow's tip. A non-positive length builds nothing to draw, as does
  *   an empty `axis_mask`.

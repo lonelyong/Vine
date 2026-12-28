@@ -35,18 +35,18 @@ using vn::math::Vec3d;
 using vn::math::Vec3f;
 
 /// Unit-cube half extent in the framing scene.
-constexpr double kCubeHalf        = 1.0;
+constexpr double kCubeHalf = 1.0;
 /// Framing distance; chosen so the eye-to-target distance keeps the cube between the parallel planes.
 constexpr double kFramingDistance = 4.6;
-/// Half extent of the square orthographic window. Strictly larger than the cube's half diagonal sqrt(3) so the
-/// cube fits at every orientation, with margin around its largest silhouette.
-constexpr double kOrthoHalfExtent = 1.9;
-static_assert(kOrthoHalfExtent > kCubeHalf * 1.74, "the parallel window must contain the cube at every orientation");
+/// Half extent of the square orthographic window: the cube's half diagonal (sqrt(3)) plus a tiny anti-clipping
+/// margin. The cube is contained at every orientation, and the window is anchored to its silhouette (see
+/// anchorFramingWindow) so no square-box padding sits between the visible cube and the top-right area edges.
+constexpr double kCubeHalfDiagonal = 1.7320508075688772;
+constexpr double kOrthoHalfExtent  = kCubeHalfDiagonal + 1.0e-3;
+static_assert(kOrthoHalfExtent > kCubeHalf * 1.732, "the parallel window must contain the cube at every orientation");
 /// Depth range around the framing distance (the cube spans [kFramingDistance - sqrt(3), kFramingDistance + sqrt(3)]).
 constexpr double kNearPlane           = 0.5;
 constexpr double kFarPlane            = 12.0;
-/// Logical-pixel margin around the cube box (the same unit as the box side, converted through the pixel ratio).
-constexpr int kMarginPixels           = 16;
 /// A coordinate at or beyond this fraction of the half extent counts as part of an edge or corner hit band.
 /// 0.62 leaves a 62% central face block and 19% wide edge/corner strips: large enough to read and click on both
 /// sides while the face stays dominant.
@@ -58,7 +58,7 @@ constexpr double kFeatureExtent       = kCubeHalf * kFeatureBand;
 constexpr double kFaceHighlightOffset = 0.008;
 constexpr double kFaceBoundaryOffset  = 0.020;
 constexpr double kFaceLabelOffset     = 0.016;
-/// Dark cube-edge stroke width in world units (the default 96 px box draws about 25 px per world unit).
+/// Dark cube-edge stroke width in world units (the default 88 px box draws about 25 px per world unit).
 constexpr double kEdgeWidth           = 0.045;
 constexpr double kEdgeHalf            = kEdgeWidth * 0.5;
 /// Dark outline width of a hovered block's outer boundary.
@@ -599,6 +599,7 @@ ViewCube::ViewCube()
     key_light_->setIntensity(0.65f);
 
     rebuild();
+    applyMirror();
     applyHoverVisual();
 }
 
@@ -673,8 +674,8 @@ void ViewCube::onSurfaceResized(const int width, const int height)
 
     // The box side and the margin are LOGICAL lengths like the surface: the same ratio converts them once, so the
     // cube keeps its apparent size on high-DPI displays instead of shrinking with the pixel grid.
-    const int margin_px        = detail::toDeviceSize(detail::LogicalSize{ kMarginPixels, kMarginPixels }, ratio).width;
-    const int requested_side   = detail::toDeviceSize(detail::LogicalSize{ size_px_, size_px_ }, ratio).width;
+    const int margin_px      = detail::toDeviceLength(detail::kHudMarginPixels, ratio);
+    const int requested_side = detail::toDeviceLength(size_px_, ratio);
     const int available_width  = device.width - 2 * margin_px;
     const int available_height = device.height - 2 * margin_px;
     const int fitted           = std::min(available_width, available_height);
@@ -811,10 +812,34 @@ void ViewCube::applyMirror()
     if (const sptr<Camera> source = source_camera_.lock(); source != nullptr) {
         applyCameraMirror(camera_.get(), source.get(), MirrorMode::Orientation);
     }
+    anchorFramingWindow();
 
     // The key light follows the framing camera, so the faces the user sees stay lit from every orbit.
     key_light_->setDirection((camera_->target() - camera_->eye()).normalized());
     updateVisibility();
+}
+
+void ViewCube::anchorFramingWindow()
+{
+    const Vec3d forward = (camera_->target() - camera_->eye()).normalized();
+    Vec3d       right   = forward.cross(camera_->up());
+    if (right.length2() <= 1.0e-18) {
+        return;
+    }
+    right = right.normalized();
+    const Vec3d up = right.cross(forward).normalized();
+
+    // A cube's projection half-extent along a screen axis n is |n.x| + |n.y| + |n.z| (the support of [-1, 1]^3).
+    // Anchoring the window's right/top bounds to those maxima pins the visible silhouette to the top-right corner
+    // of the box at every orientation without clipping the opposite sides (the window side is 2 * sqrt(3)).
+    const double half_x = std::abs(right.x) + std::abs(right.y) + std::abs(right.z);
+    const double half_y = std::abs(up.x) + std::abs(up.y) + std::abs(up.z);
+    camera_->setOrthographic(half_x - 2.0 * kOrthoHalfExtent,
+                             half_x,
+                             half_y - 2.0 * kOrthoHalfExtent,
+                             half_y,
+                             kNearPlane,
+                             kFarPlane);
 }
 
 void ViewCube::updateVisibility()

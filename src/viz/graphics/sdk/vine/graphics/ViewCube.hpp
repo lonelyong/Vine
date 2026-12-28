@@ -24,7 +24,7 @@ class Scene;
 
 /// @brief Default side of the ViewCube's square box, in LOGICAL pixels (converted to device pixels through the
 /// configured pixel ratio when the box is laid out).
-inline constexpr int kViewCubeBoxSize = 96;
+inline constexpr int kViewCubeBoxSize = 88;
 
 /**
  * @brief One hit region of the ViewCube: a face, an edge or a corner, named by its outward axis signs.
@@ -108,11 +108,12 @@ VN_GRAPHICS_API std::optional<ViewOrientation> viewCubeOrientation(ViewCubeCell 
  *   `CameraManipulator::orientTo()`. The cube stores no second camera orientation and never writes the main camera
  *   itself.
  * - PARALLEL SHADED PRESENTATION: the private framing camera is an ORTHOGRAPHIC square camera whose window contains
- *   the unit cube at every orientation, so the cube reads as a clean parallel-projection diagram. The cube is shaded
- *   normally: six pastel axis faces with dark stroke axis letters, plus the twelve cube edges drawn as dark bars. No
- *   face grid is shown at rest. While a face/edge/corner block is hovered, the block is filled amber on the faces it
- *   touches, its outer boundary is outlined in dark ink, and the cube-edge segments passing through that block are
- *   hidden, so the wrapped block reads as one whole piece. Back faces and edges are withdrawn each frame.
+ *   the unit cube at every orientation and is anchored to its projected silhouette's top/right bounds, so the visible
+ *   cube touches the box's top/right edges and the shared margin is the visible gap to the area corner. The cube is
+ *   shaded normally: six pastel axis faces with dark stroke axis letters, plus the twelve cube edges drawn as dark
+ *   bars. No face grid is shown at rest. While a face/edge/corner block is hovered, the block is filled amber on the
+ *   faces it touches, its outer boundary is outlined in dark ink, and the cube-edge segments passing through that
+ *   block are hidden, so the wrapped block reads as one whole piece. Back faces and edges are withdrawn each frame.
  * - HIT TEST AND HIGHLIGHT ARE ONE ANSWER: `cellAt()` uses the framing camera that draws the cube and returns the
  *   cell under a pointer position; `onMove` highlights exactly that cell, and `onRelease` submits the cell under the
  *   release point. Pressing does not change anything.
@@ -315,6 +316,9 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
     /// Mirrors the source camera's orientation (roll included) onto the framing camera, lights the visible side and
     /// refreshes hidden-line visibility.
     void applyMirror();
+
+    /// Places the cube's projected silhouette against the top-right edges of the square framing window.
+    void anchorFramingWindow();
 
     /// Shows front-facing face geometry and the cube-edge segments adjacent to a visible face, except the segments
     /// passing through the hovered block.

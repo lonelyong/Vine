@@ -121,13 +121,20 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 ### 2.5 One box layout serves drawing and hit testing
 
 - What it is: `onSurfaceResized()` receives the host's logical surface size; the configured box side
-  (`kViewCubeBoxSize` / `setBoxSize`) and margin are logical lengths too, and the configured DPR converts surface,
-  side and margin once to derive the top-right device-pixel `boxViewport()`. `cellAt()` takes pointer coordinates in
-  the input unit, multiplies by the same ratio and normalises against that device box. When the box is zero (too
-  small), both drawing and hit testing have no subject. The hit ray uses the framing camera, the one the HUD pass
-  draws with.
+  (`kViewCubeBoxSize` / `setBoxSize`) and the shared HUD margin (`detail::kHudMarginPixels`, 16 logical pixels) are
+  logical lengths too, and the configured DPR converts surface, side and margin once through `detail::toDeviceLength`
+  / `detail::toDeviceSize` to derive the top-right device-pixel `boxViewport()`. `AxisGizmo` and `FpsOverlay` state
+  their box sides and the same margin constant in logical pixels and convert them through the same helpers, so all
+  three HUD overlays share one box/margin rule. `cellAt()` takes pointer coordinates in the input unit, multiplies by
+  the same ratio and normalises against that device box. When the box is zero (too small), both drawing and hit
+  testing have no subject. The hit ray uses the framing camera, the one the HUD pass draws with.
 - Why: a match between screen pixels and a separate logical rectangle drifts at fractional DPR and after rounding,
   and a box stated in device pixels shrinks physically on high-DPI displays and grows on low-DPI displays.
+- No visible padding: each HUD overlay's framing window is tight to its content and anchored to the area corner it
+  belongs to (the ViewCube's orthographic window to the cube's projected top/right bounds, the axis gizmo's to the
+  marker's projected left/bottom bounds, the FPS row's to the digits' right/bottom bounds; the axis gizmo and the
+  readout use orthographic framing too). The box's square/rectangular interior therefore has no blank ring between
+  the visible content and the screen edges the overlay hugs, and the shared margin is the visible gap.
 - Boundary: the cube uses `detail::toDeviceSize` for the device conversion like the other HUDs; pointer events and
   `onSurfaceResized()` share the host's input unit. (`G4`, `G10`)
 
@@ -179,12 +186,13 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 
 ### 3.1.1 F1 HUD cube and source mirror
 
-- **Behaviour**: `ViewCube` owns a scene with an orthographic square framing camera and a vertex-coloured unit-cube body:
+- **Behaviour**: `ViewCube` owns a scene with an orthographic square framing camera anchored to the cube's projected
+  top/right bounds and a vertex-coloured unit-cube body:
   six pastel-shaded axis faces carrying three-stroke X/Y/Z letters, the twelve cube edges drawn as dark bars (each
   split into three segments at the hit band), and a light rig (ambient + camera-following directional key). No face
   grid is shown at rest. Back-facing faces and edge segments whose adjacent faces are both back-facing are withdrawn
-  each frame. `onFrame()` mirrors the source camera's forward and up including roll onto its framing camera and
-  publishes the scene.
+  each frame. `onFrame()` mirrors the source camera's forward and up including roll onto its framing camera, anchors
+  the framing window to the silhouette and publishes the scene.
 - **Constraints** (C1, C2): the cube never owns the scene camera or its projection; the framing camera stays square,
   fixed-target-distance and orthographic with a window wider than the cube's half diagonal.
 - **Requirements** (R1, R12): a source rotation or roll appears on the framing camera by the next frame; the cube is
@@ -487,7 +495,14 @@ frame-rate readout).
   moves `VN_APPFW_PLUGIN_ABI_VERSION` to 58u, so every appfw plugin is rebuilt.
 - `kViewCubeBoxSize` / `ViewCube::setBoxSize()` state a LOGICAL side (not device pixels): the layout multiplies the
   side and margin by the configured pixel ratio, so a host that previously pre-scaled a `setBoxSize()` argument for
-  high DPI should pass the logical size instead. The header layout did not change.
+  high DPI should pass the logical size instead. The header layout did not change. `AxisGizmo::setBoxSize()`,
+  `AxisGizmoOptions::box_size`, `FpsOverlay::setSize()`, `FpsOverlayOptions::width_px` / `height_px` now state
+  LOGICAL lengths through the same pixel ratio (they used to be device pixels), and all three HUD overlays share
+  `detail::kHudMarginPixels = 16` logical pixels (`FpsOverlay` used 8 device pixels); hosts that pre-scaled those
+  arguments for high DPI should pass logical values instead. The default boxes are now tight to the visible content:
+  `kViewCubeBoxSize = 88`, `kAxisGizmoBoxSize = 72`, FPS `56 x 27`; `AxisGizmo` and `FpsOverlay` use orthographic
+  framing anchored to their silhouette edges (the ViewCube anchors its orthographic window the same way) so the
+  margin is the visible gap, not the layout box's framing padding.
 
 ## 10. References
 

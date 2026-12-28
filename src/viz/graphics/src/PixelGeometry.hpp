@@ -70,7 +70,8 @@ struct PixelRatio {
  *   fractional device pixel has no meaning to a viewport, and the engine's picture-shape check tolerates the
  *   one-pixel rounding this can produce (see EngineCompile.cpp's `kShapeTolerance`).
  * - The three consumers that used to spell this out separately (PassChain::resize, AxisGizmo and FpsOverlay's
- *   surface-resize steps) now call this one function, so a change to the rounding rule has one place to land.
+ *   surface-resize steps) now call this one function (and toDeviceLength for scalar lengths), so a change to the
+ *   rounding rule has one place to land.
  *
  * @param logical Logical size the host reported.
  * @param ratio   Device pixels per logical pixel.
@@ -81,6 +82,26 @@ constexpr DeviceSize toDeviceSize(LogicalSize logical, PixelRatio ratio) noexcep
     return DeviceSize{ static_cast<int>(static_cast<double>(logical.width) * ratio.value),
                        static_cast<int>(static_cast<double>(logical.height) * ratio.value) };
 }
+
+/**
+ * @brief Converts one logical length (a HUD box side, a margin) into device pixels.
+ *
+ * @details
+ * - The scalar spelling of the same `logical * ratio` rule toDeviceSize uses (truncating for the same reason):
+ *   every HUD overlay states its configuration and its margin in LOGICAL pixels and converts them here once,
+ *   so a high-DPI surface cannot leave one overlay scaled and another unscaled.
+ *
+ * @param logical Length in logical pixels.
+ * @param ratio   Device pixels per logical pixel.
+ * @return The length in device pixels.
+ */
+constexpr int toDeviceLength(int logical, PixelRatio ratio) noexcept
+{
+    return static_cast<int>(static_cast<double>(logical) * ratio.value);
+}
+
+/// Margin between a HUD overlay's box and its area edge, in LOGICAL pixels (converted through the pixel ratio).
+inline constexpr int kHudMarginPixels = 16;
 
 } // namespace detail
 
