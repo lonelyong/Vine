@@ -371,6 +371,135 @@ TEST(BrepStudioKitTest, TessellationPacksFaceChunksBySpatialLocality)
 #endif
 }
 
+TEST(BrepStudioKitTest, RetainSeedsACacheFromAnAlreadyBuiltProjection)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid edit needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
+    ASSERT_NE(assembly.get(), nullptr);
+
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+
+    TessellationCache cache;
+    EXPECT_EQ(cache.size(), 0u);
+    cache.retain(*assembly, *display, options);
+    EXPECT_EQ(cache.size(), 2u);
+
+    const auto projected = tessellateToAssembly(*assembly, options, &cache);
+    ASSERT_NE(projected.get(), nullptr);
+    EXPECT_EQ(cache.size(), 2u) << "retained bodies are cache hits, not new misses";
+    EXPECT_TRUE(projected->matches(*assembly));
+    const vn::brep::AssemblyBodyRecord& old_second = display->topology->bodies()[1];
+    const vn::brep::AssemblyBodyRecord& new_second = projected->topology->bodies()[1];
+    ASSERT_EQ(old_second.entries.size(), new_second.entries.size());
+    for (std::size_t index = 0u; index < old_second.entries.size(); ++index) {
+        EXPECT_EQ(display->model->meshes()[old_second.entries[index]].mesh.get(),
+                  projected->model->meshes()[new_second.entries[index]].mesh.get())
+          << "a retained projection's mesh buffers are reused by the next projection";
+    }
+
+    TessellationCache disabled(0u);
+    disabled.retain(*assembly, *display, options);
+    EXPECT_EQ(disabled.size(), 0u) << "a zero-capacity cache stores nothing";
+}
+
+TEST(BrepStudioKitTest, RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid edit needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::span<const vn::brep::AssemblyBodyRecord> records = display->topology->bodies();
+    ASSERT_EQ(records.size(), 2u);
+    const std::span<const vn::brep::AssemblyNodeRecord> node_span = display->topology->nodeRecords();
+    const std::vector<vn::brep::AssemblyNodeRecord>      nodes(node_span.begin(), node_span.end());
+    ASSERT_FALSE(records[1].entries.empty());
+    const auto expect_second_reused = [&](const TessellatedAssembly& projected) {
+        ASSERT_EQ(projected.topology->bodies().size(), 2u);
+        const vn::brep::AssemblyBodyRecord& old_second = records[1];
+        const vn::brep::AssemblyBodyRecord& new_second = projected.topology->bodies()[1];
+        ASSERT_EQ(old_second.entries.size(), new_second.entries.size());
+        for (std::size_t index = 0u; index < old_second.entries.size(); ++index) {
+            EXPECT_EQ(display->model->meshes()[old_second.entries[index]].mesh.get(),
+                      projected.model->meshes()[new_second.entries[index]].mesh.get())
+              << "the valid sibling body still reuses its retained mesh buffers";
+        }
+    };
+
+    {
+        std::vector<vn::brep::AssemblyBodyRecord> malformed_bodies(records.begin(), records.end());
+        malformed_bodies[0].topology_map = vn::make_shared<vn::brep::TopologyMap>();
+        auto malformed       = vn::make_shared<TessellatedAssembly>();
+        malformed->model     = display->model;
+        malformed->topology  = vn::make_shared<vn::brep::AssemblyTopology>(std::move(malformed_bodies), nodes);
+        TessellationCache cache;
+        cache.retain(*assembly, *malformed, options);
+        EXPECT_EQ(cache.size(), 1u) << "a record whose topology-map counts disagree with its source body is skipped";
+        const auto projected = tessellateToAssembly(*assembly, options, &cache);
+        ASSERT_NE(projected.get(), nullptr);
+        EXPECT_TRUE(projected->matches(*assembly));
+        expect_second_reused(*projected);
+    }
+
+    {
+        std::vector<vn::brep::ElementRecord> foreign_faces = records[0].topology_map->faces();
+        bool                                 rebased       = false;
+        for (vn::brep::ElementRecord& record : foreign_faces) {
+            if (record.span.has_value()) {
+                record.span->entry = records[1].entries[0];
+                rebased            = true;
+                break;
+            }
+        }
+        ASSERT_TRUE(rebased);
+        std::vector<vn::brep::AssemblyBodyRecord> malformed_bodies(records.begin(), records.end());
+        malformed_bodies[0].topology_map =
+          vn::make_shared<vn::brep::TopologyMap>(std::move(foreign_faces), records[0].topology_map->edges());
+        auto malformed      = vn::make_shared<TessellatedAssembly>();
+        malformed->model    = display->model;
+        malformed->topology = vn::make_shared<vn::brep::AssemblyTopology>(std::move(malformed_bodies), nodes);
+        TessellationCache cache;
+        cache.retain(*assembly, *malformed, options);
+        EXPECT_EQ(cache.size(), 1u) << "a span addressing another body's entry is skipped";
+        const auto projected = tessellateToAssembly(*assembly, options, &cache);
+        ASSERT_NE(projected.get(), nullptr);
+        EXPECT_TRUE(projected->matches(*assembly));
+        expect_second_reused(*projected);
+    }
+
+    {
+        TessellationOptions face_only;
+        face_only.edges = false;
+        const auto face_display = tessellateToAssembly(*assembly, face_only);
+        ASSERT_NE(face_display.get(), nullptr);
+        TessellationOptions edge_only;
+        edge_only.faces = false;
+        edge_only.edges = true;
+        TessellationCache cache;
+        cache.retain(*assembly, *face_display, edge_only);
+        EXPECT_EQ(cache.size(), 0u) << "a record carrying geometry kinds the options did not request is skipped";
+    }
+
+    {
+        TessellationCache bounded(1u);
+        bounded.retain(*assembly, *display, options);
+        EXPECT_EQ(bounded.size(), 1u) << "retention stays within the cache's configured capacity";
+    }
+}
+
 TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection)
 {
     if (!hasBackend()) {

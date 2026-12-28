@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -45,8 +46,10 @@ namespace brepstudio
  *   ordinals. It is cleared by undo/redo/reload where no linear edit map applies; selection reconciliation then
  *   keeps only ids present in the restored source.
  * - The document owns a derived `TessellationCache` for edit re-projections: unchanged body revisions reuse their
- *   tessellated entries and maps, while an edited body misses because its revision object is new. Selection and
- *   visibility stay in the view; the document holds neither.
+ *   tessellated entries and maps, while an edited body misses because its revision object is new. The cache is seeded
+ *   from the installed projection at construction and reload adoption through `TessellationCache::retain()`, so the
+ *   first edit after an open hits unchanged bodies. Selection and visibility stay in the view; the document holds
+ *   neither.
  */
 class BrepDocument : public vn::appfw::ContentDocument {
   public:
@@ -110,6 +113,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
         }
         assembly_ = std::move(assembly);
         display_  = std::move(display);
+        retainProjection();
         recount();
         baseline_ = currentSnapshot();
     }
@@ -481,6 +485,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
             return false;
         }
         installSnapshot(assembly, display);
+        retainProjection();
         baseline_ = currentSnapshot();
         undo_stack_.clear();
         redo_stack_.clear();
@@ -535,6 +540,14 @@ class BrepDocument : public vn::appfw::ContentDocument {
         recount();
     }
 
+    /// Seeds the edit cache from the installed projection so the first edit reuses every unchanged body.
+    void retainProjection()
+    {
+        if (assembly_ != nullptr && display_ != nullptr) {
+            tessellation_cache_.retain(*assembly_, *display_, tessellation_options_);
+        }
+    }
+
     /// Recomputes the placed counts shown by the info panel after an installation.
     void recount()
     {
@@ -547,32 +560,49 @@ class BrepDocument : public vn::appfw::ContentDocument {
             display_->topology == nullptr) {
             return;
         }
+        struct PartCounts {
+            std::size_t bodies{ 0 };
+            std::size_t faces{ 0 };
+            std::size_t edges{ 0 };
+            std::size_t triangles{ 0 };
+        };
+        const std::span<const vn::brep::AssemblyBodyRecord> bodies = display_->topology->bodies();
+        const std::span<const vn::models::Model::Entry>     entries = display_->model->meshes();
+        std::unordered_map<std::uint64_t, PartCounts>       by_part;
+        by_part.reserve(assembly_->parts().size());
+        for (const vn::brep::AssemblyBodyRecord& record : bodies) {
+            const vn::rptr<const vn::brep::Part> part = assembly_->part(record.part);
+            const vn::rptr<const vn::brep::Body> body =
+              part != nullptr ? part->body(record.body) : vn::rptr<const vn::brep::Body>{};
+            if (body == nullptr) {
+                continue;
+            }
+            PartCounts& counts = by_part[record.part.value()];
+            ++counts.bodies;
+            counts.faces += body->topology().elementCount(vn::brep::ElementKind::Face);
+            counts.edges += body->topology().elementCount(vn::brep::ElementKind::Edge);
+            for (const std::uint32_t entry : record.entries) {
+                if (entry < entries.size() && entries[entry].mesh != nullptr) {
+                    counts.triangles += entries[entry].mesh->triangleCount();
+                }
+            }
+        }
         const std::span<const vn::brep::AssemblyNodeRecord> node_records = display_->topology->nodeRecords();
         const std::span<const vn::models::Model::Node>      model_nodes  = display_->model->nodes();
-        const std::span<const vn::models::Model::Entry>     entries      = display_->model->meshes();
         for (std::size_t index = 0u; index < node_records.size() && index < model_nodes.size(); ++index) {
             const vn::brep::AssemblyNodeRecord& node = node_records[index];
             if (!node.part.isValid()) {
                 continue;
             }
             ++parts_;
-            const vn::rptr<const vn::brep::Part> part = assembly_->part(node.part);
-            if (part == nullptr) {
+            const auto found = by_part.find(node.part.value());
+            if (found == by_part.end()) {
                 continue;
             }
-            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
-                if (body == nullptr) {
-                    continue;
-                }
-                ++bodies_;
-                faces_ += body->topology().elementCount(vn::brep::ElementKind::Face);
-                edges_ += body->topology().elementCount(vn::brep::ElementKind::Edge);
-            }
-            for (const std::uint32_t entry : model_nodes[index].meshes) {
-                if (entry < entries.size() && entries[entry].mesh != nullptr) {
-                    triangles_ += entries[entry].mesh->triangleCount();
-                }
-            }
+            bodies_ += found->second.bodies;
+            faces_ += found->second.faces;
+            edges_ += found->second.edges;
+            triangles_ += found->second.triangles;
         }
     }
 

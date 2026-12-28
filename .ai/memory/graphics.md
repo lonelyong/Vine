@@ -6135,6 +6135,30 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   material-slice sharing and memory-pool range-scan costs are recorded as `backlog/graphics.md` `T124` / `T125`.
 - **Verification**: `test_vk` 371 passed / 373 (2 environment skips); static and doc gates green.
 
+## 2026-12-28 — BrepStudio display reconciliation, lazy range tables and cache seeding
+
+- **The first edit re-tessellated the whole assembly**: `readBrepFile()` projected with a null cache and `BrepDocument`
+  started with an empty `TessellationCache`, so even unchanged bodies missed on the first edit. `TessellationCache`
+  gained additive `retain(assembly, display, options)`, which validates each body record, rebases its spans to local
+  chunk slots and stores the per-body data; `BrepDocument` calls it when constructing from a valid pair and on
+  `adoptSource()` (open/reload). Witness: `BrepStudioKitTest.RetainSeedsACacheFromAnAlreadyBuiltProjection`.
+- **The view rebuilt every leaf and node on every revision**: `BrepScene::build()` now reconciles when the model node
+  structure and source `(mesh, material)` placement identities match the previous build. Unchanged `Geometry` leaves
+  and node groups are retained (local-bounds cache, lazy pick tree and material binding survive an edit); changed
+  entries are converted once via `sceneFromModel()` and cloned for their placements; only affected groups are
+  relinked; structural changes fall back to a full build. `BrepRenderView::onContentChanged()` no longer clears the
+  scene/roots before `buildScene()`. Witness:
+  `BrepStudioTest.SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily`.
+- **The display map eagerly copied every body's element rows**: `BrepDisplayMap::build()` now indexes placements,
+  owners and node rows only; shared per-`(body, kind)` range tables are built lazily on first query and shared across
+  all placements of a body definition. `BrepDisplayMap::numbers()` exposes cumulative `kind_tables_built` for the
+  witness; the same GUI case checks zero tables after open/edit, one table per queried body/kind, and unchanged leaf
+  identity/caches after editing another part.
+- **Scope/residual**: no graphics SDK or framework plugin ABI change; `TessellationCache::retain()` is an additive
+  `brep` method. Remaining costs recorded in `backlog/brep.md` items 3-4: one-time retain copy on open/reload, cache
+  capacity 64 for very many bodies, and the fixed large-assembly benchmark.
+
+
 ## 2026-12-28 — vk backend large-STEP scale: reusable epoch index, shared material slices, free-run pool
 
 - **`EpochTable` (`include/vine/backend_vk/internal/EpochTable.hpp`)**: the frame-scoped open-addressing index is now
@@ -6164,3 +6188,33 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkContentPlannerTest.FrameAdmissionsIndexesManyGeometriesAndBorrows`.
 - **Scope kept honest**: no public SDK/ABI/core change; `backlog/graphics.md` `T124` / `T125` are closed and removed.
   **Verification**: `test_vk` 374 passed / 376 (2 environment skips); static/doc gates green after this batch.
+
+## 2026-12-28 — BrepStudio reconciliation hardening
+
+- **One-kind projections never reconciled**: `BrepScene::validatePlan()` rejected a null kind node table whenever a
+  model node had children, which is every absent face or edge partition; face-only and edge-only projections fell
+  back to a full rebuild on every edit. Validation now accepts an absent partition when its rows are empty while still
+  requiring every child of a present node to have a scene node. Witness:
+  `BrepStudioTest.SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind`.
+- **Changed-node reuse was quadratic**: `planKind()` scanned the whole old leaf row for every new entry in a changed
+  node. It now indexes old rows by source `(mesh, material)` identity with ordered chains (O(old + new)), and
+  `collectMaterialBindings` only scans retained leaves when a changed entry actually carries a source material.
+  Missing entries convert through one synthetic root node with the requested entry list, not one node per placement.
+- **Incremental conversion split converted material identity**: a synthetic `sceneFromModel()` call created a new
+  `graphics::Material` object for a source material retained leaves already converted. `BrepScene` now records the
+  per-partition converted bindings from retained leaves and reuses them for new leaves of the same source material.
+  Witness: `BrepStudioTest.SceneReconcileKeepsConvertedMaterialIdentityPerPartition`.
+- **`TessellationCache::retain()` validation and cost**: it now also validates requested mesh kinds, non-null entry
+  meshes and span range fit against local mesh triangle/segment counts, finds source bodies by binary search, moves
+  the validated records into the cache (one copy, not two), and walks body records backwards to retain only the newest
+  valid records that fit `capacity()`. Witness:
+  `BrepStudioKitTest.RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow`.
+- **`BrepDocument::recount()` rescanned every occurrence**: counts now aggregate per-part body/face/edge/triangle
+  totals once from topology body records and entries, then add them per placed occurrence.
+- **Clarity/cleanup**: `BrepDisplayMap::Numbers::kind_tables_built` replaces the per-body misnamed counter,
+  `entryTableForPlacement()` is the one placement-table validation path, dead `OwnerContext::body_table` is removed,
+  and the class states its application-thread affinity for lazy tables. `BrepRenderView::onContentChanged()` no longer
+  clears highlights twice.
+- **Scope/verification**: no graphics SDK/framework plugin ABI change; additive `TessellationCache::retain()` only.
+  `test_brepstudio` 24/24, `test_brep` 44/46 (2 environment skips), targeted B-rep `test_gui` 52/52,
+  `test_graphics` 907/907; static/doc gates green.

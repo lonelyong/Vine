@@ -166,11 +166,16 @@ flowchart LR
   ```
 
   The display projection mirrors the assembly nodes, uses shared chunk entries for shared part definitions, and
-  carries one `TopologyMap` per body (`brep-source.md` 2.5). The document is either empty or holds one valid pair
+  carries one `TopologyMap` per body (`brep-source.md` 2.5). The document seeds its `TessellationCache` from the
+  installed projection at construction and reload adoption through `TessellationCache::retain()` (`brep-source.md`
+  2.5), so the first edit after an open already hits every unchanged body; subsequent edits populate the same cache
+  from the kit projection. The document is either empty or holds one valid pair
   (`TessellatedAssembly::matches(*assembly)`); a mismatched pair is discarded at construction/opening and refused by
   every install, so source and projection are never observable independently. Its information-panel counts
   (`partCount()`/`bodyCount()`/`faceCount()`/`edgeCount()`/`triangleCount()`) are all placed totals over expanded
-  part occurrences; the Information panel shows Parts, Bodies, Faces, Edges and Triangles from those totals. Every
+  part occurrences; `recount()` derives each part's body, face, edge and triangle totals once from the topology body
+  records and multiplies by the part's occurrence count instead of rescanning every occurrence's bodies and entries.
+  The Information panel shows Parts, Bodies, Faces, Edges and Triangles from those totals. Every
   content change installs a new source
   snapshot and a new paired projection under one revision and fires one `changed` notification; loading/reloading
   replaces both atomically. Undo/redo restore an exact prior source+projection snapshot; returning to the clean baseline clears
@@ -196,7 +201,8 @@ flowchart LR
   applies `brep::deleteFaces()` or `brep::offsetFace()` to the immutable body revision through the shared
   shape-to-topology builder, commits one `brep::AssemblyEdit` snapshot replacing only the edited definition/body by
   stable id, and projects the new snapshot through `tessellateToAssembly(assembly, options, &cache, range)` with the
-  document-owned cache: unchanged body revisions hit the cache while the edited body revision misses. The kit returns
+  document-owned cache (seeded from the installed projection, `brep-source.md` 2.5): unchanged body revisions hit
+  the cache while the edited body revision misses. The kit returns
   one `AssemblyEditResult` carrying the new source + paired projection + `ElementMap` and stable ids, or a refusal with
   no partial handles; cancellation returns a refusal.
 - `BrepDocument::commitEdit(request, result)` runs on the application thread after
@@ -257,10 +263,14 @@ flowchart LR
     once, and no selection operation uses an ordinal or display node index as identity. `BrepDisplayMap` stores the
     resolved `PlacedBody` once per placement (`BrepDisplayPlacement::owner`), while each `BrepDisplayRange` stores
     only `ElementId`, `first_ordinal` and `count`. `BrepDisplayMap` stores one shared range table per `(body entry,
-    kind)` and indexes its placement indices by model node; repeated occurrences of one part reuse the same range
-    table, and `placementsOf()`/`anyPlacement()` resolve the occurrence node plus the body's `ElementSpan` and filter
-    that node's placements, keeping visibility checks allocation-free and display-map build/memory O(elements +
-    placements) rather than O(occurrences x elements). Select-all gathers and sorts each owner's elements once instead
+    kind)`; the range tables are materialized lazily on the first query for a `(body, kind)` and indexed by model
+    node, so repeated occurrences of one part reuse the same table, and `placementsOf()`/`anyPlacement()` resolve the
+    occurrence node plus the body's `ElementSpan` and filter that node's placements. Visibility checks stay
+    allocation-free, display-map build is O(placements + entries) without scanning untouched bodies' faces and edges,
+    and table memory is O(elements of queried bodies) rather than O(occurrences x elements). `BrepScene` retains the
+    node tree and `Geometry` leaves for placements whose model node structure and source `(mesh, material)` entry are
+    unchanged across a content revision, converting only changed entries and relinking affected groups; a structural
+    change falls back to a full build. Select-all gathers and sorts each owner's elements once instead
     of inserting one by one into a sorted vector; element counts and `forEachSelectedElement(owner, kind, ...)`
     expose per-owner selection to the highlight planner. Large consumers iterate selections through
     `forEachSelectedElement()`/`forEachSelectedOwner()` (placed body reference + element id) rather than
@@ -1085,7 +1095,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T1 | Product skeleton builds one executable, one kit and one plugin; kit links no Appfw/Graphics; headless suite runs | `brepstudio_product_layout` CTest, `tests/test_brepstudio` |
 | T2 | `BrepDocument` installs a validated source+projection pair atomically and refuses mismatched pairs; place-based counts (including the Information panel's Edges row) agree with the structure/status summary; undo/redo and failed edits/reloads leave coherent state; saved baseline advancement and dirty close/quit behavior are truthful | `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides` |
 | T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable; the Type column fits its short values while the name column takes the remaining width | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.StructurePanelTypeColumnFitsItsContent`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Picking/selection resolves occurrence path + stable part/body/element ids through `PlacedBody`/`ElementAddress`; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/summary/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores placed-body context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepSelectionModelTest.*` |
+| T4 | Picking/selection resolves occurrence path + stable part/body/element ids through `PlacedBody`/`ElementAddress`; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/summary/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores placed-body context once per placement, materializes shared body/kind range tables lazily and retains unchanged placement leaves/node groups across a revision (including one-kind projections and per-partition material identity) | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily`, `BrepStudioTest.SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind`, `BrepStudioTest.SceneReconcileKeepsConvertedMaterialIdentityPerPartition`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify face (planar normal offset) uses the same worker/commit revision/map/install path, moves the selected face by the signed distance, refuses non-planar/invalid/cancelled requests, and remaps selection/undo/dirty correctly; arbitrary replace-face is backlog `BS8` | `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`, `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent` |
 | T7 | Reload failed/success semantics and truthful save/export format surface: writable `step` writes the edited source and reloads, `iges`/`brep` are readable-only, save advances the baseline, dirty close/quit asks save/discard/cancel | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides`, `AssemblyLoadTest.StepAssemblyExport*` (`brep-source.md` T10) |

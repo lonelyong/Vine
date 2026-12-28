@@ -179,6 +179,8 @@ class VN_BREP_API AssemblyTopology {
 
 class TessellationCacheAccess;
 
+struct TessellatedAssembly;
+
 /**
  * @brief Derived per-body tessellation results kept by an owner outside the source.
  *
@@ -262,6 +264,30 @@ class VN_BREP_API TessellationCache {
      * @return Entry count; never above `capacity()`.
      */
     std::size_t size() const noexcept;
+
+    /**
+     * @brief Retains the per-body derived data of an already-built projection for later projections.
+     *
+     * @details
+     * - This is the bridge for a consumer that receives a precomputed `TessellatedAssembly` (for example from a file
+     *   read) and then owns a cache for later edits: it copies each body record's chunk entries and local face/edge
+     *   records into this cache under the immutable source `Body` and @p options, so the first later projection hits
+     *   unchanged bodies instead of tessellating the whole assembly again.
+     * - Records are retained only when the body record is consistent with the source and @p options: the source body
+     *   exists, the topology-map counts match the source body, every entry belongs to the projection's model with a
+     *   non-null mesh of the requested kind, and every span names one of the record's own entries and lies inside
+     *   that mesh. A malformed record is skipped without poisoning this cache; a valid projection retains every body
+     *   that fits the cache's capacity.
+     * - Like one projection store, retention keeps at most `capacity()` body records (the newest valid records of
+     *   @p display); earlier records are skipped rather than copied only to be evicted immediately.
+     * - Repeating this call for the same body/options replaces that cached entry and refreshes its recency. A
+     *   zero-capacity cache stores nothing.
+     *
+     * @param assembly Source assembly snapshot that owns @p display's bodies; borrowed.
+     * @param display  Projection whose per-body derived data is retained; borrowed.
+     * @param options  Projection options @p display was built with; later projections match against them.
+     */
+    void retain(const Assembly& assembly, const TessellatedAssembly& display, const TessellationOptions& options);
 
   private:
     struct Impl;

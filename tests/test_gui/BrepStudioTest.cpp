@@ -69,6 +69,10 @@
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
+#include <vine/models/ColorMaterial.hpp>
+#include <vine/models/LineMesh.hpp>
+#include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
 #include "BrepCloseQuestion.hpp"
@@ -82,6 +86,7 @@
 #include "BrepInfoPanel.hpp"
 #include "BrepRead.hpp"
 #include "BrepRenderView.hpp"
+#include "BrepScene.hpp"
 #include "BrepStructurePanel.hpp"
 #include "commands/DeleteFaceCommand.hpp"
 #include "commands/ModifyFaceCommand.hpp"
@@ -103,8 +108,9 @@ QString summaryText(const BrepRenderView& view)
 }
 
 struct BoxScene {
-    vn::sptr<const vn::brep::Assembly>       assembly;
+    vn::sptr<const vn::brep::Assembly>            assembly;
     vn::sptr<const vn::brep::TessellatedAssembly> display;
+    vn::brep::TessellationOptions                 options;
 };
 
 BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0, const bool with_edges = true)
@@ -144,7 +150,52 @@ BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0, cons
     vn::brep::TessellationOptions options;
     options.edges = with_edges;
     auto display = vn::brep::tessellateToAssembly(*assembly, options);
-    return BoxScene{ std::move(assembly), std::move(display) };
+    return BoxScene{ std::move(assembly), std::move(display), options };
+}
+
+vn::sptr<const vn::brep::Part> makeBoxPart(const vn::brep::PartId part_id, const vn::brep::BodyId body_id,
+                                             const char* name)
+{
+    vn::models::Box box(2.0f, 2.0f, 2.0f);
+    box.setName(vn::String::fromUtf8(name));
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(box);
+    if (shape == nullptr) {
+        return {};
+    }
+    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBody(body_id, shape);
+    if (body == nullptr) {
+        return {};
+    }
+    return vn::make_shared<vn::brep::Part>(part_id, vn::String::fromUtf8(name),
+                                           std::vector<vn::sptr<const vn::brep::Body>>{ body });
+}
+
+BoxScene makeTwoPartBoxScene(const bool faces = true, const bool edges = true)
+{
+    const vn::sptr<const vn::brep::Part> first  = makeBoxPart(vn::brep::PartId(1u), vn::brep::BodyId(1u), "first part");
+    const vn::sptr<const vn::brep::Part> second = makeBoxPart(vn::brep::PartId(2u), vn::brep::BodyId(1u), "second part");
+    if (first == nullptr || second == nullptr) {
+        return {};
+    }
+    std::vector<vn::brep::Occurrence> occurrences(2u);
+    occurrences[0].id         = vn::brep::OccurrenceId(1u);
+    occurrences[0].name       = vn::String::fromUtf8("first");
+    occurrences[0].target     = first->id();
+    occurrences[0].transform.element(0, 3) = -2.0;
+    occurrences[1].id         = vn::brep::OccurrenceId(2u);
+    occurrences[1].name       = vn::String::fromUtf8("second");
+    occurrences[1].target     = second->id();
+    occurrences[1].transform.element(0, 3) = 2.0;
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(occurrences));
+    std::vector<vn::sptr<const vn::brep::Part>> parts{ first, second };
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions{ root };
+    auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
+    vn::brep::TessellationOptions options;
+    options.faces = faces;
+    options.edges = edges;
+    auto display = vn::brep::tessellateToAssembly(*assembly, options);
+    return BoxScene{ std::move(assembly), std::move(display), options };
 }
 
 BoxScene makeSharedSubassemblyScene()
@@ -187,7 +238,31 @@ BoxScene makeSharedSubassemblyScene()
     vn::brep::TessellationOptions options;
     options.edges = true;
     auto display = vn::brep::tessellateToAssembly(*assembly, options);
-    return BoxScene{ std::move(assembly), std::move(display) };
+    return BoxScene{ std::move(assembly), std::move(display), options };
+}
+
+/// Clones a display mesh with new storage but the same geometry/attributes; used to force one entry to convert.
+vn::sptr<vn::models::Mesh> cloneDisplayMesh(const vn::models::Mesh& source)
+{
+    vn::sptr<vn::models::Mesh> copy;
+    if (source.shapeType() == vn::models::ShapeType::LineMesh) {
+        copy = vn::make_shared<vn::models::LineMesh>();
+    }
+    else {
+        copy = vn::make_shared<vn::models::TriangleMesh>();
+    }
+    const std::span<const vn::models::Mesh::Vec3> positions = source.positions();
+    copy->setPositions(vn::models::Vec3fArray(positions.begin(), positions.end()));
+    const std::span<const std::uint32_t> indices = source.indices();
+    if (!indices.empty()) {
+        copy->setIndices(vn::models::UInt32Array(indices.begin(), indices.end()));
+    }
+    const std::span<const vn::models::Mesh::Vec3> normals = source.normals();
+    if (!normals.empty()) {
+        copy->setNormals(vn::models::Vec3fArray(normals.begin(), normals.end()));
+    }
+    copy->setName(source.name());
+    return copy;
 }
 
 class PlainDocument final : public vn::appfw::Document {
@@ -267,7 +342,7 @@ class BrepStudioFixture {
         payload.display_name         = vn::String::fromUtf8("box scene");
         payload.assembly             = std::move(scene.assembly);
         payload.display              = std::move(scene.display);
-        payload.tessellation_options = brepDisplayOptions();
+        payload.tessellation_options = scene.options;
         document_            = dynamic_cast<BrepDocument*>(documents_.open(&payload));
         attachView();
         return document_;
@@ -1478,6 +1553,210 @@ TEST(BrepStudioTest, DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedEleme
     EXPECT_EQ(panel.edgesText(), QStringLiteral("24"));
     EXPECT_EQ(panel.edgesText(), QString::number(static_cast<qulonglong>(document->edgeCount())));
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("24"));
+}
+
+TEST(BrepStudioTest, SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeTwoPartBoxScene());
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    const auto find_placement = [&](const BrepDisplayMap& map, const vn::brep::OccurrencePath& path,
+                                    const ElementKind kind) -> std::uint32_t {
+        const std::span<const BrepDisplayPlacement> placements = map.placements();
+        for (std::uint32_t index = 0u; index < placements.size(); ++index) {
+            if (placements[index].owner.occurrence == path && placements[index].kind == kind) {
+                return index;
+            }
+        }
+        return static_cast<std::uint32_t>(placements.size());
+    };
+
+    const BrepDisplayMap& before = fixture.view_->displayMap();
+    EXPECT_EQ(before.numbers().kind_tables_built, 0u) << "opening a scene does not materialize element range tables";
+    const std::uint32_t unchanged_face = find_placement(before, BrepStudioFixture::nodePath(2u), ElementKind::Face);
+    const std::uint32_t unchanged_edge = find_placement(before, BrepStudioFixture::nodePath(2u), ElementKind::Edge);
+    ASSERT_LT(unchanged_face, before.placements().size());
+    ASSERT_LT(unchanged_edge, before.placements().size());
+    const vn::sptr<vn::graphics::Geometry> unchanged_face_geometry = before.placements()[unchanged_face].geometry;
+    const vn::sptr<vn::graphics::Geometry> unchanged_edge_geometry = before.placements()[unchanged_edge].geometry;
+    ASSERT_NE(unchanged_face_geometry.get(), nullptr);
+    ASSERT_NE(unchanged_edge_geometry.get(), nullptr);
+    ASSERT_FALSE(before.placementRanges(unchanged_face).empty());
+    EXPECT_EQ(before.numbers().kind_tables_built, 1u) << "only the queried body/kind table is materialized";
+    ASSERT_FALSE(before.placementRanges(unchanged_edge).empty());
+    EXPECT_EQ(before.numbers().kind_tables_built, 2u);
+    (void)unchanged_face_geometry->localBounds();
+    const std::uint64_t face_bounds_computations = unchanged_face_geometry->localBoundsComputationCount();
+    EXPECT_NE(face_bounds_computations, 0u);
+    (void)unchanged_face_geometry->prepareBvh();
+    EXPECT_TRUE(unchanged_face_geometry->hasBvh());
+    const std::uint32_t unchanged_node = before.placements()[unchanged_face].node;
+    ASSERT_LT(unchanged_node, fixture.view_->nodeCount());
+
+    const vn::brep::ElementId removed =
+      document->assembly()->parts()[0]->bodies()[0]->topology().element(ElementKind::Face, 0u);
+    const kit::AssemblyEditResult edited = document->deleteFaces(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    EXPECT_EQ(document->faceCount(), 11u);
+
+    const BrepDisplayMap& after = fixture.view_->displayMap();
+    const std::uint32_t   unchanged_face_after = find_placement(after, BrepStudioFixture::nodePath(2u), ElementKind::Face);
+    const std::uint32_t   unchanged_edge_after = find_placement(after, BrepStudioFixture::nodePath(2u), ElementKind::Edge);
+    ASSERT_LT(unchanged_face_after, after.placements().size());
+    ASSERT_LT(unchanged_edge_after, after.placements().size());
+    EXPECT_EQ(after.placements()[unchanged_face_after].node, unchanged_node);
+    EXPECT_EQ(after.placements()[unchanged_face_after].geometry.get(), unchanged_face_geometry.get())
+      << "the unchanged part keeps its Geometry leaf and derived caches across the edit";
+    EXPECT_EQ(after.placements()[unchanged_edge_after].geometry.get(), unchanged_edge_geometry.get());
+    EXPECT_EQ(unchanged_face_geometry->localBoundsComputationCount(), face_bounds_computations);
+    EXPECT_TRUE(unchanged_face_geometry->hasBvh()) << "the retained leaf keeps its lazy pick tree";
+    EXPECT_EQ(after.numbers().kind_tables_built, 2u)
+      << "rebuilding the display map does not materialize untouched body range tables";
+    ASSERT_FALSE(after.placementRanges(unchanged_face_after).empty());
+    EXPECT_EQ(after.numbers().kind_tables_built, 3u) << "a query materializes that body/kind table on demand";
+    EXPECT_NE(after.placements()[unchanged_face_after].geometry.get(), nullptr);
+
+    // The edited part's placement is a new leaf and still resolves through the revised topology map.
+    const std::optional<ElementAddress> edited_address =
+      BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
+    ASSERT_TRUE(edited_address.has_value());
+    EXPECT_EQ(edited_address->owner.part, vn::brep::PartId(1u));
+    const std::uint64_t materialized_before_undo = after.numbers().kind_tables_built;
+    EXPECT_EQ(materialized_before_undo, 4u)
+      << "querying the edited part's face placement materialized its own body/kind table";
+
+    ASSERT_TRUE(document->undo());
+    const BrepDisplayMap& restored = fixture.view_->displayMap();
+    const std::uint32_t   restored_face = find_placement(restored, BrepStudioFixture::nodePath(2u), ElementKind::Face);
+    ASSERT_LT(restored_face, restored.placements().size());
+    EXPECT_EQ(restored.placements()[restored_face].geometry.get(), unchanged_face_geometry.get())
+      << "undo reconciles unchanged placements without discarding their retained leaves";
+    EXPECT_EQ(restored.numbers().kind_tables_built, materialized_before_undo)
+      << "the cumulative range-table counter records only materialization, not map rebuilds";
+}
+
+TEST(BrepStudioTest, SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind)
+{
+    for (const bool faces : { true, false }) {
+        SCOPED_TRACE(faces ? "face-only projection" : "edge-only projection");
+        BrepStudioFixture fixture;
+        BrepDocument* document = fixture.open(makeTwoPartBoxScene(faces, !faces));
+        ASSERT_NE(document, nullptr);
+        ASSERT_NE(fixture.view_, nullptr);
+        const ElementKind kind = faces ? ElementKind::Face : ElementKind::Edge;
+        const auto geometry_for_second = [&](const BrepDisplayMap& map) {
+            for (const BrepDisplayPlacement& placement : map.placements()) {
+                if (placement.owner.occurrence == BrepStudioFixture::nodePath(2u) && placement.kind == kind) {
+                    return placement.geometry;
+                }
+            }
+            return vn::sptr<vn::graphics::Geometry>{};
+        };
+        const vn::sptr<vn::graphics::Geometry> before_geometry = geometry_for_second(fixture.view_->displayMap());
+        ASSERT_NE(before_geometry.get(), nullptr);
+
+        const vn::brep::ElementId removed =
+          document->assembly()->parts()[0]->bodies()[0]->topology().element(ElementKind::Face, 0u);
+        const kit::AssemblyEditResult edited = document->deleteFaces(
+          vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
+        ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+
+        const vn::sptr<vn::graphics::Geometry> after_geometry = geometry_for_second(fixture.view_->displayMap());
+        ASSERT_NE(after_geometry.get(), nullptr);
+        EXPECT_EQ(after_geometry.get(), before_geometry.get())
+          << "a projection with only one element kind reconciles its unchanged placement instead of rebuilding";
+    }
+}
+
+TEST(BrepStudioTest, SceneReconcileKeepsConvertedMaterialIdentityPerPartition)
+{
+    BoxScene scene = makeTwoPartBoxScene();
+    ASSERT_NE(scene.assembly.get(), nullptr);
+    ASSERT_NE(scene.display.get(), nullptr);
+    const auto material = vn::make_shared<vn::models::ColorMaterial>(vn::Colorf(0.25f, 0.5f, 0.75f, 1.0f));
+    std::vector<vn::models::Model::Entry> entries(scene.display->model->meshes().begin(),
+                                                  scene.display->model->meshes().end());
+    for (vn::models::Model::Entry& entry : entries) {
+        entry.material = material;
+    }
+    scene.display->model->setMeshes(std::move(entries));
+
+    BrepScene built;
+    built.build(scene.assembly, scene.display);
+    ASSERT_TRUE(built.hasRoots());
+    const auto geometry_for = [](const BrepDisplayMap& map, const vn::brep::PartId part, const ElementKind kind) {
+        for (const BrepDisplayPlacement& placement : map.placements()) {
+            if (placement.owner.part == part && placement.kind == kind) {
+                return placement.geometry;
+            }
+        }
+        return vn::sptr<vn::graphics::Geometry>{};
+    };
+    const vn::sptr<vn::graphics::Geometry> face_before_one =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Face);
+    const vn::sptr<vn::graphics::Geometry> face_before_two =
+      geometry_for(built.displayMap(), vn::brep::PartId(2u), ElementKind::Face);
+    const vn::sptr<vn::graphics::Geometry> edge_before_one =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Edge);
+    const vn::sptr<vn::graphics::Geometry> edge_before_two =
+      geometry_for(built.displayMap(), vn::brep::PartId(2u), ElementKind::Edge);
+    ASSERT_NE(face_before_one.get(), nullptr);
+    ASSERT_NE(face_before_two.get(), nullptr);
+    ASSERT_NE(edge_before_one.get(), nullptr);
+    ASSERT_NE(edge_before_two.get(), nullptr);
+    const vn::sptr<vn::graphics::Material> face_asset = face_before_one->material().asset();
+    const vn::sptr<vn::graphics::Material> edge_asset = edge_before_one->material().asset();
+    ASSERT_NE(face_asset.get(), nullptr);
+    ASSERT_NE(edge_asset.get(), nullptr);
+    EXPECT_EQ(face_before_two->material().asset().get(), face_asset.get())
+      << "a full build converts one source material once per scene partition";
+    EXPECT_EQ(edge_before_two->material().asset().get(), edge_asset.get());
+
+    std::vector<vn::models::Model::Entry> revised_entries(scene.display->model->meshes().begin(),
+                                                          scene.display->model->meshes().end());
+    std::vector<std::uint32_t> changed_entries;
+    for (const vn::brep::AssemblyBodyRecord& record : scene.display->topology->bodies()) {
+        if (record.part == vn::brep::PartId(1u)) {
+            changed_entries.insert(changed_entries.end(), record.entries.begin(), record.entries.end());
+        }
+    }
+    ASSERT_FALSE(changed_entries.empty());
+    for (const std::uint32_t entry_index : changed_entries) {
+        ASSERT_NE(revised_entries[entry_index].mesh.get(), nullptr);
+        revised_entries[entry_index].mesh = cloneDisplayMesh(*revised_entries[entry_index].mesh);
+    }
+    auto revised_model = vn::make_shared<vn::models::Model>();
+    revised_model->setRoot(scene.display->model->root());
+    revised_model->setNodes(std::vector<vn::models::Model::Node>(scene.display->model->nodes().begin(),
+                                                                 scene.display->model->nodes().end()));
+    revised_model->setMeshes(std::move(revised_entries));
+    auto revised        = vn::make_shared<vn::brep::TessellatedAssembly>();
+    revised->model      = std::move(revised_model);
+    revised->topology   = scene.display->topology;
+
+    built.build(scene.assembly, revised);
+    ASSERT_TRUE(built.hasRoots());
+    const vn::sptr<vn::graphics::Geometry> face_after_one =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Face);
+    const vn::sptr<vn::graphics::Geometry> face_after_two =
+      geometry_for(built.displayMap(), vn::brep::PartId(2u), ElementKind::Face);
+    const vn::sptr<vn::graphics::Geometry> edge_after_one =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Edge);
+    const vn::sptr<vn::graphics::Geometry> edge_after_two =
+      geometry_for(built.displayMap(), vn::brep::PartId(2u), ElementKind::Edge);
+    ASSERT_NE(face_after_one.get(), nullptr);
+    ASSERT_NE(edge_after_one.get(), nullptr);
+    EXPECT_EQ(face_after_two.get(), face_before_two.get());
+    EXPECT_EQ(edge_after_two.get(), edge_before_two.get());
+    EXPECT_NE(face_after_one.get(), face_before_one.get());
+    EXPECT_NE(edge_after_one.get(), edge_before_one.get());
+    EXPECT_EQ(face_after_one->material().asset().get(), face_asset.get())
+      << "a reconciled face leaf keeps the partition's converted material identity";
+    EXPECT_EQ(edge_after_one->material().asset().get(), edge_asset.get())
+      << "a reconciled edge leaf keeps the partition's converted material identity";
 }
 
 TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)

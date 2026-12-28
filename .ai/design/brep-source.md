@@ -329,8 +329,15 @@ flowchart LR
   document; lookups/stores copy derived data under the lock and never hold it during backend tessellation. OCCT's
   mesher writes and cleans triangulations attached to shared `TopoDS_TShape`s, so the OCCT mesh + extraction section
   is serialized across threads by a process-local `brep` lock; the cache lock sits outside that section and distinct
-  source shapes still follow the same safe contract (`P13`). Progress and cancel live in the run-scoped range, not in
-  `TessellationOptions` or the source (`G14`).
+  source shapes still follow the same safe contract (`P13`). `TessellationCache::retain(assembly, display, options)`
+  is the additive bridge for a consumer that receives an already-built projection (for example a product document
+  opened from a file): it validates each body record against the source body (source body existence, matching
+  topology-map counts, model entries with the requested mesh kind and non-null meshes, and spans that use the record's
+  own entries and fit their mesh ranges), then moves that body's chunk entries and local face/edge records into the
+  cache under the immutable `Body` and options. The document seeds its cache from the installed projection at
+  open/reload, so the first later edit already hits every unchanged body instead of re-tessellating the whole
+  assembly; malformed body records are skipped and never poison the cache. Progress and cancel live in the run-scoped
+  range, not in `TessellationOptions` or the source (`G14`).
 
 ### 2.6 Editing produces a new body revision and an explicit element map (G4, G11, G12)
 
@@ -678,11 +685,15 @@ flowchart LR
 - **Behaviour**: `brep::TessellationCache` caches a body's tessellated chunk entries and local face/edge records keyed
   by the immutable `Body` revision object and exact `TessellationOptions`; `tessellateToAssembly(assembly,
   options, cache)` reuses a cached body on a hit and recomputes on a miss, while building a fresh model node table and
-  fresh `AssemblyTopology`/`TopologyMap` records for the projection. An edit creates a new `Body` revision whose
-  address is a miss; every unchanged body/part reuses its cached projection. The cache is owned outside `Body`
-  (the product document owns one), holds at most `capacity()` body revisions with LRU eviction (default
-  `kDefaultCapacity` = 64; `setCapacity()` adjusts it, lowering evicts immediately, zero disables storage), and can
-  be cleared or dropped at any time.
+  fresh `AssemblyTopology`/`TopologyMap` records for the projection. `retain(assembly, display, options)` seeds the
+  same entries from an already-built projection, validating each body record (source body, topology-map counts,
+  requested mesh kinds, entry ownership and span range fit), rebasing its span entry indices to that body's local
+  chunk slots and retaining only the newest valid records that can survive the cache's `capacity()`; a product document
+  calls it on open/reload so its first edit is already a cache hit for unchanged bodies. An edit creates a new `Body`
+  revision whose address is a miss; every unchanged body/part
+  reuses its cached projection. The cache is owned outside `Body` (the product document owns one), holds at most
+  `capacity()` body revisions with LRU eviction (default `kDefaultCapacity` = 64; `setCapacity()` adjusts it, lowering
+  evicts immediately, zero disables storage), and can be cleared or dropped at any time.
 - **Constraints** (C3, C7): cache never mutates source; cache hits match revision and options; `Body` lifetime is
   kept by the cache entry itself.
 - **Requirements** (R5, R8, R9, R14): project pairing stays valid; edit cost scales with changed body; cache size
@@ -693,9 +704,13 @@ flowchart LR
   is internally synchronized so a document can lend it to a worker projection while remaining its owner; cache hits
   still consume the body's progress step without recomputing. The OCCT mesh + extraction section is serialized across
   threads because `BRepMesh_IncrementalMesh` mutates triangulations attached to shared `TopoDS_TShape`s (`P13`).
-- **Acceptance** (T6): `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (one body
-  edited, the other body's mesh pointers shared across old/new display models; cache hit on reprojection of the new
-  snapshot), `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`,
+- **Acceptance** (T6): `BrepStudioKitTest.RetainSeedsACacheFromAnAlreadyBuiltProjection` (a prebuilt projection
+  seeds the cache, pairs with the source and the next projection reuses its mesh buffers),
+  `BrepStudioKitTest.RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow` (mismatched counts, foreign spans
+  and unrequested mesh kinds are skipped without poisoning sibling bodies; bounded capacity is respected),
+  `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`
+  (one body edited, the other body's mesh pointers shared across old/new display models; cache hit on reprojection of
+  the new snapshot), `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`,
   `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, plus
   `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`.
 - **Caveats** (N8, N16): a stale cached map must never resolve against a new model; document slot owns the live pair.
@@ -780,7 +795,7 @@ signatures and documentation become the contract when they land.
 | `BrepExporter::exportAssembly` | writes a validated `Assembly` source graph to a STEP product structure (stream or file); shared definitions, names, occurrence transforms and body shapes; stable ids/display state not written | implemented in `brepio` SDK (`BrepExporter.hpp`); STEP only, no partial file on refusal |
 | `TessellatedAssembly` / `AssemblyTopology` | generic expanded `models::Model` + per-body topology maps and per-node occurrence/part records; `matchesModel()`, `matchesAssembly()` and `TessellatedAssembly::matches()` validate the source/model pair | implemented; derived projection |
 | `tessellateToAssembly` | projection of `Assembly` into `TessellatedAssembly`, optional `TessellationCache*` and trailing `ProgressRange` overload | implemented; one-body path remains special case; cancellation returns null |
-| `TessellationCache` | derived per-body projection cache keyed by immutable `Body` revision and options, bounded by capacity with LRU eviction and internally synchronized | implemented in `brep` SDK; default capacity 64, `setCapacity()` may lower/raise it, zero disables storage; clear/drop anytime |
+| `TessellationCache` | derived per-body projection cache keyed by immutable `Body` revision and options, bounded by capacity with LRU eviction and internally synchronized; `retain()` seeds it from an already-built projection | implemented in `brep` SDK; default capacity 64, `setCapacity()` may lower/raise it, zero disables storage; clear/drop anytime |
 | `loadAssembly` | assembly-preserving file read into `Assembly` | implemented as `BrepLoader::loadAssembly`; additive to `BrepLoader` |
 
 ## 5. Constraints, Requirements and Invariants
@@ -1079,7 +1094,7 @@ signatures and documentation become the contract when they land.
 | T3 | Assembly tessellation expands shared subassembly occurrences into unique paths, shares part entries across occurrences, pairs node/body records and creates no per-face nodes; pair validation rejects a projection of a structurally different, renamed or moved source snapshot | `BrepSourceTest.TessellateAssemblySharesPartEntriesAndPairsMaps`, `BrepSourceTest.TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUniquePaths`, `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs`, `BrepSourceTest.TessellatedAssemblyMatchesOnlyItsSourceAndNodePathsAreUnique`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
 | T4 | Deleting a face on a box yields a five-face open body with an all-kind element map (surviving vertices/edges/faces keep ids, reshaped shell gets a fresh id) and rebuilt boundary incidence/adjacency (boundary edges lose the removed face, open-shell edge uses update); offsetting one planar face moves it along its outward normal and reports an element map; stale/unknown/non-planar/non-finite requests leave input unchanged; cancellation refuses without mutation | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation`, `BrepSourceTest.OffsetFaceMovesAPlanarFaceAndReportsAnElementMap`, `BrepSourceTest.OffsetFaceRefusesUnknownNonPlanarAndInvalidRequests`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation` |
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |
-| T6 | Editing one body reuses unchanged bodies' derived projection; bounded cache evicts least-recently-used revisions, respects capacity changes, stays safe across concurrent projections and changes no projection answer; projection reports progress and stops on cancellation; model/revision sidecar pair remains valid | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepSourceTest.TessellationCacheTracksCapacityWithoutRequiringABackend`, `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
+| T6 | Editing one body reuses unchanged bodies' derived projection; an already-built projection seeds the cache through `retain()` so the first edit after open/reload hits unchanged bodies while inconsistent/option-mismatched records are skipped and capacity is respected; bounded cache evicts least-recently-used revisions, respects capacity changes, stays safe across concurrent projections and changes no projection answer; projection reports progress and stops on cancellation; model/revision sidecar pair remains valid | `BrepStudioKitTest.RetainSeedsACacheFromAnAlreadyBuiltProjection`, `BrepStudioKitTest.RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow`, `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepSourceTest.TessellationCacheTracksCapacityWithoutRequiringABackend`, `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
 | T8 | Existing single-shape `BrepLoader`/tessellation library tests remain unchanged; MeshStudio is mesh-only and links no B-rep module | existing `test_brep`, `test_brepio` suites continue to pass; `MeshOperationsTest.DoesNotClaimBrepFileExtensions`, `test_gui/MeshSceneTest.cpp` |
 | T9 | Staged assembly transactions commit multi-body/structural changes atomically, share unchanged definitions/parts/bodies and refuse invalid graphs without mutation | `BrepSourceTest.AssemblyEditReplacesMultipleBodiesInOneSnapshot`, `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`, `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation` |
@@ -1141,8 +1156,9 @@ whole-definition operations `setPart`/`setDefinition`. The source address types 
 `vn::brep::ElementKind`, `PlacedBody` and `ElementAddress` instead of carrying duplicates. `makeBody()` replaces the
 redundant `makeBrepBody` spelling.
 `TessellationCache` now has a bounded LRU capacity (default `kDefaultCapacity` = 64, configurable via
-`setCapacity()`), closing the unbounded-retention gap without changing projection answers; it is internally
-synchronized, and the progress/offset additions are overloads/functions on the pre-release source API.
+`setCapacity()`), closing the unbounded-retention gap without changing projection answers; `retain()` is an additive
+method that seeds it from a prebuilt projection without changing its layout; it is internally synchronized, and the
+progress/offset additions are overloads/functions on the pre-release source API.
 `deleteFaces`/`offsetFace`/tessellation retain their existing shorter overloads and add trailing `ProgressRange`
 forms; `brep` links `vn::Progress` PUBLIC and links OCCT's feature/healing modules PRIVATE through the helper's
 `FACE_EDIT` option. The kit ABI stays 2u because the new kit functions/overloads add symbols without changing an

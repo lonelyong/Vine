@@ -31,12 +31,14 @@
   budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
   Structural scale work has landed: chunk entries with spatial Morton packing, topology map, lazy triangle BVH,
   generic line picking with tolerance-aware hierarchical bounds rejection and local-space conformal walks,
-  shared per-body display range tables, node-entry placement lookup, owner-resolved bulk element visits, an
-  address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2), and the vk backend's indexed
-  frame admissions plus shared packet-constant ring slices (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`).
-  The fixed-fixture
-  200,000-face/edge benchmark (including the application-thread view build), chunk-budget tuning and the measured
-  decision on a lazy generic line tree remain open.
+  shared per-body display range tables derived lazily, node-entry placement lookup, owner-resolved bulk element
+  visits, an address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2), retained scene
+  placement leaves across revisions plus `TessellationCache::retain()` seeding the first edit from the opened
+  projection, hardened in follow-up (`../research/graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md`,
+  `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md`), and the vk backend's indexed
+  frame admissions plus shared packet-constant ring slices
+  (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`). The fixed-fixture 200,000-face/edge
+  benchmark, chunk-budget tuning and the measured decision on a lazy generic line tree remain open.
 
 ## 4. Tessellation-cache record copies on cache hits
 
@@ -44,7 +46,12 @@
   assembly, shows the per-body record copies in `TessellationCache` or the cache lock as a visible cost.
 - **What**: `TessellationCacheAccess::lookup()` and `store()` copy each body's `ElementRecord` vectors under the cache
   mutex, and `tessellateToAssembly()` copies them again when rebasing `ElementSpan::entry` to the projection's global
-  entry index. The copy is structural while a `brep::TopologyMap` stores absolute projection entry indices; removing it
-  needs either relative spans (a public `TopologyMap` contract change) or an immutable shared per-body projection (a
-  cache API change). It is recorded rather than changed because no measured cost exists yet
-  (`../research/graphics-2026-12-28-review-63-brep-display-and-pick-path.md` §5).
+  entry index; `TessellationCache::retain()` similarly copies a prebuilt projection's per-body records once when a
+  document opens or reloads (the newest valid records that fit `capacity()`; the data is moved into the cache, not
+  copied twice). The copy is structural while a `brep::TopologyMap` stores absolute projection entry indices;
+  removing it needs either relative spans (a public `TopologyMap` contract change) or an immutable shared per-body
+  projection (a cache API change). The default cache capacity (64 body revisions) also bounds reuse in an assembly
+  with more bodies than that. It is recorded rather than changed because no measured cost exists yet
+  (`../research/graphics-2026-12-28-review-63-brep-display-and-pick-path.md` §5,
+  `../research/graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md` §5,
+  `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md` §5).

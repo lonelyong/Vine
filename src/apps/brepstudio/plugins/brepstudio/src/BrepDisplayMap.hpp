@@ -60,9 +60,15 @@ struct BrepDisplayRange {
  * - Built from the current source assembly, its `AssemblyTopology`, and the scene placements; derived, never stored
  *   in the model, topology map or geometry. It maps `(geometry, primitive, triangle/segment ordinal)` to an
  *   occurrence-path-qualified `ElementAddress` and answers which placements display an address.
+ * - Build indexes the placement rows and owners only; each body/kind's shared entry-range tables are derived on the
+ *   first query for that body and kind and kept for the map's lifetime. A content revision therefore does not scan
+ *   every face and edge of every unchanged body just to rebuild the address index; an untouched body's tables stay
+ *   absent, and a shared body definition still owns one range table across all of its placements.
  * - A shared part definition reused by two occurrence paths has two placements with different source paths; their
  *   element addresses therefore remain distinct even though both draw the same shared chunk entry and mesh buffer.
  * - Chunk entries carry primitive 0 only. An element record without an `ElementSpan` has no placement and never maps.
+ * - Lazy range-table materialization mutates map-owned derived state on const queries; the map is application-thread
+ *   scene state and is not synchronized for concurrent queries.
  */
 class BrepDisplayMap {
   public:
@@ -255,7 +261,7 @@ class BrepDisplayMap {
      * @param kind  Element kind (Face or Edge).
      * @return Element count displayed for @p owner/kind; zero for an invalid/unknown owner or other kinds.
      */
-    [[nodiscard]] std::size_t displayedElementCount(const PlacedBody& owner, ElementKind kind) const noexcept;
+    [[nodiscard]] std::size_t displayedElementCount(const PlacedBody& owner, ElementKind kind) const;
 
     /**
      * @brief Builds the source element address for one displayed range of a placement.
@@ -308,24 +314,49 @@ class BrepDisplayMap {
         return assembly_ == nullptr || topology_ == nullptr || placements_.empty();
     }
 
+    /**
+     * @brief Observability counters for the derived range tables.
+     *
+     * @details
+     * - Cumulative over this map object's lifetime: a test or diagnostic can tell that building a display map did
+     *   not materialize the element tables of untouched bodies, while the first query for a body/kind adds one.
+     */
+    struct Numbers {
+        std::uint64_t kind_tables_built{ 0 }; ///< Per-body/kind range tables materialized on demand.
+    };
+
+    /// @return The range-table materialization totals.
+    Numbers numbers() const noexcept
+    {
+        return Numbers{ kind_tables_built_ };
+    }
+
   private:
     /// One body entry's element ranges shared by every placement of that body entry.
     struct EntryTable {
         std::vector<BrepDisplayRange> ranges;
     };
 
-    /// One body definition's shared range tables and tessellated element counts, parallel to `AssemblyTopology::bodies()`.
-    struct BodyTable {
+    /// One body definition's lazy range tables for one element kind.
+    struct KindTable {
         struct EntryRef {
-            std::uint32_t entry{ 0 };
-            std::uint32_t table{ 0 };
+            std::uint32_t entry{ 0 }; ///< Model entry index.
+            std::uint32_t table{ 0 }; ///< Index into @ref entries.
         };
 
-        bool                                resolved{ false };
-        std::vector<EntryRef>               face_entries; ///< Sorted by model entry index.
-        std::vector<EntryRef>               edge_entries; ///< Sorted by model entry index.
-        std::size_t                         face_elements{ 0 };
-        std::size_t                         edge_elements{ 0 };
+        bool                        built{ false };
+        std::vector<EntryTable>     entries;    ///< One table per displayed entry, built on first use.
+        std::vector<EntryRef>       entry_refs; ///< Sorted by model entry index.
+        std::size_t                 elements{ 0 }; ///< Tessellated elements in this body/kind.
+    };
+
+    /// One body definition's source context and lazy range tables, parallel to `AssemblyTopology::bodies()`.
+    struct BodyTable {
+        const vn::brep::Topology*    source_topology{ nullptr }; ///< Source body topology, borrowed from assembly_.
+        const vn::brep::TopologyMap* topology_map{ nullptr };    ///< Projection map paired with this body.
+        bool                         resolved{ false };
+        KindTable                    face;
+        KindTable                    edge;
     };
 
     /// One placement addressable by its node/entry pair; sorted by entry inside each node's row.
@@ -344,7 +375,7 @@ class BrepDisplayMap {
     struct OwnerContext {
         const vn::brep::Topology*    source_topology{ nullptr }; ///< Source body topology, borrowed from assembly_.
         const vn::brep::TopologyMap* topology_map{ nullptr };    ///< Projection map paired with this body.
-        const BodyTable*             body_table{ nullptr };      ///< Resolved display table of this body.
+        std::uint32_t                body_index{ 0 };            ///< Index into body_tables_.
         std::uint32_t                node{ 0 };                  ///< Projected model node of the occurrence.
         vn::brep::PartId             part{};                     ///< Validated part definition id.
         vn::brep::BodyId             body{};                     ///< Validated body definition id.
@@ -356,7 +387,7 @@ class BrepDisplayMap {
         BrepDisplayRange range{};     ///< Element span in that entry's stream.
     };
 
-    static constexpr std::uint32_t kNoTable = 0xFFFFFFFFu;
+    static constexpr std::uint32_t kNoBody = 0xFFFFFFFFu;
 
     /// Resolves one placed body's source/display context, or nothing when the map has no record for it.
     [[nodiscard]] std::optional<OwnerContext> resolveOwnerContext(const vn::brep::OccurrencePath& occurrence,
@@ -381,18 +412,27 @@ class BrepDisplayMap {
     /// Returns the built table of one topology body record, or null when its source body is unavailable.
     [[nodiscard]] const BodyTable* bodyTableFor(const vn::brep::AssemblyBodyRecord* record) const noexcept;
 
-    /// Finds the shared table for one body entry/kind; returns kNoTable when absent.
-    [[nodiscard]] std::uint32_t findEntryTable(const BodyTable& body_table, ElementKind kind,
-                                               std::uint32_t entry) const noexcept;
+    /// Derives one body/kind's entry range tables from its resolved source topology and projection map.
+    [[nodiscard]] static KindTable deriveKindTable(const BodyTable& body_table, ElementKind kind);
+
+    /// Materializes and returns the shared range table of one body/kind on first use.
+    KindTable& ensureKindTable(std::uint32_t body_index, ElementKind kind) const;
+
+    /// Finds the shared entry range table of one body/kind/entry; builds the body's kind table if needed.
+    [[nodiscard]] const EntryTable* findEntryTable(std::uint32_t body_index, ElementKind kind,
+                                                   std::uint32_t entry) const;
+
+    /// Returns the shared entry table of one placement, materializing its body/kind table if needed.
+    [[nodiscard]] const EntryTable* entryTableForPlacement(std::uint32_t placement_index) const;
 
     vn::sptr<const vn::brep::Assembly>         assembly_;
     vn::sptr<const vn::brep::AssemblyTopology> topology_;
     std::vector<BrepDisplayPlacement>          placements_;
-    std::vector<EntryTable>                    entry_tables_;
-    std::vector<BodyTable>                     body_tables_;
-    std::vector<std::uint32_t>                 placement_tables_;
+    mutable std::vector<BodyTable>             body_tables_;
+    std::vector<std::uint32_t>                 placement_body_indices_;
     std::vector<NodePlacements>                node_placements_;
     std::unordered_map<const vn::graphics::Geometry*, std::uint32_t> placement_by_geometry_;
+    mutable std::uint64_t                      kind_tables_built_{ 0 };
 };
 
 inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
@@ -402,9 +442,8 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
     assembly_   = std::move(assembly);
     topology_   = std::move(topology);
     placements_ = std::move(placements);
-    entry_tables_.clear();
     body_tables_.clear();
-    placement_tables_.assign(placements_.size(), kNoTable);
+    placement_body_indices_.assign(placements_.size(), kNoBody);
     node_placements_.assign(topology_ != nullptr ? topology_->nodeRecords().size() : 0u, {});
     placement_by_geometry_.clear();
     placement_by_geometry_.reserve(placements_.size());
@@ -421,62 +460,6 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
 
     const std::span<const vn::brep::AssemblyBodyRecord> bodies = topology_->bodies();
     body_tables_.resize(bodies.size());
-
-    const auto appendKind = [&](BodyTable& table, const ElementKind kind,
-                                const vn::brep::AssemblyBodyRecord& record,
-                                const vn::brep::Topology& source_topology) {
-        const vn::brep::TopologyMap* topology_map = record.topology_map.get();
-        if (topology_map == nullptr) {
-            return;
-        }
-        const std::span<const vn::brep::ElementId> source_ids = source_topology.elements(kind);
-        const std::size_t limit = std::min(kind == ElementKind::Face ? topology_map->faceCount() : topology_map->edgeCount(),
-                                            source_ids.size());
-        struct Row {
-            std::uint32_t     entry{ 0 };
-            BrepDisplayRange  range{};
-        };
-        std::vector<Row> rows;
-        rows.reserve(limit);
-        for (std::size_t ordinal = 0u; ordinal < limit; ++ordinal) {
-            const vn::brep::ElementRecord& record_row =
-              kind == ElementKind::Face ? topology_map->face(static_cast<std::uint32_t>(ordinal))
-                                        : topology_map->edge(static_cast<std::uint32_t>(ordinal));
-            if (!record_row.span.has_value() || record_row.span->count == 0u) {
-                continue;
-            }
-            rows.push_back(Row{ record_row.span->entry,
-                                BrepDisplayRange{ record_row.span->first_ordinal, record_row.span->count,
-                                                  source_ids[ordinal] } });
-        }
-        std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
-            if (left.entry != right.entry) {
-                return left.entry < right.entry;
-            }
-            return left.range.first_ordinal < right.range.first_ordinal;
-        });
-
-        std::vector<BodyTable::EntryRef>& table_refs =
-          kind == ElementKind::Face ? table.face_entries : table.edge_entries;
-        std::size_t& element_count = kind == ElementKind::Face ? table.face_elements : table.edge_elements;
-        for (std::size_t begin = 0u; begin < rows.size();) {
-            std::size_t end = begin + 1u;
-            while (end < rows.size() && rows[end].entry == rows[begin].entry) {
-                ++end;
-            }
-            EntryTable entry_table;
-            entry_table.ranges.reserve(end - begin);
-            for (std::size_t row = begin; row < end; ++row) {
-                entry_table.ranges.push_back(rows[row].range);
-            }
-            const std::uint32_t table_index = static_cast<std::uint32_t>(entry_tables_.size());
-            entry_tables_.push_back(std::move(entry_table));
-            table_refs.push_back(BodyTable::EntryRef{ rows[begin].entry, table_index });
-            element_count += end - begin;
-            begin = end;
-        }
-    };
-
     std::unordered_map<std::uint32_t, std::uint32_t> body_by_entry;
     std::size_t                                      entry_count = 0u;
     for (const vn::brep::AssemblyBodyRecord& body : bodies) {
@@ -486,24 +469,24 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
 
     for (std::size_t body_index = 0u; body_index < bodies.size(); ++body_index) {
         const vn::brep::AssemblyBodyRecord& record = bodies[body_index];
-        for (const std::uint32_t entry : record.entries) {
-            (void)body_by_entry.emplace(entry, static_cast<std::uint32_t>(body_index));
-        }
+        BodyTable&                          table  = body_tables_[body_index];
+        table.topology_map                         = record.topology_map.get();
         const vn::rptr<const vn::brep::Part> source_part = assembly_->part(record.part);
         const vn::rptr<const vn::brep::Body> source_body =
           source_part != nullptr ? source_part->body(record.body) : vn::rptr<const vn::brep::Body>{};
-        if (record.topology_map == nullptr || source_body == nullptr) {
+        if (table.topology_map == nullptr || source_body == nullptr) {
             continue;
         }
-        BodyTable& table = body_tables_[body_index];
-        table.resolved   = true;
-        appendKind(table, ElementKind::Face, record, source_body->topology());
-        appendKind(table, ElementKind::Edge, record, source_body->topology());
+        table.source_topology = &source_body->topology();
+        table.resolved        = true;
+        for (const std::uint32_t entry : record.entries) {
+            (void)body_by_entry.emplace(entry, static_cast<std::uint32_t>(body_index));
+        }
     }
 
+    const std::span<const vn::brep::AssemblyNodeRecord> node_records = topology_->nodeRecords();
     for (std::uint32_t index = 0u; index < placements_.size(); ++index) {
         BrepDisplayPlacement& placement = placements_[index];
-        const std::span<const vn::brep::AssemblyNodeRecord> node_records = topology_->nodeRecords();
         if (placement.node >= node_records.size()) {
             continue;
         }
@@ -520,14 +503,11 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
         if (!body_tables_[body_index].resolved || record.part != node_record.part) {
             continue;
         }
-        placement.owner = PlacedBody{ node_record.path, record.part, record.body };
-        NodePlacements& node_row = node_placements_[placement.node];
+        placement.owner                 = PlacedBody{ node_record.path, record.part, record.body };
+        placement_body_indices_[index]  = body_index;
+        NodePlacements& node_row        = node_placements_[placement.node];
         node_row.by_placement.push_back(index);
         node_row.by_entry.push_back(NodeEntryPlacement{ placement.entry, index });
-        const std::uint32_t table_index = findEntryTable(body_tables_[body_index], placement.kind, placement.entry);
-        if (table_index != kNoTable) {
-            placement_tables_[index] = table_index;
-        }
     }
     for (NodePlacements& node_row : node_placements_) {
         std::sort(node_row.by_entry.begin(), node_row.by_entry.end(),
@@ -557,19 +537,106 @@ BrepDisplayMap::bodyTableFor(const vn::brep::AssemblyBodyRecord* const record) c
     return &body_tables_[body_index];
 }
 
-inline std::uint32_t BrepDisplayMap::findEntryTable(const BodyTable& body_table, const ElementKind kind,
-                                                    const std::uint32_t entry) const noexcept
+inline BrepDisplayMap::KindTable BrepDisplayMap::deriveKindTable(const BodyTable& table, const ElementKind kind)
 {
-    if (kind != ElementKind::Face && kind != ElementKind::Edge) {
-        return kNoTable;
+    KindTable built;
+    if (!table.resolved || table.topology_map == nullptr || table.source_topology == nullptr) {
+        return built;
     }
-    const std::vector<BodyTable::EntryRef>& table_refs =
-      kind == ElementKind::Face ? body_table.face_entries : body_table.edge_entries;
-    const auto found = std::lower_bound(table_refs.begin(), table_refs.end(), entry,
-                                        [](const BodyTable::EntryRef& ref, const std::uint32_t wanted) {
+    const vn::brep::TopologyMap&               topology_map    = *table.topology_map;
+    const vn::brep::Topology&                  source_topology = *table.source_topology;
+    const std::span<const vn::brep::ElementId> source_ids      = source_topology.elements(kind);
+    const std::size_t limit =
+      std::min(kind == ElementKind::Face ? topology_map.faceCount() : topology_map.edgeCount(), source_ids.size());
+    struct Row {
+        std::uint32_t    entry{ 0 };
+        BrepDisplayRange range{};
+    };
+    std::vector<Row> rows;
+    rows.reserve(limit);
+    for (std::size_t ordinal = 0u; ordinal < limit; ++ordinal) {
+        const vn::brep::ElementRecord& record =
+          kind == ElementKind::Face ? topology_map.face(static_cast<std::uint32_t>(ordinal))
+                                    : topology_map.edge(static_cast<std::uint32_t>(ordinal));
+        if (!record.span.has_value() || record.span->count == 0u) {
+            continue;
+        }
+        rows.push_back(Row{ record.span->entry,
+                            BrepDisplayRange{ record.span->first_ordinal, record.span->count,
+                                              source_ids[ordinal] } });
+    }
+    std::sort(rows.begin(), rows.end(), [](const Row& left, const Row& right) {
+        if (left.entry != right.entry) {
+            return left.entry < right.entry;
+        }
+        return left.range.first_ordinal < right.range.first_ordinal;
+    });
+    for (std::size_t begin = 0u; begin < rows.size();) {
+        std::size_t end = begin + 1u;
+        while (end < rows.size() && rows[end].entry == rows[begin].entry) {
+            ++end;
+        }
+        EntryTable entry_table;
+        entry_table.ranges.reserve(end - begin);
+        for (std::size_t row = begin; row < end; ++row) {
+            entry_table.ranges.push_back(rows[row].range);
+        }
+        const std::uint32_t table_index = static_cast<std::uint32_t>(built.entries.size());
+        built.entries.push_back(std::move(entry_table));
+        built.entry_refs.push_back(KindTable::EntryRef{ rows[begin].entry, table_index });
+        built.elements += end - begin;
+        begin = end;
+    }
+    return built;
+}
+
+inline BrepDisplayMap::KindTable& BrepDisplayMap::ensureKindTable(const std::uint32_t body_index,
+                                                                  const ElementKind kind) const
+{
+    BodyTable& table  = body_tables_[body_index];
+    KindTable& result = kind == ElementKind::Face ? table.face : table.edge;
+    if (result.built) {
+        return result;
+    }
+    result       = deriveKindTable(table, kind);
+    result.built = true;
+    ++kind_tables_built_;
+    return result;
+}
+
+inline const BrepDisplayMap::EntryTable* BrepDisplayMap::findEntryTable(const std::uint32_t body_index,
+                                                                        const ElementKind kind,
+                                                                        const std::uint32_t entry) const
+{
+    if ((kind != ElementKind::Face && kind != ElementKind::Edge) || body_index >= body_tables_.size()) {
+        return nullptr;
+    }
+    const KindTable& table = ensureKindTable(body_index, kind);
+    const auto found = std::lower_bound(table.entry_refs.begin(), table.entry_refs.end(), entry,
+                                        [](const KindTable::EntryRef& ref, const std::uint32_t wanted) {
                                             return ref.entry < wanted;
                                         });
-    return found != table_refs.end() && found->entry == entry ? found->table : kNoTable;
+    if (found == table.entry_refs.end() || found->entry != entry) {
+        return nullptr;
+    }
+    return &table.entries[found->table];
+}
+
+inline const BrepDisplayMap::EntryTable* BrepDisplayMap::entryTableForPlacement(
+  const std::uint32_t placement_index) const
+{
+    if (placement_index >= placements_.size() || placement_index >= placement_body_indices_.size()) {
+        return nullptr;
+    }
+    const BrepDisplayPlacement& placement = placements_[placement_index];
+    if (!placement.owner.part.isValid() || !placement.owner.body.isValid()) {
+        return nullptr;
+    }
+    const std::uint32_t body_index = placement_body_indices_[placement_index];
+    if (body_index >= body_tables_.size()) {
+        return nullptr;
+    }
+    return findEntryTable(body_index, placement.kind, placement.entry);
 }
 
 inline std::optional<BrepDisplayMap::OwnerContext>
@@ -595,13 +662,9 @@ BrepDisplayMap::resolveOwnerContext(const vn::brep::OccurrencePath& occurrence, 
     if (table == nullptr) {
         return std::nullopt;
     }
-    const vn::rptr<const vn::brep::Part> source_part = assembly_->part(part);
-    const vn::rptr<const vn::brep::Body> source_body =
-      source_part != nullptr ? source_part->body(body) : vn::rptr<const vn::brep::Body>{};
-    if (source_body == nullptr) {
-        return std::nullopt;
-    }
-    return OwnerContext{ &source_body->topology(), record->topology_map.get(), table, *node, part, body };
+    const std::size_t body_index = static_cast<std::size_t>(table - body_tables_.data());
+    return OwnerContext{ table->source_topology, table->topology_map, static_cast<std::uint32_t>(body_index), *node,
+                         part, body };
 }
 
 inline std::optional<BrepDisplayMap::ElementSpanLookup>
@@ -667,7 +730,7 @@ bool BrepDisplayMap::visitElementPlacements(const vn::brep::OccurrencePath& occu
     return visitElementRangePlacements(*context, kind, *lookup, std::forward<Visitor>(visitor));
 }
 
-inline std::size_t BrepDisplayMap::displayedElementCount(const PlacedBody& owner, const ElementKind kind) const noexcept
+inline std::size_t BrepDisplayMap::displayedElementCount(const PlacedBody& owner, const ElementKind kind) const
 {
     if (kind != ElementKind::Face && kind != ElementKind::Edge) {
         return 0u;
@@ -676,7 +739,7 @@ inline std::size_t BrepDisplayMap::displayedElementCount(const PlacedBody& owner
     if (!context.has_value()) {
         return 0u;
     }
-    return kind == ElementKind::Face ? context->body_table->face_elements : context->body_table->edge_elements;
+    return ensureKindTable(context->body_index, kind).elements;
 }
 
 inline std::optional<ElementAddress> BrepDisplayMap::resolve(const std::uint32_t placement_index,
@@ -687,11 +750,12 @@ inline std::optional<ElementAddress> BrepDisplayMap::resolve(const std::uint32_t
         ordinal > static_cast<std::size_t>(0xFFFFFFFFu)) {
         return std::nullopt;
     }
-    const std::uint32_t table_index = placement_tables_[placement_index];
-    if (table_index >= entry_tables_.size()) {
+    const BrepDisplayPlacement& placement = placements_[placement_index];
+    const EntryTable*           table     = entryTableForPlacement(placement_index);
+    if (table == nullptr) {
         return std::nullopt;
     }
-    const std::vector<BrepDisplayRange>& ranges = entry_tables_[table_index].ranges;
+    const std::vector<BrepDisplayRange>& ranges = table->ranges;
     const auto upper = std::upper_bound(ranges.begin(), ranges.end(), static_cast<std::uint32_t>(ordinal),
                                         [](std::uint32_t value, const BrepDisplayRange& range) {
                                             return value < range.first_ordinal;
@@ -702,10 +766,6 @@ inline std::optional<ElementAddress> BrepDisplayMap::resolve(const std::uint32_t
     const BrepDisplayRange& candidate = *(upper - 1);
     const auto              offset = static_cast<std::uint32_t>(ordinal) - candidate.first_ordinal;
     if (offset >= candidate.count) {
-        return std::nullopt;
-    }
-    const BrepDisplayPlacement& placement = placements_[placement_index];
-    if (!placement.owner.part.isValid() || !placement.owner.body.isValid()) {
         return std::nullopt;
     }
     return ElementAddress{ placement.owner, placement.kind, candidate.element };
@@ -728,18 +788,12 @@ inline std::optional<ElementAddress> BrepDisplayMap::resolve(const vn::graphics:
 inline std::optional<ElementAddress> BrepDisplayMap::addressAt(const std::uint32_t placement_index,
                                                                     const std::uint32_t range_index) const
 {
-    if (placement_index >= placements_.size()) {
-        return std::nullopt;
-    }
-    const std::uint32_t table_index = placement_tables_[placement_index];
-    if (table_index >= entry_tables_.size() || range_index >= entry_tables_[table_index].ranges.size()) {
+    const EntryTable* table = entryTableForPlacement(placement_index);
+    if (table == nullptr || range_index >= table->ranges.size()) {
         return std::nullopt;
     }
     const BrepDisplayPlacement& placement = placements_[placement_index];
-    if (!placement.owner.part.isValid() || !placement.owner.body.isValid()) {
-        return std::nullopt;
-    }
-    return ElementAddress{ placement.owner, placement.kind, entry_tables_[table_index].ranges[range_index].element };
+    return ElementAddress{ placement.owner, placement.kind, table->ranges[range_index].element };
 }
 
 inline std::vector<std::uint32_t> BrepDisplayMap::placementsOf(const ElementAddress& address) const
@@ -765,14 +819,11 @@ inline const BrepDisplayPlacement* BrepDisplayMap::placementOf(const vn::graphic
 
 inline std::span<const BrepDisplayRange> BrepDisplayMap::placementRanges(const std::uint32_t placement_index) const
 {
-    if (placement_index >= placements_.size()) {
+    const EntryTable* table = entryTableForPlacement(placement_index);
+    if (table == nullptr) {
         return std::span<const BrepDisplayRange>{};
     }
-    const std::uint32_t table_index = placement_tables_[placement_index];
-    if (table_index >= entry_tables_.size()) {
-        return std::span<const BrepDisplayRange>{};
-    }
-    return std::span<const BrepDisplayRange>(entry_tables_[table_index].ranges);
+    return std::span<const BrepDisplayRange>(table->ranges);
 }
 
 } // namespace brepstudio

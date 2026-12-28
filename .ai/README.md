@@ -1167,6 +1167,21 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   constants are written once and shared by its commands; `test_vk` 371/373 (2 environment skips), no public
   SDK/ABI/core change, remaining per-material and memory-pool costs recorded as backlog `T124` / `T125` (both landed
   in the 2026-12-28 follow-up; `memory/graphics.md` records the shared material slice and free-run-indexed pool).
+- `graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md` — the sixty-fifth pass, on the BrepStudio
+  open/first-edit/display path: additive `TessellationCache::retain()` seeds the document cache from the installed
+  projection so the first edit hits unchanged bodies, `BrepScene` reconciles unchanged node groups and placement
+  leaves across a revision instead of rebuilding the scene, and `BrepDisplayMap` materializes per-body/kind range
+  tables lazily on first query (with placement/owner indexes built eagerly); `test_brepstudio` 23/23, `test_graphics`
+  907/907, targeted B-rep `test_gui` 50/50; no graphics SDK/framework ABI change, remaining retain-copy and cache
+  capacity costs recorded in `backlog/brep.md` items 3-4.
+- `graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md` — the sixty-sixth pass, hardening the
+  review-65 BrepStudio reconciliation: one-kind projections reconcile instead of falling back every edit, changed-node
+  reuse is indexed O(old + new) and material binding scans are skipped when no source material changes, incremental
+  conversion preserves per-partition converted material identity, `TessellationCache::retain()` validates mesh kinds
+  and span ranges, copies only the newest capacity-fitting records and moves data into the cache, and
+  `BrepDocument::recount()` aggregates per part instead of rescanning every occurrence; `test_brepstudio` 24/24,
+  `test_brep` 44/46 (2 environment skips), targeted B-rep `test_gui` 52/52, `test_graphics` 907/907; no graphics
+  SDK/framework ABI change, remaining retain-copy/capacity costs stay in `backlog/brep.md` items 3-4.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

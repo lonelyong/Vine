@@ -731,8 +731,8 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
           document_ != nullptr ? document_->sharedAssembly() : vn::sptr<const vn::brep::Assembly>{};
         const vn::sptr<const vn::brep::TessellatedAssembly> display =
           document_ != nullptr ? document_->sharedDisplay() : vn::sptr<const vn::brep::TessellatedAssembly>{};
-        scene_.clear();
         if (assembly == nullptr || display == nullptr) {
+            scene_.clear();
             if (auto scene = view_->scene()) {
                 scene->setRoot(vn::sptr<vn::graphics::Node>{});
             }
@@ -822,16 +822,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     {
         if (view_ != nullptr) {
             view_->cancelGesture(vn::graphics::Tool::CancelReason::ContentChanged);
-            if (auto scene = view_->scene()) {
-                scene->setRoot(vn::sptr<vn::graphics::Node>{});
-            }
-            if (edge_scene_ != nullptr) {
-                edge_scene_->setRoot(vn::sptr<vn::graphics::Node>{});
-            }
         }
-        highlight_.clearScene();
-        scene_.clear();
         if (view_ == nullptr) {
+            highlight_.clearScene();
+            scene_.clear();
             updateSelectionSummary();
             return;
         }
