@@ -10,14 +10,6 @@ VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(StatusBarItem, Control)
 
-namespace
-{
-
-/// Horizontal breathing room each item keeps from its neighbours and the bar edge (the bar owns row height).
-constexpr int kItemHorizontalPadding = 6;
-
-} // namespace
-
 struct StatusBarItem::Impl : public ControlData {
     String            id;
     StatusBarItemRole role              = StatusBarItemRole::None;
@@ -34,10 +26,11 @@ StatusBarItem::StatusBarItem()
 {
     auto* container = impl<QWidget>();
 
-    // The container is the framework's item cell around exactly one content widget: horizontal padding only (the
-    // status bar owns the row height), no internal spacing, and a fixed width from the content's size hint.
+    // The container is a bare cell around exactly one content widget: horizontal spacing between cells and the bar
+    // end insets belong to the status bar's row layout, so the cell adds no inset of its own and takes the content's
+    // size hint.
     auto* layout = new QHBoxLayout(container);
-    layout->setContentsMargins(kItemHorizontalPadding, 0, kItemHorizontalPadding, 0);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     container->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
 

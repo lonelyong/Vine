@@ -253,7 +253,7 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     auto* root = impl<QWidget>();
     data->self = this;
 
-    // The status item container supplies the outer horizontal padding; the cluster only spaces its own controls.
+    // The status bar supplies the outer horizontal inset; the cluster only spaces its own controls.
     auto* layout = new QHBoxLayout(root);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);

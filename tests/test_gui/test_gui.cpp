@@ -2047,10 +2047,11 @@ TEST_F(GuiTest, StatusBar_ItemOwnsContainerAndBorrowsContent)
     ASSERT_FALSE(content_native.isNull());
     ASSERT_FALSE(item_native.isNull());
     ASSERT_NE(item_native->layout(), nullptr);
-    EXPECT_EQ(item_native->layout()->contentsMargins().left(), 6);
-    EXPECT_EQ(item_native->layout()->contentsMargins().right(), 6);
+    EXPECT_EQ(item_native->layout()->contentsMargins().left(), 0);
+    EXPECT_EQ(item_native->layout()->contentsMargins().right(), 0);
     EXPECT_EQ(item_native->layout()->contentsMargins().top(), 0);
-    EXPECT_EQ(item_native->layout()->contentsMargins().bottom(), 0);
+    EXPECT_EQ(item_native->layout()->contentsMargins().bottom(), 0)
+      << "the bar owns horizontal spacing and end insets; the item cell adds no padding of its own";
 
     // No content: add returns MissingContent without changing the bar.
     const auto missing = bar->addItem(item.get(), guifw::StatusBarPlacement::append());
@@ -2141,7 +2142,7 @@ TEST_F(GuiTest, StatusBar_ItemChangesKeepHeightAndRowAlignmentStable)
     ASSERT_EQ(bar->addItem(right.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
     settle();
 
-    // The content is vertically centred in the fixed row (and keeps the framework's horizontal padding).
+    // The content is vertically centred in the fixed row; the bar supplies horizontal spacing and end insets.
     auto* left_native   = left->impl<QWidget>();
     auto* right_native  = right->impl<QWidget>();
     auto* left_widget   = left_content->impl<QWidget>();
@@ -2181,6 +2182,60 @@ TEST_F(GuiTest, StatusBar_ItemChangesKeepHeightAndRowAlignmentStable)
     ASSERT_TRUE(bar->removeItem(left.get()));
     settle();
     EXPECT_EQ(bar->numItems(), 0);
+}
+
+// The bar owns the row's horizontal spacing: adjacent cells sit one compact item gap apart and the outermost cells
+// keep the same inset from both bar ends, so adjacent right-side action buttons do not stack per-cell padding.
+TEST_F(GuiTest, StatusBar_KeepsCompactItemGapsAndSymmetricEndInsets)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+    auto* bar_native = bar->impl<QWidget>();
+    ASSERT_NE(bar_native, nullptr);
+    wnd->show();
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, guifw::StatusBarSide side) {
+        auto* cell = new QWidget();
+        cell->setFixedSize(22, 22);
+        auto content = std::make_unique<guifw::Control>(cell);
+        auto item    = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setProvider(u8"test.gaps");
+        item->setSide(side);
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
+    auto left_a  = make_item(u8"test.gaps.left_a", guifw::StatusBarSide::Left);
+    auto left_b  = make_item(u8"test.gaps.left_b", guifw::StatusBarSide::Left);
+    auto right_a = make_item(u8"test.gaps.right_a", guifw::StatusBarSide::Right);
+    auto right_b = make_item(u8"test.gaps.right_b", guifw::StatusBarSide::Right);
+    for (auto* item : { left_a.get(), left_b.get(), right_a.get(), right_b.get() }) {
+        ASSERT_EQ(bar->addItem(item, guifw::StatusBarPlacement::append()).status,
+                  guifw::StatusBarPlaceStatus::Placed);
+    }
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+
+    auto* la = left_a->impl<QWidget>();
+    auto* lb = left_b->impl<QWidget>();
+    auto* ra = right_a->impl<QWidget>();
+    auto* rb = right_b->impl<QWidget>();
+    ASSERT_TRUE(la->isVisible());
+    ASSERT_TRUE(lb->isVisible());
+    ASSERT_TRUE(ra->isVisible());
+    ASSERT_TRUE(rb->isVisible());
+    const auto x = [bar_native](const QWidget* widget) { return widget->mapTo(bar_native, QPoint(0, 0)).x(); };
+    EXPECT_EQ(la->width(), 22) << "an item cell adds no horizontal padding of its own";
+    EXPECT_EQ(x(la), 6) << "the left end keeps a 6 px inset";
+    EXPECT_EQ(x(lb) - (x(la) + la->width()), 6) << "adjacent left cells keep one compact 6 px gap";
+    EXPECT_EQ(x(rb) - (x(ra) + ra->width()), 6)
+      << "adjacent right-side action buttons keep one compact 6 px gap";
+    EXPECT_EQ(bar_native->width() - (x(rb) + rb->width()), 6) << "the right end keeps a 6 px inset";
+    EXPECT_EQ(bar->removeItems(u8"test.gaps"), 4);
 }
 
 // Right-clicking the bar or an item opens the item-visibility menu; its check state is the user's choice and is
@@ -2371,8 +2426,8 @@ TEST_F(GuiTest, StatusBar_HidesLowestPriorityItemsWhenWidthRunsOutAndRestoresThe
         return item;
     };
 
-    // Natural cell width is label width + 12 px horizontal padding: 142 px. Two cells plus spacing fit the 360 px bar;
-    // three do not. A outranks the rest; B is the earliest logical entry among the equal-priority tie.
+    // Natural cell width is the label width: 130 px. Two cells plus spacing and bar insets fit the 360 px bar; three do
+    // not. A outranks the rest; B is the earliest logical entry among the equal-priority tie.
     auto a = make_item(u8"test.overflow.a", guifw::StatusBarSide::Left, 130, 10);
     auto b = make_item(u8"test.overflow.b", guifw::StatusBarSide::Left, 130, 0);
     auto c = make_item(u8"test.overflow.c", guifw::StatusBarSide::Right, 130, 0);

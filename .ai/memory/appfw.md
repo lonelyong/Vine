@@ -529,9 +529,13 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   widgets (`insertPermanentWidget` index = visible left count + right position; passing 0 with a left item warns and
   appends). `GuiApplicationData` keeps the progress item/presenter wrappers until after the main window and status bar
   are destroyed. The bar's row height is fixed from its font metrics (`font height + 14 px`), so adding/hiding/removing
-  items never resizes the bar or moves the central area; each `StatusBarItem` container keeps 6 px horizontal padding,
-  zero vertical inset and vertically centres its content. Two zones divide by lifetime/role: Left is the variable/status
-  zone (progress readout, selection summary; transient `showMessage()` replaces them), Right is the stable/action zone
+  items never resizes the bar or moves the central area; the bar's item row keeps 6 px between cells and a 6 px inset
+  at both bar ends, while each `StatusBarItem` container has zero horizontal/vertical inset and vertically centres its
+  content. QStatusBar::reformat() recreates and zeroes the outer layout margins on item or strut changes, so the bar
+  reapplies the end insets (outer left margin 4 + QStatusBar's fixed 2 px leading spacer = 6 px; right 6 px) after
+  native changes, through a QStatusBar subclass event override and syncNative. Two zones divide by lifetime/role:
+  Left is the variable/status zone (progress readout, selection summary; transient `showMessage()` replaces them),
+  Right is the stable/action zone
   (anchored right: selection mode button and future action controls; right items laid left-to-right, a variable item
   that must outlast messages goes leftmost before fixed buttons and grows leftward). `overflowPriority` policy:
   action controls 100, default/neutral 0 (progress), variable readouts -100; on narrow bars passive readouts hide

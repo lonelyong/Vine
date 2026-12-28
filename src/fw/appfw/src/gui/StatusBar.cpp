@@ -34,10 +34,43 @@ namespace
 /// Extra vertical room the status bar gives its font metrics: enough for a compact combo and the progress cluster.
 constexpr int kBarVerticalPadding = 14;
 
-/// Horizontal safety reserve at each end of the bar. QStatusBar's own item cells inset their content by a small
-/// style-dependent amount; reserving two pixels per end keeps the width budget conservative without measuring the
-/// private layout internals.
+/// Horizontal inset between each bar end and the nearest item cell.
+constexpr int kBarHorizontalInset = 6;
+
+/// QStatusBar's item row starts with its own 2 px leading spacer; reducing the outer left margin by that spacer makes
+/// both bar ends show the same 6 px inset.
+constexpr int kStatusBarLeadingSpacer = 2;
+
+/// Horizontal safety reserve at each end of the bar beyond the layout margins, keeping the width budget conservative
+/// for QStatusBar's inner row spacing without measuring the private layout internals.
 constexpr int kBarEdgeReserve = 2;
+
+/// Applies the bar-owned end insets to QStatusBar's outer layout, which QStatusBar resets whenever it reformats.
+void applyBarInsets(QStatusBar& bar)
+{
+    QLayout* layout = bar.layout();
+    if (layout == nullptr) {
+        return;
+    }
+    const QMargins wanted(kBarHorizontalInset - kStatusBarLeadingSpacer, 0, kBarHorizontalInset, 0);
+    if (layout->contentsMargins() != wanted) {
+        layout->setContentsMargins(wanted);
+    }
+}
+
+/// QStatusBar recreates and zeroes its layout inside reformat() on item or strut changes; reapplying the bar-owned
+/// end insets after any layout request keeps them from being lost when Qt rebuilds the row.
+class NativeStatusBar final : public QStatusBar {
+  protected:
+    bool event(QEvent* event) override
+    {
+        const bool handled = QStatusBar::event(event);
+        if (event->type() == QEvent::LayoutRequest) {
+            applyBarInsets(*this);
+        }
+        return handled;
+    }
+};
 
 class StatusBarEventFilter final : public QObject {
   public:
@@ -410,6 +443,8 @@ struct StatusBar::Impl : public ControlData {
             entry.shown_native = true;
         }
 
+        applyBarInsets(bar);
+
         // A transient message owns the left normal-widget zone and hides left items until it clears. Apply container
         // visibility explicitly after every sync so an item reinserted during the message, or hidden by Qt while the
         // message was shown, becomes visible again when the message clears.
@@ -501,12 +536,13 @@ void configureNativeBar(QStatusBar* bar)
     bar->setFixedHeight(bar->fontMetrics().height() + kBarVerticalPadding);
     bar->setStyleSheet(QStringLiteral("QStatusBar { border-top: 1px solid rgba(127, 127, 127, 60); }"
                                       "QStatusBar::item { border: none; }"));
+    applyBarInsets(*bar);
 }
 
 } // namespace
 
 StatusBar::StatusBar()
-  : Control(new Impl(), new QStatusBar())
+  : Control(new Impl(), new NativeStatusBar())
 {
     if (auto* sb = impl<QStatusBar>()) {
         configureNativeBar(sb);
@@ -515,7 +551,7 @@ StatusBar::StatusBar()
 }
 
 StatusBar::StatusBar(UIElement* parent)
-  : Control(new Impl(), new QStatusBar())
+  : Control(new Impl(), new NativeStatusBar())
 {
     auto* sb = impl<QStatusBar>();
     if (sb != nullptr) {

@@ -25,8 +25,8 @@ VN_APPFWGUI_NS_BEGIN
  *   bar destroys the container with the window. Wrappers stay caller-owned. `removeItem()`/`removeItems(provider)`
  *   return the container hidden and unparented and restore the wrapper's ownership.
  * - The bar has one fixed row height derived from its font metrics, so adding, hiding or removing an item never
- *   resizes the bar or moves the window's central area; each item container adds horizontal padding and centres its
- *   content vertically in that row.
+ *   resizes the bar or moves the window's central area; item cells centre their content vertically in that row while
+ *   the bar supplies 6 px spacing between cells and a 6 px inset at both ends.
  * - Visibility requires three independent conditions: the owner's availability (`setItemVisible()`), the user's
  *   visibility choice (`setItemUserVisible()`, toggled by the right-click visibility menu), and room. An item is
  *   shown only when all three allow it; a hidden item stays registered, queryable and anchorable at its logical

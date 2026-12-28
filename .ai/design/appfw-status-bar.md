@@ -3,7 +3,7 @@
 > **Status**: living (two zones, borrow/return ownership, progress cluster, flat styling, the registered item
 > model, role/side/provider declarations, placement resolver and provider withdrawal (`F4`-`F6`), and the right-click
 > visibility menu plus width-aware overflow (`F7`-`F8`) are landed; see 9.1 and 9.3)
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-28
 > **Scope**: the window's status bar as a framework surface: status items (identity, role, side, provider and
 > content), placement/order resolution, query, visibility and provider withdrawal, ownership and lifetime, the
 > framework's progress cluster as a registered item, and the flat palette presentation. It excludes what a product
@@ -178,8 +178,9 @@ width/elision, and the framework's progress cluster is simply the first register
   one placement/visibility/withdrawal unit avoids turning layout position into a second ownership fact (`G1`).
 - **Boundary**: while added, the bar's native widget owns the item container (Qt parent) and destroys it with the
   window; the container owns the installed content's native widget. The container is the framework's item cell:
-  a layout with 6 px horizontal padding and zero vertical inset holds the content, centres it vertically
-  (`Qt::AlignVCenter`), derives its width from the content's size hint and imposes no row height of its own (`2.9`).
+  a layout with zero horizontal and vertical inset holds the content, centres it vertically (`Qt::AlignVCenter`),
+  derives its width from the content's size hint and imposes no row height of its own (`2.9`); the bar owns the
+  horizontal spacing between cells and the insets at both bar ends.
   The item wrapper is caller-owned and must not be deleted while added; after `removeItem()` it owns the container
   again. Content wrapper lifetime is the caller's and it is deleted after the item wrapper (as `BackstagePage` states
   for its body).
@@ -290,10 +291,12 @@ width/elision, and the framework's progress cluster is simply the first register
   the size grip (a frameless window has no corner to pair it with), keeps the style's background/text so the theme
   needs no second rule, and fixes its row height from its font metrics (`font height + 14 px`; 28 px at the default
   font) rather than from the tallest current item. Adding, hiding, showing or removing an item therefore never
-  resizes the bar or moves the central area below it. Each `StatusBarItem` container keeps 6 px horizontal padding
-  with no vertical inset and centres its content vertically (`Qt::AlignVCenter`); an item's content stays about one
-  row tall and a larger surface belongs in a dock panel or dialog. The progress cluster's order is slim progress
-  track (108 x 10 px, square-cornered palette-highlight chunk, no border radius), fixed-width percentage readout beside
+  resizes the bar or moves the central area below it. The bar's item row keeps 6 px between `StatusBarItem` cells
+  and a 6 px inset at both bar ends (reapplied after QStatusBar rebuilds its layout); each item container adds no
+  horizontal inset of its own, has no vertical inset and centres its content vertically (`Qt::AlignVCenter`); an
+  item's content stays about one row tall and a larger surface belongs in a dock panel or dialog.
+  The progress cluster's order is slim progress track (108 x 10 px, square-cornered palette-highlight chunk, no border
+  radius), fixed-width percentage readout beside
   it, flat close-glyph cancel control (18 x 18 px), compact task-glyph plus count background badge (18 px pill), and
   stage label last
   (elided to 260 px, full text in the tooltip). The percentage cell is right-aligned and reserved at a fixed width
@@ -304,8 +307,9 @@ width/elision, and the framework's progress cluster is simply the first register
 - **Why**: `G6`, `G12` - status bar chrome follows the same palette/separator rules as the Backstage and dock chrome.
   `G10` - a fixed row and fixed-width controls keep layout cost and jitter bounded; a separate percentage readout
   stays legible on a partly filled track, and palette-painted glyphs stay legible across light and dark themes.
-- **Boundary**: the order inside the cluster is the presenter's; the bar owns the row height and the item container
-  owns the horizontal padding/centring. The bar still imposes no per-item height beyond that row. A content control
+- **Boundary**: the order inside the cluster is the presenter's; the bar owns the row height, the spacing between
+  cells and the bar-end insets, and the item container owns vertical centring. The bar still imposes no per-item
+  height beyond that row. A content control
   that needs a larger surface is a dock panel or a dialog, not a status item. Expanding content text also owns its
   own width cap, elision and tooltip (selection summary 280 px, progress stage 260 px); the bar applies no generic
   per-item maximum width (`D7`) and instead hides whole items when the total budget is exceeded (`2.12`).
@@ -353,12 +357,13 @@ width/elision, and the framework's progress cluster is simply the first register
 
 ### 2.12 The width budget hides whole items; content owns per-item width (G1, G4, G10, G12)
 
-- **What**: `StatusBarItem` containers keep their natural width (content size hint plus the 6 px padding each side);
-  the bar never squeezes them. Only entries that are offered and user-visible compete for the native bar width, after
-  the layout margins and a small style-edge reserve and with the layout's own inter-item spacing. Candidates are
-  considered in descending `overflowPriority()` and then ascending logical order; an item is kept only when its full
-  natural width fits the remaining budget. Anything left over is `overflow_hidden = true` (including a single item
-  wider than the bar). Kept items remain in logical order and at natural width.
+- **What**: `StatusBarItem` containers keep their natural width (the content's size hint; the bar supplies the
+  inter-cell spacing and end insets); the bar never squeezes them. Only entries that are offered and user-visible
+  compete for the native bar width, after the layout margins and a small style-edge reserve and with the layout's own
+  inter-item spacing. Candidates are considered in descending `overflowPriority()` and then ascending logical order;
+  an item is kept only when its full natural width fits the remaining budget. Anything left over is
+  `overflow_hidden = true` (including a single item wider than the bar). Kept items remain in logical order and at
+  natural width.
 - **Priority policy**: stable action controls (for example the selection mode button and future right-side buttons)
   set `kOverflowPriorityAction`; passive variable readouts (for example the selection summary) set
   `kOverflowPriorityReadout`; default 0 (the progress cluster) sits between. The bar therefore keeps right-side
@@ -765,7 +770,7 @@ includes both, so including it alone suffices.
 | T4 | Placement resolves append role order, before/after id and role on one side, fallback at the item's `append()` position, `AlreadyAdded` returning its index, `MissingContent`/invalid/duplicate refusal, and fixed order after removals | `GuiTest.StatusBar_PlacementResolvesRolesAndAnchorsWithinOneSide` |
 | T5 | A role-bearing appended item sorts by role value on both sides; role-less appended items land at the end and are never moved | `GuiTest.StatusBar_RoleOrderIsLoadOrderIndependent` |
 | T6 | `findItem(id/role)`, `setItemVisible`/`isItemVisible` (default visible; unadded ignored/false), `setItemUserVisible`/`isItemUserVisible`, `removeItem`, `removeItems(provider)` behave as specified; hidden items stay queryable, anchorable and at their order and both removals restore wrapper ownership | `GuiTest.StatusBar_QueriesVisibilityAndWithdrawsByProvider` |
-| T7 | `StatusBarItem` content ownership, null/self/no-native refusal, 6 px horizontal padding and replacement follow the body rule; installed/replaced content is shown in a shown item and centred in the fixed row; no-content add returns `MissingContent`; the item container is parented and destroyed with the bar, wrappers stay alive and removable | `GuiTest.StatusBar_ItemOwnsContainerAndBorrowsContent`, `GuiTest.StatusBar_ItemChangesKeepHeightAndRowAlignmentStable` |
+| T7 | `StatusBarItem` content ownership, null/self/no-native refusal, zero cell inset and replacement follow the body rule; installed/replaced content is shown in a shown item and centred in the fixed row; the bar keeps 6 px cell gaps and symmetric end insets; no-content add returns `MissingContent`; the item container is parented and destroyed with the bar, wrappers stay alive and removable | `GuiTest.StatusBar_ItemOwnsContainerAndBorrowsContent`, `GuiTest.StatusBar_ItemChangesKeepHeightAndRowAlignmentStable`, `GuiTest.StatusBar_KeepsCompactItemGapsAndSymmetricEndInsets` |
 | T8 | Right-clicking the bar or item content opens the visibility menu with offered titled items in logical order (separator between sides), checked by user visibility; toggling changes only user visibility, survives owner hide/show, resets on remove/re-add, and omits untitled items | `GuiTest.StatusBar_ContextMenuTogglesUserVisibilityIndependentlyOfOwner` |
 | T9 | Under width pressure whole items hide by descending overflow priority then ascending logical order (ties keep earlier), oversized items hide rather than squeeze, visible items keep natural width and order, and room/removal restores overflowed items in logical order; the action/readout presets rank stable actions above default items above passive readouts | `GuiTest.StatusBar_HidesLowestPriorityItemsWhenWidthRunsOutAndRestoresThem`; preset values asserted by `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections` |
 
@@ -779,9 +784,10 @@ owner-offered / user-visibility / effective visibility, right-click visibility m
 (`F4`-`F8`), provider withdrawal; the framework progress cluster is the registered left-side
 `appfw.statusbar.progress` item, laid out (slim track, fixed-width percentage, glyph cancel, icon+count badge,
 elided message) and restyled; `showMessage()` honours its timeout, the size grip is disabled, the row height is
-fixed from the font metrics, item cells carry horizontal padding and vertical centring, and the hairline separator
-is in place. `GuiApplication` owns the progress item and presenter wrappers until after the main window and status
-bar are destroyed. The old raw `Control*` item API is gone; the header comments in `ProgressPresenter.hpp` and
+fixed from the font metrics, item cells centre vertically while the bar keeps 6 px cell gaps and symmetric end
+insets, and the hairline separator is in place. `GuiApplication` owns the progress item and presenter wrappers until
+after the main window and status bar are destroyed. The old raw `Control*` item API is gone; the header comments in
+`ProgressPresenter.hpp` and
 `StatusBar.hpp` describe the item registration, and the progress/selection items carry translated titles
 for the visibility menu. The selection presenter keeps two items - right-side `Selection mode` action and left-side
 `Selection info` readout - each with its own content and producer availability; the two zones separate stable
