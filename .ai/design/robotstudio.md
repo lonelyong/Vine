@@ -66,7 +66,7 @@ flowchart LR
 
 ### 2.1 One product root, one front end, one plugin (G1, G2, G5, G12)
 
-- **What**: `src/apps/robotstudio/` holds `kit/` (the library), `gui/main.cpp` (the only executable) and `plugins/robotstudio/` (the content plugin). The root calls `vn_begin_product(robotstudio PACKAGE RobotStudio)` and adds the three directories in that order, so the kit exists before its consumers.
+- **What**: `src/apps/robotstudio/` holds `kit/` (the library), `gui/main.cpp` (the only executable) and `plugins/robotstudio/` (the content plugin). The root calls `vn_begin_product(robotstudio PACKAGE RobotStudio)` and adds the three directories in that order, so the kit exists before its consumers. The GUI target compiles the application mark: an orange articulated robot-arm tile (`gui/res/robotstudio.svg`, dark-surface variant `robotstudio-dark.svg`, multi-size `robotstudio.ico` through `gui/res/app.rc`, Qt resources in `gui/res/app.qrc` under `/app`), declared through `ProductIdentity` so the window icon, startup frame, about page and plugin metadata share it (`apps-product-template.md` 2.2).
 - **Why**: the boot sequence, the crash identity, the log sink and the about facts are framework-owned and reused through `src/apps/common` (template 2.2/2.3); a second front end would be a second command surface with no consumer today.
 - **Boundary**: the deviation from the template's "two thin front ends" checklist item is stated once in `F11` and in `ADR-2026-12-06-robotstudio-is-one-front-end-and-two-documents.md`. When a batch or scripting consumer appears it is a new decision, not a silent `cli/` directory (`G8`).
 
@@ -804,7 +804,7 @@ flowchart LR
 
 ### 3.2 F1 One executable and the standard boot
 
-- **Behaviour**: `gui/main.cpp` declares the display name "Vine Robot Studio", the build's product id, the description, `config.splash.enabled = true` and `config.host.capabilities = HostCapability::Render`, then returns `apps::runGuiFrontEnd(config, argc, argv)`.
+- **Behaviour**: `gui/main.cpp` declares the display name "Vine Robot Studio", the build's product id, the description, the application mark resource paths (`app_icon`, `app_icon_dark`), `config.splash.enabled = true` and `config.host.capabilities = HostCapability::Render`, then returns `apps::runGuiFrontEnd(config, argc, argv)`.
 - **Constraints**: `C1`, `C2`, `C3`.
 - **Requirements**: `R1`.
 - **Acceptance**: `T1`.
@@ -1254,7 +1254,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 
 | # | Constraint |
 |---|---|
-| C1 | A front end's `main` states only its display name, description, splash switch and `Render` bit; identity, crash, log and boot come from `src/apps/common`. |
+| C1 | A front end's `main` states only its display name, description, application mark resource paths, splash switch and `Render` bit; identity, crash, log and boot come from `src/apps/common`. |
 | C2 | The product id is read from the build (`apps::kProductId`), never written as a literal in `main.cpp`. |
 | C3 | The GUI leaf declares `Render`; the leaf adds `Widgets`. |
 | C4 | The kit links `vn::RoboticsCore`, `vn::RoboticsIO`, `vn::Models`, `vn::MeshIO` and `vn::Progress`; it never links `vn::Appfw` or `vn::Graphics`, and no document, view or widget type appears in its headers. |

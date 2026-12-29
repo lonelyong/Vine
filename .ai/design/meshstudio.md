@@ -88,7 +88,10 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   plugin uses every extension point that contract lists (one `mesh` document type with one content payload/opener,
   one view, two dock panels with `meshstudio.dock.*` ids, one tab, its `Export` Backstage page (the shell's
   `FilePages` builds `Open` from the mesh type's registration) and the mesh commands) and edits no shell code to do
-  it.
+  it. The GUI target also ships the product application mark: a teal triangulated mesh tile (`gui/res/meshstudio.svg`,
+  dark-surface variant `meshstudio-dark.svg`, multi-size `meshstudio.ico` through `gui/res/app.rc`, Qt resources in
+  `gui/res/app.qrc` under `/app`), declared through `ProductIdentity` so the window icon, startup frame, about page
+  and plugin metadata share one identity (`apps-product-template.md` 2.2).
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
   executable; and the algorithms both of them run have to be linkable by both, so they cannot live in the plugin
   either (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
@@ -895,6 +898,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
 | `MeshStructurePanel` | the current document's node tree, per-node visibility and row-selection mirror, and the model's size readout | a `Control`; resolves the current view through the window, owns no state; no domain switcher or selection/domain readout (retired) |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
+| `gui/res/app.qrc` / `gui/res/app.rc` | the application mark at `:/app/meshstudio.svg` / `meshstudio-dark.svg`, and the Windows executable icon `meshstudio.ico` | compiled into the GUI executable, available before plugins load; light/dark surfaces use the primary/dark variant |
 
 ## 5. Constraints, Requirements and Invariants
 

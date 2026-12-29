@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QDockWidget>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPalette>
 #include <QScreen>
 #include <QSize>
@@ -82,6 +83,10 @@ namespace
 
 using itype = MainWindowImpl;
 
+/// Side of the application mark drawn in the ribbon title bar; SARibbon's default fills the whole title bar, which is
+/// too heavy beside the window title text.
+constexpr int kTitleMarkSize = 20;
+
 MainWindow* s_current_main_window = nullptr;
 
 } // namespace
@@ -98,6 +103,7 @@ MainWindowImpl::MainWindowImpl(QWidget* parent)
     }
 
     QTimer::singleShot(0, this, [this] { applyAppTheme(); });
+    applyAppTheme();
 }
 
 MainWindowImpl::~MainWindowImpl() = default;
@@ -109,6 +115,20 @@ void MainWindowImpl::applyAppTheme()
         return;
     }
     setRibbonTheme(app->theme() == Theme::Dark ? SARibbonTheme::RibbonThemeDark : SARibbonTheme::RibbonThemeOffice2021Blue);
+
+    // The ribbon title bar draws the application mark itself (the window is frameless); give it a normal title-bar
+    // size instead of SARibbon's full-height default, and let the in-window mark follow the dark/light theme variant.
+    SARibbonBar* const             bar        = ribbonBar();
+    SARibbonTitleIconWidget* const title_icon = bar != nullptr ? bar->titleIconWidget() : nullptr;
+    if (title_icon == nullptr) {
+        return;
+    }
+    const AppInfo&               info = app->appInfo();
+    const std::filesystem::path& mark = app->theme() == Theme::Dark && !info.logo_dark.empty() ? info.logo_dark : info.logo;
+    if (!mark.empty()) {
+        title_icon->setIcon(QIcon(QString::fromStdU16String(mark.u16string())));
+    }
+    title_icon->setIconSize(QSize(kTitleMarkSize, kTitleMarkSize));
 }
 
 MainWindow::MainWindow()

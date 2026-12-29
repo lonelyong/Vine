@@ -341,6 +341,10 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
 
 } // namespace robotstudio
 
+/// Product plugin metadata: the same mark the application uses (articulated robot arm with gripper).
+constexpr const char8_t* kRobotStudioPluginIcon =
+    u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="robotstudioBg" x1="30" y1="18" x2="226" y2="238" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#f6a02e"/><stop offset="1" stop-color="#d45d0e"/></linearGradient></defs><rect x="10" y="10" width="236" height="236" rx="54" fill="url(#robotstudioBg)"/><rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#ffffff" stroke-opacity=".24" stroke-width="3"/><g transform="translate(0 -6)"><g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round"><path d="M54 198h92" stroke-width="22"/><path d="M96 198v-34" stroke-width="24"/><path d="M108 148l56-44" stroke-width="26"/><path d="M166 110l18 46" stroke-width="22"/><path d="M160 174h52" stroke-width="16"/><path d="M172 178v24" stroke-width="15"/><path d="M200 178v24" stroke-width="15"/></g><g fill="#ffffff"><circle cx="96" cy="158" r="21"/><circle cx="164" cy="104" r="17"/><circle cx="186" cy="158" r="15"/></g><g fill="url(#robotstudioBg)"><circle cx="96" cy="158" r="6"/><circle cx="164" cy="104" r="5"/><circle cx="186" cy="158" r="5"/></g></g></svg>)SVG";
+
 // The plugin entry points and this module's command queue. The macro expands at global scope, so the class name is
 // fully qualified; the queue must belong to exactly one module, which is why this is here and not in a header.
 VN_DECLARE_PLUGIN(robotstudio::RobotStudioPlugin,
@@ -353,5 +357,5 @@ VN_DECLARE_PLUGIN(robotstudio::RobotStudioPlugin,
                   u8"Vine",
                   u8"dev@vine.example",
                   u8"https://github.com/vine/robotstudio",
-                  u8"",
+                  kRobotStudioPluginIcon,
                   { u8"app_shell" })

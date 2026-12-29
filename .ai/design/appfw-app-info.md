@@ -1,10 +1,10 @@
 # application identity and application info (AppConfig / AppInfo)
 
 > **Status**: current
-> **Last verified**: 2026-10-30
-> **Scope**: who owns the application name / version / description / copyright / licence / links / credits, and how they are read; where the window title and the "about" page get their values.
+> **Last verified**: 2026-12-30
+> **Scope**: who owns the application name / version / description / copyright / licence / links / credits / application mark, and how they are read; where the window title, the window icon and the "about" page get their values.
 > It excludes generating the version from the build system and the manifest file (see §9.2).
-> **Sources**: `src/fw/appfw/sdk/vine/appfw/AppInfo.hpp`, `AppConfig.hpp`, `Application.hpp`, `src/fw/appfw/sdk/vine/appfw/gui/AboutPanel.hpp`; cases in `tests/test_gui/test_gui.cpp`.
+> **Sources**: `src/fw/appfw/sdk/vine/appfw/AppInfo.hpp`, `AppConfig.hpp`, `Application.hpp`, `src/fw/appfw/sdk/vine/appfw/gui/AboutPanel.hpp`, `src/fw/appfw/src/gui/GuiApplication.cpp`; cases in `tests/test_gui/test_gui.cpp` and `tests/test_gui_background/AppMarkTest.cpp`.
 > **Backlog**: `../backlog/appfw-app-info.md`
 
 ## 1. Overview
@@ -36,7 +36,7 @@ One declaration, one owner, and several consumers that only read. The applicatio
 - What it is: pure data (no Qt, no I/O), handed to the constructor with `AppConfig`, and `Application::appInfo()` returns a `const AppInfo&`.
 - Why: it describes the application this process stands for, and its lifetime is `Application`'s; as a value there is no singleton, so the test "one process runs two
   applications" still holds (G11).
-- Boundary: the icon is a path (the reader resolves it), and `AppInfo` knows nothing about `Icon` / `QIcon`.
+- Boundary: an icon is a path (the reader resolves it), and `AppInfo` knows nothing about `Icon` / `QIcon`.
 
 ### 2.2 An empty `name` falls back to `AppConfig::name` (G4)
 
@@ -59,6 +59,13 @@ One declaration, one owner, and several consumers that only read. The applicatio
 - What it is: `MainWindow`'s application title comes from `Application::appInfo().name` (falling back to the framework name when there is no application); the document host composes the current document's title beside it, and no document falls back to the application name alone (`appfw-document-model.md` 2.14).
 - Why: the title bar and the about page each writing their own name is the commonest source of inconsistency; one value makes them impossible to diverge. A presented document adds its own `Document::title()` without a second application name.
 
+### 2.5 One mark serves the window icon, the startup frame and the about page (G1, G4)
+
+- What it is: `AppInfo::logo` is the application mark: `GuiApplication` applies it as `QApplication::setWindowIcon()` at construction (so every top-level window and dialog inherits the same icon) and uses it as the default startup-frame logo when `SplashConfig::logo` is empty. `AppInfo::logo_dark` is an optional darker-surface variant for in-app identity surfaces (the main window's ribbon title mark, about page and startup frame) under the dark theme; when it is empty or unreadable the reader falls back to `logo`, and when `logo` is missing the about page falls back to `QApplication::windowIcon()`. The main window draws its title mark at 20 px instead of SARibbon's full-title-bar default and re-resolves it on `theme_changed`.
+- Why: the window icon, taskbar icon, splash logo, about logo and executable icon are one identity fact; declaring the paths once in `AppInfo` keeps them from drifting and lets a product front end state only its mark paths in `ProductIdentity` (`apps-product-template.md` 2.2).
+- Boundary: the window icon stays the primary `logo` (a self-contained tile) so it matches the theme-neutral executable icon on both light and dark taskbars/title bars; only in-app surfaces switch to `logo_dark`. The executable icon itself is a build-time resource compiled from the primary mark (`gui/res/app.rc`), not a runtime concern of `Application`.
+- Theme switch: `AboutPanel` subscribes to `GuiApplication::theme_changed` and re-resolves the variant while open; the subscription callback checks the wrapper's native widget is still alive, because a hosted body (`BackstagePage::setBody()`) outlives its widget and must not touch deleted labels after the page is torn down. The startup frame resolves the variant when it is created under the currently applied theme.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -74,17 +81,17 @@ One declaration, one owner, and several consumers that only read. The applicatio
 
 ### 3.1.1 F1 Application information
 
-- **Behaviour**: `AppInfo` carries name / version / description / copyright / license / homepage / issues_url / credits / logo / build_facts / links; `Application`
-  copies `AppConfig::info` at construction and fills in an empty name.
+- **Behaviour**: `AppInfo` carries name / version / description / copyright / license / homepage / issues_url / credits / logo / logo_dark / build_facts / links; `Application`
+  copies `AppConfig::info` at construction and fills in an empty name. `GuiApplication` installs `logo` as the window icon and uses it (or `logo_dark` under the dark theme) as the default startup-frame logo.
 - **Constraints** (C1): a value, holding no Qt type and doing no I/O.
-- **Acceptance** (T1): `AboutDialog_ShowsTheApplicationInfo` (it takes the application info by default and the name falls back to `AppConfig::name`).
+- **Acceptance** (T1): `AboutDialog_ShowsTheApplicationInfo` (it takes the application info by default and the name falls back to `AppConfig::name`); `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant` (window icon + splash fallback and theme variant).
 
 ### 3.1.2 F2/F3 The panel and the dialog
 
 - **Behaviour**: the panel lays the information out as "an identity row (logo / name / version / description) + a separator + the fact rows + the links + the credits
-  block + the copyright line"; the dialog puts the panel in a `QDialog` and shows the same by default.
+  block + the copyright line"; the dialog puts the panel in a `QDialog` and shows the same by default. The identity row uses `logo_dark` under the dark theme when declared and follows a live `theme_changed` switch.
 - **Constraints** (C2): colours are always `palette(...)` roles; when the fact rows / links / credits are empty their region is hidden and the separator with it.
-- **Acceptance** (T2): `AboutPanel_ShowsTheApplicationInfo` (including "swapping in another info leaves no old detail behind").
+- **Acceptance** (T2): `AboutPanel_ShowsTheApplicationInfo` (including "swapping in another info leaves no old detail behind"); `AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` (primary/dark logo switch and back).
 
 ### 3.1.3 F4 The window title
 
@@ -97,9 +104,10 @@ One declaration, one owner, and several consumers that only read. The applicatio
 
 | Interface | Contract | Notes |
 |---|---|---|
-| `AppInfo` / `AppInfoRow` / `AppInfoLink` | the application metadata values | the full fields are in the header |
+| `AppInfo` / `AppInfoRow` / `AppInfoLink` | the application metadata values | the full fields are in the header; `logo` is the primary theme-neutral mark (window/taskbar icon, default splash/about logo) and `logo_dark` its optional dark-surface variant |
 | `AppConfig::info` | the declaration entry point | an empty name falls back to `AppConfig::name` |
 | `Application::appInfo()` | the read entry point | lives as long as the Application |
+| `SplashConfig::logo` | optional startup-frame logo override | empty uses `AppInfo::logo` / `logo_dark` for the active theme |
 
 ### 4.2 `gui::AboutPanel` / `gui::AboutDialog`
 
@@ -116,12 +124,15 @@ One declaration, one owner, and several consumers that only read. The applicatio
 - C1: `AppInfo` is pure data, with no Qt type and no I/O.
 - C2: about content is coloured only through `palette(...)` roles, so it follows the light and dark themes.
 - C3: the application half of the window title reads `Application::appInfo()` only, never a plugin or the window itself; the document half is the current document's `Document::title()`.
+- C4: `logo` is the theme-neutral primary mark used for the window/exe icon and as the default light mark; `logo_dark` is used only by in-app identity surfaces under the dark theme (ribbon title mark, about page, startup frame), and an unreadable or empty dark variant falls back to `logo`.
 
 ### 5.2 Requirements (R#)
 
 - R1: the application identity (the process name) and the about content come from one source and are never hard-coded separately.
 - R2: one piece of information shows the same in the dialog and on the Backstage page.
 - R3: building a panel with no application (a headless test) must not crash; it shows nothing or is filled by `setAppInfo()`.
+- R4: the about page follows a live light/dark theme switch with the matching `logo` / `logo_dark` variant.
+- R5: a panel whose native widget was destroyed before the wrapper (re-parented body) ignores later theme notifications instead of touching deleted widgets.
 
 ### 5.3 Invariants (N#)
 
@@ -136,9 +147,14 @@ One declaration, one owner, and several consumers that only read. The applicatio
 - How to prevent it: the wrapper outlives the page widget (in `app_shell` it belongs to the process' lifetime), or its creator holds it.
 
 ### 6.2 Whether the icon path resolves
-- How it fails: `AppInfo::logo` points at some plugin's Qt resource, but the panel resolves it before the resource is registered.
-- How to detect it: the about page has no icon (no crash, just nothing).
-- How to prevent it: treat it as optional decoration; fall back to `QApplication::windowIcon()` when needed (the panel already does).
+- How it fails: `AppInfo::logo` points at some plugin's Qt resource, but the reader resolves it before the resource is registered, or the dark variant names a missing file.
+- How to detect it: the about page or startup frame has no icon, or shows the fallback (no crash, just a different mark).
+- How to prevent it: treat the mark as optional decoration; an unreadable `logo_dark` falls back to `logo` and an unreadable `logo` falls back to `QApplication::windowIcon()`; compile a product's mark resource into its GUI executable so it is registered before any plugin loads.
+
+### 6.3 A theme callback outliving its native widget
+- How it fails: `BackstagePage::setBody()` sets `owns_impl(false)` and the page widget dies with the Backstage while the `AboutPanel` wrapper outlives it (app_shell owns it for the process lifetime); a `theme_changed` callback then dereferences deleted labels.
+- How to detect it: switching the theme after a Backstage/About page was destroyed crashes in `AboutPanel::applyContent()`.
+- How to prevent it: guard the callback with `impl<QWidget>() != nullptr` (the wrapper's `impl()` turns null when the QObject dies) and disconnect the subscription in the wrapper destructor.
 
 ## 7. Rejected Options
 
@@ -156,6 +172,8 @@ One declaration, one owner, and several consumers that only read. The applicatio
 |---|---|---|
 | T1 | the dialog takes the application info by default and the name falls back to `AppConfig::name` | `GuiTest.AboutDialog_ShowsTheApplicationInfo` |
 | T2 | the panel renders identity / facts / links / credits and leaves nothing behind when the info changes | `GuiTest.AboutPanel_ShowsTheApplicationInfo` |
+| T3 | the about panel uses `logo_dark` in the dark theme and follows live switches | `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |
+| T4 | the window icon is `AppInfo::logo` and an empty splash logo uses `logo` / `logo_dark` for the active theme | `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant` |
 
 ## 9. Status and Evolution
 
@@ -172,6 +190,7 @@ See `../backlog/appfw-app-info.md`: the version and build facts generated from `
 
 - `AppConfig` only gains the `info` member; `Application` only gains `appInfo()`.
 - `AboutDialog`'s `setAppName/setVersion/setDescription/setCopyright` are removed in favour of `setAppInfo()`; `AboutPanel`'s batch of setters was never published.
+- `AppInfo` gains `logo_dark` (an additive field; `logo` keeps its position and meaning as the primary mark). Because `AppInfo` is a public SDK layout, `VN_APPFW_PLUGIN_ABI_VERSION` moves to 60u and every plugin is rebuilt.
 
 ## 10. References
 

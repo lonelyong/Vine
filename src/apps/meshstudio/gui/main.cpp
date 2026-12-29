@@ -16,9 +16,11 @@ int main(int argc, char** argv)
     // product id comes from the build (vn_add_product at the product root) and selects plugins/vine/<id>, so the
     // source never repeats it.
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
-        .display_name = u8"Vine Mesh Studio",
-        .product_id   = vn::String::fromUtf8(apps::kProductId),
-        .description  = u8"Vine mesh inspection and processing",
+        .display_name  = u8"Vine Mesh Studio",
+        .product_id    = vn::String::fromUtf8(apps::kProductId),
+        .description   = u8"Vine mesh inspection and processing",
+        .app_icon      = u8":/app/meshstudio.svg",
+        .app_icon_dark = u8":/app/meshstudio-dark.svg",
     });
 
     // Two declarations a GUI product makes for itself: it shows the startup frame, and it has a render backend - the

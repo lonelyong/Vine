@@ -14,8 +14,9 @@ The palette (every file under a `res/icons/` directory):
   * a child MAY state its own `fill`/`stroke` for a detail (a filled dot, a dashed seam) - the rule is the root's
     palette, not the shape's.
 
-Out of scope on purpose: the PLUGIN icon a module declares inline (`.cpp`, `VN_DECLARE_PLUGIN`) is an identity colour,
-not a command's; `app_shell` is green, `demo_plugin` orange, `meshstudio` blue by design.
+Out of scope on purpose: the PLUGIN icon a module declares inline (`.cpp`, `VN_DECLARE_PLUGIN`) is an identity mark,
+not a command's (`app_shell` green, `demo_plugin` orange, each installed product its own application mark), and the
+product application icon under `src/apps/<id>/gui/res/app.qrc` is a full-colour identity tile, not a command glyph.
 
 Usage: python scripts/check_icons.py [--root <dir>]
 Exit code: 0 when every icon matches, 1 otherwise.

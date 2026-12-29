@@ -6,8 +6,12 @@ qt_standard_project_setup()
 file(GLOB_RECURSE SRC_FILE_LIST LIST_DIRECTORIES false *.cpp)
 file(GLOB_RECURSE HEADER_FILE_LIST LIST_DIRECTORIES false *.hpp *.h)
 file(GLOB_RECURSE RC_FILE_LIST LIST_DIRECTORIES false *.rc)
+file(GLOB_RECURSE QRC_FILE_LIST LIST_DIRECTORIES false *.qrc)
 
-qt_add_executable(${APP_TARGET_NAME} ${SRC_FILE_LIST} ${HEADER_FILE_LIST} ${RC_FILE_LIST})
+qt_add_executable(${APP_TARGET_NAME} ${SRC_FILE_LIST} ${HEADER_FILE_LIST} ${RC_FILE_LIST} ${QRC_FILE_LIST})
+# The application mark (res/app.qrc) is compiled into the GUI image so the window icon and the startup frame find it
+# before any plugin loads; res/app.rc embeds the same mark as the Windows executable icon.
+set_target_properties(${APP_TARGET_NAME} PROPERTIES AUTORCC ON)
 
 vn_compile_options(${APP_TARGET_NAME})
 

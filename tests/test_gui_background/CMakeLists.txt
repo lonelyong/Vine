@@ -10,6 +10,7 @@ target_link_libraries(${TEST_NAME}
     PRIVATE
     vn::Appfw
     vn::Logging
+    ProductIdentity
     Qt6::Core Qt6::Gui Qt6::Widgets)
 
 # The rule is the Windows platform's WM_ERASEBKGND surface: the real native window is required, so this suite runs on

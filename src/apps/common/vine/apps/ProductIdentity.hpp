@@ -33,6 +33,13 @@ struct ProductIdentity {
 
     /// One-line description shown by the about surfaces; empty leaves the description unset.
     String description;
+
+    /// Application mark (Qt resource or file path) used for the window/taskbar icon, startup frame and about logo;
+    /// empty keeps the shared shell fallback.
+    String app_icon;
+
+    /// Optional dark-theme variant of `app_icon` for the startup frame and about page; empty falls back to `app_icon`.
+    String app_icon_dark;
 };
 
 /**

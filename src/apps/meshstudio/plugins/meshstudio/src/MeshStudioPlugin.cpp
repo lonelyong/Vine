@@ -293,10 +293,11 @@ void MeshStudioPlugin::installMeshStructurePanel(vn::appfw::Application& app, vn
 
 } // namespace meshstudio
 
-/// The plugin icon (inline SVG). An SVG containing commas lives in a named constant: VN_DECLARE_PLUGIN is a macro,
-/// and a bare comma inside its arguments splits the parameter list.
+/// The plugin icon (inline SVG): the same mark the application uses (triangulated mesh with vertex dots). An SVG
+/// containing commas lives in a named constant: VN_DECLARE_PLUGIN is a macro, and a bare comma inside its arguments
+/// splits the parameter list.
 constexpr const char8_t* kPluginIcon =
-    u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#2a7ac9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6z"/><path d="M4 16.4 12 12l8 4.4"/><path d="M12 3.2V12"/></g></svg>)SVG";
+    u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="meshstudioBg" x1="30" y1="18" x2="226" y2="238" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#24c4a4"/><stop offset="1" stop-color="#0b7e6b"/></linearGradient></defs><rect x="10" y="10" width="236" height="236" rx="54" fill="url(#meshstudioBg)"/><rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#ffffff" stroke-opacity=".24" stroke-width="3"/><g stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round"><path d="M128 128 128 48 196 88Z" fill="#c9fff2"/><path d="M128 128 196 88 196 168Z" fill="#ffffff" fill-opacity=".46"/><path d="M128 128 196 168 128 208Z" fill="#ffffff" fill-opacity=".34"/><path d="M128 128 128 208 60 168Z" fill="#ffffff" fill-opacity=".50"/><path d="M128 128 60 168 60 88Z" fill="#ffffff" fill-opacity=".34"/><path d="M128 128 60 88 128 48Z" fill="#ffffff" fill-opacity=".52"/></g><g fill="#ffffff"><circle cx="128" cy="48" r="10"/><circle cx="196" cy="88" r="10"/><circle cx="196" cy="168" r="10"/><circle cx="128" cy="208" r="10"/><circle cx="60" cy="168" r="10"/><circle cx="60" cy="88" r="10"/><circle cx="128" cy="128" r="11"/></g></svg>)SVG";
 
 // The macro expands in the global namespace (VN_DEFINE_MODULE_COMMAND_QUEUE() defines functions in vn::appfw::detail,
 // so the class name is qualified, as with gfx_backend_vk and demo_plugin).

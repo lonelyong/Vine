@@ -2,12 +2,14 @@
 
 #include <cassert>
 #include <coroutine>
+#include <filesystem>
 #include <memory>
 #include <utility>
 
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPalette>
 #include <QStatusBar>
 #include <QStyleHints>
@@ -103,6 +105,35 @@ constexpr int kFirstPaintDeadlineMs = 300;
 Window* startupWindow(GuiApplicationData* d)
 {
     return static_cast<Window*>(d->boot_splash.get());
+}
+
+/**
+ * @brief Loads an application mark from a file path or a Qt resource path.
+ *
+ * @param path Image path from `AppInfo`; empty answers a null icon.
+ * @return The icon, or a null icon when the path is empty or unreadable.
+ */
+QIcon loadApplicationMark(const std::filesystem::path& path)
+{
+    if (path.empty()) {
+        return {};
+    }
+    return QIcon(QString::fromStdU16String(path.u16string()));
+}
+
+/**
+ * @brief Resolves the application mark an in-app identity surface should draw under @p theme.
+ *
+ * @param info  Application identity holding the primary mark and its optional dark variant.
+ * @param theme Effective application theme.
+ * @return `logo_dark` when the theme is dark and that variant is set, otherwise `logo`.
+ */
+std::filesystem::path themedMarkPath(const AppInfo& info, Theme theme)
+{
+    if (theme == Theme::Dark && !info.logo_dark.empty()) {
+        return info.logo_dark;
+    }
+    return info.logo;
 }
 
 // Classic Fusion dark palette (matches the Qt >= 6.5 Fusion dark palette).
@@ -377,6 +408,13 @@ GuiApplication::GuiApplication(const AppConfig& config, int argc, char** argv)
     data->window_background_rule = std::make_unique<WindowBackgroundRule>();
     initialize(config);
 
+    // The application mark is the window/taskbar icon for every window the process opens, including dialogs and the
+    // startup frame; it is the theme-neutral primary mark so it matches the executable icon.
+    const QIcon window_icon = loadApplicationMark(appInfo().logo);
+    if (!window_icon.isNull()) {
+        QApplication::setWindowIcon(window_icon);
+    }
+
     createWindows(config.splash);
 }
 
@@ -438,7 +476,14 @@ void GuiApplication::createWindows(const SplashConfig& splash)
         // It is the only window the boot shows (see startupStart()) and only a view of it: the startup progress
         // sink belongs to the framework (the startup phase creates it) and the frame follows it through ProgressHost,
         // so nothing is reported from here.
-        d->boot_splash = std::make_unique<BootSplash>(splash);
+        //
+        // An empty splash logo falls back to the application mark for the active theme, so a product declares its
+        // mark once in AppInfo and both the startup frame and the about page follow the light/dark theme.
+        SplashConfig effective_splash = splash;
+        if (effective_splash.logo.empty()) {
+            effective_splash.logo = themedMarkPath(appInfo(), d->theme);
+        }
+        d->boot_splash = std::make_unique<BootSplash>(effective_splash);
 
         // Created, not shown: the startup phase shows the frame (see startupStart()) and waits for its first paint
         // before the plugins load. Showing it here would drive the queue before the loop exists - which itself would run

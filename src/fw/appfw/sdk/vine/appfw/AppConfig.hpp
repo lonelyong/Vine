@@ -131,7 +131,8 @@ struct SplashConfig {
     /// Second line under the title (version, vendor, ...), UTF-8; empty hides the line.
     String subtitle;
 
-    /// Logo image drawn next to the title (SVG or a raster format); empty hides the logo.
+    /// Logo image drawn next to the title (SVG or a raster format); empty uses the application's `AppInfo::logo` (or
+    /// `AppInfo::logo_dark` under the dark theme), and hides the logo when that is empty too.
     std::filesystem::path logo;
 };
 
