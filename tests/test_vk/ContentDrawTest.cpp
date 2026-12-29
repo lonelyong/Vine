@@ -2089,14 +2089,14 @@ TEST(VkContentDrawTest, AFailedFrameThatSamplesItsOwnTargetLeavesItUndefined)
     const std::shared_ptr<vn::backend_vk::TargetObjects> source_record = device->targetTable().lookup(source.get());
     ASSERT_NE(source_record, nullptr);
     EXPECT_TRUE(source_record->fresh.load()) << "a failed frame left the source claiming a picture";
-    for (const vn::backend_vk::ImageLayout layout : source_record->color_layouts) {
+    for (const vn::backend_vk::ImageLayout layout : source_record->colors.pictureLayouts()) {
         EXPECT_EQ(layout, vn::backend_vk::ImageLayout::Undefined) << "the failed frame left the source in a layout its later sample moved it to";
     }
     EXPECT_EQ(source_record->depthPictureLayout(), vn::backend_vk::ImageLayout::Undefined);
     const std::shared_ptr<vn::backend_vk::TargetObjects> destination_record = device->targetTable().lookup(destination.get());
     ASSERT_NE(destination_record, nullptr);
     EXPECT_TRUE(destination_record->fresh.load());
-    for (const vn::backend_vk::ImageLayout layout : destination_record->color_layouts) {
+    for (const vn::backend_vk::ImageLayout layout : destination_record->colors.pictureLayouts()) {
         EXPECT_EQ(layout, vn::backend_vk::ImageLayout::Undefined);
     }
 

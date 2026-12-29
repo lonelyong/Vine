@@ -70,6 +70,8 @@ class VN_BACKEND_VK_API SamplerCache final
      *
      * @param table  The device's entry points (borrowed; must outlive this cache).
      * @param device The logical device.
+     * @param facts  Immutable session device facts (limits and feature switches).
+     * @param tokens Device-scoped resource token source.
      * @return true when the default sampler exists; false when the device is null or the driver refused it.
      */
     [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, const DeviceFacts& facts, ResourceTokens& tokens);

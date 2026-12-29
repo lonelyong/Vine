@@ -119,35 +119,35 @@ std::optional<vn::graphics::FrameTiming> FrameClock::read(const FrameHead& head,
     if (!frame_sampled_ || table_ == nullptr || device_ == VK_NULL_HANDLE || pool_ == VK_NULL_HANDLE) {
         return std::nullopt;
     }
-    std::vector<std::uint64_t> stamps(static_cast<std::size_t>(frame_queries_), 0U);
+    stamps_.assign(static_cast<std::size_t>(frame_queries_), 0U);
     const VkResult result = table_->vkGetQueryPoolResults(device_,
                                                           pool_,
                                                           0U,
                                                           frame_queries_,
-                                                          stamps.size() * sizeof(std::uint64_t),
-                                                          stamps.data(),
+                                                          stamps_.size() * sizeof(std::uint64_t),
+                                                          stamps_.data(),
                                                           sizeof(std::uint64_t),
                                                           VK_QUERY_RESULT_64_BIT);
     if (result == VK_ERROR_DEVICE_LOST) {
         (void)owner.noteDeviceLost(result, "vkGetQueryPoolResults");
         return std::nullopt;
     }
-    if (result != VK_SUCCESS || frame_queries_ < 2U || stamps[1] <= stamps[0]) {
+    if (result != VK_SUCCESS || frame_queries_ < 2U || stamps_[1] <= stamps_[0]) {
         return std::nullopt;
     }
     const double                   to_micros = static_cast<double>(timestamp_period_) / 1000.0;
     vn::graphics::FrameTiming      timing;
-    timing.gpu_micros = static_cast<std::uint64_t>(static_cast<double>(stamps[1] - stamps[0]) * to_micros);
+    timing.gpu_micros = static_cast<std::uint64_t>(static_cast<double>(stamps_[1] - stamps_[0]) * to_micros);
     const std::span<const FrameHead::Pass> passes = head.passes();
     timing.passes.reserve(pass_count);
     for (std::uint32_t index = 0U; index < pass_count; ++index) {
         const std::size_t from_index = index == 0U ? 0U : 1U + index;
         const std::size_t to_index   = 2U + index;
-        if (to_index >= stamps.size()) {
+        if (to_index >= stamps_.size()) {
             break;
         }
-        const std::uint64_t from = stamps[from_index];
-        const std::uint64_t to   = stamps[to_index];
+        const std::uint64_t from = stamps_[from_index];
+        const std::uint64_t to   = stamps_[to_index];
         vn::graphics::PassTiming entry;
         if (index < passes.size() && passes[index].entry != nullptr && passes[index].entry->pass != nullptr) {
             entry.pass = passes[index].entry->pass->name();

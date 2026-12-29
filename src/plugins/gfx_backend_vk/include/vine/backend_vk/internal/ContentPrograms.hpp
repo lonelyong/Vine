@@ -17,6 +17,8 @@
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
+#include <vine/backend_vk/internal/PipelineStore.hpp>
+#include <vine/backend_vk/internal/ProgramStore.hpp>
 #include <vine/graphics/ProgramVariant.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 
@@ -33,10 +35,10 @@ struct DeviceFacts;
  *   (program id + revision + variant; the pipeline key) and cost real time to build, so a second frame driver must
  *   FIND them rather than duplicate them. That is what makes "two sessions" cost two frames' worth of work instead
  *   of two assets' worth.
- * - WHAT IT OWNS: the programs table (one row per program identity under one variant, holding the compiled modules
- *   and the vertex-input declarations the vertex stage declares), the pipelines table (one shared handle per key),
- *   the three fixed set layouts and two pipeline layouts of the content and full-screen ABIs, the `VkPipelineCache`
- *   object, and the engine's built-in full-screen vertex stage description.
+ * - WHAT IT COORDINATES (`G1` / `G2`): `ProgramStore` owns compilation, compiled modules and compile refusals;
+ *   `PipelineStore` owns pipelines, pipeline cache, layouts, creation feedback and pipeline refusals. This facade
+ *   holds the one retirement seam, the engine's built-in full-screen vertex description, and orders withdrawals so
+ *   pipelines go before program modules.
  * - WHAT IT IS NOT: nothing of the frame - no ring, no descriptor pool, no per-frame counters (those are
  *   `FrameScratch`'s, one per driver). And no geometry, texture or geometry admission: those are `ContentGeometry`
  *   and `ContentImages`.
@@ -61,73 +63,12 @@ struct DeviceFacts;
  */
 class VN_BACKEND_VK_API ContentPrograms final {
   public:
-    /**
-     * @brief One program revision's compiled modules.
-     *
-     * @details
-     * - IT NAMES THE TEXT, IT DOES NOT HOLD IT (see `ContentGeometry`'s `StreamEntry`): `source` is a weak handle,
-     *   so a description the host let go is visible to the frame-end sweep instead of being kept alive by this
-     *   row - which is what makes "this revision is nobody's any more" an answerable question.
-     * - THE ROW'S KEY IS ITS IDENTITY (`ContentRef`, see `ref()`): the pipelines are keyed by the same value
-     *   (`PipelineKey::program`), so withdrawal after the description ended reads nothing off a
-     *   dead value - the key already says what this row was compiled for.
-     *
-     * - A STAGE MAY BE ABSENT: the SDK's verbs allow any stage list (`clearStages`, a fragment-only file), so this
-     *   value answers what the text DID resolve and judges nothing. Whether that is enough is the pipeline's
-     *   question (see `buildPipeline`), because one description can be complete for one use and incomplete for
-     *   another - a fragment-only program is a whole full-screen program and no content program at all.
-     */
-    struct ProgramEntry {
-        vn::wptr<const vn::graphics::ShaderProgramDescription> source;
-        VkShaderModule                                         vertex{ VK_NULL_HANDLE };
-        VkShaderModule                                         fragment{ VK_NULL_HANDLE };
-        std::string                                            vertex_entry{ "main" };
-        std::string                                            fragment_entry{ "main" };
-        /// The vertex-input locations the compiled vertex stage declares (see SpirvModule::input_locations).
-        std::vector<std::uint32_t> vertex_locations;
-        /// Whether @c vertex_locations is the module's own answer; false keeps every geometry channel declared.
-        bool vertex_locations_known{ false };
-        bool failed{ false };
-        /// The first failure's sentence; non-empty exactly when @c failed is true.
-        vn::String failure{};
-
-        /**
-         * @brief Answers whether the vertex stage reads @p location.
-         *
-         * @details
-         * - UNKNOWN MEANS YES (see SpirvModule::declaresInput): a pipeline narrows its vertex input only when the
-         *   stage's own answer says it may.
-         *
-         * @param location The geometry channel's location.
-         * @return true when the stage reads it, or when that is unknown.
-         */
-        bool vertexStageReads(std::uint32_t location) const
-        {
-            return !vertex_locations_known || std::binary_search(vertex_locations.begin(), vertex_locations.end(), location);
-        }
-    };
-
-    /**
-     * @brief What stopped a graphics pipeline: the stages it was handed, or the driver (see `buildPipeline`).
-     *
-     * @details
-     * - THE BUILDER WRITES IT ON EVERY FAILURE, because the two failures send a host to different places:
-     *   `StageMissing` is a program whose text resolves no module for a stage the pipeline states (add the stage),
-     *   while `DriverRefused` is a state the driver refused (see the loader's report). Reporting both under one
-     *   code sends a host to the blend/depth state for a defect in the program.
-     */
-    enum class PipelineFailure : std::uint8_t
-    {
-        StageMissing,  // A program declares no module for a stage a graphics pipeline states; nothing reached the driver.
-        DriverRefused, // vkCreateGraphicsPipelines answered a failure.
-    };
-
-    /**
-     * @brief One built pipeline, held as a share so a frame that resolved it can keep it alive (see `FrameAdmissions`).
-     */
-    struct PipelineHandle {
-        VkPipeline pipeline{ VK_NULL_HANDLE };
-    };
+    /// One compiled program revision (see ProgramStore).
+    using ProgramEntry = vn::backend_vk::ProgramEntry;
+    /// Which stage/driver answer stopped a graphics pipeline (see PipelineStore).
+    using PipelineFailure = vn::backend_vk::PipelineFailure;
+    /// One built pipeline held as a share (see PipelineStore).
+    using PipelineHandle = vn::backend_vk::PipelineHandle;
 
     /**
      * @brief What these programs have compiled, built and released, and what they hold now (see `ContentCaches::Numbers`).
@@ -361,7 +302,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
     std::uint64_t pipelinesCreated(const ContentLock::Lock& held) const noexcept;
 
     /**
-     * @brief Gets how many pipelines the driver reported as served from the cache (see @ref setCreationFeedback).
+     * @brief Gets how many pipelines the driver reported as served from the cache (creation feedback).
      *
      * @param held The content lock proof (the caller holds the caches' lock).
      * @return The hits, cumulative.

@@ -124,6 +124,18 @@ class VN_BACKEND_VK_API ContentUploadBatches final {
     /** @brief Releases all quarantined staging cleanup and forgets open batches (device teardown). */
     void destroy() noexcept;
 
+    /**
+     * @brief Closes every still-open batch under @p held before releasing quarantined staging cleanup.
+     *
+     * @details
+     * - A handle that outlived its driver but is destroyed before its coordinator lets teardown close the participant
+     *   books here rather than leaving them behind in two units; the plain @ref destroy is the destructor fallback
+     *   and never invokes participants (they may already be gone).
+     *
+     * @param held The content lock proof (the caller holds the caches' lock).
+     */
+    void destroy(const ContentLock::Lock& held) noexcept;
+
   private:
     friend class ContentBatchHandle;
 

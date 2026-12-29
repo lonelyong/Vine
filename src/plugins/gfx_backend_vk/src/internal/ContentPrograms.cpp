@@ -1,721 +1,66 @@
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
 
-#include <vine/backend_vk/internal/DeviceFacts.hpp>
-
-#include <algorithm>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
-#include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <volk.h>
 
-#include <vine/backend_vk/internal/ContentAbi.hpp>
-#include <vine/backend_vk/internal/PipelineBuilder.hpp>
-#include <vine/backend_vk/internal/ShaderCompiler.hpp>
-#include <vine/backend_vk/internal/StateMapping.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
-namespace
-{
-
-using detail::kDrawBinding;
-using detail::kFullscreenSamplerBindingBase;
-using detail::kFullscreenSamplerBindings;
-using detail::kLightsBinding;
-using detail::kMaterialBinding;
-using detail::kShadowBlockBinding;
-using detail::kShadowMapBinding;
-using detail::kTextureBindingBase;
-using detail::kTextureSlots;
-using detail::vertexFormatOf;
-using vn::graphics::ProgramVariant;
-
-} // namespace
-
+/**
+ * @brief The coordinator: the two stores, the one retirement seam and the built-in full-screen vertex description.
+ *
+ * @details
+ * - `ProgramStore` compiles programs and owns their modules; `PipelineStore` owns layouts, the pipeline cache and
+ *   built pipelines. Neither store knows the other's tables, and neither duplicates the lock or the park seam.
+ * - This type is the only place that orders a withdrawal: pipelines go first (a pipeline key names the program
+ *   identity, so once the program rows are gone it could never be found again), then the program's modules.
+ * - Teardown order is the same rule: pipelines before programs, then the retirement seam is cleared before anything
+ *   is destroyed because the device is already idle.
+ */
 struct ContentPrograms::Impl {
-    /**
-     * @brief The program cache's key: one TEXT's IDENTITY (see `ContentRef`) under one VARIANT.
-     *
-     * @details
-     * - THE IDENTITY, NOT THE ADDRESS (`G1` / `G4`): `ShaderProgramDescription::ref()` is `(program id, revision)`, which
-     *   the registry never hands out twice, so a text that lived at a recycled address is a DIFFERENT key instead of a
-     *   row every lookup has to re-validate. The entry keeps only the lease that says when the text ended.
-     */
-    struct ProgramKey {
-        vn::graphics::ContentRef program{};
-        std::uint32_t            variant{ 0 }; // see ProgramVariant::bits
-
-        /**
-         * @brief Compares two keys (everything the cache distinguishes).
-         *
-         * @param other Key to compare against.
-         * @return true when both name the same text under the same variant.
-         */
-        bool operator==(const ProgramKey& other) const noexcept
-        {
-            return program == other.program && variant == other.variant;
-        }
-    };
-
-    /**
-     * @brief The hash a program cache needs (the ref's two halves and the variant, mixed once).
-     */
-    struct ProgramKeyHash {
-        /**
-         * @brief Hashes @p key.
-         *
-         * @param key The key to hash.
-         * @return A stable hash of the triple.
-         */
-        std::size_t operator()(const ProgramKey& key) const noexcept
-        {
-            return std::hash<vn::graphics::ContentRef>{}(key.program) ^ (static_cast<std::size_t>(key.variant) << 4U);
-        }
-    };
-
-    /**
-     * @brief Copies @p source into @p destination, reusing the destination vectors' storage.
-     *
-     * @details
-     * - The pipeline lookup runs per command on every frame; assigning into the scratch key's existing vectors keeps a
-     *   steady frame from reallocating the key's compatibility lists on every lookup.
-     *
-     * @param destination The scratch key's compatibility to overwrite.
-     * @param source      The target shape the command draws into.
-     */
-    static void assignCompatibility(RenderPassCompatibility& destination, const RenderPassCompatibility& source)
-    {
-        destination.color_formats.assign(source.color_formats.begin(), source.color_formats.end());
-        destination.depth_format = source.depth_format;
-        destination.device_color_formats.assign(source.device_color_formats.begin(), source.device_color_formats.end());
-        destination.device_depth_format = source.device_depth_format;
-        destination.samples             = source.samples;
-    }
-
-    const VolkDeviceTable* table{ nullptr };
-    /// The table `table()` answers before `create` (and after `destroy`): no entry point is a valid answer, a null
-    /// dereference is not.
-    VolkDeviceTable empty_table{};
-    VkDevice        device{ VK_NULL_HANDLE };
-
-    /**
-     * @brief What the device does with an object a frame may still name (see ContentRetirement).
-     *
-     * @details
-     * - EMPTY DESTROYS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has been
-     *   submitted, and during `shutdown` the device has already idled its queue and flushed it.
-     */
     ContentRetirement retirement{};
-
-    /// The set layouts and pipeline layouts the two ABIs use: the content pair (set 0 material/slots/lights, set 1
-    /// draw) and the full-screen set (the source's attachments at 0..N-1, lights at 6).
-    VkDescriptorSetLayout content_set_layout{ VK_NULL_HANDLE };
-    VkDescriptorSetLayout draw_set_layout{ VK_NULL_HANDLE };
-    VkDescriptorSetLayout fullscreen_set_layout{ VK_NULL_HANDLE };
-    VkPipelineLayout      content_pipeline_layout{ VK_NULL_HANDLE };
-    VkPipelineLayout      fullscreen_pipeline_layout{ VK_NULL_HANDLE };
-    /**
-     * @brief The session's pipeline cache (see create).
-     *
-     * @details
-     * - WHY IT EXISTS AT ALL: the recorder already keeps the pipelines it built, so this buys little WITHIN one session -
-     *   what it buys is the driver's own deduplication and the place a serialised blob would go. The industry rule is
-     *   "always create one"; persisting it to disk (keyed by driver and device) is the half that pays on cold start
-     *   and is registered as backlog T44.
-     */
-    VkPipelineCache pipeline_cache{ VK_NULL_HANDLE };
-
+    ProgramStore      programs{};
+    PipelineStore     pipelines{};
     /// The engine's full-screen vertex stage (the fragment stage of a full-screen draw is the draw's own program).
     vn::sptr<const vn::graphics::ShaderProgramDescription> fullscreen_vertex{};
-    /// ONE LOOKUP KEY, REBUILT IN PLACE: the planner holds the cache lock while it uses it, so the key's vectors keep
-    /// their capacity across commands and frames and a cache hit copies nothing.
-    PipelineKey pipeline_key_scratch{};
 
-    std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash> programs;
-    /// The variant rows grouped by the program identity they belong to: withdrawal finds every variant of
-    /// one identity without walking every resident row, and the frame-end sweep reads one identity once.
-    std::unordered_map<vn::graphics::ContentRef, std::vector<std::uint32_t>> program_variants;
-    /// The built pipelines, as SHARED HANDLES (see PipelineHandle): a frame that resolved one keeps it alive.
-    std::unordered_map<PipelineKey, std::shared_ptr<PipelineHandle>, PipelineKeyHash> pipelines;
-    /// A driver refusal remembered per pipeline key: one `vkCreateGraphicsPipelines` attempt and one
-    /// report per key instead of retrying the same failing state every frame. Cleared with its program.
-    struct PipelineRefusal {
-        PipelineFailure failure{ PipelineFailure::DriverRefused };
-        vn::String      why{};
-    };
-    std::unordered_map<PipelineKey, PipelineRefusal, PipelineKeyHash> refused_pipelines;
-    /// The pipeline keys grouped by the program identity they were built for: a program release withdraws
-    /// its pipelines without scanning the whole pipeline table.
-    std::unordered_map<vn::graphics::ContentRef, std::vector<PipelineKey>> program_pipelines;
-    /**
-     * @brief THE PROGRAM HALF OF THE FRAME-END SWEEP'S WORKING SET: the identities whose last holder went.
-     *
-     * @details
-     * - THE IDENTITY IS THE KEY, so the row that says "nobody holds this text any more" already carries what the
-     *   withdrawal needs (see `ProgramKey`): no second copy of the description's identity travels beside it, and the
-     *   withdrawal never reads the value that has ended.
-     * - IT IS REUSED between frame ends, so the sweep allocates nothing on a steady frame (`sweepUnheldPrograms`).
-     */
-    std::vector<vn::graphics::ContentRef> ended_programs{};
-    /// How many pipelines were CREATED (a resize must leave this unmoved; see pipelinesCreated).
-    std::uint64_t created_{ 0 };
-    /// The books (see Progress): cumulative builds and releases; the live total is counted from the table.
-    std::uint64_t program_builds_{ 0 };
-    std::uint64_t pipeline_releases_{ 0 };
-    /// Pipelines the driver reported as served from the cache (see setCreationFeedback): the persisted cache's witness.
-    std::uint64_t cache_hits_{ 0 };
-    /// The immutable session device facts (borrowed; cleared before facts release).
-    const DeviceFacts* facts{ nullptr };
-    /// Whether the driver refused the cache handed to it (see pipelineCachePreloadRefused).
-    bool preload_refused_{ false };
-    /// Whether a cache was handed to the driver at all (see pipelineCachePreloadHanded).
-    bool preload_handed_{ false };
-
-    /**
-     * @brief Withdraws ONE program revision: every compiled variant's modules and every pipeline built for it.
-     *
-     * @details
-     * - THE PIPELINES GO FIRST: they are keyed by the program's IDENTITY AND REVISION (see `PipelineKey`), so once the
-     *   entries are gone they could never be looked up again - keeping them alive would be a leak nothing can name.
-     * - ONE TEXT MAY BE SEVERAL VARIANTS (see `ProgramVariant`), so the entry count is what says how many compiles this
-     *   description had; every one of them goes.
-     * - THE OBJECTS ARE PARKED behind their own shares (see `ContentRetirement`): a submitted frame may still be drawing with
-     *   the pipelines this withdrew, and a recording frame may hold the share it resolved. The shader modules are named
-     *   by no command buffer once their pipelines exist, so they need no share of their own.
-     *
-     * @param program The identity to withdraw (its pipelines and every variant compiled from it).
-     * @return How many entries and pipelines were dropped.
-     */
-    std::size_t withdrawProgram(const vn::graphics::ContentRef& program)
+    std::size_t withdrawProgram(const vn::graphics::ContentRef& identity)
     {
-        std::size_t                                  dropped = 0;
-        std::vector<std::shared_ptr<PipelineHandle>> doomed_pipelines;
-        std::vector<VkShaderModule>                  modules;
-        // THE INDEXES TOUCH ONLY THIS IDENTITY'S ROWS: the old body walked every resident program and
-        // pipeline per withdrawal, so a frame-end sweep or release batch that ended many identities was quadratic.
-        if (const auto listed = program_pipelines.find(program); listed != program_pipelines.end()) {
-            for (const PipelineKey& key : listed->second) {
-                const auto found = pipelines.find(key);
-                if (found == pipelines.end()) {
-                    (void)refused_pipelines.erase(key);
-                    continue;
-                }
-                doomed_pipelines.push_back(std::move(found->second));
-                pipelines.erase(found);
-                ++pipeline_releases_;
-                ++dropped;
-            }
-            program_pipelines.erase(listed);
-        }
-        if (const auto listed = program_variants.find(program); listed != program_variants.end()) {
-            for (const std::uint32_t variant : listed->second) {
-                const auto found = programs.find(ProgramKey{ program, variant });
-                if (found == programs.end()) {
-                    continue;
-                }
-                if (found->second.vertex != VK_NULL_HANDLE) {
-                    modules.push_back(found->second.vertex);
-                }
-                if (found->second.fragment != VK_NULL_HANDLE) {
-                    modules.push_back(found->second.fragment);
-                }
-                programs.erase(found);
-                ++dropped;
-            }
-            program_variants.erase(listed);
-        }
-        for (std::shared_ptr<PipelineHandle>& handle : doomed_pipelines) {
-            const std::shared_ptr<PipelineHandle> doomed = std::move(handle);
-            const std::weak_ptr<const void>       named  = doomed;
-            retirement.releaseLater(named, [table = table, device = device, doomed]() {
-                if (doomed->pipeline != VK_NULL_HANDLE) {
-                    table->vkDestroyPipeline(device, doomed->pipeline, nullptr);
-                    doomed->pipeline = VK_NULL_HANDLE;
-                }
-            });
-        }
-        if (!modules.empty()) {
-            retirement.releaseLater(std::weak_ptr<const void>{}, [table = table, device = device, modules = std::move(modules)]() {
-                for (const VkShaderModule module : modules) {
-                    table->vkDestroyShaderModule(device, module, nullptr);
-                }
-            });
-        }
+        // PIPELINES BEFORE MODULES: every pipeline built for this identity goes first; both kinds of objects park
+        // behind the same retirement seam, so a frame that still names either is never invalidated.
+        std::size_t dropped = pipelines.withdrawProgram(identity, retirement);
+        dropped += programs.withdrawProgram(identity, retirement);
         return dropped;
     }
 
-    /**
-     * @brief Ends every program revision this cache is the last holder of - the program half of the frame-end sweep.
-     *
-     * @details
-     * - WHAT IT ENDS: a program whose last non-cache holder went (the `ShaderProgram` object was destroyed, or nobody
-     *   describes it any more) and, with it, every pipeline compiled for that revision - the old residue waited
-     *   until the program or the layout disappeared as well; now the program's own disappearance is enough for its
-     *   variants.
-     * - THE LEASE, NOT A CENSUS (see `ProgramEntry`): one row's empty lease says this revision is nobody's, and every
-     *   variant row for it goes with the same withdrawal - the key carries the identity, so the withdrawal reads
-     *   nothing off the value that ended.
-     * - WHERE AND WHY IT COSTS O(#resident entries): the frame's end, next to the other sweeps (`ContentCaches::endFrame`),
-     *   and the working vector is reused so a steady frame allocates nothing. The grouped identity index
-     *   means each identity is seen once and `withdrawProgram` touches only that identity's variants and pipelines.
-     *
-     * @return How many entries and pipelines were withdrawn.
-     */
     std::size_t sweepUnheldPrograms()
     {
-        ended_programs.clear();
-        // ONE IDENTITY, ONE ANSWER: the grouped index already deduplicates the variant rows, so a program
-        // with several variants no longer pays a linear `find` per row and each ended identity is withdrawn once.
-        for (const auto& [identity, variants] : program_variants) {
-            for (const std::uint32_t variant : variants) {
-                const auto entry = programs.find(ProgramKey{ identity, variant });
-                if (entry != programs.end() && entry->second.source.expired()) {
-                    ended_programs.push_back(identity);
-                    break; // one expired variant ends the whole identity; withdrawProgram drops every variant of it
-                }
-            }
-        }
-        std::size_t withdrawn = 0;
-        for (const vn::graphics::ContentRef& identity : ended_programs) {
+        const std::vector<vn::graphics::ContentRef>& ended = programs.collectUnheld();
+        std::size_t                                  withdrawn = 0U;
+        for (const vn::graphics::ContentRef& identity : ended) {
             withdrawn += withdrawProgram(identity);
         }
         return withdrawn;
     }
 
-    /**
-     * @brief Destroys any shader modules @p entry holds (idempotent; the handles are cleared).
-     *
-     * @param entry The program row or candidate whose modules leave.
-     */
-    void destroyModules(ProgramEntry& entry) const noexcept
-    {
-        if (entry.vertex != VK_NULL_HANDLE) {
-            table->vkDestroyShaderModule(device, entry.vertex, nullptr);
-            entry.vertex = VK_NULL_HANDLE;
-        }
-        if (entry.fragment != VK_NULL_HANDLE) {
-            table->vkDestroyShaderModule(device, entry.fragment, nullptr);
-            entry.fragment = VK_NULL_HANDLE;
-        }
-    }
-
-    /**
-     * @brief Gets (or compiles) one program text under one VARIANT.
-     *
-     * @details
-     * - THE TEXT IS ONE THING; WHAT IT MEANS IS THE VARIANT (see ProgramVariant). A cache that keyed only the text
-     *   would answer the textured variant with the untextured compile - the exact silence the engine's
-     *   `#pragma import_defines` line exists to prevent.
-     *
-     * @param description The program's text as a value (the entry only NAMES it, see `ProgramEntry`).
-     * @param variant     The defines the text is compiled under.
-     * @param why         Receives the first failure's reason.
-     * @return The entry, or null when the program could not be compiled.
-     */
-    [[nodiscard]] ProgramEntry*
-    ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description, const vn::graphics::ProgramVariant& variant, vn::String& why)
-    {
-        const ProgramKey key{ description->ref(), variant.bits() };
-        const auto       found = programs.find(key);
-        if (found != programs.end()) {
-            // THE KEY IS THE IDENTITY (`C8`): a row found under this ref is THIS text's row, whatever address the value
-            // that built it lived at - there is nothing left to compare, because a generation-checked id never names a
-            // later occupant of its slot. The row's lease is re-stated for the live value, so the frame-end sweep does
-            // not end a row this frame just used when the host re-described one identity (a revision set back).
-            found->second.source = description;
-            if (found->second.failed) {
-                why = found->second.failure;
-                return nullptr;
-            }
-            return &found->second;
-        }
-
-        ProgramEntry entry;
-        entry.source = description;
-
-        const std::vector<std::string> defines = variant.defines();
-        bool                           has_vertex{ false };
-        bool                           has_fragment{ false };
-        for (const vn::graphics::ShaderStage& stage : description->stages()) {
-            if (stage.type == vn::graphics::ShaderStageType::Compute) {
-                // NO STAGE IS DROPPED SILENTLY: this backend stages no compute program, and an entry that quietly
-                // ignored the stage would answer "compiled" for a program it cannot run - and the draw would be
-                // reported later as a missing graphics stage, which is not what is wrong. One refusal,
-                // with the real cause, cached like every other refusal (`failed`).
-                entry.failed = true;
-                why          = vn::String(u8"vk: this backend stages no compute program (the content path is graphics only)");
-                break;
-            }
-            // ONE STAGE PER KIND: a graphics pipeline states one vertex and one fragment module. A second
-            // stage of a kind used to overwrite the first module handle and leak it, and made the pipeline's stage
-            // depend on the list's order; the program is refused by name instead, before the second module is built.
-            if (stage.type == vn::graphics::ShaderStageType::Vertex) {
-                if (has_vertex) {
-                    entry.failed = true;
-                    why          = vn::String(u8"vk: a program declares more than one vertex stage; a graphics pipeline states one vertex stage");
-                    break;
-                }
-                has_vertex = true;
-            }
-            else {
-                if (has_fragment) {
-                    entry.failed = true;
-                    why          = vn::String(u8"vk: a program declares more than one fragment stage; a graphics pipeline states one fragment stage");
-                    break;
-                }
-                has_fragment = true;
-            }
-            SpirvModule spirv;
-            if (!compileStage(stage, defines, spirv, why)) {
-                entry.failed = true;
-                break;
-            }
-
-            VkShaderModuleCreateInfo info{};
-            info.sType            = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-            info.codeSize         = spirv.words.size() * sizeof(std::uint32_t);
-            info.pCode            = spirv.words.data();
-            VkShaderModule module = VK_NULL_HANDLE;
-            if (table->vkCreateShaderModule(device, &info, nullptr, &module) != VK_SUCCESS) {
-                entry.failed = true;
-                why          = vn::String(u8"vk: vkCreateShaderModule refused the compiled stage");
-                break;
-            }
-            if (stage.type == vn::graphics::ShaderStageType::Vertex) {
-                entry.vertex                 = module;
-                entry.vertex_entry           = stage.entryPoint.as_std_str();
-                // WHAT THE STAGE READS, kept for the pipeline builder: a vertex input may declare fewer attributes than
-                // the geometry carries, and the set that belongs in the pipeline is the one the stage declares.
-                entry.vertex_locations       = std::move(spirv.input_locations);
-                entry.vertex_locations_known = spirv.input_locations_known;
-            }
-            else {
-                entry.fragment       = module;
-                entry.fragment_entry = stage.entryPoint.as_std_str();
-            }
-        }
-
-        if (entry.failed) {
-            // A REFUSED COMPILE KEEPS NO MODULE: a stage that compiled before a later refusal would otherwise stay in
-            // the remembered failed row until the frame-end sweep - an object held for content no frame can draw.
-            destroyModules(entry);
-            entry.failure = why;
-        }
-        if (entry.vertex_entry.empty()) {
-            entry.vertex_entry = "main";
-        }
-        if (entry.fragment_entry.empty()) {
-            entry.fragment_entry = "main";
-        }
-
-        const auto inserted = programs.emplace(key, std::move(entry));
-        if (inserted.second) {
-            program_variants[key.program].push_back(key.variant);
-        }
-        if (inserted.first->second.failed) {
-            return nullptr;
-        }
-        ++program_builds_;
-        return &inserted.first->second;
-    }
-
-    /**
-     * @brief Remembers @p key's refusal under @p failure (see `PipelineRefusal`).
-     *
-     * @details
-     * - ONE BODY FOR BOTH REFUSAL KINDS (`G1` / `G6`): a missing stage and a driver refusal are both remembered per
-     *   key, and both must join `program_pipelines` so withdrawing the program clears the refusal with it.
-     *
-     * @param key     The pipeline key whose refusal is remembered.
-     * @param failure Which failure it was.
-     * @param why     The sentence every later lookup receives.
-     */
-    void rememberRefusal(const PipelineKey& key, const PipelineFailure failure, const vn::String& why)
-    {
-        const auto inserted = refused_pipelines.emplace(key, PipelineRefusal{ failure, why });
-        if (inserted.second) {
-            program_pipelines[key.program].push_back(key);
-        }
-    }
-
-    /**
-     * @brief Gets (or builds) one graphics pipeline from a fully stated key and its shader/vertex-input data.
-     *
-     * @details
-     * - THE CACHE IS HERE; THE DRIVER CALL IS `PipelineBuilder` (`G1` / `G12`): this function checks the two
-     *   stages, answers a hit or a remembered refusal, and on a miss hands the complete request to
-     *   `buildGraphicsPipeline` - then stores the created handle or remembers the refusal by key.
-     * - BOTH STAGES MUST HAVE A MODULE, and that is answered here: this is the one cache entry every content and
-     *   full-screen pipeline creation passes through, so the requirement is stated once for every path instead of by
-     *   each caller (`PipelineFailure::StageMissing`).
-     * - A STAGE-MISSING OR DRIVER REFUSAL IS REMEMBERED per key: one attempt/report per failing state, instead of
-     *   retrying the same state every frame (`PipelineRefusal`).
-     *
-     * @param key               The cache key (the portable identity plus the state this device bakes).
-     * @param vertex            The compiled vertex module.
-     * @param vertex_entry      The vertex stage's entry point.
-     * @param fragment          The compiled fragment module.
-     * @param fragment_entry    The fragment stage's entry point.
-     * @param bindings          The vertex input bindings (empty for the full-screen triangle).
-     * @param attributes        The vertex input attributes (empty for the full-screen triangle).
-     * @param layout            The pipeline layout the program's descriptor sets agree with.
-     * @param why               Receives the reason when the pipeline could not be built.
-     * @param failure           Receives WHICH failure it was (see PipelineFailure); written on every failure.
-     * @return The pipeline's share, or empty.
-     */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> buildPipeline(const PipelineKey&    key,
-                                                                VkShaderModule        vertex,
-                                                                const std::string&    vertex_entry,
-                                                                VkShaderModule        fragment,
-                                                                const std::string&    fragment_entry,
-                                                                VkPipelineLayout      layout,
-                                                                vn::String&           why,
-                                                                PipelineFailure&      failure)
-    {
-        if (const auto found = pipelines.find(key); found != pipelines.end()) {
-            return found->second;
-        }
-        if (const auto refused = refused_pipelines.find(key); refused != refused_pipelines.end()) {
-            failure = refused->second.failure;
-            why     = refused->second.why;
-            return nullptr;
-        }
-        if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
-            failure = PipelineFailure::StageMissing;
-            why     = vertex == VK_NULL_HANDLE ? vn::String(u8"vk: the program declares no vertex stage, so there is no graphics pipeline to state")
-                                               : vn::String(u8"vk: the program declares no fragment stage, so there is no graphics pipeline to state");
-            rememberRefusal(key, failure, why);
-            return nullptr;
-        }
-
-        const GraphicsPipelineBuildResult built = buildGraphicsPipeline(GraphicsPipelineBuild{
-          .key                = key,
-          .table              = table,
-          .device             = device,
-          .pipeline_cache     = pipeline_cache,
-          .creation_feedback  = facts != nullptr && facts->creation_feedback,
-          .vertex_module      = vertex,
-          .vertex_entry       = vertex_entry.c_str(),
-          .fragment_module    = fragment,
-          .fragment_entry     = fragment_entry.c_str(),
-          .layout             = layout,
-        });
-        if (built.pipeline == VK_NULL_HANDLE) {
-            failure = PipelineFailure::DriverRefused;
-            why     = vn::String(u8"vk: the graphics pipeline could not be built (see the loader's report)");
-            rememberRefusal(key, failure, why);
-            return nullptr;
-        }
-        ++created_;
-        if (built.cache_hit) {
-            ++cache_hits_;
-        }
-        auto handle      = std::make_shared<PipelineHandle>();
-        handle->pipeline = built.pipeline;
-        const auto inserted = pipelines.emplace(key, handle);
-        if (inserted.second) {
-            program_pipelines[key.program].push_back(key);
-        }
-        return handle;
-    }
-
-    /**
-     * @brief Gets (or builds) the pipeline of a CONTENT draw.
-     *
-     * @details
-     * - The vertex layout is the geometry's channel list: one binding per channel, at the channel's location and with
-     *   its component count - the same arrangement `ContentGeometry::ensureGeometry` uploaded.
-     *
-     * @param program           The compiled program (both stages required).
-     * @param identity          The program's identity (see `ProgramKey`; the pipeline key's program half).
-     * @param vertex_layout     The recipe's vertex layout (`fillVertexLayout`'s answer): geometry channels then the
-     *                          instance columns when @p instanced.
-     * @param variant           The variant the program was compiled under (see ProgramVariant).
-     * @param instanced         Whether the command reads an instance stream (one more binding at 12-15).
-     * @param compatibility     The target's pipeline compatibility (the key's shape half).
-     * @param topology          The draw's effective topology (the SDK enum: the key carries it, the create-info maps it).
-     * @param why               Receives the reason when the pipeline could not be built.
-     * @param failure           Receives which failure it was (see PipelineFailure).
-     * @return The pipeline's share, or empty.
-     */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&             program,
-                                                                        const vn::graphics::ContentRef& identity,
-                                                                        const VertexLayoutKey&          vertex_layout,
-                                                                        const ProgramVariant&           variant,
-                                                                        const RenderPassCompatibility&  compatibility,
-                                                                        const vn::graphics::Topology    topology,
-                                                                        vn::String&                     why,
-                                                                        PipelineFailure&                failure)
-    {
-        PipelineKey& key  = pipeline_key_scratch;
-        key.kind          = vn::graphics::DrawKind::Scene;
-        key.program       = identity;
-        key.variant       = variant.bits();
-        key.topology      = topology;
-        assignCompatibility(key.compatibility, compatibility);
-        key.vertex_layout = vertex_layout;
-        filterVertexLayoutForProgram(program, key.vertex_layout);
-        // THE HIT PAYS NOTHING BUT THE LOOKUP: the complete key is rebuilt in the scratch's vectors and the builder
-        // derives the Vulkan vertex-input arrays from it only on a miss.
-        if (const auto found = pipelines.find(key); found != pipelines.end()) {
-            return found->second;
-        }
-        return buildPipeline(key,
-                             program.vertex,
-                             program.vertex_entry,
-                             program.fragment,
-                             program.fragment_entry,
-                             content_pipeline_layout,
-                             why,
-                             failure);
-    }
-
-    /**
-     * @brief Gets (or builds) the pipeline of a FULL-SCREEN draw: the engine's full-screen vertex stage + the draw's
-     *        fragment stage, with no vertex input.
-     *
-     * @param fragment          The compiled FRAGMENT program (its description is the key's program half).
-     * @param identity          The fragment program's identity (see `ProgramKey`).
-     * @param vertex            The compiled full-screen vertex stage (see `fullscreenVertex`).
-     * @param compatibility     The destination's pipeline compatibility.
-     * @param why               Receives the reason when the pipeline could not be built.
-     * @param failure           Receives which failure it was (see PipelineFailure).
-     * @return The pipeline's share, or empty.
-     */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> ensureFullscreenPipeline(const ProgramEntry&                          fragment,
-                                                                           const vn::graphics::ContentRef&              identity,
-                                                                           const ProgramEntry&                          vertex,
-                                                                           const RenderPassCompatibility& compatibility,
-                                                                           vn::String&                                  why,
-                                                                           PipelineFailure&                             failure)
-    {
-        PipelineKey& key               = pipeline_key_scratch;
-        key.kind                = vn::graphics::DrawKind::Fullscreen;
-        key.program             = identity;
-        key.variant             = 0U;
-        key.topology            = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
-        assignCompatibility(key.compatibility, compatibility);
-        key.vertex_layout.bindings.clear();
-        key.vertex_layout.attributes.clear();
-        if (const auto found = pipelines.find(key); found != pipelines.end()) {
-            return found->second;
-        }
-
-        return buildPipeline(key,
-                             vertex.vertex,
-                             vertex.vertex_entry,
-                             fragment.fragment,
-                             fragment.fragment_entry,
-                             fullscreen_pipeline_layout,
-                             why,
-                             failure);
-    }
-
-    /** @brief Destroys every compiled program (and its modules). */
-    void destroyPrograms() noexcept
-    {
-        for (auto& [description, entry] : programs) {
-            (void)description;
-            destroyModules(entry);
-        }
-        programs.clear();
-        program_variants.clear();
-    }
-
-    /** @brief Destroys every pipeline. */
-    void destroyPipelines() noexcept
-    {
-        for (auto& [key, handle] : pipelines) {
-            (void)key;
-            if (handle != nullptr && handle->pipeline != VK_NULL_HANDLE) {
-                table->vkDestroyPipeline(device, handle->pipeline, nullptr);
-                handle->pipeline = VK_NULL_HANDLE;
-            }
-        }
-        pipelines.clear();
-        refused_pipelines.clear();
-        program_pipelines.clear();
-    }
-
-    /**
-     * @brief The compiled-content numbers, computed WITH the lock held (the caller owns it).
-     *
-     * @return The numbers (see Progress).
-     */
-    Progress progressLocked() const noexcept
-    {
-        Progress out;
-        out.program_builds    = program_builds_;
-        out.pipeline_builds   = created_;
-        out.pipeline_releases = pipeline_releases_;
-        out.pipelines_live    = static_cast<std::uint32_t>(pipelines.size());
-        return out;
-    }
-
-    /**
-     * @brief Destroys every Vulkan object and blanks the books (the body of the public destroy, called with the lock).
-     *
-     * @details
-     * - ONE IMPLEMENTATION, TWO CALLERS: `create` needs the same teardown at its start and on every failed step, and it
-     *   already holds the lock - calling the public verb there would deadlock a non-recursive mutex (see `ContentLock`).
-     */
     void destroyAll() noexcept
     {
-        // A TEARDOWN DESTROYS, IT DOES NOT PARK: the device has idled its queue before calling this, so nothing can
-        // still name what is about to go - and a park here would outlive the queue that would have run it.
+        // A TEARDOWN DESTROYS, IT DOES NOT PARK: the device has idled its queue before calling this, so a park here
+        // would outlive the queue that would have run it. Pipelines go before program modules.
         retirement.clear();
-        if (device != VK_NULL_HANDLE && table != nullptr) {
-            destroyPipelines();
-            destroyPrograms();
-            if (pipeline_cache != VK_NULL_HANDLE) {
-                table->vkDestroyPipelineCache(device, pipeline_cache, nullptr);
-                pipeline_cache = VK_NULL_HANDLE;
-            }
-            if (content_pipeline_layout != VK_NULL_HANDLE) {
-                table->vkDestroyPipelineLayout(device, content_pipeline_layout, nullptr);
-                content_pipeline_layout = VK_NULL_HANDLE;
-            }
-            if (fullscreen_pipeline_layout != VK_NULL_HANDLE) {
-                table->vkDestroyPipelineLayout(device, fullscreen_pipeline_layout, nullptr);
-                fullscreen_pipeline_layout = VK_NULL_HANDLE;
-            }
-            for (VkDescriptorSetLayout* layout : { &content_set_layout, &draw_set_layout, &fullscreen_set_layout }) {
-                if (*layout != VK_NULL_HANDLE) {
-                    table->vkDestroyDescriptorSetLayout(device, *layout, nullptr);
-                    *layout = VK_NULL_HANDLE;
-                }
-            }
-        }
-        table              = nullptr;
-        device             = VK_NULL_HANDLE;
-        fullscreen_vertex  = nullptr;
-        program_builds_    = 0;
-        pipeline_releases_ = 0;
-        created_           = 0;
-        cache_hits_        = 0;
-        facts              = nullptr;
-        preload_refused_   = false;
-        preload_handed_    = false;
+        pipelines.destroy();
+        programs.destroy();
+        fullscreen_vertex = nullptr;
     }
 };
-
-void ContentPrograms::filterVertexLayoutForProgram(const ProgramEntry& program, VertexLayoutKey& layout) noexcept
-{
-    layout.active_attributes = 0U;
-    for (std::size_t index = 0; index < layout.attributes.size() && index < 64U; ++index) {
-        if (program.vertexStageReads(layout.attributes[index].location)) {
-            layout.active_attributes |= std::uint64_t{ 1U } << index;
-        }
-    }
-}
 
 ContentPrograms::ContentPrograms()
   : impl(std::make_unique<Impl>())
@@ -738,154 +83,8 @@ bool ContentPrograms::create(const VolkDeviceTable&           table,
         return false;
     }
 
-    impl->table  = &table;
-    impl->device = device;
-    impl->facts  = &facts;
-
-    // THE CONTENT SET (set 0): material at 0, the five slots at 1-5, lights at 6 - the engine's arrangement, which is
-    // also the one vine_params.glsl declares. The entries are filled in table order so a capacity constant's change
-    // moves the layout with it instead of leaving an index behind.
-    constexpr std::uint32_t      kContentBindingCount = 1U + kTextureSlots + 3U;
-    VkDescriptorSetLayoutBinding content_bindings[kContentBindingCount]{};
-    std::uint32_t                binding_index      = 0U;
-    content_bindings[binding_index].binding         = kMaterialBinding;
-    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    content_bindings[binding_index].descriptorCount = 1U;
-    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-    for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-        VkDescriptorSetLayoutBinding& binding = content_bindings[binding_index++];
-        binding.binding                       = kTextureBindingBase + slot;
-        binding.descriptorType                = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding.descriptorCount               = 1U;
-        binding.stageFlags                    = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    }
-    content_bindings[binding_index].binding         = kLightsBinding;
-    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    content_bindings[binding_index].descriptorCount = 1U;
-    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-    // THE ENGINE'S SHADOW ABI (see kShadowMapBinding): a forward program declares both, so the layout offers both -
-    // fragment stages only, which is where the engine's shading reads them.
-    content_bindings[binding_index].binding         = kShadowMapBinding;
-    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    content_bindings[binding_index].descriptorCount = 1U;
-    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-    content_bindings[binding_index].binding         = kShadowBlockBinding;
-    content_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    content_bindings[binding_index].descriptorCount = 1U;
-    content_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-
-    VkDescriptorSetLayoutCreateInfo layout_info{};
-    layout_info.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layout_info.bindingCount = binding_index;
-    layout_info.pBindings    = content_bindings;
-    if (impl->table->vkCreateDescriptorSetLayout(impl->device, &layout_info, nullptr, &impl->content_set_layout) != VK_SUCCESS) {
-        impl->destroyAll();
-        return false;
-    }
-
-    // THE DRAW SET (set 1): the per-draw block at binding 0.
-    VkDescriptorSetLayoutBinding draw_binding{};
-    draw_binding.binding         = kDrawBinding;
-    draw_binding.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    draw_binding.descriptorCount = 1U;
-    draw_binding.stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    layout_info.bindingCount     = 1U;
-    layout_info.pBindings        = &draw_binding;
-    if (impl->table->vkCreateDescriptorSetLayout(impl->device, &layout_info, nullptr, &impl->draw_set_layout) != VK_SUCCESS) {
-        impl->destroyAll();
-        return false;
-    }
-
-    // THE FULL-SCREEN SET (set 0 of a full-screen program): the source's colour attachments at 0..C-1 and its depth
-    // picture at C (see ContentDraw::FullscreenSource), the lights at 6, and the SAME shadow pair the content set declares
-    // at 7/8 - a full-screen pass whose fragment is the engine's forward shading states both, so the layout has to offer
-    // them (see DescriptorSetCache::buildFullscreenSet for what is bound there).
-    constexpr std::uint32_t      kFullscreenBindingCount = kFullscreenSamplerBindings + 3U;
-    VkDescriptorSetLayoutBinding fullscreen_bindings[kFullscreenBindingCount]{};
-    binding_index = 0U;
-    for (std::uint32_t slot = 0; slot < kFullscreenSamplerBindings; ++slot) {
-        VkDescriptorSetLayoutBinding& binding = fullscreen_bindings[binding_index++];
-        binding.binding                       = kFullscreenSamplerBindingBase + slot;
-        binding.descriptorType                = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        binding.descriptorCount               = 1U;
-        binding.stageFlags                    = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    }
-    fullscreen_bindings[binding_index].binding         = kLightsBinding;
-    fullscreen_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    fullscreen_bindings[binding_index].descriptorCount = 1U;
-    fullscreen_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-    fullscreen_bindings[binding_index].binding         = kShadowMapBinding;
-    fullscreen_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    fullscreen_bindings[binding_index].descriptorCount = 1U;
-    fullscreen_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-    fullscreen_bindings[binding_index].binding         = kShadowBlockBinding;
-    fullscreen_bindings[binding_index].descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    fullscreen_bindings[binding_index].descriptorCount = 1U;
-    fullscreen_bindings[binding_index].stageFlags      = VK_SHADER_STAGE_FRAGMENT_BIT;
-    ++binding_index;
-    layout_info.bindingCount = binding_index;
-    layout_info.pBindings    = fullscreen_bindings;
-    if (impl->table->vkCreateDescriptorSetLayout(impl->device, &layout_info, nullptr, &impl->fullscreen_set_layout) != VK_SUCCESS) {
-        impl->destroyAll();
-        return false;
-    }
-
-    // THE CONTENT LAYOUT: set 0 + set 1, and the 128-byte camera push every built-in content stage reads.
-    const VkDescriptorSetLayout content_sets[2]{ impl->content_set_layout, impl->draw_set_layout };
-    VkPushConstantRange         push{};
-    push.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
-    push.offset     = 0U;
-    push.size       = sizeof(detail::PushRangeConstants);
-
-    VkPipelineLayoutCreateInfo pipeline_info{};
-    pipeline_info.sType                  = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipeline_info.setLayoutCount         = 2U;
-    pipeline_info.pSetLayouts            = content_sets;
-    pipeline_info.pushConstantRangeCount = 1U;
-    pipeline_info.pPushConstantRanges    = &push;
-    if (impl->table->vkCreatePipelineLayout(impl->device, &pipeline_info, nullptr, &impl->content_pipeline_layout) != VK_SUCCESS) {
-        impl->destroyAll();
-        return false;
-    }
-
-    // THE FULL-SCREEN LAYOUT: set 0 only (a full-screen program reads no camera push).
-    pipeline_info.setLayoutCount         = 1U;
-    pipeline_info.pSetLayouts            = &impl->fullscreen_set_layout;
-    pipeline_info.pushConstantRangeCount = 0U;
-    pipeline_info.pPushConstantRanges    = nullptr;
-    if (impl->table->vkCreatePipelineLayout(impl->device, &pipeline_info, nullptr, &impl->fullscreen_pipeline_layout) != VK_SUCCESS) {
-        impl->destroyAll();
-        return false;
-    }
-
-    // THE SESSION'S PIPELINE CACHE - the driver's own deduplication, and where a serialised blob would go (backlog
-    // T44 persists it). A previous session's blob is handed over here; a driver that REFUSES it gets ONE retry
-    // without it, because a stale file is a slower start, never a lost session.
-    VkPipelineCacheCreateInfo cache_info{};
-    cache_info.sType           = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-    cache_info.initialDataSize = pipeline_cache_data.size();
-    cache_info.pInitialData    = pipeline_cache_data.empty() ? nullptr : pipeline_cache_data.data();
-    impl->preload_handed_      = cache_info.pInitialData != nullptr;
-    if (impl->table->vkCreatePipelineCache(impl->device, &cache_info, nullptr, &impl->pipeline_cache) != VK_SUCCESS) {
-        impl->pipeline_cache = VK_NULL_HANDLE;
-        if (cache_info.pInitialData != nullptr) {
-            impl->preload_refused_ = true;
-            VkPipelineCacheCreateInfo cold{};
-            cold.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
-            if (impl->table->vkCreatePipelineCache(impl->device, &cold, nullptr, &impl->pipeline_cache) != VK_SUCCESS) {
-                impl->pipeline_cache = VK_NULL_HANDLE;
-            }
-        }
-    }
-    if (impl->pipeline_cache == VK_NULL_HANDLE) {
-        // NO CACHE, NO SESSION: `create` promises the layouts, the cache and the full-screen vertex stage, so a session
-        // whose cache could not be created is refused rather than silently building without one.
+    impl->programs.open(table, device);
+    if (!impl->pipelines.create(table, device, facts, pipeline_cache_data)) {
         impl->destroyAll();
         return false;
     }
@@ -909,12 +108,12 @@ void ContentPrograms::destroy() noexcept
 
 bool ContentPrograms::ready() const noexcept
 {
-    return impl->device != VK_NULL_HANDLE && impl->table != nullptr;
+    return impl->programs.ready() && impl->pipelines.ready();
 }
 
 const VolkDeviceTable& ContentPrograms::table() const noexcept
 {
-    return impl->table != nullptr ? *impl->table : impl->empty_table;
+    return impl->pipelines.table();
 }
 
 void ContentPrograms::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
@@ -928,30 +127,29 @@ const vn::sptr<const vn::graphics::ShaderProgramDescription>& ContentPrograms::f
     return impl->fullscreen_vertex;
 }
 
-
 VkDescriptorSetLayout ContentPrograms::contentSetLayout() const noexcept
 {
-    return impl->content_set_layout;
+    return impl->pipelines.contentSetLayout();
 }
 
 VkDescriptorSetLayout ContentPrograms::drawSetLayout() const noexcept
 {
-    return impl->draw_set_layout;
+    return impl->pipelines.drawSetLayout();
 }
 
 VkDescriptorSetLayout ContentPrograms::fullscreenSetLayout() const noexcept
 {
-    return impl->fullscreen_set_layout;
+    return impl->pipelines.fullscreenSetLayout();
 }
 
 VkPipelineLayout ContentPrograms::contentPipelineLayout() const noexcept
 {
-    return impl->content_pipeline_layout;
+    return impl->pipelines.contentPipelineLayout();
 }
 
 VkPipelineLayout ContentPrograms::fullscreenPipelineLayout() const noexcept
 {
-    return impl->fullscreen_pipeline_layout;
+    return impl->pipelines.fullscreenPipelineLayout();
 }
 
 ContentPrograms::ProgramEntry* ContentPrograms::ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
@@ -960,7 +158,12 @@ ContentPrograms::ProgramEntry* ContentPrograms::ensureProgram(const vn::sptr<con
                                                               const ContentLock::Lock&                                      held)
 {
     (void)held;
-    return impl->ensureProgram(description, variant, why);
+    return impl->programs.ensureProgram(description, variant, why);
+}
+
+void ContentPrograms::filterVertexLayoutForProgram(const ProgramEntry& program, VertexLayoutKey& layout) noexcept
+{
+    ProgramStore::filterVertexLayoutForProgram(program, layout);
 }
 
 std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentPipeline(const ProgramEntry&                   program,
@@ -974,37 +177,36 @@ std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentP
                                                                                         const ContentLock::Lock&              held)
 {
     (void)held;
-    return impl->ensureContentPipeline(program, identity, vertex_layout, variant, compatibility, topology, why, failure);
+    return impl->pipelines.ensureContentPipeline(program, identity, vertex_layout, variant, compatibility, topology, why, failure);
 }
 
-std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureFullscreenPipeline(const ProgramEntry&                          fragment,
-                                                                                           const vn::graphics::ContentRef&              identity,
-                                                                                           const ProgramEntry&                          vertex,
-                                                                                           const RenderPassCompatibility& compatibility,
-                                                                                           vn::String&                                  why,
-                                                                                           PipelineFailure&                             failure,
-                                                                                           const ContentLock::Lock&                     held)
+std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureFullscreenPipeline(const ProgramEntry&              fragment,
+                                                                                           const vn::graphics::ContentRef&  identity,
+                                                                                           const ProgramEntry&              vertex,
+                                                                                           const RenderPassCompatibility&   compatibility,
+                                                                                           vn::String&                      why,
+                                                                                           PipelineFailure&                 failure,
+                                                                                           const ContentLock::Lock&         held)
 {
     (void)held;
-    return impl->ensureFullscreenPipeline(fragment, identity, vertex, compatibility, why, failure);
+    return impl->pipelines.ensureFullscreenPipeline(fragment, identity, vertex, compatibility, why, failure);
 }
 
 std::size_t ContentPrograms::releaseProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description, const ContentLock::Lock& held)
 {
     (void)held;
-    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr || description == nullptr) {
+    if (!ready() || description == nullptr) {
         return 0;
     }
-    // THE ONE WITHDRAWAL BODY IS THE CACHE'S (see Impl::withdrawProgram): this verb and the frame-end sweep that ends a
-    // revision nobody holds any more must not answer "when does a program leave" twice. The host's description is LIVE
-    // here (the caller just read it off the object), so its identity is read here and travels to the withdrawal.
+    // THE ONE WITHDRAWAL BODY IS THE COORDINATOR'S: this verb and the frame-end sweep that ends a revision nobody
+    // holds any more must not answer "when does a program leave" twice.
     return impl->withdrawProgram(description->ref());
 }
 
 std::size_t ContentPrograms::sweepUnheldPrograms(const ContentLock::Lock& held)
 {
     (void)held;
-    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+    if (!ready()) {
         return 0;
     }
     return impl->sweepUnheldPrograms();
@@ -1013,54 +215,42 @@ std::size_t ContentPrograms::sweepUnheldPrograms(const ContentLock::Lock& held)
 std::vector<std::byte> ContentPrograms::pipelineCacheBytes(const ContentLock::Lock& held) const
 {
     (void)held;
-    std::vector<std::byte> bytes;
-    if (impl->pipeline_cache == VK_NULL_HANDLE || impl->table == nullptr || impl->device == VK_NULL_HANDLE) {
-        return bytes;
-    }
-
-    // TWO CALLS, the standard Vulkan shape: the first answers the size, the second the bytes. A cache that reports no
-    // size has nothing to persist, which is not a failure (a session that built no pipeline).
-    std::size_t size = 0U;
-    if (impl->table->vkGetPipelineCacheData(impl->device, impl->pipeline_cache, &size, nullptr) != VK_SUCCESS || size == 0U) {
-        return bytes;
-    }
-    bytes.resize(size);
-    if (impl->table->vkGetPipelineCacheData(impl->device, impl->pipeline_cache, &size, bytes.data()) != VK_SUCCESS) {
-        bytes.clear();
-        return bytes;
-    }
-    bytes.resize(size); // the driver may answer fewer bytes than the first call promised
-    return bytes;
+    return impl->pipelines.pipelineCacheBytes();
 }
 
 ContentPrograms::Progress ContentPrograms::progress(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->progressLocked();
+    Progress out;
+    out.program_builds    = impl->programs.programBuilds();
+    out.pipeline_builds   = impl->pipelines.pipelinesCreated();
+    out.pipeline_releases = impl->pipelines.pipelineReleases();
+    out.pipelines_live    = impl->pipelines.pipelinesLive();
+    return out;
 }
 
 std::uint64_t ContentPrograms::pipelinesCreated(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->created_;
+    return impl->pipelines.pipelinesCreated();
 }
 
 std::uint64_t ContentPrograms::pipelineCacheHits(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->cache_hits_;
+    return impl->pipelines.pipelineCacheHits();
 }
 
 bool ContentPrograms::pipelineCachePreloadRefused(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->preload_refused_;
+    return impl->pipelines.pipelineCachePreloadRefused();
 }
 
 bool ContentPrograms::pipelineCachePreloadHanded(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->preload_handed_;
+    return impl->pipelines.pipelineCachePreloadHanded();
 }
 
 VN_BACKEND_VK_NS_END

@@ -59,7 +59,7 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
                            const std::span<const std::byte> pipeline_cache_data)
 {
     const ContentLock::Lock held = lock();
-    destroyAll();
+    destroyAll(held);
     if (device == VK_NULL_HANDLE) {
         return false;
     }
@@ -68,15 +68,15 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
     // ONE SET OF UNITS, THREE STEPS: a failure in any step tears down what earlier steps built, so the caller may
     // simply refuse to come up (`create`'s contract). Each unit is created with the proof already in hand.
     if (!programs_.create(table, device, facts, pipeline_cache_data, held)) {
-        destroyAll();
+        destroyAll(held);
         return false;
     }
     if (!geometry_.create(table, device, allocator, facts, held)) {
-        destroyAll();
+        destroyAll(held);
         return false;
     }
     if (!images_.create(table, device, allocator, facts, tokens, held)) {
-        destroyAll();
+        destroyAll(held);
         return false;
     }
     return true;
@@ -85,12 +85,12 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
 void ContentCaches::destroy() noexcept
 {
     const ContentLock::Lock held = lock();
-    destroyAll();
+    destroyAll(held);
 }
 
-void ContentCaches::destroyAll() noexcept
+void ContentCaches::destroyAll(const ContentLock::Lock& held) noexcept
 {
-    batches_.destroy();
+    batches_.destroy(held);
     // EACH UNIT TEARS ITSELF DOWN: park cleared, objects destroyed, counters blanked. The caller holds the lock (or
     // is `create`, which already holds it), so this calls the units' unguarded teardown verbs.
     programs_.destroy();

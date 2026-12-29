@@ -13,18 +13,19 @@ bool TargetObjects::built() const noexcept
 {
     // A DEPTH-ONLY TARGET (a shadow map) has every object too: it simply owns no colour view. A target with NEITHER
     // attachment is the one shape that is not built.
-    const bool attachments = color_views.size() == colorCount() && (!color_views.empty() || hasDepth());
+    const bool attachments = colors.pictureViews().size() == colorCount() &&
+                             (!colors.pictureViews().empty() || hasDepth());
     // A MULTISAMPLED target is not built without its sample buffers: the rendering instance draws into those and
     // resolves them, so a target that lost them has nothing to draw into whatever its resolve images say.
-    const bool sample_buffers = !isMultisampled() || multisample_color_views.size() == colorCount();
+    const bool sample_buffers = !isMultisampled() || colors.sampleViews().size() == colorCount();
     // ... and a multisampled depth DECLARED READABLE is not built without its resolve picture: the instance resolves
     // into that one, and it is the image a shader samples (see depthPicture). An unread depth has no picture to miss.
     const bool depth_picture = !resolvesDepth() || hasDepthResolve();
     // A BORROWED depth has no images of its own to check: what it needs is the LENDER's RECORD - the image a barrier
     // names, the view the pass attaches and the layout that image is in all belong to it (see TargetTable::ensure).
     // The observation is weak: a released lender the park has destroyed leaves this set unbuilt.
-    const std::shared_ptr<TargetObjects> lender = borrowsDepth() ? depth_lender.lock() : std::shared_ptr<TargetObjects>{};
-    const bool                           borrowed_picture = !depth_borrowed || (lender != nullptr && lender->built());
+    const std::shared_ptr<TargetObjects> lender        = borrowsDepth() ? depthLender() : std::shared_ptr<TargetObjects>{};
+    const bool                           borrowed_picture = !borrowsDepth() || (lender != nullptr && lender->built());
     return attachments && sample_buffers && depth_picture && borrowed_picture;
 }
 
@@ -135,38 +136,32 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     if (device == VK_NULL_HANDLE) {
         return;
     }
-    detail::destroyImageView(table, device, images.depth_resolve_view);
-    detail::destroyImage(table, device, allocator, images.depth_resolve, images.depth_resolve_memory);
-    detail::destroyImageView(table, device, images.depth_view);
-    detail::destroyImage(table, device, allocator, images.depth, images.depth_memory);
-    for (VkImageView& view : images.multisample_color_views) {
+    if (DepthAttachment::Owned* owned = images.depth.owned(); owned != nullptr) {
+        detail::destroyImageView(table, device, owned->resolve_view);
+        detail::destroyImage(table, device, allocator, owned->resolve, owned->resolve_memory);
+        detail::destroyImageView(table, device, owned->view);
+        detail::destroyImage(table, device, allocator, owned->image, owned->memory);
+        images.depth.clear();
+    }
+    for (VkImageView& view : images.colors.sampleViews()) {
         detail::destroyImageView(table, device, view);
     }
-    for (std::size_t index = 0; index < images.multisample_colors.size(); ++index) {
-        detail::destroyImage(table, device, allocator, images.multisample_colors[index], images.multisample_color_memory[index]);
+    std::span<VkImage>      sample_images = images.colors.sampleImages();
+    std::span<MemorySlice>  sample_memory = images.colors.sampleMemory();
+    for (std::size_t index = 0; index < sample_images.size(); ++index) {
+        detail::destroyImage(table, device, allocator, sample_images[index], sample_memory[index]);
     }
-    for (VkImageView& view : images.color_views) {
+    for (VkImageView& view : images.colors.pictureViews()) {
         detail::destroyImageView(table, device, view);
     }
-    for (std::size_t index = 0; index < images.colors.size(); ++index) {
-        detail::destroyImage(table, device, allocator, images.colors[index], images.color_memory[index]);
+    std::span<VkImage>     picture_images = images.colors.pictureImages();
+    std::span<MemorySlice> picture_memory = images.colors.pictureMemory();
+    for (std::size_t index = 0; index < picture_images.size(); ++index) {
+        detail::destroyImage(table, device, allocator, picture_images[index], picture_memory[index]);
     }
-    images.multisample_colors.clear();
-    images.multisample_color_memory.clear();
-    images.multisample_color_views.clear();
-    images.multisample_color_view_tokens.clear();
+    // LAYOUT RECORDS GO WITH THE IMAGES THEY DESCRIBE. A borrowed depth keeps its edge: it names the lender's picture,
+    // not an image this record owns, and a resize of a borrower rebuilds only its colour attachments.
     images.colors.clear();
-    images.color_memory.clear();
-    images.color_views.clear();
-    images.color_view_tokens.clear();
-    images.depth_view_token = {};
-    images.depth_resolve_view_token = {};
-    // THE LAYOUT RECORDS GO WITH THE IMAGES THEY DESCRIBE: the vectors are re-sized by createAttachments, and a record
-    // that outlived its image would be an answer about something that no longer exists.
-    images.multisample_color_layouts.clear();
-    images.color_layouts.clear();
-    images.depth_layout         = ImageLayout::Undefined;
-    images.depth_picture_layout = ImageLayout::Undefined;
 }
 
 /**
@@ -218,47 +213,60 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
         return detail::createImageView(table, device, view_spec, view);
     };
 
+    images.colors.resizePictures(images.colorCount());
+    images.colors.resizeSamples(resolved ? images.colorCount() : 0U);
+
     // THE SAMPLE BUFFERS, when the shape asks for them: one per colour attachment, at the shape's sample count.
     if (resolved) {
         image_spec.samples = sample_count;
         image_spec.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        images.multisample_colors.resize(images.colorCount());
-        images.multisample_color_memory.resize(images.colorCount());
-        images.multisample_color_views.resize(images.colorCount());
-        images.multisample_color_view_tokens.assign(images.colorCount(), ResourceToken{});
+        std::span<VkImage>       sample_images = images.colors.sampleImages();
+        std::span<MemorySlice>   sample_memory = images.colors.sampleMemory();
+        std::span<VkImageView>   sample_views  = images.colors.sampleViews();
+        std::span<ResourceToken> sample_tokens = images.colors.sampleTokens();
         for (std::size_t index = 0; index < images.colorCount(); ++index) {
             image_spec.format = images.colorFormat(index);
-            if (detail::createImage(table, device, allocator, image_spec, images.multisample_colors[index], images.multisample_color_memory[index]) !=
+            if (detail::createImage(table, device, allocator, image_spec, sample_images[index], sample_memory[index]) !=
                     detail::ImageCreateError::None ||
-                !create_attachment_view(images.multisample_colors[index], image_spec.format, VK_IMAGE_ASPECT_COLOR_BIT, images.multisample_color_views[index])) {
+                !create_attachment_view(sample_images[index], image_spec.format, VK_IMAGE_ASPECT_COLOR_BIT, sample_views[index])) {
                 destroyAttachments(table, device, allocator, images);
                 return false;
             }
-            images.multisample_color_view_tokens[index] = tokens != nullptr ? tokens->mint() : ResourceToken{};
+            sample_tokens[index] = tokens != nullptr ? tokens->mint() : ResourceToken{};
         }
         image_spec.samples = VK_SAMPLE_COUNT_1_BIT;
         image_spec.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     }
 
     // THE PICTURES: drawn into directly on a single-sampled target, RESOLVED into on a multisampled one.
-    images.colors.resize(images.colorCount());
-    images.color_memory.resize(images.colorCount());
-    images.color_views.resize(images.colorCount());
-    images.color_view_tokens.assign(images.colorCount(), ResourceToken{});
-    for (std::size_t index = 0; index < images.colorCount(); ++index) {
-        image_spec.format = images.colorFormat(index);
-        if (detail::createImage(table, device, allocator, image_spec, images.colors[index], images.color_memory[index]) != detail::ImageCreateError::None ||
-            !create_attachment_view(images.colors[index], image_spec.format, VK_IMAGE_ASPECT_COLOR_BIT, images.color_views[index])) {
-            destroyAttachments(table, device, allocator, images);
-            return false;
+    {
+        std::span<VkImage>       picture_images = images.colors.pictureImages();
+        std::span<MemorySlice>   picture_memory = images.colors.pictureMemory();
+        std::span<VkImageView>   picture_views  = images.colors.pictureViews();
+        std::span<ResourceToken> picture_tokens = images.colors.pictureTokens();
+        for (std::size_t index = 0; index < images.colorCount(); ++index) {
+            image_spec.format = images.colorFormat(index);
+            if (detail::createImage(table, device, allocator, image_spec, picture_images[index], picture_memory[index]) != detail::ImageCreateError::None ||
+                !create_attachment_view(picture_images[index], image_spec.format, VK_IMAGE_ASPECT_COLOR_BIT, picture_views[index])) {
+                destroyAttachments(table, device, allocator, images);
+                return false;
+            }
+            picture_tokens[index] = tokens != nullptr ? tokens->mint() : ResourceToken{};
         }
-        images.color_view_tokens[index] = tokens != nullptr ? tokens->mint() : ResourceToken{};
     }
 
     // A BORROWED DEPTH IS NEVER CLEARED: the image already holds what the LENDER's pass wrote, and that picture is the
     // whole reason this target borrows. So every pass LOADs it (see `beginPass`), and the borrower owns no depth image
-    // of its own.
-    if (!images.depth_borrowed && images.hasDepth()) {
+    // of its own. An owned depth is built into a local value and installed only after every object exists, so a failed
+    // build never leaves a partially-null owned state on the record.
+    if (!images.borrowsDepth() && images.hasDepth()) {
+        DepthAttachment::Owned owned{};
+        const auto             destroy_owned = [&] {
+            detail::destroyImageView(table, device, owned.resolve_view);
+            detail::destroyImage(table, device, allocator, owned.resolve, owned.resolve_memory);
+            detail::destroyImageView(table, device, owned.view);
+            detail::destroyImage(table, device, allocator, owned.image, owned.memory);
+        };
         image_spec.format  = images.depthFormat();
         // A MULTISAMPLED depth is a DRAW target only (the API forbids sampling or copying it); the single-sample one
         // IS the picture, and it carries the same pair the colour pictures carry: SAMPLED (the shadow path reads it -
@@ -266,12 +274,13 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
         image_spec.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
                            (resolved ? 0U : (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
         image_spec.samples = sample_count;
-        if (detail::createImage(table, device, allocator, image_spec, images.depth, images.depth_memory) != detail::ImageCreateError::None ||
-            !create_attachment_view(images.depth, image_spec.format, VK_IMAGE_ASPECT_DEPTH_BIT, images.depth_view)) {
+        if (detail::createImage(table, device, allocator, image_spec, owned.image, owned.memory) != detail::ImageCreateError::None ||
+            !create_attachment_view(owned.image, image_spec.format, VK_IMAGE_ASPECT_DEPTH_BIT, owned.view)) {
+            destroy_owned();
             destroyAttachments(table, device, allocator, images);
             return false;
         }
-        images.depth_view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
+        owned.view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
 
         // THE DEPTH PICTURE of a multisampled target: the resolve attachment (see TargetObjects::depthPicture). It
         // exists only when the depth is DECLARED READABLE (TargetDesc::sampled_depth): the picture keeps every
@@ -281,22 +290,19 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
         if (resolved && images.desc.sampled_depth) {
             image_spec.samples = VK_SAMPLE_COUNT_1_BIT;
             image_spec.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            if (detail::createImage(table, device, allocator, image_spec, images.depth_resolve, images.depth_resolve_memory) != detail::ImageCreateError::None ||
-                !create_attachment_view(images.depth_resolve, image_spec.format, VK_IMAGE_ASPECT_DEPTH_BIT, images.depth_resolve_view)) {
+            if (detail::createImage(table, device, allocator, image_spec, owned.resolve, owned.resolve_memory) != detail::ImageCreateError::None ||
+                !create_attachment_view(owned.resolve, image_spec.format, VK_IMAGE_ASPECT_DEPTH_BIT, owned.resolve_view)) {
+                destroy_owned();
                 destroyAttachments(table, device, allocator, images);
                 return false;
             }
-            images.depth_resolve_view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
+            owned.resolve_view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
         }
+        images.depth.setOwned(owned);
     }
 
-    // THE LAYOUT RECORDS ARE BORN WITH THE IMAGES, one per image, all UNDEFINED (see the header: the command that moves
-    // an image is the one that writes its record, and no image has been moved yet).
-    images.color_layouts.assign(images.colors.size(), ImageLayout::Undefined);
-    images.multisample_color_layouts.assign(images.multisample_colors.size(), ImageLayout::Undefined);
-    images.depth_layout         = ImageLayout::Undefined;
-    images.depth_picture_layout = ImageLayout::Undefined;
-
+    // THE LAYOUT RECORDS ARE BORN WITH THE IMAGES, one per image, all UNDEFINED: `resizePictures` / `resizeSamples`
+    // initialised them together with the columns, and an owned depth starts Undefined by construction.
     return true;
 }
 
@@ -317,14 +323,16 @@ void TargetObjects::beginPass(const VolkDeviceTable&     table,
     // RENDERING WRITES THE SAMPLE BUFFERS when the shape resolves; the pictures are the resolve targets of the pass
     // that RESOLVES - the frame's last writer (an earlier pass' samples are loaded by the next one, so it must not
     // resolve or discard them).
+    const ColorAttachments& color_attachments = colors;
     if (isMultisampled()) {
-        attachments.color = PassRole{ multisample_colors, multisample_color_views, multisample_color_layouts };
+        attachments.color = PassRole{ color_attachments.sampleImages(), color_attachments.sampleViews(), color_attachments.sampleLayouts() };
         if (resolve_here) {
-            attachments.picture = PassRole{ colors, color_views, color_layouts };
+            attachments.picture =
+              PassRole{ color_attachments.pictureImages(), color_attachments.pictureViews(), color_attachments.pictureLayouts() };
         }
     }
     else {
-        attachments.color = PassRole{ colors, color_views, color_layouts };
+        attachments.color = PassRole{ color_attachments.pictureImages(), color_attachments.pictureViews(), color_attachments.pictureLayouts() };
     }
     // A SET WITH NO DEPTH ATTACHMENT HAS NO DEPTH IMAGE TO STATE: the role stays absent rather than naming an image that
     // does not exist, and no depth record is written for it below (a colour-only target is an ordinary off-screen
@@ -334,7 +342,8 @@ void TargetObjects::beginPass(const VolkDeviceTable&     table,
         attachments.depth_aspect = depthAspectMask(depthFormat());
     }
     if (resolve_here && hasDepthResolve()) {
-        attachments.depth_picture = PassImage{ depth_resolve, depth_resolve_view, depthPictureLayout() };
+        const DepthAttachment::Owned* owned = depth.owned();
+        attachments.depth_picture           = PassImage{ owned->resolve, owned->resolve_view, depthPictureLayout() };
     }
 
     // A BORROWED DEPTH IS ALWAYS LOADED AND STORED: the image is the LENDER's, and the depth it holds is the whole
@@ -343,7 +352,7 @@ void TargetObjects::beginPass(const VolkDeviceTable&     table,
     // that overrides it (the shape rules already make a borrowing target single-sampled, so its own depth never exists
     // to be cleared).
     PassAttachmentOps effective = ops;
-    if (depth_borrowed) {
+    if (borrowsDepth()) {
         effective.depth.load  = vn::graphics::LoadOp::Load;
         effective.depth.store = vn::graphics::StoreOp::Store;
     }
@@ -352,14 +361,14 @@ void TargetObjects::beginPass(const VolkDeviceTable&     table,
     // THE PASS HAS NOW WRITTEN THEM, in command order (see the header): every image rendering writes - and every resolve
     // target, which the instance writes through - is in the attachment layout from here on. That is one statement per
     // IMAGE, which is why a single-sampled depth does not need a second, contradicting one.
-    for (ImageLayout& layout : multisample_color_layouts) {
+    for (ImageLayout& layout : colors.sampleLayouts()) {
         layout = ImageLayout::ColorAttachment;
     }
     // THE PICTURES ARE WRITTEN ONLY BY THE RESOLVING PASS: on a multisampled set an earlier pass attaches the sample
     // buffers alone, so its record must keep saying where the picture really is (a barrier from a layout it never had
     // would be the defect this record exists to prevent).
     if (resolve_here || !isMultisampled()) {
-        for (ImageLayout& layout : color_layouts) {
+        for (ImageLayout& layout : colors.pictureLayouts()) {
             layout = ImageLayout::ColorAttachment;
         }
     }
@@ -399,18 +408,14 @@ bool TargetObjects::transitionDepthPicture(const VolkDeviceTable& table,
 
 void TargetObjects::resetLayouts() noexcept
 {
-    for (ImageLayout& layout : multisample_color_layouts) {
-        layout = ImageLayout::Undefined;
-    }
-    for (ImageLayout& layout : color_layouts) {
-        layout = ImageLayout::Undefined;
-    }
+    std::fill(colors.sampleLayouts().begin(), colors.sampleLayouts().end(), ImageLayout::Undefined);
+    std::fill(colors.pictureLayouts().begin(), colors.pictureLayouts().end(), ImageLayout::Undefined);
     // THE DEPTH HALF MAY BELONG TO ANOTHER RECORD (a borrowed depth is the LENDER's picture), and this rewind runs for
     // a failure that never reached the queue: only THIS set's images move. The lender's record is logged and restored by
     // the frame body before/around the borrowed pass (see FrameDriver::executeFrame), because clearing it here would
     // discard a picture the lender wrote. A lender's colour attachments were never written by this set and keep their
     // records.
-    if (!depth_borrowed) {
+    if (!borrowsDepth()) {
         setDepthAttachmentLayout(ImageLayout::Undefined);
         setDepthPictureLayout(ImageLayout::Undefined);
     }
@@ -461,11 +466,9 @@ bool resizeTarget(const VolkDeviceTable& table,
 void destroyTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, TargetObjects& images) noexcept
 {
     destroyAttachments(table, device, allocator, images);
-    images.depth_borrowed         = false;
-    images.borrowed_depth_view    = VK_NULL_HANDLE;
-    images.depth_lender.reset();
+    images.depth.clear();
     images.fresh.store(true, std::memory_order_relaxed);
-    images.desc                   = TargetDesc{};
+    images.desc = TargetDesc{};
 }
 
 VN_BACKEND_VK_NS_END

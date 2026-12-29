@@ -480,36 +480,49 @@ class FrameHead final {
      */
     std::uint32_t geometryPlanFor(const std::span<const GeometryBinding> bindings) noexcept
     {
-        for (std::uint32_t index = 0; index < geometry_plan_count_; ++index) {
-            const GeometryPlan& existing = geometry_plans_[index];
-            if (existing.bindings.size() != bindings.size()) {
-                continue;
-            }
-            bool same = true;
-            for (std::size_t i = 0; i < bindings.size(); ++i) {
-                if (!existing.bindings[i].keyEquals(bindings[i])) {
-                    same = false;
-                    break;
+        if (frame_serial_ == 0U) {
+            frame_serial_ = 1U;
+        }
+        if (geometry_index_.empty() || (geometry_plan_count_ + 1U) * 2U > geometry_index_.size()) {
+            growGeometryIndex(geometry_plan_count_ + 1U);
+        }
+        const std::uint64_t mask = geometry_index_.size() - 1U;
+        std::size_t         slot = static_cast<std::size_t>(geometryBindingsHash(bindings)) & mask;
+        while (geometry_index_[slot].stamp == frame_serial_) {
+            const std::uint32_t index = geometry_index_[slot].plan;
+            if (index < geometry_plan_count_) {
+                const GeometryPlan& existing = geometry_plans_[index];
+                if (existing.bindings.size() == bindings.size()) {
+                    bool same = true;
+                    for (std::size_t i = 0; i < bindings.size(); ++i) {
+                        if (!existing.bindings[i].keyEquals(bindings[i])) {
+                            same = false;
+                            break;
+                        }
+                    }
+                    if (same) {
+                        ++geometry_plan_reuses_;
+                        return index;
+                    }
                 }
             }
-            if (same) {
-                ++geometry_plan_reuses_;
-                return index;
-            }
+            slot = (slot + 1U) & mask;
         }
         if (geometry_plan_count_ == geometry_plans_.size()) {
             geometry_plans_.resize(geometry_plans_.size() + 1U);
             ++storage_grows_;
         }
-        GeometryPlan& plan = geometry_plans_[geometry_plan_count_++];
+        const std::uint32_t index = geometry_plan_count_++;
+        GeometryPlan&       plan  = geometry_plans_[index];
         plan.bindings.assign(bindings.begin(), bindings.end());
         plan.vertex_streams.clear();
         plan.vertex_streams.reserve(bindings.size());
         for (const GeometryBinding& binding : bindings) {
             plan.vertex_streams.push_back(DrawPlan::VertexBinding{ binding.buffer, binding.offset });
         }
+        geometry_index_[slot] = GeometryIndexSlot{ index, frame_serial_ };
         ++geometry_plan_builds_;
-        return static_cast<std::uint32_t>(geometry_plan_count_ - 1U);
+        return index;
     }
 
     /** @brief Gets one resolved geometry plan of this frame (valid until the next beginFrame). */
@@ -656,7 +669,48 @@ class FrameHead final {
     vn::String shadow_sampler_refusal{};
 
   private:
+    struct GeometryIndexSlot {
+        std::uint32_t plan{ std::numeric_limits<std::uint32_t>::max() };
+        std::uint64_t stamp{ 0 };
+    };
+
+    static std::uint64_t mixGeometryHash(std::uint64_t hash, const std::uint64_t value) noexcept
+    {
+        hash ^= value + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
+        return hash;
+    }
+
+    static std::uint64_t geometryBindingsHash(const std::span<const GeometryBinding> bindings) noexcept
+    {
+        std::uint64_t hash = mixGeometryHash(0x9e3779b97f4a7c15ULL, bindings.size());
+        for (const GeometryBinding& binding : bindings) {
+            hash = mixGeometryHash(hash, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(binding.upload)));
+            hash = mixGeometryHash(hash, binding.offset);
+            hash = mixGeometryHash(hash, binding.vertex_count);
+        }
+        return hash;
+    }
+
+    void growGeometryIndex(const std::size_t wanted) noexcept
+    {
+        std::size_t capacity = 16U;
+        while (capacity < wanted * 2U) {
+            capacity *= 2U;
+        }
+        geometry_index_.assign(capacity, GeometryIndexSlot{});
+        const std::uint64_t stamp = frame_serial_;
+        const std::size_t   mask  = capacity - 1U;
+        for (std::uint32_t index = 0U; index < geometry_plan_count_; ++index) {
+            std::size_t slot = static_cast<std::size_t>(geometryBindingsHash(geometry_plans_[index].bindings)) & mask;
+            while (geometry_index_[slot].stamp == stamp) {
+                slot = (slot + 1U) & mask;
+            }
+            geometry_index_[slot] = GeometryIndexSlot{ index, stamp };
+        }
+    }
+
     std::vector<GeometryPlan> geometry_plans_{}; ///< Shared per-frame vertex-stream plans, reused across frames.
+    std::vector<GeometryIndexSlot> geometry_index_{}; ///< Open-addressed per-frame lookup (stamped by frame_serial_).
     std::uint32_t         geometry_plan_count_{ 0 };
     std::uint64_t         geometry_plan_builds_{ 0 };
     std::uint64_t         geometry_plan_reuses_{ 0 };

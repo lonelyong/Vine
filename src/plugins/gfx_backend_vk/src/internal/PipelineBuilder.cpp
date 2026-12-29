@@ -176,7 +176,7 @@ GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& b
     info.renderPass = VK_NULL_HANDLE;
     info.pNext      = &rendering;
 
-    // THE CACHE'S ONLY WITNESS (see setCreationFeedback): with feedback enabled the driver answers, per creation,
+    // THE CACHE'S ONLY WITNESS (see DeviceFacts::creation_feedback): with feedback enabled the driver answers, per creation,
     // whether it served this pipeline out of the cache. The structure is chained when the device offers it; a
     // device without it builds exactly the same pipelines and reports no hit at all.
     VkPipelineCreationFeedback           overall_feedback{};

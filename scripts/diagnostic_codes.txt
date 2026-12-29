@@ -128,6 +128,7 @@ engine.backend.abi_mismatch           — the module was built against another g
 
 # --- vk backend: the session ---
 vk.session.device_lost        — a device call answered VK_ERROR_DEVICE_LOST: the session is over, rebuild it
+vk.session.device_wait_failed — vkDeviceWaitIdle failed for a reason other than device loss: teardown was refused so live GPU work is not destroyed
 vk.session.frame_reentry      — a frame or warm-up was started from the thread already driving one: refused (FrameGate)
 
 # --- vk backend: the window half (see vk-backend.md F3) ---

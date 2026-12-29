@@ -17,6 +17,7 @@
 #include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
+#include <vine/backend_vk/internal/TargetPolicy.hpp>
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
@@ -355,39 +356,21 @@ class VN_BACKEND_VK_API TargetTable final {
     const DeviceFacts* facts_{ nullptr };
     Report report_{};
     Park   park_{};
-    /// The reusable wanted description `ensureLocked` fills (guarded by `map_mutex_`): its shape vectors keep their
-    /// capacity across calls, so a steady frame resolves a target without building small vectors per pass.
-    TargetDesc wanted_scratch_{};
+    /// The reusable target request `ensureLocked` extracts and validates (guarded by `map_mutex_`): its vectors keep
+    /// their capacity across calls, so a steady frame resolves a target without building small vectors per pass.
+    TargetRequest request_scratch_{};
 
     /**
-     * @brief The build refusal causes, one episode each (see ReportEpisodes).
+     * @brief The build refusal cases, one episode each (see ReportEpisodes and TargetRefusalCause).
      *
      * @details
      * - ONE CAUSE PER CONDITION, NOT ONE FOR "the target was refused": each cause has a different repair, so sharing
      *   an episode would let the first refusal silence the next one.
-     * - THE CAUSE ENUM IS THE TABLE: `episodes_` is sized and re-armed from this enum, so a new check adds its cause
-     *   here and its episode is part of `rearmAll()` without a second list. A cause ends at the place its condition
-     *   stops being true (`episodes_[BuildCause::...].rearm()`), while `rearmAll()` is the session boundary (`open`).
+     * - THE CAUSE ENUM IS THE TABLE: `episodes_` is sized and re-armed from `TargetRefusalCause`, so a new check adds
+     *   its cause there and its episode is part of `rearmAll()` without a second list. A cause ends at the place its
+     *   condition stops being true, while `rearmAll()` is the session boundary (`open`).
      */
-    enum class BuildCause : std::uint8_t
-    {
-        SizeUnknown,       ///< A target with an unusable extent (0 in a dimension) was left unbuilt.
-        Extent,            ///< A target's extent is above the device's target ceiling.
-        Samples,           ///< A target asked for a sample count this device does not offer.
-        SamplesDepth,      ///< A multisampled target declared its depth readable on a device without a depth resolve mode.
-        BorrowSamples,     ///< A multisampled target tried to borrow its depth.
-        BorrowSource,      ///< A borrower named a lender this device has not built (or one with no depth).
-        BorrowUnreadable,  ///< A borrower named a lender whose multisampled depth has no single-sample picture.
-        BorrowExtent,      ///< A borrower's extent differs from its lender's.
-        BorrowSourceInUse, ///< A target another live target borrows its depth from tried to rebuild without its own depth picture.
-        TooManyColors,     ///< A target asked for more colour attachments than the device (or the API) allows.
-        ColorFormat,       ///< A target asked for a colour format this device cannot serve as a target.
-        ResizeFailed,      ///< A target's attachments could not be rebuilt at a new extent.
-        BuildFailed,       ///< A target's attachments could not be built (a created image/view failed).
-        Count              ///< Not a cause: the number of causes.
-    };
-
-    ReportEpisodes<BuildCause> episodes_{};
+    ReportEpisodes<TargetRefusalCause> episodes_{};
 };
 
 VN_BACKEND_VK_NS_END

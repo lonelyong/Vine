@@ -423,7 +423,7 @@ struct ContentImages::Impl {
 
         const auto width  = static_cast<std::uint32_t>(texture.width());
         const auto height = static_cast<std::uint32_t>(texture.height());
-        // THE EXTENT IS THE DEVICE'S ANSWER (see setMaxTextureExtent and Capabilities::limits.max_texture_extent):
+        // THE EXTENT IS THE DEVICE'S ANSWER (see DeviceFacts::max_texture_extent and Capabilities::limits.max_texture_extent):
         // above it `vkCreateImage` is a spec-invalid call (`VUID-VkImageCreateInfo-extent-00944`, and `-00945` for a
         // cube), whose failure shape is the driver's and whose report would blame the memory. The ceiling is the
         // smaller of the 2-D and cube dimensions, so ONE comparison covers both shapes this backend builds.

@@ -77,7 +77,7 @@ struct FrameRecording {
     /// Whether a draw this frame named could not be recorded (the refused-content episode stays open).
     bool content_refused{ false };
     /// Whether a draw this frame announced more typed lights than the block carries (the light-overflow episode stays
-    /// open - see `FrameDriver::lights_report_`). It is NOT a content refusal: the draw is recorded without them.
+    /// open - see `ReportEpisodes` and `FrameCause::LightsDropped`). It is NOT a content refusal: the draw is recorded without them.
     bool lights_dropped{ false };
     /// What the frame states it ran (see FrameCounters): counted from the frame's SHAPE, not from the commands.
     vn::graphics::FrameCounters counters{};
@@ -87,12 +87,8 @@ struct FrameRecording {
     std::vector<const vn::graphics::RenderTarget*> lent_depths{};
     /// The layout records this frame moved on ANOTHER target, with the value each stated before (see MovedLayout).
     std::vector<MovedLayout> moved_layouts{};
-    /// The timestamp sample buffer (see FrameTiming): resized per sampled frame, never rebuilt.
-    std::vector<std::uint64_t> stamp_values{};
-    /// Whether this frame's GPU time is sampled at all (see ensureTimestampQueries).
+    /// Whether this frame's GPU time is sampled at all (see FrameClock::beginFrame).
     bool per_pass_clock{ false };
-    /// The timestamp queries for this frame: the frame's pair plus one boundary per pass.
-    std::uint32_t query_count{ 0 };
     /// Whether the frame's debug-utils region is open (and must be closed before the command buffer ends).
     bool frame_labelled{ false };
 
@@ -183,12 +179,10 @@ struct FrameRecording {
         content_refused = false;
         lights_dropped  = false;
         per_pass_clock  = false;
-        query_count     = 0U;
         frame_labelled  = false;
         counters        = {};
         lent_depths.clear();
         moved_layouts.clear();
-        stamp_values.clear();
     }
 };
 

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include <volk.h>
 
@@ -96,6 +97,8 @@ class VN_BACKEND_VK_API FrameClock final {
     bool                   timestamps_{ false };
     bool                   frame_sampled_{ false };
     std::uint64_t          clock_frames_{ 0 };
+    /// Reused readback sample buffer (one per query of the sampled frame), keeping capacity across reads.
+    std::vector<std::uint64_t> stamps_{};
 };
 
 VN_BACKEND_VK_NS_END

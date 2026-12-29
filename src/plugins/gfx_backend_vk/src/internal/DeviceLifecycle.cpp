@@ -989,8 +989,17 @@ void DeviceCore::close()
     }
     if (device != VK_NULL_HANDLE) {
         // A counted stop through the queue service: every queue is idle before the objects it recorded against go.
+        // A failed idle that is not device loss leaves live GPU work; destroying objects under it would be undefined,
+        // so teardown is refused and the host may retry once the device is idle (a device-lost session still tears down).
         if (const std::optional<WaitIdleProof> idle_proof = waitIdleProof(); idle_proof.has_value()) {
-            (void)queue_service.waitIdle(*idle_proof);
+            const QueueOperationResult idle = queue_service.waitIdle(*idle_proof);
+            if (idle.result != VK_SUCCESS && idle.result != VK_ERROR_DEVICE_LOST) {
+                report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                        DiagnosticCategory::SubmissionFailed,
+                                        u8"vk.session.device_wait_failed",
+                                        vn::String(u8"vk: vkDeviceWaitIdle failed before shutdown; teardown was refused so live GPU work is not destroyed")));
+                return;
+            }
         }
 
         // WHAT THE RELEASES PARKED NOW GOES: the idle above IS the evidence every parked release was waiting for, so

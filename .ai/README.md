@@ -1196,7 +1196,7 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   program/pipeline memo identity, refused-upload memory, upload batch lifetime, failed-frame rewind and full-screen
   recipe resolution: the pipeline memo key now carries the vertex layout, a refused compile keeps its sentence and a
   stage-missing pipeline refusal is remembered, full-screen programs/pipelines use the per-head memo, upload batch
-  books survive across frames and are dropped by `closeUploadBatch`, refused texture uploads are remembered per
+  books survive across frames and are dropped by destroying the `ContentBatchHandle`, refused texture uploads are remembered per
   revision (T71 closed), and failed-frame rewind restores moved-layout history before resetting own targets;
   `test_vk` 388/386 with 2 environment skips, no public SDK/ABI change.
 - `graphics-2026-12-29-review-69-vk-backend-refusals-layout-target-release.md` — the sixty-ninth pass, on `gfx_backend_vk`
@@ -1212,7 +1212,6 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   attachment, borrowed drivers get their own timestamp pool, target build/resize failures are `ReportOnce` episodes,
   Probe bring-up fails on a surface/attach refusal, a lent target cannot rebuild without its own depth picture, and
   contract docs match implementation; `test_vk` 402/400 with 2 environment skips, no public SDK/ABI change.
-- `graphics-2026-12-29-vk-backend-structure-refactor-design.md` — draft design proposal for a structural refactor of
   `gfx_backend_vk` plus companion large-scene B-rep scaling: one device queue service owning synchronization,
   submission sequence/proof and per-operation presentation outcomes while `DeviceCore` keeps the session's one loss
   recorder, leased platform connections/surfaces and typed presentation state with an explicit rebuild state, one

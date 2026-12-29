@@ -106,7 +106,8 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param device              The logical device.
      * @param physical            The physical device whose format features gate texture formats.
      * @param allocator           The device's memory pool (every stream, image and staging buffer asks it for a slice).
-     * @param uniform_alignment   `minUniformBufferOffsetAlignment` of the device (0 selects 256, the Vulkan minimum).
+     * @param facts               Immutable session device facts.
+     * @param tokens              Device-scoped resource token source.
      * @param pipeline_cache_data A cache a previous session got out of @ref pipelineCacheBytes (empty starts cold).
      * @return true when every unit exists.
      */
@@ -151,15 +152,15 @@ class VN_BACKEND_VK_API ContentCaches final {
 
 
 
-    /** @brief Gets the widest line the device accepts, in pixels (see @ref setLineWidthLimit). */
+    /** @brief Gets the widest line the device accepts, in pixels (`DeviceFacts::max_line_width`). */
     float lineWidthLimit() const noexcept;
 
 
 
-    /** @brief Answers whether non-solid polygon modes are legal on this device (see @ref setFillModeNonSolid). */
+    /** @brief Answers whether non-solid polygon modes are legal on this device (`DeviceFacts::fill_mode_non_solid`). */
     bool fillModeNonSolid() const noexcept;
 
-    /** @brief Gets `minUniformBufferOffsetAlignment` as `create` received it (0 became 256). */
+    /** @brief Gets `minUniformBufferOffsetAlignment` from the session device facts (256 when unstated). */
     std::uint32_t uniformAlignment() const noexcept;
 
     /** @brief Gets set 0's layout of a content program (borrowed by the frame scratch, which allocates against it). */
@@ -176,7 +177,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     /** @brief Gets how many `VkPipeline` objects these caches built over their lifetime. */
     std::uint64_t pipelinesCreated() const noexcept;
 
-    /** @brief Gets how many pipelines the driver reported as served from the cache (see @ref setCreationFeedback). */
+    /** @brief Gets how many pipelines the driver reported as served from the cache (creation feedback). */
     std::uint64_t pipelineCacheHits() const noexcept;
 
     /** @brief Answers whether the driver REFUSED the cache a previous session left (see @ref create). */
@@ -316,8 +317,8 @@ class VN_BACKEND_VK_API ContentCaches final {
     void abandonFrame(ContentBatchId batch) noexcept;
 
   private:
-    /** @brief Tears the three units down without taking the lock (the body shared by `create` and `destroy`). */
-    void destroyAll() noexcept;
+    /** @brief Tears the three units down under @p held without taking the lock again (the body shared by `create` and `destroy`). */
+    void destroyAll(const ContentLock::Lock& held) noexcept;
 
   private:
     mutable ContentLock lock_{};

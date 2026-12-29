@@ -203,8 +203,20 @@ void Device::releaseFrameDriver(vn::graphics::RenderFrameExecutor& session)
         return; // not one this device handed out
     }
     // THE CALLER GUARANTEES NOTHING IS DRIVING IT (see the header): the body lock above is what makes that
-    // guarantee cheap to honour - no frame body can be in flight while these objects go.
+    // guarantee cheap to honour - no frame body can be in flight while these objects go. The device is still stopped
+    // first: a driver may own a retired fence whose wait failed, and destroying it while work may still reference it
+    // would be invalid. A refused idle keeps the driver registered so the host can retry.
     if (impl->device != VK_NULL_HANDLE) {
+        if (const std::optional<WaitIdleProof> proof = impl->waitIdleProof(); proof.has_value()) {
+            const auto idle = impl->queueService().waitIdle(*proof);
+            if (idle.result != VK_SUCCESS && idle.result != VK_ERROR_DEVICE_LOST) {
+                impl->report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                              DiagnosticCategory::SubmissionFailed,
+                                              u8"vk.session.device_wait_failed",
+                                              vn::String(u8"vk: vkDeviceWaitIdle failed before a frame driver was released; the driver was kept")));
+                return;
+            }
+        }
         (*found)->destroy();
     }
     impl->extra_sessions.erase(found);

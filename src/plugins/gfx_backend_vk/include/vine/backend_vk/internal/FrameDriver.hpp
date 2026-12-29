@@ -22,7 +22,7 @@
 #include <vine/backend_vk/internal/FrameClock.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
-#include <vine/backend_vk/internal/FrameRecording.hpp>
+#include <vine/backend_vk/internal/FrameWorkspace.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
@@ -32,13 +32,31 @@
 #include <vine/graphics/PresentTarget.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
+#include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/graphics/ReportOnce.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
 class DeviceCore;
-struct ContentTotals;
+
+/**
+ * @brief Every frame-wide refusal cause this driver reports once per episode (see ReportEpisodes).
+ *
+ * @details
+ * - The enum IS the episode table: the enum ends with `Count`, `episodes_` is sized from it and rearmed as a set.
+ * - A cause is a condition with one repair, not a place a sentence is written. Per-target claim conflicts stay in
+ *   their bounded table because they are keyed by target, not by cause.
+ */
+enum class FrameCause : std::uint8_t
+{
+    FrameReentry,         ///< A frame or warm-up was started from the thread already driving one.
+    NoRunnablePass,       ///< A recorded frame claimed no pass it could serve.
+    Content,              ///< A draw or plan could not be recorded or prepared.
+    LightsDropped,        ///< A draw announced more typed lights than the light block carries.
+    PrepareForeignTarget, ///< A prepare named a target this device did not hand out.
+    Count,                ///< Not a cause: the number of causes.
+};
 
 /**
  * @brief What ONE frame did: its counters, what it built and how long it took on the device.
@@ -179,7 +197,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   present transition and the frame-end timestamp, and ends the command buffer.
      * - FALSE MEANS NOTHING WAS SUBMITTED: the begin or end failure has already reported itself and rewound the
      *   records the frame moved (and closed the cache batch on the end failure); the caller answers
-     *   `recording_.unrunOutcome()`.
+     *   `workspace_.recording.unrunOutcome()`.
      *
      * @return true when the command buffer closed and the frame may be submitted.
      */
@@ -190,7 +208,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *
      * @details
      * - The sampled colour attachments, the source's depth picture and the shadow map, each moved once per pass and
-     *   each logged in `recording_.moved_layouts` so a frame that never reaches the queue puts the records back
+     *   each logged in `workspace_.recording.moved_layouts` so a frame that never reaches the queue puts the records back
      *   exactly (see rewindUnrunFrame).
      *
      * @param pass The pass whose sampled sources to transition.
@@ -214,7 +232,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @brief Submits the recorded frame on the device queue, waits for its fence and closes the frame's books.
      *
      * @details
-     * - The window semaphores are attached only when the frame acquired an image (`recording_.window_acquired`); the
+     * - The window semaphores are attached only when the frame acquired an image (`workspace_.recording.window_acquired`); the
      *   submit itself is `DeviceCore::submitAndWait`.
      * - On `completed`: counts the completion, reads the frame's timing (`readPassTimings`) and publishes the frame's
      *   builds. The cache batch is always closed with the outcome's `completed`; a frame that did not complete is
@@ -229,7 +247,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @brief Reads the frame's sampled timestamp pair and per-pass segments (see FrameTiming / PassTiming).
      *
      * @details
-     * - Engages only when the frame sampled the timestamps (`recording_.per_pass_clock`); the query pool is read once, and
+     * - Engages only when the frame sampled the timestamps (`workspace_.recording.per_pass_clock`); the query pool is read once, and
      *   a failed read or a non-advancing pair answers nullopt rather than a made-up number.
      *
      * @param pass_count How many pass boundaries the frame recorded (2 + pass_count queries).
@@ -238,7 +256,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     std::optional<vn::graphics::FrameTiming> readPassTimings(std::uint32_t pass_count);
 
     /**
-     * @brief Presents the frame's picture, or answers `recording_.unrunOutcome()` when it did not run.
+     * @brief Presents the frame's picture, or answers `workspace_.recording.unrunOutcome()` when it did not run.
      *
      * @details
      * - The answer is the frame's promise, not the image's hold (see FrameRecording::picture_owed). A present that
@@ -405,8 +423,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - THE EXPLICIT FIRST TEARDOWN STAGE: the scratch's descriptor pool holds sets allocated against the caches'
      *   layouts, so the device calls this before it destroys the caches (see `Device::shutdown()`); `destroy()` calls
      *   it first as well.
-     * - IT ALSO CLOSES THIS DRIVER'S UPLOAD BATCH (`ContentCaches::closeUploadBatch` -> `ContentImages::closeBatch` /
-     *   `ContentGeometry::closeBatch`), so `uploadBatch()` answers 0 once the scratch is gone.
+     * - IT ALSO CLOSES THIS DRIVER'S UPLOAD BATCH (destroying its `ContentBatchHandle` closes both participant books),
+     *   so `uploadBatch()` answers 0 once the scratch is gone.
      */
     void destroyScratch() noexcept;
 
@@ -582,23 +600,12 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// Guards `default_program_`: a host may announce a program while this driver's frame reads it (S6c-2).
     mutable std::mutex program_mutex_{};
     ///
-    /// THIS DRIVER'S CONTENT EPISODES (see ReportOnce): a frame it ran that could not record or prepare something says
-    /// so once per episode. They are per DRIVER because two drivers' frames may both be in flight - one shared flag
-    /// would let one engine's refusal silence the other's, and would be a data race besides.
-    vn::graphics::ReportOnce content_report_{};
-    /// A draw this driver recorded announced more typed lights than the light block carries (`LightAbi.hpp`'s
-    /// `kMaxLights` note promises ONE `ChannelIgnored` per episode, and this is that episode). It is separate from
-    /// `content_report_` because a dropped light is not a skipped draw: the frame still runs, so the refusal episode must
-    /// not be held open by it. Re-armed by a frame whose draws all fit (see `executeFrame`).
-    vn::graphics::ReportOnce lights_report_{};
-    /// This driver ran a frame with no pass it could serve.
-    vn::graphics::ReportOnce no_targets_report_{};
-    /// Build-refusal episode for a prepare naming a foreign target (owned by the driver, not the device).
-    vn::graphics::ReportOnce prepare_target_report_{};
+    /// THIS DRIVER'S FRAME-WIDE REFUSAL EPISODES (see ReportEpisodes and FrameCause): each cause reports once per
+    /// episode. They are per DRIVER because two drivers' frames may both be in flight - one shared episode would let
+    /// one engine's refusal silence the other's, and would be a data race besides.
+    ReportEpisodes<FrameCause> episodes_{};
     /// The ONE-FRAME-AT-A-TIME gate: one per driver, which is what will make two of them concurrent (see FrameGate).
     FrameGate frames_{};
-    /// The episode of "a frame was started from the thread that already drives one".
-    vn::graphics::ReportOnce frame_reentry_report_{};
     /// Debug-utils regions this driver opened, cumulative (see Device::recordingNumbers).
     std::uint64_t debug_labels_{ 0U };
     ///
@@ -627,25 +634,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// THIS DRIVER'S frame-head resolver: resolves a frame's commands and draws into plans over the device's caches.
     /// It owns nothing (the three units are the caches') and is constructed beside the `recorder_`.
     ContentPlanner planner_;
-    ///
-    /// THE FRAME HEAD'S ANSWERS (see FrameHead): one entry per runnable pass, reused across frames. The recording
-    /// path takes no cache lock because everything it reads was resolved into this value (S6c).
-    FrameHead frame_head_{};
-    /// THIS DRIVER'S TARGET CLAIMS (see TargetTable::Claims): opened for each frame and released on every exit; its
-    /// held-target storage is reused across frames, so a steady frame does not allocate for the targets it claims.
-    TargetTable::Claims target_claims_{};
-    ///
-    /// WHAT THIS FRAME TRACKS ABOUT ITS OWN RECORDING (see FrameRecording): what it claimed, what it moved, what it
-    /// lends and the timestamp query buffer - cleared per frame, kept in capacity.
-    FrameRecording recording_{};
-    ///
-    /// WHAT THE RECORDING PATH SPENT, cumulative: the dependencies it stated and the barriers inside them (see
-    /// `BarrierTally`). The witness for "a pass' entry is ONE dependency" (see Device::recordingNumbers).
-    BarrierTally barrier_tally_{};
-    /// THIS DRIVER'S RESIDENCY BOOK, REUSED ACROSS FRAMES: one frame's admissions, claims, copies and borrows keep
-    /// their storage between frames, so a steady frame allocates nothing here. `begin()` opens it and the guard on
-    /// every frame path calls `clear()`, which is also where an early return withdraws an unresolved claim.
-    FrameAdmissions frame_admissions_{};
+    /// THE REUSABLE PER-FRAME VALUES (see FrameWorkspace): head, recording state, claims, admissions, barrier tally
+    /// and transaction book staging. Its storage lives here so capacities survive across frames; a frame transaction
+    /// opens it and clears every frame-local record on every exit.
+    FrameWorkspace workspace_{};
 };
 
 VN_BACKEND_VK_NS_END

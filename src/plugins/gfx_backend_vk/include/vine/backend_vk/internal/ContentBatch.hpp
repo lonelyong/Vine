@@ -12,8 +12,8 @@ VN_BACKEND_VK_NS_BEGIN
  * @details
  * - A BATCH IS A FRAME DRIVER (`C2`), not one upload: a frame and its warm-up record into the same command buffer and
  *   wait on the same fence, so "the command buffer that recorded these copies has completed" is a fact about the
- *   DRIVER. `ContentCaches::openUploadBatch()` mints the id when a driver's scratch is created and
- *   `ContentCaches::closeUploadBatch()` drops its reusable books when the scratch is destroyed; each unit creates its
+ *   DRIVER. `ContentCaches::openUploadBatch()` mints the id and returns its RAII handle when a driver's scratch is
+ *   created; the handle's destruction drops its reusable books when the scratch is destroyed; each unit creates its
  *   book on the driver's first upload and keeps it across frames, while `ContentCaches::endFrame` settles the frame's
  *   outcome (publishing or abandoning pending copies) without dropping the book. `ContentCaches::hasPendingUploads`
  *   asks whether a copy is in flight.

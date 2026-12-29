@@ -161,8 +161,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *
      * @param table     The device's entry points (volk table).
      * @param device    The logical device.
-     * @param physical  The physical device whose format features gate a texture's pixel format.
      * @param allocator The device's memory pool (every image and staging buffer asks it for a slice).
+     * @param facts     Immutable session device facts (limits and format support).
+     * @param tokens    Device-scoped resource token source.
      * @param held      The content lock proof (the caller holds the caches' lock).
      * @return true when the stand-in sampler exists; on failure nothing is left behind (see @ref destroy).
      */
@@ -181,19 +182,6 @@ class VN_BACKEND_VK_API ContentImages final {
 
     /** @brief Explicit owner-local test override for the MirrorClampToEdge feature (device-free tests only). */
     void overrideSamplerMirrorClampToEdgeForTest(bool enabled, const ContentLock::Lock& held) noexcept;
-
-    /**
-     * @brief Sets the largest texture side the device creates (0 = unstated, which refuses nothing).
-     *
-     * @details
-     * - `Capabilities::limits.max_texture_extent` is this number: above it `vkCreateImage` would be a spec-invalid
-     *   call (`VUID-VkImageCreateInfo-extent-00944`, and `-00945` for a cube), so the image cache refuses the
-     *   texture by name instead - the same rule a target's extent follows (`TargetTable::ensure`).
-     *
-     * @param max_extent The device's smallest 2-D / cube image dimension, or 0 when nothing was answered.
-     * @param held       The content lock proof (the caller holds the caches' lock).
-     */
-    void setMaxTextureExtent(std::uint32_t max_extent, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Hands this cache the device's park queue and submission timeline, so a released image can be deferred.
@@ -420,12 +408,11 @@ class VN_BACKEND_VK_API ContentImages final {
      * @brief Gets (or creates) the sampler for @p sampler.
      *
      * @details
-     * - THE TWO QUALITY REQUESTS ARE CLAMPED, never dropped: `anisotropy` to @ref setMaxAnisotropy's number and
-     *   `lod_bias` to ±@ref setMaxSamplerLodBias's, because both above the device's answer are spec-invalid creates.
+     * - THE TWO QUALITY REQUESTS ARE CLAMPED, never dropped: `anisotropy` to `DeviceFacts::max_anisotropy` and
+     *   `lod_bias` to ±`DeviceFacts::max_sampler_lod_bias`, because both above the device's answer are spec-invalid creates.
      * - A SHAPE THE DRIVER CANNOT BE HANDED IS REFUSED, not approximated: a non-finite field, an inverted LOD range
-     *   (`min_lod > max_lod`, which no level satisfies), a state beyond @ref setMaxSamplerCount and
-     *   `MirrorClampToEdge` without the `samplerMirrorClampToEdge` feature (see @ref setSamplerMirrorClampToEdge) all
-     *   answer no sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state
+     *   (`min_lod > max_lod`, which no level satisfies), a state beyond `DeviceFacts::max_sampler_count` and
+     *   `MirrorClampToEdge` without the `samplerMirrorClampToEdge` feature all answer no sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state
      *   instead of a spec-invalid one.
      * - THE CACHE IS A HASH TABLE KEYED BY THE VALUE: equal states share one row (including `-0.0F` and
      *   `+0.0F`, which compare equal), so a session with many distinct sampler states does not pay a linear walk on

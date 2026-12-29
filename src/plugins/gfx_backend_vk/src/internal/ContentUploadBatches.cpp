@@ -112,4 +112,17 @@ void ContentUploadBatches::destroy() noexcept
     open_.clear();
 }
 
+void ContentUploadBatches::destroy(const ContentLock::Lock& held) noexcept
+{
+    while (!open_.empty()) {
+        const auto           entry = open_.begin();
+        const ContentBatchId batch = *entry;
+        open_.erase(entry);
+        if (participants_.close) {
+            participants_.close(batch, held);
+        }
+    }
+    destroy();
+}
+
 VN_BACKEND_VK_NS_END

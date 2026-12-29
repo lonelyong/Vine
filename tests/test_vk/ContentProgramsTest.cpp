@@ -291,12 +291,31 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
     EXPECT_FALSE(fullscreen_why.empty());
     EXPECT_EQ(g_fake.pipeline_attempts, 2U);
 
+    // A content call with an empty layout leaves a different active-attribute mask in the shared key scratch. The
+    // full-screen key has no vertex input and must not inherit that mask: the second full-screen lookup must hit the
+    // failure remembered above instead of paying another driver call.
+    vn::backend_vk::VertexLayoutKey empty_layout;
+    ContentPrograms::PipelineFailure layout_failure{ ContentPrograms::PipelineFailure::StageMissing };
+    String                           layout_why;
+    EXPECT_EQ(programs.ensureContentPipeline(*entry,
+                                             description->ref(),
+                                             empty_layout,
+                                             ProgramVariant{},
+                                             compatibility(),
+                                             Topology::Triangles,
+                                             layout_why,
+                                             layout_failure,
+                                             held),
+              nullptr);
+    EXPECT_EQ(layout_failure, ContentPrograms::PipelineFailure::DriverRefused);
+    EXPECT_EQ(g_fake.pipeline_attempts, 3U);
+
     ContentPrograms::PipelineFailure fullscreen_again_failure{ ContentPrograms::PipelineFailure::StageMissing };
     String                           fullscreen_again_why;
     EXPECT_EQ(programs.ensureFullscreenPipeline(*entry, description->ref(), *vertex, compatibility(), fullscreen_again_why, fullscreen_again_failure, held), nullptr);
     EXPECT_EQ(fullscreen_again_failure, ContentPrograms::PipelineFailure::DriverRefused);
     EXPECT_EQ(fullscreen_again_why, fullscreen_why);
-    EXPECT_EQ(g_fake.pipeline_attempts, 2U) << "the remembered full-screen refusal reached the driver again";
+    EXPECT_EQ(g_fake.pipeline_attempts, 3U) << "the remembered full-screen refusal reached the driver again";
 
     // WITHDRAWING THE PROGRAM CLEARS EVERY REFUSAL KEYED TO IT: a fresh ensure compiles and tries the driver once more.
     EXPECT_EQ(programs.releaseProgram(description, held), 1U);
@@ -309,7 +328,7 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
     String                           retry_why;
     EXPECT_EQ(failed(compatibility(), retry_failure, retry_why, *recompiled), nullptr);
     EXPECT_EQ(retry_failure, ContentPrograms::PipelineFailure::DriverRefused);
-    EXPECT_EQ(g_fake.pipeline_attempts, 3U) << "a withdrawn program kept its refused pipeline key";
+    EXPECT_EQ(g_fake.pipeline_attempts, 4U) << "a withdrawn program kept its refused pipeline key";
 
     programs.destroy();
 }

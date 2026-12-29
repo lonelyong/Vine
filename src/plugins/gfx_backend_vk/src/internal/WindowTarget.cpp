@@ -35,7 +35,6 @@ struct WindowTarget::Impl {
     // Declared before swapchain so reverse member destruction destroys swapchain first (through the destructor body).
     WindowSurface surface{};
     Swapchain     swapchain{};
-    VkInstance    instance_{ VK_NULL_HANDLE };
 
     bool              attached{ false };
     bool              detached{ true };
@@ -143,7 +142,6 @@ bool WindowTarget::createSurface(const VkInstance instance, vn::String* const wh
         }
         return false;
     }
-    impl->instance_ = instance;
     return impl->window_system->createSurface(instance, impl->handle, impl->surface, why);
 }
 
@@ -412,12 +410,10 @@ vn::graphics::PresentOutcome WindowTarget::present()
         impl->state = PresentationState::NeedsSwapchain;
         return vn::graphics::PresentOutcome::Outdated;
     case PresentAction::SurfaceLost:
-        if (!impl->releaseBinding()) {
-            impl->state = PresentationState::SurfaceLost;
-        }
-        else {
-            impl->state = PresentationState::SurfaceLost;
-        }
+        // A refused wait-idle can leave the old binding owned here; either way the surface is unusable until the
+        // host announces a handle again, which retries the release before making a new one.
+        (void)impl->releaseBinding();
+        impl->state = PresentationState::SurfaceLost;
         return vn::graphics::PresentOutcome::Lost;
     case PresentAction::DeviceLost:
         // A lost device never asks for a swapchain rebuild; DeviceCore owns the session end.

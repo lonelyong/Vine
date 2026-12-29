@@ -5121,7 +5121,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 ## 2026-12-20 — vk backend refactor B4: upload batch identity owned by ContentImages
 
 - **Owner**: `ContentImages::openBatch(held)` mints ids from 1 (`Impl::next_batch_{ 1 }`, never reused) and
-  `closeBatch(batch, held)` erases the book; `ContentCaches::openUploadBatch()` / `closeUploadBatch(BatchId)` are the
+  `closeBatch(batch, held)` erases the book; `ContentCaches::openUploadBatch()` returns the `ContentBatchHandle` and its destructor closes it; those are the
   locking forwarders.
 - **Driver**: `FrameDriver` holds `upload_batch_{ 0 }`; `createScratch()` opens it after `scratch_.create` succeeds,
   `destroyScratch()` closes it before `scratch_.destroy()`; `uploadBatch()` returns it (0 when no scratch). The
@@ -5613,12 +5613,12 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   (`StandInTest.cpp` added to `tests/test_vk/CMakeLists.txt`).
 - **F3** sampler compliance: `VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE` requires `samplerMirrorClampToEdge`
   (`VUID-VkSamplerCreateInfo-addressModeU-01079`). `probeCandidate` queries the Vulkan 1.2 bit; `createDevice` chains
-  `VkPhysicalDeviceVulkan12Features` with it only when offered; `ContentImages::setSamplerMirrorClampToEdge` forwards
+  `VkPhysicalDeviceVulkan12Features` with it only when offered; `DeviceFacts::sampler_mirror_clamp_to_edge` and `SamplerCache` carry
   to the cache; `samplerFor` refuses mirror-clamp in any axis when absent (existing skipped-sampler path). Test:
   `VkContentDrawTest.AMirrorClampSamplerIsServedOnlyWhenTheFeatureIsEnabled`.
 - **F4** polygon-mode compliance: `PolygonMode::Line/Point` emitted without `fillModeNonSolid`
   (`VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`). `StateMapping::polygonMode(PolygonMode, bool)` clamps to
-  `FILL`; `ContentCaches` carries `setFillModeNonSolid` (from `Feature::Wireframe`) and `ContentDraw` uses the gated
+  `FILL`; `DeviceFacts::fill_mode_non_solid` (from `Feature::Wireframe`) carries the fact and `ContentDraw` uses the gated
   overload. Test: `VkStateMappingTest.PolygonModesAndTopologiesMapOneToOne` extended.
 - **F5** texture format features: image creation never checked `SAMPLED_IMAGE` / `TRANSFER_DST`
   (`VUID-vkCmdCopyBufferToImage-dstImage-01997`, `VUID-VkImageViewCreateInfo-usage-02274`). Added
@@ -5801,7 +5801,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Episode sets (`.ai/design/vk-backend.md` §2.31)**: `ReportEpisodes<Cause>` (`internal/ReportEpisodes.hpp`) stores one
   `ReportOnce` per `Cause` value in an array and derives `rearmAll()` by walking it. `DeviceCore::MemoryReports` =
   `ReportEpisodes<MemoryRefusal>` (`MemoryRefusal::Count` is the sentinel; `memoryRefusalClause` / `noteMemoryRefusal`
-  stay exhaustive switches), `TargetTable` = `ReportEpisodes<BuildCause>`, `DeviceWindows::Reports` splits `Creation`
+  stay exhaustive switches), `TargetTable` = `ReportEpisodes<TargetRefusalCause>`, `FrameDriver` = `ReportEpisodes<FrameCause>`, `DeviceWindows::Reports` splits `Creation`
   and `Window` cause sets (`rearmCreation` ends only creation episodes, `rearmAll` ends both). Cases:
   `CoreReportEpisodesTest.EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet`,
   `CoreReportEpisodesTest.WindowCreationAndWindowEpisodesRearmApart`.
@@ -6344,7 +6344,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Dead `PipelineKey` fields removed**: `depth_sampleable`, `sampled_color_count`, `sampled_depth_count` were always
   false/0 and never read; removed from header, equality/hash and audit text.
 - **Upload batch books persist**: `ContentImages` and `StreamCache` keep a driver's batch book across frames
-  (`batchCompleted`/`batchAbandoned` clear contents, not the map entry). `ContentCaches::closeUploadBatch` now drops
+  (`batchCompleted`/`batchAbandoned` clear contents, not the map entry). Destroying `ContentBatchHandle` drops
   both units (`ContentGeometry::closeBatch` -> `StreamCache::closeBatch`) and `Progress::batch_books` counts books.
   This fixes the docs/code contradiction that a batch is a driver book opened on scratch creation, not per frame.
 - **T71 closed — refused texture upload is remembered per revision**: `ContentImages::Impl::FailedUpload` holds a weak
@@ -6411,7 +6411,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Borrowed drivers measure timestamps**: `FrameDriver::createScratch` creates a driver's `2`-query timestamp pool when
   `queueWritesTimestamps(owner_.timestamp_valid_bits, owner_.timestamp_period)`, so every borrowed driver answers the
   `GpuTimings` feature. Witness: `VkPassTimingTest.ABorrowedDriverReportsItsOwnFrameTiming`.
-- **Target build/resize failures are episodes**: `TargetTable::BuildCause` gains `BuildFailed` / `ResizeFailed`;
+- **Target build/resize failures are episodes**: `TargetTable`'s `TargetRefusalCause` gains `BuildFailed` / `ResizeFailed`;
   failures go through `refuseTarget`'s `ReportOnce` episode and are re-armed by a successful build/resize, instead of
   emitting `vk.target.build_failed` / `vk.target.resize_failed` on every ensure. Witness:
   `VkMemoryFailureTest.ARepeatedTargetBuildFailureReportsOncePerEpisode`.
@@ -6459,11 +6459,19 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Review hardening**: `SurfaceSwapchain` now carries the surface's `currentTransform`, so `Swapchain::create` fills
   `VkSwapchainCreateInfoKHR` without re-querying capabilities (no unclassified device-loss path); `DeviceQueue` routes a
   `vkResetFences` device-loss result to `noteDeviceLost` even after a proved wait; B-rep chunk/direct extraction rejects
-  a non-positive node count before writing.
+  a non-positive node count before writing. Follow-up hardening: full-screen `PipelineKey` clears `active_attributes`;
+  shutdown, `releaseLater` and `releaseFrameDriver` refuse teardown on a non-device-lost wait-idle failure
+  (`vk.session.device_wait_failed`); `ContentUploadBatches::destroy(held)` closes participant books before unit teardown;
+  `FrameHead::geometryPlanFor` uses a stamped open-addressed hash index instead of a linear scan; dead declarations and
+  stale setter references were removed.
 - **Witnesses/gates**: `CoreFrameClockTest`, `CoreDynamicStateContractTest`,
   `VkWindowSurfaceTest.TheSurfaceTransformTravelsInTheResolvedShape`,
   `VkContentDrawTest.TargetViewsMintFreshTokensForEveryBuildAndResize`, `GraphicsDerivedCacheTest.*`,
-  `BrepStudioKitTest.TessellationCache*`, `Tessellation.*`; `test_vk` 406 cases / 58 suites (403 cases, 401 pass,
+  `BrepStudioKitTest.TessellationCache*`, `Tessellation.*`; `test_vk` 412 cases / 59 suites (409 cases / 407 pass /
   2 skips without `HostWindowReadTest.*`, which holds the two X11 environment failures), `test_graphics` 913 / 93,
-  `test_brep` 53, `test_brepstudio` 32. Residual structural extraction (target value wrappers/TargetPolicy, program/
-  pipeline store split, frame episode set) is backlog `T127`–`T129`.
+  `test_brep` 53, `test_brepstudio` 32. Iteration 3 landed the residual structure: `ProgramStore` /
+  `PipelineStore` split coordinated by `ContentPrograms`, `TargetRequest` / pure `TargetPolicy` with
+  `ColorAttachments` / `DepthAttachment` values (borrowed depth uses token revalidation, no copied view),
+  `FrameWorkspace` grouping driver-owned reusable per-frame storage, `FrameClock` stamp-buffer ownership and one
+  `ReportEpisodes<FrameCause>` set. New witnesses: `TargetPolicyTest.*` and
+  `VkContentTargetTest.ABorrowerRebuildsWhenItsLenderReplacesTheDepthPicture`.

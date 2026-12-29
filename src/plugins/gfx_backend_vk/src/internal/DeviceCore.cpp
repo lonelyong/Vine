@@ -362,7 +362,14 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
     (void)bodies;
     if (device != VK_NULL_HANDLE) {
         if (const std::optional<WaitIdleProof> proof = waitIdleProof(); proof.has_value()) {
-            (void)queue_service.waitIdle(*proof);
+            const QueueOperationResult idle = queue_service.waitIdle(*proof);
+            if (idle.result != VK_SUCCESS && idle.result != VK_ERROR_DEVICE_LOST) {
+                report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Error,
+                                        vn::graphics::DiagnosticCategory::SubmissionFailed,
+                                        u8"vk.session.device_wait_failed",
+                                        vn::String(u8"vk: vkDeviceWaitIdle failed before a release was destroyed; the release was left pending")));
+                return;
+            }
         }
     }
     {

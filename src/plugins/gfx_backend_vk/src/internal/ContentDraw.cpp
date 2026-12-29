@@ -435,11 +435,11 @@ void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
 ContentDraw::FullscreenSource ContentDraw::FullscreenSource::fromTarget(const TargetObjects& target) noexcept
 {
     FullscreenSource source;
-    source.views       = target.color_views;
-    source.view_tokens = target.color_view_tokens;
+    source.views       = target.colors.pictureViews();
+    source.view_tokens = target.colors.pictureTokens();
     // THE DEPTH PICTURE IS PART OF THE PICTURE SET WHILE THE ABI HAS A SLOT LEFT FOR IT: a borrowed depth owns no
     // sampleable picture (`depthPictureView` is null), and an unread multisampled depth owns no resolve picture.
-    if (target.desc.sampled_depth && target.color_views.size() < kFullscreenSamplerBindings) {
+    if (target.desc.sampled_depth && target.colors.pictureViews().size() < kFullscreenSamplerBindings) {
         source.depth_view  = target.depthPictureView();
         source.depth_token = target.depthPictureViewToken();
     }

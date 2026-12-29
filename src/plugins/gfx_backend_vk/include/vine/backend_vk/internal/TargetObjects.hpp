@@ -2,12 +2,16 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include <volk.h>
@@ -19,6 +23,195 @@
 #include <vine/backend_vk/internal/TargetPlan.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+/**
+ * @brief THE COLOUR ATTACHMENTS OF ONE TARGET: picture and sample columns that always have one size.
+ *
+ * @details
+ * - ONE SIZE INVARIANT (`G1` / `G4`): the five columns of each role (image, memory slice, view, view token, layout)
+ *   are only resized together, so a caller can never observe a picture list longer than its views or layouts.
+ * - ZERO-COPY ACCESS: every accessor is a span over the owned vectors, which is what `DynamicRendering::PassRole` and
+ *   the full-screen source binding consume without copying.
+ * - SAMPLES ARE NON-EMPTY ONLY ON A MULTISAMPLED TARGET: the sample buffers are the images a multisampled pass draws
+ *   into; the pictures are resolve targets (or the direct draw targets on a single-sampled target).
+ */
+struct ColorAttachments {
+  private:
+    struct Column {
+        std::vector<VkImage>       images{};
+        std::vector<MemorySlice>   memory{};
+        std::vector<VkImageView>   views{};
+        std::vector<ResourceToken> tokens{};
+        std::vector<ImageLayout>   layouts{};
+
+        void resize(const std::size_t count)
+        {
+            images.resize(count);
+            memory.resize(count);
+            views.resize(count);
+            tokens.assign(count, ResourceToken{});
+            layouts.assign(count, ImageLayout::Undefined);
+        }
+
+        void clear() noexcept
+        {
+            images.clear();
+            memory.clear();
+            views.clear();
+            tokens.clear();
+            layouts.clear();
+        }
+    };
+
+  public:
+    /** @brief Gets how many colour pictures the target has. */
+    std::size_t pictureCount() const noexcept
+    {
+        return pictures_.images.size();
+    }
+
+    /** @brief Gets how many colour sample buffers the target has (0 on a single-sampled target). */
+    std::size_t sampleCount() const noexcept
+    {
+        return samples_.images.size();
+    }
+
+    /** @brief Resizes every picture column together and initialises its layouts to `Undefined`. */
+    void resizePictures(const std::size_t count)
+    {
+        pictures_.resize(count);
+    }
+
+    /** @brief Resizes every sample-buffer column together and initialises its layouts to `Undefined`. */
+    void resizeSamples(const std::size_t count)
+    {
+        samples_.resize(count);
+    }
+
+    /** @brief Drops every picture and sample entry while keeping growth capacity. */
+    void clear() noexcept
+    {
+        pictures_.clear();
+        samples_.clear();
+    }
+
+    std::span<VkImage> pictureImages() noexcept { return pictures_.images; }
+    std::span<const VkImage> pictureImages() const noexcept { return pictures_.images; }
+    std::span<MemorySlice> pictureMemory() noexcept { return pictures_.memory; }
+    std::span<const MemorySlice> pictureMemory() const noexcept { return pictures_.memory; }
+    std::span<VkImageView> pictureViews() noexcept { return pictures_.views; }
+    std::span<const VkImageView> pictureViews() const noexcept { return pictures_.views; }
+    std::span<ResourceToken> pictureTokens() noexcept { return pictures_.tokens; }
+    std::span<const ResourceToken> pictureTokens() const noexcept { return pictures_.tokens; }
+    std::span<ImageLayout> pictureLayouts() noexcept { return pictures_.layouts; }
+    std::span<const ImageLayout> pictureLayouts() const noexcept { return pictures_.layouts; }
+
+    std::span<VkImage> sampleImages() noexcept { return samples_.images; }
+    std::span<const VkImage> sampleImages() const noexcept { return samples_.images; }
+    std::span<MemorySlice> sampleMemory() noexcept { return samples_.memory; }
+    std::span<const MemorySlice> sampleMemory() const noexcept { return samples_.memory; }
+    std::span<VkImageView> sampleViews() noexcept { return samples_.views; }
+    std::span<const VkImageView> sampleViews() const noexcept { return samples_.views; }
+    std::span<ResourceToken> sampleTokens() noexcept { return samples_.tokens; }
+    std::span<const ResourceToken> sampleTokens() const noexcept { return samples_.tokens; }
+    std::span<ImageLayout> sampleLayouts() noexcept { return samples_.layouts; }
+    std::span<const ImageLayout> sampleLayouts() const noexcept { return samples_.layouts; }
+
+  private:
+    Column pictures_{};
+    Column samples_{};
+};
+
+struct TargetObjects;
+
+/**
+ * @brief ONE TARGET'S DEPTH ATTACHMENT: absent, owned, or borrowed from another live target record.
+ *
+ * @details
+ * - NEVER PARTIALLY NULL: an `Owned` state carries the attachment image, optional resolve picture and their layouts
+ *   together; a `Borrowed` state carries the lender's weak edge and the lender picture token it was last checked
+ *   against, and owns no handle of its own. Invalid combinations fail to compile rather than relying on a flag.
+ * - THE BORROWED EDGE NAMES A TOKEN, NOT A COPIED VIEW: `ensure` revalidates the borrower every call against the
+ *   lender's current picture token, so a lender that rebuilt its picture while keeping one forces a rebuild even if
+ *   the driver recycled the old view handle.
+ */
+struct DepthAttachment {
+    struct Owned {
+        VkImage       image{ VK_NULL_HANDLE };
+        MemorySlice   memory{};
+        VkImageView   view{ VK_NULL_HANDLE };
+        ResourceToken view_token{};
+        ImageLayout   layout{ ImageLayout::Undefined };
+
+        VkImage       resolve{ VK_NULL_HANDLE };
+        MemorySlice   resolve_memory{};
+        VkImageView   resolve_view{ VK_NULL_HANDLE };
+        ResourceToken resolve_view_token{};
+        ImageLayout   resolve_layout{ ImageLayout::Undefined };
+    };
+
+    struct Borrowed {
+        std::weak_ptr<TargetObjects> lender{};
+        ResourceToken                picture_token{};
+    };
+
+    /** @brief Answers whether this attachment is owned by the target. */
+    bool isOwned() const noexcept
+    {
+        return std::holds_alternative<Owned>(state_);
+    }
+
+    /** @brief Answers whether this attachment borrows another target's picture. */
+    bool isBorrowed() const noexcept
+    {
+        return std::holds_alternative<Borrowed>(state_);
+    }
+
+    /** @brief Gets the owned state, or null when absent/borrowed. */
+    Owned* owned() noexcept
+    {
+        return std::get_if<Owned>(&state_);
+    }
+
+    /** @brief Gets the owned state, or null when absent/borrowed. */
+    const Owned* owned() const noexcept
+    {
+        return std::get_if<Owned>(&state_);
+    }
+
+    /** @brief Gets the borrowed state, or null when absent/owned. */
+    Borrowed* borrowed() noexcept
+    {
+        return std::get_if<Borrowed>(&state_);
+    }
+
+    /** @brief Gets the borrowed state, or null when absent/owned. */
+    const Borrowed* borrowed() const noexcept
+    {
+        return std::get_if<Borrowed>(&state_);
+    }
+
+    /** @brief Installs an owned state (all handles and layouts together). */
+    void setOwned(const Owned& owned_state) noexcept
+    {
+        state_ = owned_state;
+    }
+
+    /** @brief Installs a borrowed state naming @p lender and its last-seen @p token. */
+    void setBorrowed(std::weak_ptr<TargetObjects> lender, const ResourceToken token) noexcept
+    {
+        state_ = Borrowed{ std::move(lender), token };
+    }
+
+    /** @brief Drops the state back to absent. */
+    void clear() noexcept
+    {
+        state_ = std::monostate{};
+    }
+
+  private:
+    std::variant<std::monostate, Owned, Borrowed> state_{};
+};
 
 /**
  * @brief One off-screen target's Vulkan objects: the images a pass draws into and the layouts they are in.
@@ -60,8 +253,8 @@ VN_BACKEND_VK_NS_BEGIN
  *   views are written under that one lock - and a reader that wants them takes the same lock (`TargetTable::peek`)
  *   instead of borrowing this record for a field read: the record outlives its map entry (`release` parks it, the park
  *   destroys it), so a borrow has no synchronisation to point at.
- * - THE LAYOUT RECORDS ARE THE FRAME BODY'S, AND THERE IS ONE PER IMAGE. @ref color_layouts /
- *   @ref multisample_color_layouts / @ref depth_layout / @ref depth_picture_layout say where each image IS; the command
+ * - THE LAYOUT RECORDS ARE THE FRAME BODY'S, AND THERE IS ONE PER IMAGE. `ColorAttachments`'
+ *   picture/sample layouts and `DepthAttachment`'s layout records say where each image IS; the command
  *   that moves an image is the one that writes its record, through ONE of the two named verbs (`BarrierPlan::transitionImage`
  *   for a colour picture, @ref transitionDepthPicture for the depth picture) or as a whole set by @ref beginPass. The two
  *   readback verbs are deliberately NOT movers: each puts the image back in the layout it found, so a device verb that
@@ -82,81 +275,11 @@ struct TargetObjects {
     /// The extent and the shape (engine formats + device formats) these objects were built for.
     TargetDesc desc{};
 
-    /// THE PICTURE, one per colour attachment: the single-sample image a later pass samples, a readback copies and a
-    /// single-sampled pass draws into - and, on a multisampled target, the RESOLVE image the rendering instance writes
-    /// when it ends. Nothing here is ever drawn into directly while `isMultisampled()` is true.
-    std::vector<VkImage>        colors{};
-    std::vector<MemorySlice>    color_memory{};
-    std::vector<VkImageView>    color_views{};
-    /// Parallel generation tokens for @ref color_views (one per colour picture; zero only when built without a token source).
-    std::vector<ResourceToken>  color_view_tokens{};
+    /// The colour picture/sample columns under one size invariant, with zero-copy span accessors.
+    ColorAttachments colors{};
 
-    /// Where each COLOUR PICTURE is, parallel to @ref colors: `Undefined` until a pass has written it, `ColorAttachment`
-    /// after a pass (the resolve counts as one on a multisampled target), `ShaderReadOnly` while a full-screen draw samples it.
-    std::vector<ImageLayout>    color_layouts{};
-
-    /// THE SAMPLE BUFFERS, one per colour attachment, EMPTY on a single-sampled target: the images a multisampled
-    /// pass draws into, whose content the rendering instance resolves into `colors`. They carry no sampled or transfer
-    /// usage because nothing reads them; the resolve is the only way out of them.
-    std::vector<VkImage>        multisample_colors{};
-    std::vector<MemorySlice>    multisample_color_memory{};
-    std::vector<VkImageView>    multisample_color_views{};
-    /// Parallel generation tokens for @ref multisample_color_views.
-    std::vector<ResourceToken>  multisample_color_view_tokens{};
-
-    /// Where each colour SAMPLE BUFFER is, parallel to @ref multisample_colors (empty on a single-sampled target):
-    /// `Undefined` on first use and `ColorAttachment` afterwards - nothing samples or copies a sample buffer, so those
-    /// are the only two values it can ever hold.
-    std::vector<ImageLayout>    multisample_color_layouts{};
-
-    /// The depth attachment, created with the target's sample count and NEVER resolved (see the class note).
-    VkImage        depth{ VK_NULL_HANDLE };
-    MemorySlice    depth_memory{};
-    VkImageView    depth_view{ VK_NULL_HANDLE };
-    /// Generation token of @ref depth_view (zero when no token source was present).
-    ResourceToken  depth_view_token{};
-
-    /// Where the depth ATTACHMENT image is. On a SINGLE-SAMPLED target that image is the picture as well, so this is the
-    /// record a shader's sampling moves (`depthPictureLayout()` names it in both shapes). On a borrowed depth this field
-    /// is not the record that tracks the image - the LENDER's is (see @ref depth_lender) - and it stays `Undefined`.
-    ImageLayout    depth_layout{ ImageLayout::Undefined };
-
-    /// The single-sample depth PICTURE of a multisampled target (see the class note): the rendering instance resolves
-    /// the depth into it, a shader samples it and a borrower attaches it. Empty on a single-sampled target, where
-    /// `depth` already is the picture.
-    VkImage        depth_resolve{ VK_NULL_HANDLE };
-    MemorySlice    depth_resolve_memory{};
-    VkImageView    depth_resolve_view{ VK_NULL_HANDLE };
-    /// Generation token of @ref depth_resolve_view.
-    ResourceToken  depth_resolve_view_token{};
-
-    /// Where the depth RESOLVE picture is: a DIFFERENT image from @ref depth, which is why it needs a record of its own -
-    /// a reader that samples the picture does not move the sample buffer, and stating one layout for both is an illegal
-    /// barrier on whichever of them never had it. Read only when @ref hasDepthResolve is true.
-    ImageLayout    depth_picture_layout{ ImageLayout::Undefined };
-
-    /// True when the depth attachment is ANOTHER target's image (see RenderTarget::shareDepth): `depth`,
-    /// `depth_memory` and `depth_view` stay null and the pass attaches the lender's picture instead. The shape still
-    /// states a depth format - the LENDER's, which is what a pipeline is built with - and every pass LOADs that depth,
-    /// because a pass may not clear an image an earlier pass wrote.
-    bool depth_borrowed{ false };
-    /// THE LENDER'S RECORD: the picture, its view and the layout that image is in all belong to it, so a borrowing target
-    /// answers every question about its depth through this record instead of copying any of the three (see
-    /// @ref depthAttachmentImage / @ref depthAttachmentView / @ref depthAttachmentLayout).
-    /// @note IT IS A WEAK OBSERVATION: the borrower's own frame keeps the lender's record alive through
-    /// `PassTarget`'s borrow hold from claim to clear, and a target the device is not drawing through must not pin the
-    /// lender's images past the lender's release. Once the park destroys the released lender this observation expires
-    /// and @ref built answers false; the next `TargetTable::ensure` then refuses with `vk.target.borrow_source_missing`
-    /// unless the lender has been built again. The edge is ONE WAY and always names an OWNED-DEPTH record: a target
-    /// that borrows in turn is refused (`vk.target.borrow_source_unreadable`), and `TargetTable` refuses to rebuild a
-    /// target another live record borrows from as a borrower (`vk.target.borrow_source_in_use`), so the graph has one
-    /// level and no cycle.
-    std::weak_ptr<TargetObjects> depth_lender{};
-    /// The lender's picture VIEW as it was when this record was last compared (`TargetTable::ensure`): a snapshot used
-    /// only to notice that the lender rebuilt its picture. The live image and view always come from @ref depth_lender.
-    VkImageView borrowed_depth_view{ VK_NULL_HANDLE };
-    /// The lender's picture token as last compared (see TargetTable::ensure): a rebuilt lender picture is a new token.
-    ResourceToken borrowed_depth_token{};
+    /// The depth attachment, owned or borrowed as one value (see DepthAttachment).
+    DepthAttachment depth{};
 
     /// True until a pass has drawn into this attachment set: fresh images are UNDEFINED, so a pass that asked to LOAD
     /// an attachment is given CLEAR instead (loading an image nobody wrote is meaningless and invalid). It is the MIRROR of
@@ -235,7 +358,8 @@ struct TargetObjects {
     /** @brief Answers whether this target owns a resolved (single-sample) copy of its multisampled depth. */
     bool hasDepthResolve() const noexcept
     {
-        return depth_resolve_view != VK_NULL_HANDLE;
+        const DepthAttachment::Owned* owned = depth.owned();
+        return owned != nullptr && owned->resolve_view != VK_NULL_HANDLE;
     }
 
     /**
@@ -251,26 +375,58 @@ struct TargetObjects {
     /** @brief Answers whether this target's depth attachment is ANOTHER target's image (see RenderTarget::shareDepth). */
     bool borrowsDepth() const noexcept
     {
-        return depth_borrowed;
+        return depth.isBorrowed();
+    }
+
+    /** @brief Gets the lender record a borrowed depth names, or empty when this target owns its depth. */
+    std::shared_ptr<TargetObjects> depthLender() const noexcept
+    {
+        const DepthAttachment::Borrowed* borrowed = depth.borrowed();
+        return borrowed != nullptr ? borrowed->lender.lock() : std::shared_ptr<TargetObjects>{};
+    }
+
+    /** @brief Answers whether this target borrows @p lender (pointer identity of the lender record). */
+    bool borrowsFrom(const TargetObjects* lender) const noexcept
+    {
+        if (!borrowsDepth()) {
+            return false;
+        }
+        const std::shared_ptr<TargetObjects> held = depthLender();
+        return held.get() == lender;
+    }
+
+    /** @brief Gets the lender picture token this borrowed edge was last validated against. */
+    ResourceToken borrowedDepthToken() const noexcept
+    {
+        const DepthAttachment::Borrowed* borrowed = depth.borrowed();
+        return borrowed != nullptr ? borrowed->picture_token : ResourceToken{};
+    }
+
+    /** @brief Installs a borrowed depth edge naming @p lender and its picture @p token. */
+    void borrowDepthFrom(std::weak_ptr<TargetObjects> lender, const ResourceToken token) noexcept
+    {
+        depth.setBorrowed(std::move(lender), token);
     }
 
     /** @brief Gets the DEPTH VIEW a pass ATTACHES: the owned one, or the lender's picture when this target borrows. */
     VkImageView depthAttachmentView() const noexcept
     {
-        if (!depth_borrowed) {
-            return depth_view;
+        if (!borrowsDepth()) {
+            const DepthAttachment::Owned* owned = depth.owned();
+            return owned != nullptr ? owned->view : VK_NULL_HANDLE;
         }
-        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        const std::shared_ptr<TargetObjects> lender = depthLender();
         return lender != nullptr ? lender->depthPictureView() : VK_NULL_HANDLE;
     }
 
     /** @brief Gets the DEPTH IMAGE a pass ATTACHES: the owned one, or the lender's picture when this target borrows. */
     VkImage depthAttachmentImage() const noexcept
     {
-        if (!depth_borrowed) {
-            return depth;
+        if (!borrowsDepth()) {
+            const DepthAttachment::Owned* owned = depth.owned();
+            return owned != nullptr ? owned->image : VK_NULL_HANDLE;
         }
-        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        const std::shared_ptr<TargetObjects> lender = depthLender();
         return lender != nullptr ? lender->depthPicture() : VK_NULL_HANDLE;
     }
 
@@ -281,7 +437,7 @@ struct TargetObjects {
      */
     ImageLayout lenderDepthLayout() const noexcept
     {
-        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        const std::shared_ptr<TargetObjects> lender = depthLender();
         return lender != nullptr ? lender->depthPictureLayout() : ImageLayout::Undefined;
     }
 
@@ -297,7 +453,11 @@ struct TargetObjects {
      */
     ImageLayout depthAttachmentLayout() const noexcept
     {
-        return depth_borrowed ? lenderDepthLayout() : depth_layout;
+        if (borrowsDepth()) {
+            return lenderDepthLayout();
+        }
+        const DepthAttachment::Owned* owned = depth.owned();
+        return owned != nullptr ? owned->layout : ImageLayout::Undefined;
     }
 
     /**
@@ -307,11 +467,13 @@ struct TargetObjects {
      */
     void setDepthAttachmentLayout(ImageLayout layout) noexcept
     {
-        if (!depth_borrowed) {
-            depth_layout = layout;
+        if (!borrowsDepth()) {
+            if (DepthAttachment::Owned* owned = depth.owned(); owned != nullptr) {
+                owned->layout = layout;
+            }
             return;
         }
-        if (const std::shared_ptr<TargetObjects> lender = depth_lender.lock(); lender != nullptr) {
+        if (const std::shared_ptr<TargetObjects> lender = depthLender(); lender != nullptr) {
             lender->setDepthPictureLayout(layout);
         }
     }
@@ -326,10 +488,14 @@ struct TargetObjects {
      */
     ImageLayout depthPictureLayout() const noexcept
     {
-        if (depth_borrowed) {
+        if (borrowsDepth()) {
             return lenderDepthLayout();
         }
-        return hasDepthResolve() ? depth_picture_layout : depth_layout;
+        const DepthAttachment::Owned* owned = depth.owned();
+        if (owned == nullptr) {
+            return ImageLayout::Undefined;
+        }
+        return hasDepthResolve() ? owned->resolve_layout : owned->layout;
     }
 
     /**
@@ -340,17 +506,21 @@ struct TargetObjects {
      */
     void setDepthPictureLayout(ImageLayout layout) noexcept
     {
-        if (depth_borrowed) {
-            if (const std::shared_ptr<TargetObjects> lender = depth_lender.lock(); lender != nullptr) {
+        if (borrowsDepth()) {
+            if (const std::shared_ptr<TargetObjects> lender = depthLender(); lender != nullptr) {
                 lender->setDepthPictureLayout(layout);
             }
             return;
         }
+        DepthAttachment::Owned* owned = depth.owned();
+        if (owned == nullptr) {
+            return;
+        }
         if (hasDepthResolve()) {
-            depth_picture_layout = layout;
+            owned->resolve_layout = layout;
         }
         else {
-            depth_layout = layout;
+            owned->layout = layout;
         }
     }
 
@@ -366,12 +536,20 @@ struct TargetObjects {
      */
     VkImage depthPicture() const noexcept
     {
-        return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve : depth);
+        if (borrowsDepth() || !hasDepthPicture()) {
+            return VK_NULL_HANDLE;
+        }
+        const DepthAttachment::Owned* owned = depth.owned();
+        if (owned == nullptr) {
+            return VK_NULL_HANDLE;
+        }
+        return hasDepthResolve() ? owned->resolve : owned->image;
     }
     /** @brief Gets one colour picture's generation token, or zero when out of range. */
     ResourceToken colorViewToken(const std::size_t index) const noexcept
     {
-        return index < color_view_tokens.size() ? color_view_tokens[index] : ResourceToken{};
+        const std::span<const ResourceToken> tokens = colors.pictureTokens();
+        return index < tokens.size() ? tokens[index] : ResourceToken{};
     }
 
     /** @brief Gets the generation token of the depth picture a reader sees (zero for a borrowed or unreadable depth). */
@@ -380,23 +558,35 @@ struct TargetObjects {
         if (borrowsDepth() || !hasDepthPicture()) {
             return {};
         }
-        return hasDepthResolve() ? depth_resolve_view_token : depth_view_token;
+        const DepthAttachment::Owned* owned = depth.owned();
+        if (owned == nullptr) {
+            return {};
+        }
+        return hasDepthResolve() ? owned->resolve_view_token : owned->view_token;
     }
 
     /** @brief Gets the generation token of the depth view a pass attaches (the lender's picture token when borrowed). */
     ResourceToken depthAttachmentViewToken() const noexcept
     {
-        if (!depth_borrowed) {
-            return depth_view_token;
+        if (!borrowsDepth()) {
+            const DepthAttachment::Owned* owned = depth.owned();
+            return owned != nullptr ? owned->view_token : ResourceToken{};
         }
-        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        const std::shared_ptr<TargetObjects> lender = depthLender();
         return lender != nullptr ? lender->depthPictureViewToken() : ResourceToken{};
     }
 
     /** @brief Gets the view of @ref depthPicture (what a shader samples and what a LENDER hands to a borrower). */
     VkImageView depthPictureView() const noexcept
     {
-        return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve_view : depth_view);
+        if (borrowsDepth() || !hasDepthPicture()) {
+            return VK_NULL_HANDLE;
+        }
+        const DepthAttachment::Owned* owned = depth.owned();
+        if (owned == nullptr) {
+            return VK_NULL_HANDLE;
+        }
+        return hasDepthResolve() ? owned->resolve_view : owned->view;
     }
 
     /**

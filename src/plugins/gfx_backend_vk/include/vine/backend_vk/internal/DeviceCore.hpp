@@ -45,21 +45,6 @@ VN_BACKEND_VK_NS_BEGIN
 class FrameDriver;
 
 /**
- * @brief One snapshot of the content path's cumulative numbers (a frame's own delta is the difference of two).
- */
-struct ContentTotals {
-    std::uint64_t stream_builds{ 0 };
-    std::uint64_t stream_bytes{ 0 };
-    std::uint64_t program_builds{ 0 };
-    std::uint64_t pipeline_builds{ 0 };
-    std::uint64_t texture_builds{ 0 };
-    std::uint64_t texture_bytes{ 0 };
-    /// The cache lock's cumulative numbers: the frame's own use of the lock is the difference of two (see FrameLocking).
-    std::uint64_t cache_lock_acquisitions{ 0 };
-    std::uint64_t cache_lock_waits{ 0 };
-};
-
-/**
  * @brief Builds a diagnostic about the DEVICE itself: severity, category, stable code and the sentence.
  *
  * @details

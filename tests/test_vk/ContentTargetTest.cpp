@@ -1651,3 +1651,44 @@ void main() { out_color = vec4(0.5, 0.25, 0.75, 1.0); }
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
 }
+
+TEST(VkContentTargetTest, ABorrowerRebuildsWhenItsLenderReplacesTheDepthPicture)
+{
+    // THE BORROW EDGE NAMES THE LENDER PICTURE TOKEN, NOT A COPIED VIEW: the lender can rebuild and replace its depth
+    // picture while keeping one (a colour shape change does that), so the borrower must notice the new generation and
+    // rebuild its own record before attaching or recording the lender's layout.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> lender   = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> lender_record   = device->targetTable().lookup(lender.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> borrower_record = device->targetTable().lookup(borrower.get());
+    ASSERT_NE(lender_record, nullptr);
+    ASSERT_NE(borrower_record, nullptr);
+    ASSERT_TRUE(device->targetTable().peek(borrower.get()).built);
+    const vn::backend_vk::ResourceToken old_token = borrower_record->borrowedDepthToken();
+    ASSERT_EQ(old_token, lender_record->depthPictureViewToken());
+
+    // A COLOUR SHAPE CHANGE REBUILDS THE LENDER AND ITS DEPTH PICTURE, WHICH MINTS A NEW TOKEN.
+    lender->attachColor(RenderTarget::ColorFormat::RGBA8);
+    backend->setRenderTarget(lender.get());
+    const vn::backend_vk::ResourceToken new_lender_token = lender_record->depthPictureViewToken();
+    ASSERT_NE(new_lender_token, old_token) << "the lender rebuild did not replace its depth picture generation";
+    ASSERT_NE(borrower_record->borrowedDepthToken(), new_lender_token)
+        << "the borrower kept a stale lender picture token before ensure";
+
+    backend->setRenderTarget(borrower.get());
+    EXPECT_EQ(borrower_record->borrowedDepthToken(), new_lender_token)
+        << "ensure did not rebuild the borrower against the lender's replacement picture";
+    EXPECT_EQ(borrower_record->depthAttachmentView(), lender_record->depthPictureView());
+    backend->shutdown();
+}

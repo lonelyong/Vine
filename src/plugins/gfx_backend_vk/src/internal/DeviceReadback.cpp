@@ -233,9 +233,9 @@ vn::graphics::ColorReadback Device::readColorImage(const vn::graphics::ImageRef&
         if (!texel_width.has_value()) {
             return ReadbackStatus::Unsupported;
         }
-        source.image       = images.colors[attachment_index];
+        source.image       = images.colors.pictureImages()[attachment_index];
         source.aspect      = VK_IMAGE_ASPECT_COLOR_BIT;
-        source.layout      = images.color_layouts[attachment_index];
+        source.layout      = images.colors.pictureLayouts()[attachment_index];
         source.extent      = VkExtent3D{ static_cast<std::uint32_t>(images.width()), static_cast<std::uint32_t>(images.height()), 1U };
         source.texel_width = *texel_width;
         return ReadbackStatus::Ok;
