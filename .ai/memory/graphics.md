@@ -125,6 +125,13 @@
   subtraction, so the direction is accurate to machine precision at 1e18. Guarded by
   `CameraSnapshotTest.AFarFromOriginPerspectiveStillAnswersItsRay` (direction matches an origin twin) and
   `CameraManipulatorTest.TheWheelStillZoomsWhenTheContentSitsFarFromTheOrigin`.
+- **The wheel zoom is about the picked point, and the perspective clip range follows the orbit distance (2026-12-29).**
+  `OrbitCameraManipulator::dolly` keeps the picked point's pixel and scales its depth by the notch factor
+  (`eye' = A + f (eye - A)`; the orbit centre keeps its depth gap behind the point's plane, or scales about the point when the
+  point lies beyond the centre), and a zoom-in that would carry the point into the near plane drops the pin and dollies
+  through the surface. `apply()` writes the perspective clip range (`near = max(0.01 d, 1e-4)`, `far = max(old far, 100 d)`), so
+  deep zoom is open until an explicit `setMinOrbitDistance` or the 1e-4 near floor; a parallel window and its clip range stay
+  the camera's. Do not reintroduce a step refused for the anchor: that dead-ended the wheel (`T21`).
 - The present outcome is a value: `PresentOutcome{Presented, Skipped, Lost, Refused, Failed}` + `RenderEngine::presentRecord()` (frame number + outcome, one atomic word).
   `publishAnswer` stores that word under the answer lock AFTER `FrameResult` and the costs and BEFORE `completed_`, so a poller that sees frame N's word then reads `frameResult()` / `presentedCamera()` sees N's answer.
   `Refused` means “the device did not record this frame at all”: the calling thread is already inside a frame (next bullet); it is neither `Skipped` (nothing to present) nor `Lost` (there is a surface but the picture did not arrive).

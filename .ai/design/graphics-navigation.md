@@ -1,8 +1,8 @@
 # graphics navigation: the viewpoint, the picture, and the pointer
 
 > **Status**: current (the navigation redesign; the explicit orientation command and the interactive ViewCube consumer are
-> current as of 2026-12-27)
-> **Last verified**: 2026-12-27
+> current as of 2026-12-27; the pointed zoom and the view-scaled perspective clip range as of 2026-12-29)
+> **Last verified**: 2026-12-29
 > **Scope**: the camera manipulator's state model, what each projection calls "scale", the gestures (turntable, trackball, pan, zoom,
 > look, travel), the explicit orientation command, the pointer-to-world route and the world conventions a host reads.
 > **Sources**: `src/viz/graphics/sdk/vine/graphics/{CameraManipulator,OrbitCameraManipulator,Camera,ViewOrientation}.hpp`,
@@ -51,11 +51,14 @@ disagree with another formula.
 ## 2. Design Points
 
 2.1 **Two owners: the viewpoint and the picture** (`G1` `G4` `G12`). The manipulator keeps `center`, `distance`, `yaw`,
-`pitch`, `roll` and writes the camera's view; the camera keeps the projection, including all four orthographic bounds. The
-two meet in `apply()`, which writes `lookAt` and never the projection. Why: while both could write the picture, "what a
-gesture does" had to be argued per formula, and every new gesture risked a third opinion. Boundary: a host may write
-either (its own camera, its own manipulator); the engine only guarantees that the manipulator does not overwrite a
-projection nobody asked it to change.
+`pitch`, `roll` and writes the camera's view; the camera keeps the projection, including the field of view, the picture's
+shape and all four orthographic bounds. The two meet in `apply()`, which writes `lookAt` and - for a perspective
+camera - the CLIP RANGE that goes with the view scale (`2.3`): the near plane is 1% of the orbit distance and the far
+plane at least 100× it; the field of view, the aspect and the orthographic window are never written there. Why: while
+both could write the picture, "what a gesture does" had to be argued per formula, and every new gesture risked a third
+opinion. Boundary: a host may write either (its own camera, its own manipulator); the engine only guarantees that the
+manipulator does not overwrite the projection's SCALE nobody asked it to change - the perspective clip range is part of
+the view's scale, the orthographic window is the picture.
 
 2.2 **A parallel picture's scale is its window** (`G1` `G6`). In an orthographic camera the picture's extent is the
 window; the eye's position along the view axis changes nothing but clipping, so it may not be the scale. The manipulator
@@ -64,13 +67,21 @@ off-centre offset. Why: the old derivation made a zoom-in impossible wherever th
 (`clampEyeOutsideBounds` raised the distance, the window grew, the picture zoomed out), and it erased authored windows.
 Boundary: reshaping stays with the fit and the resize (§2.4, F8), never with a pan or an orbit.
 
-2.3 **One zoom operation, and the wheel is a factor of it** (`G1` `G5` `G7`). `dolly(factor)` is the only zoom: it
-multiplies the eye-to-centre distance for a perspective picture and the window for a parallel one; a perspective zoom
-stops instead of passing through the picked point, which keeps the anchor in front of the near plane. `onScroll` resolves
-the anchor from the event and calls `dolly` with one factor per notch. Why: the two models disagreed about whether the
-orbit centre moves and about what the switch means, and the wheel - the most used gesture - had no case in any test.
-Boundary: the factor's default lives in one member (`wheel_factor_`); a host that wants another rate changes `dolly`, not
-the wheel.
+2.3 **One zoom operation, and the wheel is a factor of it** (`G1` `G5` `G7`). `dolly(factor)` is the only zoom. For a
+perspective picture with a picked point (`dollyToCursor` on), the zoom is about that POINT: its pixel stays and its depth
+is multiplied by the factor - so one notch magnifies what the cursor names by the same factor at every depth, single
+model or assembly - the eye scales about the point, and the orbit centre keeps the depth gap it has behind the point's
+plane (room for the eye to fly THROUGH the point). A zoom-in step that would carry the picked point into the near plane
+drops the pin and runs as a plain dolly: the eye crosses the surface, the next event picks what is in front again, and
+the minimum orbit distance is the only zoom-in floor. When the picked point lies beyond the orbit centre, the centre
+scales with the eye about the point, so the rig converges on it and the zoom reaches it. Without a picked anchor the
+factor multiplies the eye-to-centre distance about the orbit centre; a parallel picture scales its window. The
+perspective clip range follows the orbit distance (near 1% of it, far at least 100× it), so what the zoom approaches
+stays in front of the near plane at every depth. `onScroll` resolves the anchor from the event and calls `dolly` with
+one factor per notch. Why: the old rule tied the picked point's depth change to the ORBIT distance (its magnification
+depended on where the centre happened to be) and refused the step when the anchor reached the near plane, so the wheel
+dead-ended on any model the cursor rested on. Boundary: the factor's default lives in one member (`wheel_factor_`); a
+host that wants another rate changes `dolly`, not the wheel.
 
 2.4 **A pan reads the picture's own extent** (`G1` `G4`). A parallel picture moves one window-height per picture-height of
 drag; a perspective picture moves `2 * depth * tan(fov / 2)` per picture-height at the anchor's depth. Why: the old
@@ -93,16 +104,18 @@ a wheel without a move zoomed at the wrong point, and the two answers could be s
 with the pixel is `graphics-scene.md` §3.5; this page only fixes where the pixel comes from.
 
 2.7 **Travel is a verb of its own** (`G1` `G3`). `moveForward`, `moveRight`, `moveUp` (and WASD in `FirstPerson`) move
-the rig without changing the picture's scale; the wheel does not fly through the scene. Why: one gesture cannot be both
-"zoom" and "travel", and the fly-through made the orbit centre a point `distance` ahead of the eye rather than a place in
-the world, so a rotate after a wheel orbited something the user never chose. Boundary: undoing the stop is a decision for
-the owner, not a tuning constant.
+the rig without changing the picture's scale: a step in world units, not a factor. The wheel zooms toward the picked
+point (`2.3`) and, a zoom-in reaching the surface, dollies through it into the model; that is still the zoom - the point
+and the orbit centre leading the eye - not a travel move. Why: one gesture cannot be both "zoom" and "travel", and an
+early fly-through made the orbit centre a point `distance` ahead of the eye rather than a place in the world, so a
+rotate after a wheel orbited something the user never chose. Boundary: travel is driven by keys and `FirstPerson`; the
+wheel never adopts travel's step.
 
 2.8 **The eye is kept outside the content, and that is a clipping rule** (`G10`). For a parallel picture the eye still
 has to stand outside the content, because geometry between the eye and the near plane is cut; the clamp may move the eye
 freely and may not touch the window. Why: the clamp and the zoom wrote the same number, so each undid the other.
-Boundary: the rule is orthographic-only - a perspective eye may enter the model, which is what makes the zoom-to-anchor
-stop at the surface the interesting case.
+Boundary: the rule is orthographic-only - a perspective eye may enter the model (a zoom through a picked surface does,
+`2.3`), and nothing clamps it outside.
 
 2.9 **The world conventions are the SDK's, stated once** (`G1` `G12`). The world is right-handed, Z-up (robotics: X
 forward, Z up), and the world unit is the content's - no unit is imposed. The manipulator's horizon is that up axis, the
@@ -191,7 +204,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 | F1 | Orbit drag | Left button: the whole rig turns rigidly about the press anchor - yaw about the world up through the anchor, pitch about the picture's right through the anchor, elevation clamped to +/-90 deg - so the grabbed point stays pinned, the horizon stays level, the view never rolls, and the horizontal direction never reverses (`C1`, `R1`, `T1`, `T13`). |
 | F2 | First-person look | Left button in `FirstPerson`, or an arrow key: yaw about the world up through the eye, then pitch about the picture's right axis; the eye does not move (`C2`, `R5`, `T2`, `T11`). |
 | F3 | Pan | Middle/right button: scaled by the picture's own extent at the grabbed point (`C3`, `R2`, `T3`). |
-| F4 | Wheel zoom | One notch = one factor through `dolly`; a positive `deltaY` zooms in; the anchor is the pixel the event names (`C4`, `R3`, `T4`). |
+| F4 | Wheel zoom | One notch = one factor through `dolly`; a positive `deltaY` zooms in; the anchor is the pixel the event names, pinned at its pixel with its depth scaled by the factor, and passed through when the zoom reaches the surface (`C4`, `R3`, `T4`, `T21`). |
 | F5 | Travel | `moveForward` / `moveRight` / `moveUp`; in `FirstPerson` WASD travels horizontally and Q/E vertically, and it never rescales the picture (`N1`, `T5`). |
 
 ### 3.2 The picture
@@ -199,7 +212,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 | # | Feature | Notes |
 |---|---|---|
 | F6 | Parallel scale | `Camera::orthographicWindow()->height()` is the scale; a zoom scales all four bounds, a resize reshapes only the width (`C5`, `T6`). |
-| F7 | Zoom to the anchor | With `dollyToCursor` on, the picked point keeps its picture position: the orbit centre slides for a perspective picture, the window slides for a parallel one (`C6`, `T7`). |
+| F7 | Zoom to the anchor | With `dollyToCursor` on, the picked point keeps its picture position and scales its depth by the wheel factor (the eye scales about it; the orbit centre follows); the window slides for a parallel one (`C6`, `T7`, `T21`). |
 | F8 | Framing | `fitToBox` centres the orbit and sizes the picture for one explicit world box; `fitToScreen` is the same call with the scene's visible box, so a host that frames a part (a selected node) and a host that frames everything cannot drift apart. Both scale the clip planes with the content (`N2`, `T8`, `T14`) and leave the camera's direction and up untouched. |
 
 ### 3.3 Vocabulary
@@ -249,9 +262,9 @@ transition state lives here; the command applies immediately. Invalid input chan
 | C1 | An orbit drag turns the rig rigidly about the press anchor, keeps the anchor pinned on screen and the eye-to-target distance, keeps the horizon level, and clamps the elevation to +/-90 deg so the view never crosses the pole; a press itself changes nothing, and a step whose eye sits on the pivot is refused whole. |
 | C2 | A first-person look leaves the eye where it is and keeps the target at the same eye distance, so the orbit state stays meaningful. |
 | C3 | A pan is scaled by the picture's own extent and never changes the picture's scale. |
-| C4 | A wheel notch changes the picture's scale by one factor and nothing else; a perspective zoom stops before the picked anchor crosses the near plane. |
+| C4 | A wheel notch changes the picture's scale by one factor: a picked point keeps its pixel and its depth scales by the factor (a plain dolly or a parallel window scales by it directly). A perspective zoom is never refused for its anchor - while the picked point stays in front of the near plane it is pinned, a zoom-in step that would carry it into the near plane is a dolly through the surface, and the minimum orbit distance is the only zoom-in floor. The perspective clip range follows the orbit distance. |
 | C5 | A parallel picture's window is written only by a zoom, a resize's reshape and `fitToScreen`, each of which preserves the other three bounds' meaning. |
-| C6 | The anchor's picture offset (lateral over depth for perspective, window offset for parallel) is unchanged by a pinned zoom. |
+| C6 | The anchor's picture offset (lateral over depth for perspective, window offset for parallel) is unchanged by a pinned zoom; a pinned perspective step scales the picked depth by the wheel factor, so its local magnification is the factor's inverse at every depth. |
 | C7 | **A projection's parameters are its DOMAIN, and a state outside it is refused, not stored** (`G4`): `Camera::setAspect` requires a finite positive width / height (zero divides the horizontal scale, a negative shape flips the picture, infinity collapses it); `Camera::setPerspective` requires a field of view strictly inside (0, 180) degrees and `0 < zNear < zFar`, all finite; `Camera::setOrthographic` requires a window with width and height and a depth range whose planes differ (a MIRRORED window and a zero near plane stay legal - a parallel picture has no eye); `Camera::lookAt` requires finite vectors, an eye that differs from its target, and an up with a length. Each test is the EXACT boundary of the operation that fails - `1 / tan(fovy / 2)` at 0 or 180 degrees, `(a - b)` over a zero difference, `normalize()` of a zero vector - and NEVER a magnitude threshold, because a direction is scale-invariant (a host that states `(0, 1e-12, 0)` states `(0, 1, 0)`). A refused call throws `std::invalid_argument` (the `Texture` rule) and changes NOTHING, so a host correcting one field keeps the camera it had. A PARALLEL up is not a mistake: the view basis picks the axis least parallel to the direction, and the maths is handed the NORMALISED up so that test is the angle between the two rather than the vector's scale (with the raw vector a short up was misread as parallel and the picture came out rolled). |
 | C8 | A trackball drag turns the rig rigidly about the press anchor, keeps the anchor pinned on screen and the eye-to-target distance, carries the camera up with the rotation, and never clamps the elevation: the picture may roll and cross the pole. A step whose eye sits on the anchor is refused whole. |
 | C9 | An orientation command accepts only a `ViewOrientation` whose eye direction and up are finite unit perpendicular vectors; it preserves orbit centre, distance, projection and orthographic window, derives the pole azimuth from the target up, and is refused whole when invalid. |
@@ -277,7 +290,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 |---|---|---|---|
 | P1 | A parallel picture has no eye depth to speak of | A zoom written as an eye move changes nothing a user can see, and a window derived from the eye cannot zoom in while the eye is clamped outside the content | Write the projection, not the eye: `camera-orthographic-zoom` is the operation, `clampEyeOutsideBounds` is clipping only |
 | P2 | An off-centre window is legal | Deriving the window from the aspect and the distance silently centres it, which breaks a tiled view or one eye of a stereo pair | `CameraTest` and `CameraManipulatorTest.AnAuthoredOffCentreOrthographicWindowSurvivesGestures` assert the bounds verbatim |
-| P3 | A picked anchor nearer than the zoom step | The anchor crosses the eye; its "picture position" mathematically mirrors to the wrong side and the rig slides the wrong way | The perspective zoom clamps the new distance so the anchor stays in front of the near plane |
+| P3 | A picked anchor nearer than the zoom step | The anchor would cross the eye; its "picture position" mathematically mirrors to the wrong side and the rig slides the wrong way | The picked point is pinned only while it stays in front of the near plane (its depth after the step is `factor × depth`); a zoom-in step that would take it into the near plane drops the pin and dollies through the surface (`C4`, `T21`) |
 | P4 | The wheel factor is a ratio, not a length | A step in world units does not ease: it is too fast close up and too slow far out, and it cannot be retuned by a factor | `WheelZoomsByARatioAndNotByALength` compares two orbit distances |
 | P5 | `ScrollEvent` may carry an unfilled position | A host that leaves `x`/`y` at zero anchors the zoom at the picture's top-left corner | The Qt host fills it; a different host states the centre itself |
 | P6 | A degenerate direction | A camera looking along the world up has no pitch axis, and a camera whose up is parallel to its view has no right axis | `lookRotate` refuses the pitch step, `pan` falls back to the manipulator's own basis |
@@ -301,6 +314,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 | D9 | Rotate about the orbit centre only, leaving the press anchor as a pan/zoom reference | The grabbed point slides away under the cursor, which reads as the model moving under the mouse instead of turning about the point the user grabbed; the pivot rotation keeps the anchor pinned while preserving the level horizon and elevation clamp (`2.11`). |
 | D10 | Level a rolled camera about the eye while pivoting about an off-centre anchor | Rotating the camera up about the eye moves an off-centre anchor on screen; levelling the whole rig about the view axis through the anchor keeps the anchor pinned while restoring the level horizon (`2.11`). |
 | D11 | Build an orientation target by accumulating `orbit()` deltas | Accumulated angles drift, and the pole has no horizontal eye vector to fix the azimuth; keep the exact `ViewOrientation` value and set it in `orientTo()` (`2.14`, `P10`). | `../decisions/ADR-2026-12-27-view-cube-is-navigation-chrome.md` |
+| D12 | Stop the perspective zoom at the picked surface, or make stop-versus-pass-through an option/mode | It dead-ends the wheel with the cursor resting on a model (`C4`) and turns a camera scale into a collision rule; no mainstream tool offers that switch, and the standard preferences (anchor on cursor, step, minimum distance) are already here (`2.3`, `G8`). |
 
 ## 8. Tests and Acceptance
 
@@ -326,6 +340,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 | T18 | A manipulator starts in the preference and follows it while it lives; a write of the value the process already has raises nothing | `CameraManipulatorTest.ThePreferenceSeedsEveryManipulatorAndIsFollowedWhileItLives` |
 | T19 | Orientation targets are canonicalised, invalid pairs are refused, and `orientTo` preserves centre, distance, projection and orthographic window | `ViewOrientationTest.TheFactoryNormalizesAndRefusesDegeneratePairs`, `OrbitCameraManipulatorTest.OrientToPreservesCentreDistanceAndProjection`, `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
 | T20 | A rolled camera is levelled by a canonical target; both poles keep +Y up; the command is mode-independent | `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
+| T21 | A perspective wheel zoom is about the picked point: its pixel stays and its depth scales by the factor at any depth (before or beyond the orbit centre), a zoom-in reaching the surface dollies through it and stops only at the minimum orbit distance, zoom-out retraces the steps, the perspective clip range follows the orbit distance, and the default floor is one constant | `CameraManipulatorTest.WheelZoomAboutThePickedPointNeverStopsAtTheSurface`, `CameraManipulatorTest.WheelZoomReachesAPickedPointBeyondTheOrbitCentre`, `CameraManipulatorTest.WheelKeepsThePickedPointWhereItWasUnlessDollyToCursorIsOff`, `CameraManipulatorTest.WheelZoomsByARatioAndNotByALength`, `CameraManipulatorTest.TheDefaultOrbitFloorIsAConstant` |
 
 ## 9. Status and Evolution
 
@@ -353,6 +368,15 @@ interactive ViewCube (`graphics-view-cube.md`); the base manipulator refuses, wh
 the viewpoint and derives pole azimuth from the target up. The virtual added to `CameraManipulator` rebuilds external
 subclasses.
 
+2026-12-29: the wheel's zoom-to-cursor is a zoom ABOUT THE PICKED POINT: the point keeps its pixel and its depth scales
+by the notch factor (one magnification at every depth, single or multi-model), the eye scales about it, the orbit centre
+keeps its gap behind the point - or scales about it when the point lies beyond the centre - and a zoom-in reaching the
+surface drops the pin and dollies through it, so the wheel no longer dead-ends at the near plane. The perspective clip
+range follows the orbit distance (near 1% of it, far at least 100× it and never nearer), so a zoom-in is not cut by the
+fitted near plane; a parallel picture's window and clip range stay the camera's. No public signature changed (`T21`);
+an explicit `setMinOrbitDistance` is unchanged, the default floor is the constant 1.2e-4 (the near plane's own floor at
+1% of the distance), and `fitToBox` / `apply()` state the perspective clip range from one rule (`clipRangeFor`).
+
 2026-12-04: `Mode` gained `Trackball` (§2.12) - the free tumble as a mode of the same orbit sphere, with `tumble()`
 as its one verb. `Orbit` remains the default; the enumerator was appended, so existing values and binaries keep their
 meaning, and the press anchor is still the pan / zoom reference in every mode.
@@ -371,8 +395,14 @@ meaning, and the press anchor is still the pan / zoom reference in every mode.
 9.3 **Compatibility**: `CameraManipulator::Mode` lost `Pan` and `Zoom` (§2.5) - a source-breaking change to a public
 enum whose two entries no code compared and no gesture used. `dolly` changed meaning for an orthographic camera from "move
 the eye, which used to rescale the picture" to "scale the window", which is the same user-visible zoom with the eye left
-where clipping wants it. The wheel no longer flies through the content (`D1`).
+where clipping wants it. The wheel no longer flies through the scene as a travel move (`D1`); a zoom-in at a picked
+surface crosses that surface instead (`2.3`).
 
+2026-12-29: a perspective zoom with a picked point no longer multiplies the eye-to-centre distance: the picked point's
+depth scales by the factor and the eye scales about the point (`2.3`, `C4`); the parallel zoom and the un-anchored
+dolly are unchanged. A host that reads `orbitDistance()` after a pinned zoom sees the distance the new rule produced,
+and the manipulator now writes the perspective clip range on every `apply()` (near 1% of the orbit distance, far never
+nearer than it was). `fitToScreen` / `fitToBox` still state the same numbers for the fitted distance.
 2026-12-04: the left-drag no longer pins an off-centre press point; it orbits about the orbit centre (the CAD turntable),
 and the press anchor is the pan / zoom reference. (Superseded 2026-12-26: the drag pivots about the press anchor again
 as a level, clamped turntable; see 9.1 and 2.11.)
