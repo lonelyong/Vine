@@ -3432,6 +3432,8 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   tell that trade from a real shortage (`vk-backend.md` 2.23 / `P21`). A refused texture upload is also NOT remembered
   (no "this revision failed" field, unlike `InstanceStream::failed`): it is retried every frame the texture is bound,
   one `VkBuffer` create/destroy and one refused `vkAllocateMemory` each - Z13's asymmetry on the other fill.
+  **Correction (2026-12-29, review 68 / T71 closed)**: a refused texture upload is now remembered per revision in
+  `ContentImages::Impl::FailedUpload` and cleared by a new revision, `releaseTexture` or the unheld sweep.
 
 ## 2026-11-27 - the validation layer runs here, and the first thing it found was a fixture
 
@@ -6312,3 +6314,113 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Actual cause is in brep, not graphics**: OCCT 8.0.2 `BRepMesh` leaves uninitialized `Poly_Triangulation` node
   slots; one garbage node stretches the scene bounding box and breaks shadow-camera framing / view fitting. Fix and
   witnesses: `FaceSanitizer.hpp`, `.ai/design/brep-operations.md` P11, `.ai/memory/loaders.md` (2026-12-29).
+
+## 2026-12-29 — review 68: vk memo identity, failed uploads, batch books, rewind
+
+- **Per-head pipeline memo key**: `ContentPlanner::PipelineLookupKey` now includes draw kind, program `ContentRef`,
+  compatibility pointer, variant, topology, instanced bit and the full `VertexLayoutKey` (geometry channels plus the
+  instance columns; empty for full-screen). The old key omitted the layout and kept one snapshot, so alternating
+  layouts overwrote the entry every command and every lookup reached `ensureContentPipeline`; the layout is now in the
+  key, built in one reused scratch key (`pipeline_key_scratch_`) with no per-command vector allocation. A failed
+  recipe is memoized too (`PipelineMemoEntry::failure/why`).
+- **Program failures**: `ProgramEntry::failure` stores the failed compile's sentence and `ensureProgram` writes it on
+  every later lookup; `buildPipeline` remembers `StageMissing` and `DriverRefused` through one `rememberRefusal` body
+  (both joined into `program_pipelines`, cleared on program withdrawal). `resolveProgram` memoizes both success and
+  failure per head (`ProgramMemoEntry`).
+- **Full-screen memo**: `planFullscreen` now takes `FrameHead&` and calls `openHead(head)`; both the caller's fragment
+  program and the engine full-screen vertex stage go through `resolveProgram`, and `resolveFullscreenPipeline` uses the
+  same per-head pipeline memo (key has draw kind Fullscreen).
+- **Dead `PipelineKey` fields removed**: `depth_sampleable`, `sampled_color_count`, `sampled_depth_count` were always
+  false/0 and never read; removed from header, equality/hash and audit text.
+- **Upload batch books persist**: `ContentImages` and `StreamCache` keep a driver's batch book across frames
+  (`batchCompleted`/`batchAbandoned` clear contents, not the map entry). `ContentCaches::closeUploadBatch` now drops
+  both units (`ContentGeometry::closeBatch` -> `StreamCache::closeBatch`) and `Progress::batch_books` counts books.
+  This fixes the docs/code contradiction that a batch is a driver book opened on scratch creation, not per frame.
+- **T71 closed — refused texture upload is remembered per revision**: `ContentImages::Impl::FailedUpload` holds a weak
+  source and the sentence keyed by `ContentRef`; `viewFor` checks it before any allocation and returns the same `why`
+  without building image/memory/view/staging. A new revision, `releaseTexture` (the explicit retry door) or
+  `sweepUnheldTextures` clears the row. `ARefusedTextureUploadRecordsNothing...` now expects the refused revision to
+  stay refused until `releaseContent(texture)`; `VkContentImagesTest.ARefusedUploadIsRememberedUntilReleaseOrNewRevision`
+  pins new-revision and release retries.
+- **Failed-frame rewind order**: `FrameDriver::rewindUnrunFrame` restores `moved_layouts` in reverse FIRST, then resets
+  this frame's own targets, so a target written and later sampled in the same failed frame stays `Undefined` (the old
+  order restored the logged intermediate attachment layout over it). Witness:
+  `VkContentDrawTest.AFailedFrameThatSamplesItsOwnTargetLeavesItUndefined`.
+- **Tests**: `test_vk` **388 cases / 56 suites** (386 passed, 2 environment skips in the last run: allocator did not
+  hand a withdrawn address back), `cmake --build build --target test_vk` clean; no public SDK or backend ABI change.
+
+## 2026-12-29 — review 69: vk geometry refusals, one vertex-layout recipe, failed-screen uploads, unparked target release
+
+- **Geometry refusals keep their cause**: `GeometryEntry::failure` stores the fill refusal's sentence; `failGeometry`
+  copies it and `ensureGeometry` returns the same `why` on a later frame's `Build` lookup. `FrameAdmissions` now
+  holds `GeometryAnswer{entry, failure}` in its resolved-geometry memo (`failureOf` / `noteRefused`), and every
+  refusal path (Use repair, Build, Copy) stores it, so later commands of one head neither ask the residency table nor
+  lose the sentence. `VkResidencyTest.AFailedRepublishDoesNotLeaveTheGeometryKeyResident` pins the sentence and the
+  no-second-claim repeat; backlog `T101`'s cause half is landed, the retry-on-pool-move half stays trigger-gated.
+- **One vertex-layout recipe**: `fillVertexLayout(geometry, instanced, out)` in `DrawState` owns the channel and
+  instance-column rule. `ContentPlanner::resolveContentPipeline` fills its memo key with it, and
+  `ContentPrograms::ensureContentPipeline` now takes that `VertexLayoutKey` (no `GeometryDescription` dependency)
+  instead of deriving the layout a second time; `ContentProgramsTest.TheVertexLayoutRecipeCarriesGeometryChannelsAndInstanceColumns`
+  pins the slots and the in-place clear.
+- **Failed full-screen recipes upload nothing**: `FrameDriver::resolveFrameHead` no longer calls
+  `resolveFrameTextures` / `resolveImports` when `planFullscreen` returned false, and `ContentDraw::recordFullscreen`
+  checks `plan.pipeline == VK_NULL_HANDLE` before its source/stand-in checks, so a refused recipe does not upload
+  stand-ins or imported textures or emit a spurious `StandInMissing`. Witness:
+  `VkContentDrawTest.AFailedFullscreenRecipeUploadsNoImportsOrStandIns`.
+- **Unparked target table release**: `TargetTable::release` with no park seam now calls `destroyTarget` on the
+  removed record instead of only dropping its `shared_ptr`, matching the `open` contract and freeing its images/views
+  and pool slices. Witness: `VkContentDrawTest.AnUnparkedTargetTableDestroysAReleasedRecordAtOnce`.
+- **Tests**: `test_vk` **391 cases / 56 suites** (389 passed, 2 environment skips in the last run), `test_vk` target
+  rebuilt clean; no public SDK API or backend ABI change (internal headers only).
+
+## 2026-12-29 — review 70: vk backend keys, resolve bounds and window edges
+
+- **Pipeline memo compatibility is a value**: `ContentPlanner::PipelineLookupKey` stores `RenderPassCompatibility` by
+  value (hashed by value) and `PipelineMemoEntry` no longer keeps a second compatibility snapshot; two target records
+  with the same attachment shape share one per-head pipeline row, while a build for one shape cannot alias another.
+  Witness: `VkUniformRingTest.TwoTargetsWithOneShapeShareOnePipelineMemoEntry`.
+- **Full-screen imports are bounded before upload**: `ContentDraw::FullscreenSource::fromTarget` is the one target
+  picture-set rule (colours plus readable depth while the ABI has a slot); `FrameDriver::resolveFrameHead` skips
+  stand-ins/imports when the source is absent, unreadable or over-wide, and passes the free-binding count to
+  `ContentPlanner::resolveImports(inputs, slot_capacity, ...)`. Import declarations past capacity report
+  `vk.content.screen_import_skipped` without uploading a texture. Witnesses:
+  `VkContentDrawTest.AFullscreenDrawWithoutABuiltSourceUploadsNoImports` and
+  `AFullscreenImportTheSourceLeavesNoBindingForUploadsNothing`.
+- **Cache-file writes are never delete-first**: `PipelineCacheFile::write` replaces the target with
+  `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` on Windows and atomic `rename` on POSIX; a failed
+  replacement removes only the temporary file, leaving any existing path intact. Witness:
+  `VkPipelineCacheFileTest.AFailedReplacementLeavesTheExistingPathAlone`.
+- **Descriptor-set cache keys name the whole value**: `SetKey` now includes each slot's `imageLayout` and the uniform
+  `ring_buffer` beside views/samplers/shadow pair/layout kind. Witness:
+  `VkFrameScratchTest.ASetKeyIncludesTheImageLayout`.
+- **Resolve store policy is per attachment**: `DynamicRendering::beginRendering` downgrades a colour or depth
+  attachment to `DontCare` only when that attachment's actual resolve view is non-null; a picture role with a null view
+  still stores. Witnesses: `AttachmentOpsTest.AColourWithoutAResolveViewKeepsItsStore` and
+  `ADepthWithoutAResolveViewKeepsItsStore`.
+- **Borrowed drivers measure timestamps**: `FrameDriver::createScratch` creates a driver's `2`-query timestamp pool when
+  `queueWritesTimestamps(owner_.timestamp_valid_bits, owner_.timestamp_period)`, so every borrowed driver answers the
+  `GpuTimings` feature. Witness: `VkPassTimingTest.ABorrowedDriverReportsItsOwnFrameTiming`.
+- **Target build/resize failures are episodes**: `TargetTable::BuildCause` gains `BuildFailed` / `ResizeFailed`;
+  failures go through `refuseTarget`'s `ReportOnce` episode and are re-armed by a successful build/resize, instead of
+  emitting `vk.target.build_failed` / `vk.target.resize_failed` on every ensure. Witness:
+  `VkMemoryFailureTest.ARepeatedTargetBuildFailureReportsOncePerEpisode`.
+- **Contract docs corrected**: `ShaderCompiler` says `out` is cleared on failure (matching implementation and
+  `VertexInputTest`); `FrameTimeline` no longer claims an open frame holds back the submission completion watermark
+  (retirement is dated by `SubmissionTimeline` and named shares).
+- **Probe bring-up failures are real failures**: `DeviceWindows::createSurfaces` / `attachSurfaces` return false for a
+  Probe session whose promised surface cannot be created or attached (reporting `InitFailed` error and failing
+  `initialize()`), while Handle sessions keep warning + off-screen degradation.
+- **Pipeline cache loaded bytes mean handed over**: `DeviceCore::SessionOpen::finishBooks` records
+  `loaded_bytes = preload_handed ? initial_pipeline_cache_.size() : 0`, so a session failing before
+  `vkCreatePipelineCache` does not report loaded bytes beside `preload_handed == false`.
+- **A live lender keeps its own attachable depth picture**: `TargetTable::ensureLocked` scans the live records'
+  `depth_lender` edges under the map lock when a rebuild would stop this target owning an attachable picture
+  (becoming a borrower, dropping its depth, or declaring a multisampled depth unread) and refuses with
+  `vk.target.borrow_source_in_use` (one `ReportOnce` episode) when one points at it, so its borrower keeps a non-null
+  attachment and no chain reaches a new source. Witnesses:
+  `VkContentTargetTest.ALenderWithALiveBorrowerCannotBecomeABorrower` and
+  `ALiveBorrowerKeepsItsLendersOwnedDepthPicture`.
+- **Backlog left trigger-gated**: `T125` (`WindowTarget::setWindowHandle` waits outside the device gate; acquire
+  mishandles `VK_ERROR_SURFACE_LOST_KHR`) and `T126` (XCB reconnect closes a connection live surfaces still name).
+- **Tests**: `test_vk` **402 cases / 56 suites** (400 passed, 2 environment skips in the last run), all gates green; no
+  public SDK API or backend ABI change (internal headers only).

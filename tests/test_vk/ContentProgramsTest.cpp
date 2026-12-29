@@ -22,6 +22,7 @@
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/ProgramVariant.hpp>
@@ -193,6 +194,33 @@ void main()
 
 } // namespace
 
+TEST(VkContentProgramsTest, TheVertexLayoutRecipeCarriesGeometryChannelsAndInstanceColumns)
+{
+    // ONE DERIVATION FOR THE FRAME-HEAD MEMO AND THE PERSISTENT PIPELINE KEY: every non-empty geometry channel in
+    // binding order, then the four instance-matrix columns when the draw reads an instance stream; refilling clears
+    // the reusable key in place.
+    const sptr<const vn::graphics::GeometryDescription> description = makeGeometry()->description();
+    ASSERT_NE(description, nullptr);
+
+    vn::backend_vk::VertexLayoutKey layout;
+    vn::backend_vk::fillVertexLayout(*description, false, layout);
+    ASSERT_EQ(layout.attributes.size(), 1U);
+    EXPECT_EQ(layout.attributes.front().location, 0U);
+    EXPECT_EQ(layout.attributes.front().components, 3U);
+
+    vn::backend_vk::fillVertexLayout(*description, true, layout);
+    ASSERT_EQ(layout.attributes.size(), 1U + vn::graphics::kInstanceMatrixColumns);
+    const std::uint32_t first_instance =
+        vn::graphics::attributeLocation(vn::graphics::VertexAttribute::InstanceModel);
+    for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
+        EXPECT_EQ(layout.attributes[1U + column].location, first_instance + column);
+        EXPECT_EQ(layout.attributes[1U + column].components, 4U);
+    }
+
+    vn::backend_vk::fillVertexLayout(*description, false, layout);
+    EXPECT_EQ(layout.attributes.size(), 1U) << "a refilled layout kept the previous instance columns";
+}
+
 TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
 {
     // `buildPipeline` returned null on a driver refusal without remembering it, so a pipeline key the
@@ -208,6 +236,8 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
     ASSERT_NE(description, nullptr);
     const sptr<const vn::graphics::GeometryDescription> geometry_description = makeGeometry()->description();
     ASSERT_NE(geometry_description, nullptr);
+    vn::backend_vk::VertexLayoutKey layout;
+    vn::backend_vk::fillVertexLayout(*geometry_description, false, layout);
 
     ContentLock                      content_lock;
     const ContentLock::Lock          held = content_lock.lock();
@@ -225,7 +255,7 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
                       const ContentPrograms::ProgramEntry&          fragment) {
         return programs.ensureContentPipeline(fragment,
                                               description->ref(),
-                                              geometry_description,
+                                              layout,
                                               ProgramVariant{},
                                               false,
                                               shape,
@@ -280,6 +310,90 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
     EXPECT_EQ(failed(compatibility(), retry_failure, retry_why, *recompiled), nullptr);
     EXPECT_EQ(retry_failure, ContentPrograms::PipelineFailure::DriverRefused);
     EXPECT_EQ(g_fake.pipeline_attempts, 3U) << "a withdrawn program kept its refused pipeline key";
+
+    programs.destroy();
+}
+
+TEST(VkContentProgramsTest, AFailedCompileAndAMissingStageKeepTheirReason)
+{
+    // A remembered failed compile used to answer null without writing `why`, so every later frame reported the generic
+    // "could not be compiled" instead of the glslang / stage-list cause. The row keeps its sentence now. A pipeline
+    // whose program is missing a stage is likewise remembered per key as StageMissing, with its exact sentence.
+    g_fake                 = {};
+    VolkDeviceTable table  = fakeDeviceTable();
+    const VkDevice  device = nextHandle<VkDevice>();
+
+    ContentLock             content_lock;
+    const ContentLock::Lock held = content_lock.lock();
+    ContentPrograms         programs;
+    ASSERT_TRUE(programs.create(table, device, {}, held));
+
+    auto compute_only = vn::make_shared<ShaderProgram>();
+    compute_only->setName(String(u8"vk_compute_only_program"));
+    compute_only->addStage(ShaderStage{ ShaderStageType::Compute, String(u8"#version 450\nvoid main() {}\n"), String(u8"main") });
+    const sptr<const vn::graphics::ShaderProgramDescription> compute_description = compute_only->description();
+    ASSERT_NE(compute_description, nullptr);
+
+    String first_why;
+    EXPECT_EQ(programs.ensureProgram(compute_description, ProgramVariant{}, first_why, held), nullptr);
+    ASSERT_FALSE(first_why.empty());
+    String second_why;
+    EXPECT_EQ(programs.ensureProgram(compute_description, ProgramVariant{}, second_why, held), nullptr);
+    EXPECT_EQ(second_why, first_why) << "a remembered failed compile lost its reason";
+    EXPECT_EQ(g_fake.modules_created, 0U) << "a refused compile created a shader module";
+
+    auto fragment_only = vn::make_shared<ShaderProgram>();
+    fragment_only->setName(String(u8"vk_fragment_only_program"));
+    fragment_only->addStage(ShaderStage{ ShaderStageType::Fragment,
+                                         String(u8R"(#version 450
+layout(location = 0) out vec4 out_color;
+void main() { out_color = vec4(1.0); }
+)"),
+                                         String(u8"main") });
+    const sptr<const vn::graphics::ShaderProgramDescription> fragment_description = fragment_only->description();
+    ASSERT_NE(fragment_description, nullptr);
+
+    String                               fragment_why;
+    const ContentPrograms::ProgramEntry* fragment = programs.ensureProgram(fragment_description, ProgramVariant{}, fragment_why, held);
+    ASSERT_NE(fragment, nullptr) << fragment_why.as_std_str();
+
+    const sptr<const vn::graphics::GeometryDescription> geometry = makeGeometry()->description();
+    ASSERT_NE(geometry, nullptr);
+    vn::backend_vk::VertexLayoutKey layout;
+    vn::backend_vk::fillVertexLayout(*geometry, false, layout);
+
+    ContentPrograms::PipelineFailure first_failure{ ContentPrograms::PipelineFailure::DriverRefused };
+    String                           first_pipeline_why;
+    EXPECT_EQ(programs.ensureContentPipeline(*fragment,
+                                             fragment_description->ref(),
+                                             layout,
+                                             ProgramVariant{},
+                                             false,
+                                             compatibility(),
+                                             Topology::Triangles,
+                                             first_pipeline_why,
+                                             first_failure,
+                                             held),
+              nullptr);
+    EXPECT_EQ(first_failure, ContentPrograms::PipelineFailure::StageMissing);
+    EXPECT_FALSE(first_pipeline_why.empty());
+
+    ContentPrograms::PipelineFailure second_failure{ ContentPrograms::PipelineFailure::DriverRefused };
+    String                           second_pipeline_why;
+    EXPECT_EQ(programs.ensureContentPipeline(*fragment,
+                                             fragment_description->ref(),
+                                             layout,
+                                             ProgramVariant{},
+                                             false,
+                                             compatibility(),
+                                             Topology::Triangles,
+                                             second_pipeline_why,
+                                             second_failure,
+                                             held),
+              nullptr);
+    EXPECT_EQ(second_failure, ContentPrograms::PipelineFailure::StageMissing);
+    EXPECT_EQ(second_pipeline_why, first_pipeline_why);
+    EXPECT_EQ(g_fake.pipeline_attempts, 0U) << "a missing stage must never reach the driver";
 
     programs.destroy();
 }

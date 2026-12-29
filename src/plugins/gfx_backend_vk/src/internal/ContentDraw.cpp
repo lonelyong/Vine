@@ -15,6 +15,7 @@
 #include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
+#include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/graphics/DrawAbi.hpp>
 #include <vine/graphics/LightAbi.hpp>
 #include <vine/graphics/MaterialAbi.hpp>
@@ -431,6 +432,18 @@ void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
     std::memcpy(bytes + scratch_.shadowOffset(), &shadow, sizeof(shadow));
 }
 
+ContentDraw::FullscreenSource ContentDraw::FullscreenSource::fromTarget(const TargetObjects& target) noexcept
+{
+    FullscreenSource source;
+    source.views = target.color_views;
+    // THE DEPTH PICTURE IS PART OF THE PICTURE SET WHILE THE ABI HAS A SLOT LEFT FOR IT: a borrowed depth owns no
+    // sampleable picture (`depthPictureView` is null), and an unread multisampled depth owns no resolve picture.
+    if (target.desc.sampled_depth && target.color_views.size() < kFullscreenSamplerBindings) {
+        source.depth_view = target.depthPictureView();
+    }
+    return source;
+}
+
 ContentDraw::DrawScope ContentDraw::DrawScope::forPass(const VkCommandBuffer         commands,
                                                       const VkExtent2D              extent,
                                                       const FrameHead&              head,
@@ -781,6 +794,11 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
                    vn::String(u8"vk: a scene draw reached the full-screen path (it has its own record)"));
         return;
     }
+    // THE HEAD'S REFUSAL IS THE DRAW'S REFUSAL: a plan without a pipeline was already reported by the frame loop, and a
+    // refused draw needs neither a stand-in nor a source - return before validating what it will never bind.
+    if (plan.pipeline == VK_NULL_HANDLE) {
+        return;
+    }
     // A DEPTH-ONLY SOURCE IS A SOURCE: it has no colour views, but its readable depth picture occupies
     // binding 0 below. Only a source with neither a colour picture nor a depth picture names nothing to sample.
     if (source.views.empty() && source.depth_view == VK_NULL_HANDLE) {
@@ -793,10 +811,6 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::StandInMissing),
                    vn::String(u8"vk: the 1x1 stand-in every absent texture slot binds could not be made"));
-        return;
-    }
-    // THE HEAD'S REFUSAL IS THE DRAW'S REFUSAL: a plan without a pipeline was already reported by the frame loop.
-    if (plan.pipeline == VK_NULL_HANDLE) {
         return;
     }
     const vn::graphics::ResolvedCommandState& resolved = plan.resolved;

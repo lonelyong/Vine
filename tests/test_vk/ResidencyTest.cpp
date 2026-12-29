@@ -963,9 +963,31 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
     EXPECT_EQ(refused.first - refused_before.first, baseline_dependencies) << "the refused upload left a command naming the image it let go";
     EXPECT_EQ(refused.second - refused_before.second, baseline_barriers) << "the refused upload left a barrier naming the image it let go";
 
-    // AND THE SAME FRAME WITH THE POOL WORKING AGAIN spends exactly the upload's own two barriers on top (UNDEFINED ->
-    // TRANSFER_DST, then TRANSFER_DST -> SHADER_READ_ONLY) - which is what the numbers above are read against.
+    // THE REFUSED REVISION IS REMEMBERED (T71): another frame naming the same texture revision pays no image/memory/view
+    // build and asks the pool for no block again; it reports the same remembered reason through the episode rule.
+    const int after_first = refusals;
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, textured))), PresentOutcome::Skipped);
+    EXPECT_EQ(refusals, after_first) << "the refused texture upload was retried on the next frame (T71)";
+    {
+        const FrameReport repeated = backend->frameReport();
+        ASSERT_TRUE(repeated.uploads.has_value());
+        EXPECT_EQ(repeated.uploads->texture_uploads, 0U);
+    }
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U) << "the remembered refusal should keep the episode at one report";
+
+    // EVEN WITH THE POOL WORKING AGAIN the remembered revision stays refused: the retry trigger is a new revision or
+    // the host's explicit releaseContent(Texture), exactly as a refused stream upload retries on a new revision.
     device->setMemoryBlockCreator({});
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, textured))), PresentOutcome::Skipped);
+    EXPECT_EQ(refusals, after_first) << "a recovered pool did not retroactively clear the remembered refusal";
+    {
+        const FrameReport still_refused = backend->frameReport();
+        ASSERT_TRUE(still_refused.uploads.has_value());
+        EXPECT_EQ(still_refused.uploads->texture_uploads, 0U) << "the refused upload was remembered as done";
+    }
+
+    // RELEASING THE TEXTURE IS THE RETRY DOOR: the slot then uploads, records its two barriers and samples blue.
+    ASSERT_TRUE(backend->releaseContent(texture.get()));
     const auto filled_before = recorded();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, textured))), PresentOutcome::Skipped);
     const auto filled = recorded();

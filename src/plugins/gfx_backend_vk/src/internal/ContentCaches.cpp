@@ -296,6 +296,7 @@ void ContentCaches::closeUploadBatch(const ContentBatchId batch) noexcept
 {
     const ContentLock::Lock held = lock();
     images_.closeBatch(batch, held);
+    geometry_.closeBatch(batch, held);
 }
 
 bool ContentCaches::hasPendingUploads(const ContentBatchId batch) const

@@ -759,6 +759,13 @@ TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
     ASSERT_NE(next_commands, VK_NULL_HANDLE);
     vn::String remembered_why;
     EXPECT_EQ(geometry.ensureGeometry(malformed, third, next_commands, 3U, remembered_why, held, nullptr), nullptr);
+    EXPECT_EQ(remembered_why, refusal) << "the remembered geometry refusal lost its sentence";
+    const std::uint64_t claims_after_first = geometry.residency().numbers().claims;
+    vn::String         repeated_why;
+    EXPECT_EQ(geometry.ensureGeometry(malformed, third, next_commands, 3U, repeated_why, held, nullptr), nullptr);
+    EXPECT_EQ(repeated_why, refusal) << "a second command in one head lost the remembered sentence";
+    EXPECT_EQ(geometry.residency().numbers().claims, claims_after_first)
+        << "a second command in one head asked the residency table again";
     ASSERT_EQ(fixture.table.vkEndCommandBuffer(next_commands), VK_SUCCESS);
     EXPECT_EQ(geometry.residency().stateOf(description->ref()), vn::backend_vk::ResidencyClaims::State::Absent);
     EXPECT_EQ(geometry.progress(held).stream_builds, 1U) << "the remembered refusal uploaded the stream again";
@@ -824,4 +831,50 @@ TEST(VkResidencyTest, ReleasingABufferCancelsItsPendingStreamCopy)
     geometry.batchCompleted(2U, held);
     EXPECT_EQ(geometry.progress(held).streams_live, 1U);
     EXPECT_EQ(geometry.progress(held).stream_bytes_live, 36U);
+}
+
+TEST(VkResidencyTest, AStreamBatchBookIsReusedAcrossFramesAndDroppedByCloseBatch)
+{
+    // The stream cache's batch book belongs to the frame driver too: a completed frame clears its pending copies and
+    // staging but keeps the book for the driver's next frame, and closeBatch is what removes it. `batch_books` is the
+    // witness; erasing the book at batchCompleted forced a fresh map for every driver frame.
+    GeometryDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::ContentLock             content_lock;
+    vn::backend_vk::ContentGeometry         geometry;
+    const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, held));
+
+    const auto make_shape = [] {
+        auto shape = vn::make_shared<Geometry>();
+        shape->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
+        shape->bumpRevision();
+        return shape;
+    };
+    const sptr<Geometry> shapes[3]{ make_shape(), make_shape(), make_shape() };
+
+    const auto frame = [&](const sptr<Geometry>& shape, const vn::backend_vk::ContentBatchId batch, const std::uint64_t session) {
+        vn::backend_vk::FrameAdmissions admissions(session);
+        const VkCommandBuffer           commands = fixture.beginCommand();
+        ASSERT_NE(commands, VK_NULL_HANDLE);
+        String why;
+        ASSERT_NE(geometry.ensureGeometry(shape->description(), admissions, commands, batch, why, held, nullptr), nullptr) << why.as_std_str();
+        ASSERT_EQ(fixture.table.vkEndCommandBuffer(commands), VK_SUCCESS);
+        geometry.batchCompleted(batch, held);
+        admissions.publishAll();
+        admissions.clear();
+    };
+
+    frame(shapes[0], 1U, 1U);
+    EXPECT_EQ(geometry.progress(held).batch_books, 1U);
+    frame(shapes[1], 1U, 2U);
+    EXPECT_EQ(geometry.progress(held).batch_books, 1U) << "the next frame built a second book for one driver";
+
+    geometry.closeBatch(1U, held);
+    frame(shapes[2], 2U, 3U);
+    EXPECT_EQ(geometry.progress(held).batch_books, 2U) << "closeBatch did not drop the driver's stream book";
+    EXPECT_EQ(geometry.progress(held).streams_live, 3U);
 }

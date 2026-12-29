@@ -521,6 +521,34 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         decision.action = TargetAction::Rebuild;
         decision.reason = RepairReason::None;
     }
+    // A LIVE BORROW EDGE NAMES THIS RECORD'S OWN DEPTH PICTURE, so a rebuild of the lender must keep one: becoming a
+    // borrower of C (B.built() true through C while B.depthPictureView() is null for A), dropping the depth, or
+    // declaring a multisampled depth unread would leave A attaching nothing and writing the wrong record's layout.
+    // The edge is already the one answer to "who lends this record", so the reverse question is answered by reading
+    // the live records' edges under this map lock; no second book can drift. Only a rebuild that would stop lending
+    // pays the scan.
+    const bool keeps_own_picture = lender == nullptr &&
+                                   wanted.shape.device_depth_format.code != DeviceFormat::kUndefined &&
+                                   (requested_samples <= 1U || wanted.sampled_depth);
+    if (decision.action == TargetAction::Rebuild && !keeps_own_picture) {
+        const TargetObjects* const self = entry->second.get();
+        const bool lent = std::any_of(targets_.begin(), targets_.end(), [self](const auto& item) {
+            const std::shared_ptr<TargetObjects>& record = item.second;
+            return record != nullptr && record.get() != self && record->borrowsDepth() &&
+                   record->depth_lender.lock().get() == self;
+        });
+        if (lent) {
+            refuseTarget(episodes_[BuildCause::BorrowSourceInUse], sink, target, DiagnosticSeverity::Warning,
+                         DiagnosticCategory::UnsupportedRequest, u8"vk.target.borrow_source_in_use",
+                         [] {
+                             return vn::String(u8"vk: a target that another target borrows its depth from cannot become a "
+                                               u8"borrower or rebuild without its own depth picture to lend; drop the "
+                                               u8"borrower's shareDepth first (a borrow chain is not a shared image)");
+                         }, pending);
+            return nullptr;
+        }
+    }
+    episodes_[BuildCause::BorrowSourceInUse].rearm(); // the refusal ended: no rebuild is dropping the picture it lends
     switch (decision.action) {
     case TargetAction::None: return answer(entry->second);
     case TargetAction::Repair:
@@ -531,15 +559,13 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     case TargetAction::ResizeInPlace:
         images.desc = wanted;
         if (!resizeTarget(*device_.table, device_.device, *device_.allocator, images)) {
-            if (sink) {
-                pending = targetDiagnostic(target,
-                                           vn::graphics::DiagnosticSeverity::Error,
-                                           vn::graphics::DiagnosticCategory::TargetBuildFailed,
-                                           u8"vk.target.resize_failed",
-                                           u8"vk: the target's attachments could not be rebuilt at the new extent (see the memory report)");
-            }
+            refuseTarget(episodes_[BuildCause::ResizeFailed], sink, target, DiagnosticSeverity::Error, DiagnosticCategory::TargetBuildFailed,
+                         u8"vk.target.resize_failed",
+                         [] { return vn::String(u8"vk: the target's attachments could not be rebuilt at the new extent (see the memory report)"); },
+                         pending);
             return nullptr;
         }
+        episodes_[BuildCause::ResizeFailed].rearm(); // the attachments exist at the new extent: the condition is over
         return answer(entry->second);
     case TargetAction::Rebuild:
         // The shape changed: the attachments are rebuilt; pipelines are keyed by compatibility, so the ones built for
@@ -551,15 +577,13 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         images.depth_lender        = lender_record;
         images.borrowed_depth_view = lender_view;
         if (!buildTarget(*device_.table, device_.device, *device_.allocator, images)) {
-            if (sink) {
-                pending = targetDiagnostic(target,
-                                           vn::graphics::DiagnosticSeverity::Error,
-                                           vn::graphics::DiagnosticCategory::TargetBuildFailed,
-                                           u8"vk.target.build_failed",
-                                           u8"vk: the off-screen target's attachments could not be built (see the memory report)");
-            }
+            refuseTarget(episodes_[BuildCause::BuildFailed], sink, target, DiagnosticSeverity::Error, DiagnosticCategory::TargetBuildFailed,
+                         u8"vk.target.build_failed",
+                         [] { return vn::String(u8"vk: the off-screen target's attachments could not be built (see the memory report)"); },
+                         pending);
             return nullptr;
         }
+        episodes_[BuildCause::BuildFailed].rearm(); // the attachments exist: the condition is over
         return answer(entry->second);
     }
     return nullptr;
@@ -612,8 +636,12 @@ bool TargetTable::release(const Target target)
         if (park_) {
             park_(std::move(doomed));
         }
-        // NO PARK: the table has no submission timeline to date the release against (a device being torn down drains first), so the
-        // record is simply forgotten - the same answer `destroyTarget` gives an empty record.
+        else if (device_.table != nullptr && device_.allocator != nullptr) {
+            // NO PARK: the table has no submission timeline to date the release against, so the record is destroyed
+            // now - the contract's "empty means destroy at release". Dropping the share alone would leak every image,
+            // view and pool slice the record owns (see TargetObjects).
+            destroyTarget(*device_.table, device_.device, *device_.allocator, *doomed);
+        }
     }
     return true;
 }

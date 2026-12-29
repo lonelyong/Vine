@@ -145,6 +145,8 @@ class VN_BACKEND_VK_API StreamCache final {
         std::uint64_t stream_releases{ 0 }; ///< Stream buffers a release let go, cumulative.
         std::uint32_t streams_live{ 0 };    ///< Uploaded buffers resident NOW.
         std::uint64_t stream_bytes_live{ 0 };
+        /// Driver batch books created, cumulative: one per driver until @ref closeBatch, reused across its frames.
+        std::uint64_t batch_books{ 0 };
     };
 
     /**
@@ -264,6 +266,7 @@ class VN_BACKEND_VK_API StreamCache final {
      *   that already has a live row (a competitor's copy, or a host-written one - equal keys are equal bytes) keeps it
      *   and this copy is retired.
      * - THE STAGING BUFFERS MAY GO NOW: only THIS driver's command buffer named them and its fence has been waited.
+     *   The driver's book itself is kept (empty) for its next frame and dropped only by @ref closeBatch.
      *
      * @param batch The driver whose submission completed (see ContentBatchId).
      */
@@ -276,10 +279,23 @@ class VN_BACKEND_VK_API StreamCache final {
      * - THE PENDING ENTRIES ARE DISCARDED (bindings become holes, buffers parked) so the next frame uploads again: a
      *   frame that never reached the queue left its device-local streams unwritten (`T66`'s rule, for streams).
      * - THE STAGING IS PARKED, NOT DESTROYED: a submit that failed may still have executed part of the command buffer.
+     *   The driver's book itself is kept (empty) for its next frame and dropped only by @ref closeBatch.
      *
      * @param batch The driver whose submission did not complete (see ContentBatchId).
      */
     void batchAbandoned(ContentBatchId batch) noexcept;
+
+    /**
+     * @brief Drops @p batch's own book when its driver goes away.
+     *
+     * @details
+     * - THE BOOK PERSISTS ACROSS FRAMES: `batchCompleted` / `batchAbandoned` clear the pending copies and staging
+     *   buffers while keeping the book's storage; this removes the book itself when the driver's scratch is destroyed.
+     * - Any unproven copy still in the book is abandoned first, so no recorded staging or device buffer leaks.
+     *
+     * @param batch The driver's batch id (see ContentBatchId).
+     */
+    void closeBatch(ContentBatchId batch) noexcept;
 
     /**
      * @brief Gets whether @p batch has a stream copy recorded and not proven yet.

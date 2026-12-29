@@ -586,6 +586,137 @@ TEST(VkUniformRingTest, DistinctTopologiesResolveSeparatePipelinesInOneHead)
     backend->shutdown();
 }
 
+TEST(VkUniformRingTest, AlternatingVertexLayoutsResolveOnePipelineEachPerHead)
+{
+    // THE MEMO KEY INCLUDES THE GEOMETRY LAYOUT. When the key omitted it, two commands alternating two vertex layouts
+    // overwrote the one memo entry's layout snapshot on every command: every lookup was a miss, rebuilt the pipeline
+    // key and reached `ensureContentPipeline` again, so the witness grew with command count instead of distinct
+    // recipes.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>           target   = makeTarget();
+    const sptr<ShaderProgram>          program  = makeProgram();
+    const sptr<vn::graphics::Material> material = vn::make_shared<vn::graphics::Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    const auto geometry_with_channel = [](const std::uint32_t components) {
+        auto geometry = makeTriangle();
+        geometry->addBuffer(4U, vn::graphics::AttributeChannel::packed(std::vector<float>(3U * components, 0.0F), components));
+        geometry->bumpRevision();
+        return geometry;
+    };
+    const sptr<Geometry> first_layout  = geometry_with_channel(2U);
+    const sptr<Geometry> second_layout = geometry_with_channel(4U);
+
+    constexpr std::size_t kCommands = 8U;
+    std::vector<DrawItem> commands;
+    commands.reserve(kCommands);
+    for (std::size_t index = 0U; index < kCommands; ++index) {
+        const sptr<Geometry>& geometry = index % 2U == 0U ? first_layout : second_layout;
+        DrawItem              command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands.push_back(std::move(command));
+    }
+    const FrameDescription frame = drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), vn::graphics::PresentOutcome::Skipped);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.program_resolutions - before.program_resolutions, 1U) << "the two layouts shared one program but resolved it more than once per head";
+    EXPECT_EQ(after.pipeline_resolutions - before.pipeline_resolutions, 2U)
+        << "alternating vertex layouts overwrote one pipeline memo entry instead of keeping one per recipe";
+
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    // A NEW HEAD REBUILDS THE MEMO FOR THE SAME TWO RECIPES: still two, never one per command.
+    const vn::backend_vk::RecordingNumbers second_before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), vn::graphics::PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers second_after = device->recordingNumbers();
+    EXPECT_EQ(second_after.program_resolutions - second_before.program_resolutions, 1U);
+    EXPECT_EQ(second_after.pipeline_resolutions - second_before.pipeline_resolutions, 2U);
+    backend->shutdown();
+}
+
+
+TEST(VkUniformRingTest, TwoTargetsWithOneShapeShareOnePipelineMemoEntry)
+{
+    // THE MEMO KEY'S COMPATIBILITY IS A VALUE, NOT A TARGET RECORD'S ADDRESS: two off-screen targets with the same
+    // attachment shape compile the same pipelines, so one frame drawing into both resolves each recipe once. A
+    // pointer-keyed memo missed on the second target and reached `ensureContentPipeline` again for every draw.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>  first  = makeTarget();
+    const sptr<RenderTarget>  second = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = program;
+    command.program_description  = program->description();
+    command.material             = material;
+    command.material_description = material->description();
+    const auto commands =
+        std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ std::move(command) });
+
+    FrameDescription frame;
+    for (int index = 0; index < 2; ++index) {
+        FrameDescription::Pass entry;
+        entry.pass  = vn::test::framePassForTest();
+        entry.order = index;
+
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+
+        PassDraw pass;
+        pass.target                   = index == 0 ? first.get() : second.get();
+        pass.attachment_policy        = AttachmentPolicy{};
+        pass.attachment_policy->color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+        pass.packets.push_back(std::move(draw));
+        entry.draw = std::move(pass);
+        frame.passes.push_back(std::move(entry));
+    }
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), vn::graphics::PresentOutcome::Skipped);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.program_resolutions - before.program_resolutions, 1U);
+    EXPECT_EQ(after.pipeline_resolutions - before.pipeline_resolutions, 1U)
+        << "two targets of one shape resolved the same pipeline recipe twice";
+    EXPECT_EQ(after.material_packs - before.material_packs, 1U);
+    EXPECT_EQ(after.content_set_reuses - before.content_set_reuses, 1U);
+
+    const ColorReadback first_read = backend->readColorImage(first, 0);
+    ASSERT_TRUE(first_read.ok());
+    EXPECT_EQ(pixelAt(first_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+    const ColorReadback second_read = backend->readColorImage(second, 0);
+    ASSERT_TRUE(second_read.ok());
+    EXPECT_EQ(pixelAt(second_read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+    backend->shutdown();
+}
+
 TEST(VkDeviceClockTest, AFrameReportsItsDeviceTime)
 {
     // THE FRAMEWORK'S `FrameReport::timing` (see FrameTiming): what a frame cost ON THE DEVICE, not on the CPU. This

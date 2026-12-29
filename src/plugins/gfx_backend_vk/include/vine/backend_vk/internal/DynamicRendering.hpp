@@ -182,10 +182,10 @@ constexpr bool resolvesSampleBuffers(const bool multisampled, const bool last_wr
  *   binds to its API. Stating them per attachment is what makes `loadOpOf` / `storeOpOf` the ONE place those facts
  *   become Vulkan enums, instead of a second conditional inside the recorder (`G1` / `G6`).
  * - WHY THE STORE IS STATED AND NOT ASSUMED. This backend keeps every attachment's contents by default, but a
- *   MULTISAMPLED pass resolves into a separate picture: the SAMPLE BUFFERS are then content nothing can read, so
- *   keeping them is pure bandwidth and, on a tiled renderer, a tile flush nobody consumes (`G10`). `beginRendering`
- *   therefore DOWNGRADES a resolved role to `DontCare` - the rule lives where the resolve is known, so a caller
- *   states what IT wants and cannot get the resolve case wrong.
+ *   MULTISAMPLED pass resolves an attachment into a separate picture: that sample buffer is then content nothing can
+ *   read, so keeping it is pure bandwidth and, on a tiled renderer, a tile flush nobody consumes (`G10`).
+ *   `beginRendering` therefore DOWNGRADES each attachment whose resolve view exists to `DontCare` - per attachment,
+ *   so a picture role without a view keeps its store - and the rule lives where the resolve is known.
  * - THE CLEAR VALUE IS PART OF THE ENTRY, but it is read only when `load` is `Clear`: a `Load`/`DontCare` attachment
  *   ignores the field beside it, and `AttachmentPolicy` is where the author states what a Clear writes.
  */

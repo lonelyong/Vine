@@ -10,6 +10,7 @@
 #include <vine/graphics/ContentId.hpp>
 #include <vine/graphics/DepthPolicy.hpp>
 #include <vine/graphics/DrawKind.hpp>
+#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/StateResolution.hpp>
 #include <vine/math/Matrix4x4.hpp>
@@ -23,9 +24,8 @@
  *   change in one layer must only cost that layer:
  *   - IDENTITY (PipelineKey, and the keys under it): changing it means a different GPU object. It may
  *     contain only what a pipeline is actually compiled against - the program and its revision, the
- *     vertex layout, render-pass compatibility, the draw kind and whether a depth texture or a shadow map
- *     is bound. It must NOT contain an extent, a viewport, a matrix, an opacity, a material value or a
- *     data fact.
+ *     vertex layout, render-pass compatibility and the draw kind. It must NOT contain an extent, a viewport,
+ *     a matrix, an opacity, a material value or a data fact.
  *   - DYNAMIC STATE (DynamicState): the state delivered per draw with a `vkCmdSet*` command - depth
  *     test/write/compare, cull, polygon mode, polygon offset, line width and blend. Cheap by construction:
  *     a host's state change costs a command, not a pipeline.
@@ -96,6 +96,21 @@ struct VN_BACKEND_VK_API VertexLayoutKeyHash {
     /** @brief Hashes @p key. */
     std::size_t operator()(const VertexLayoutKey& key) const noexcept;
 };
+
+/**
+ * @brief Fills @p out with the vertex layout one content draw recipe declares (see @ref VertexLayoutKey).
+ *
+ * @details
+ * - ONE RULE, TWO CONSUMERS (`G1` / `G6`): the frame head's per-head pipeline memo keys its recipe on this layout and
+ *   the pipeline cache bakes the same value into the persistent `PipelineKey`. When both derived it separately, a
+ *   channel rule or an instance-column change could update one and leave the other's key naming a different pipeline.
+ * - @p out is cleared in place so a planner's reusable key pays no allocation when the same layout is rebuilt.
+ *
+ * @param geometry  The shape whose non-empty channels state the vertex inputs, in binding order.
+ * @param instanced Whether the recipe also declares the four instance-matrix columns at locations 12-15.
+ * @param out       Receives the layout slots (geometry channels first, then the instance columns when @p instanced).
+ */
+VN_BACKEND_VK_API void fillVertexLayout(const vn::graphics::GeometryDescription& geometry, bool instanced, VertexLayoutKey& out);
 
 /**
  * @brief A device's own format code, opaque to this layer.
@@ -173,12 +188,6 @@ struct VN_BACKEND_VK_API PipelineKey {
     vn::graphics::ContentRef program{};
     VertexLayoutKey         vertex_layout;             // Vertex stream layout.
     RenderPassCompatibility compatibility;             // Target shape the pipeline was compiled against.
-    bool                    depth_sampleable{ false }; // The pass samples the target's depth.
-    std::uint32_t           sampled_color_count{ 0 };  // Colour attachments bound as textures.
-    /// DEPTH textures the pass' inputs bind. A pass whose inputs offer a sampleable depth binds it
-    /// (the engine's contract for a whole-target input), and where a shader reads it is the shader's
-    /// ABI - so "how many depth samplers this pipeline's set has" is identity, like the colours.
-    std::uint32_t sampled_depth_count{ 0 };
 
     /// Which VARIANT of that program this pipeline is compiled for. The core carries it as a NUMBER
     /// because the defines it stands for are the built-in shaders' naming rather than the core's; the ONE spelling of

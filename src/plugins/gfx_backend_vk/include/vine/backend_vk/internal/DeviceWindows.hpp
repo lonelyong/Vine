@@ -268,22 +268,27 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * @brief Creates each target's surface on @p instance (no-op when the session presents nothing).
      *
      * @details
-     * - `createSurface` per target, warning `vk.window.surface_failed` and `stopPresenting()` on the first failure.
+     * - `createSurface` per target. A Probe session PROMISED its window: its failure is an initialization failure and
+     *   answers false. A Handle session warns `vk.window.surface_failed`, calls `stopPresenting()` and continues
+     *   off-screen, because the host may supply another window later.
      *
      * @param instance The instance the surfaces belong to.
+     * @return true when the session may continue; false when a Probe session could not create its surface.
      */
-    void createSurfaces(VkInstance instance);
+    [[nodiscard]] bool createSurfaces(VkInstance instance);
 
     /**
      * @brief Attaches each target to @p device (no-op when the session presents nothing).
      *
      * @details
-     * - `attach` per target, warning `vk.window.attach_failed` through the `attach` episode and `stopPresenting()`
-     *   on the first failure.
+     * - `attach` per target, reporting `vk.window.attach_failed` through the `attach` episode. The same Probe/Handle
+     *   split as @ref createSurfaces: a Probe failure answers false, a Handle failure calls `stopPresenting()` and
+     *   continues off-screen.
      *
      * @param device The Vulkan handles the targets borrow.
+     * @return true when the session may continue; false when a Probe session could not attach its target.
      */
-    void attachSurfaces(const WindowDevice& device);
+    [[nodiscard]] bool attachSurfaces(const WindowDevice& device);
 
     /**
      * @brief Hands out a target for one window (the policy of `Device::createSurfaceTarget()`).

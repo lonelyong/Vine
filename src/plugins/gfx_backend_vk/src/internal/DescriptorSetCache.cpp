@@ -51,13 +51,16 @@ struct DescriptorSetCache::Impl {
         bool                                     fullscreen{ false };
         std::array<VkImageView, kSetSlots>       views{};
         std::array<VkSampler, kSetSlots>         samplers{};
+        std::array<VkImageLayout, kSetSlots>     layouts{};
         VkImageView                              shadow{ VK_NULL_HANDLE };
         VkSampler                                shadow_sampler{ VK_NULL_HANDLE };
+        VkBuffer                                 ring_buffer{ VK_NULL_HANDLE };
 
         bool operator==(const SetKey& other) const noexcept
         {
-            return fullscreen == other.fullscreen && views == other.views && samplers == other.samplers && shadow == other.shadow &&
-                   shadow_sampler == other.shadow_sampler;
+            return fullscreen == other.fullscreen && views == other.views && samplers == other.samplers &&
+                   layouts == other.layouts && shadow == other.shadow && shadow_sampler == other.shadow_sampler &&
+                   ring_buffer == other.ring_buffer;
         }
     };
 
@@ -77,8 +80,12 @@ struct DescriptorSetCache::Impl {
             for (const VkSampler sampler : key.samplers) {
                 mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(sampler)));
             }
+            for (const VkImageLayout layout : key.layouts) {
+                mix(static_cast<std::uint64_t>(layout));
+            }
             mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.shadow)));
             mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.shadow_sampler)));
+            mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.ring_buffer)));
             return hash;
         }
     };
@@ -375,9 +382,10 @@ struct DescriptorSetCache::Impl {
     /** @brief The key a set is cached under (see SetKey). */
     template <std::size_t N>
     static SetKey keyOf(const bool                                 fullscreen,
-                                      const std::array<VkDescriptorImageInfo, N>& slots,
-                                      const VkImageView                            shadow,
-                                      const VkSampler                              shadow_sampler) noexcept
+                        const std::array<VkDescriptorImageInfo, N>& slots,
+                        const VkImageView                            shadow,
+                        const VkSampler                              shadow_sampler,
+                        const VkBuffer                               ring_buffer) noexcept
     {
         static_assert(N <= kSetSlots, "a cached set cannot hold more sampler bindings than SetKey");
         SetKey key;
@@ -385,9 +393,11 @@ struct DescriptorSetCache::Impl {
         for (std::size_t slot = 0; slot < N; ++slot) {
             key.views[slot]    = slots[slot].imageView;
             key.samplers[slot] = slots[slot].sampler;
+            key.layouts[slot]  = slots[slot].imageLayout;
         }
         key.shadow         = shadow;
         key.shadow_sampler = shadow_sampler;
+        key.ring_buffer    = ring_buffer;
         return key;
     }
 
@@ -512,7 +522,7 @@ VkDescriptorSet DescriptorSetCache::contentSetFor(const std::array<VkDescriptorI
                                                   const VkSampler                                            shadow_sampler,
                                                   const VkBuffer                                             ring_buffer)
 {
-    return impl->cachedSet(Impl::keyOf(false, slots, shadow_view, shadow_sampler),
+    return impl->cachedSet(Impl::keyOf(false, slots, shadow_view, shadow_sampler, ring_buffer),
                            [&] { return impl->buildContentSet(slots, shadow_view, shadow_sampler, ring_buffer); });
 }
 
@@ -521,7 +531,7 @@ VkDescriptorSet DescriptorSetCache::fullscreenSetFor(const std::array<VkDescript
                                                      const VkSampler                                                           shadow_sampler,
                                                      const VkBuffer                                                            ring_buffer)
 {
-    return impl->cachedSet(Impl::keyOf(true, slots, shadow_view, shadow_sampler),
+    return impl->cachedSet(Impl::keyOf(true, slots, shadow_view, shadow_sampler, ring_buffer),
                            [&] { return impl->buildFullscreenSet(slots, shadow_view, shadow_sampler, ring_buffer); });
 }
 

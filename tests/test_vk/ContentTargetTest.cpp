@@ -1003,6 +1003,147 @@ TEST(VkContentTargetTest, ABorrowChainAndASelfBorrowAreRefused)
     backend->shutdown();
 }
 
+TEST(VkContentTargetTest, ALenderWithALiveBorrowerCannotBecomeABorrower)
+{
+    // A BORROW EDGE FIXES BOTH ENDS: while A borrows B's depth, B owns the one picture A attaches. Rebuilding B as a
+    // borrower of C makes B.built() true through C while B's borrower A sees a null depth attachment, and A's layout
+    // write would land on C's record. The reverse check refuses B's rebuild until no live target borrows from it.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+    const auto count_refusals = [&reported] {
+        return std::count_if(reported.begin(), reported.end(), [](const vn::graphics::RenderDiagnostic& diagnostic) {
+            return diagnostic.code == vn::String(u8"vk.target.borrow_source_in_use");
+        });
+    };
+
+    const sptr<RenderTarget> source   = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> lender   = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    backend->setRenderTarget(source.get());
+    ASSERT_TRUE(device->targetTable().peek(lender.get()).built);
+    ASSERT_FALSE(device->targetTable().peek(lender.get()).borrowed_depth);
+    ASSERT_TRUE(device->targetTable().peek(borrower.get()).built);
+
+    const std::shared_ptr<vn::backend_vk::TargetObjects> lender_record = device->targetTable().lookup(lender.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> borrower_record = device->targetTable().lookup(borrower.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> source_record = device->targetTable().lookup(source.get());
+    ASSERT_NE(lender_record, nullptr);
+    ASSERT_NE(borrower_record, nullptr);
+    ASSERT_NE(source_record, nullptr);
+    const VkImageView lender_picture = lender_record->depthAttachmentView();
+    ASSERT_NE(lender_picture, VK_NULL_HANDLE);
+    ASSERT_EQ(borrower_record->depthAttachmentView(), lender_picture);
+
+    // THE LENDER IS REWIRED TO BORROW FROM SOURCE WHILE THE BORROWER IS STILL LIVE.
+    lender->shareDepth(depthViewOf(source));
+    backend->setRenderTarget(lender.get());
+    EXPECT_TRUE(device->targetTable().peek(lender.get()).built);
+    EXPECT_FALSE(device->targetTable().peek(lender.get()).borrowed_depth)
+        << "a target another live target borrows from was rebuilt as a borrower";
+    EXPECT_EQ(lender_record->depthAttachmentView(), lender_picture)
+        << "the refused rebuild replaced the picture its live borrower attaches";
+    EXPECT_EQ(borrower_record->depthAttachmentView(), lender_picture)
+        << "the live borrower's depth attachment became null";
+    EXPECT_EQ(count_refusals(), 1) << "the reverse-edge refusal was not reported exactly once";
+
+    // THE SAME REFUSAL IS ONE EPISODE, NOT ONE LINE PER ENSURE.
+    backend->setRenderTarget(lender.get());
+    EXPECT_EQ(count_refusals(), 1) << "a repeated refusal in the same episode was reported again";
+
+    // ONCE THE BORROWER EDGE IS GONE THE LENDER CAN BORROW IN TURN.
+    backend->releaseRenderTarget(borrower.get());
+    backend->setRenderTarget(lender.get());
+    EXPECT_TRUE(device->targetTable().peek(lender.get()).borrowed_depth)
+        << "the lender could not borrow after its borrower was released";
+    ASSERT_NE(device->targetTable().lookup(lender.get()), nullptr);
+    EXPECT_EQ(device->targetTable().lookup(lender.get())->depthAttachmentView(), source_record->depthAttachmentView());
+
+    // RE-OPEN THE EPISODE: make the lender own its depth again, lend to a new borrower, then rewire it to borrow.
+    lender->shareDepth({});
+    backend->setRenderTarget(lender.get());
+    ASSERT_TRUE(device->targetTable().peek(lender.get()).built);
+    ASSERT_FALSE(device->targetTable().peek(lender.get()).borrowed_depth);
+    const sptr<RenderTarget> next_borrower = makeTarget(1, 16, 16);
+    next_borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(next_borrower.get());
+    ASSERT_TRUE(device->targetTable().peek(next_borrower.get()).built);
+    lender->shareDepth(depthViewOf(source));
+    backend->setRenderTarget(lender.get());
+    EXPECT_FALSE(device->targetTable().peek(lender.get()).borrowed_depth);
+    EXPECT_EQ(count_refusals(), 2) << "the reverse-edge episode did not re-arm after the refusal ended";
+
+    backend->setDiagnosticSink({});
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, ALiveBorrowerKeepsItsLendersOwnedDepthPicture)
+{
+    // A LENT LENDER STAYS A LENDER: changing it to a multisampled depth declared unread would remove the single-sample
+    // picture its live borrower attaches, so the rebuild is refused while the borrower still names it.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (backend->capabilities().limits.max_samples < 4U) {
+        backend->shutdown();
+        GTEST_SKIP() << "this device does not offer the four samples this case needs";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const sptr<RenderTarget> lender   = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    ASSERT_TRUE(device->targetTable().peek(borrower.get()).built);
+
+    const std::shared_ptr<vn::backend_vk::TargetObjects> lender_record = device->targetTable().lookup(lender.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> borrower_record = device->targetTable().lookup(borrower.get());
+    ASSERT_NE(lender_record, nullptr);
+    ASSERT_NE(borrower_record, nullptr);
+    const VkImageView lender_picture = lender_record->depthAttachmentView();
+    ASSERT_NE(lender_picture, VK_NULL_HANDLE);
+
+    // A MULTISAMPLED DEPTH DECLARED UNREAD HAS NO PICTURE TO LEND: refused while the borrower is live.
+    lender->setSamples(4);
+    lender->setDepthPromotion(false);
+    backend->setRenderTarget(lender.get());
+    EXPECT_EQ(device->targetTable().peek(lender.get()).shape.samples, 1U)
+        << "the lent lender was rebuilt without the picture its borrower attaches";
+    EXPECT_EQ(lender_record->depthAttachmentView(), lender_picture);
+    EXPECT_EQ(borrower_record->depthAttachmentView(), lender_picture);
+    EXPECT_EQ(std::count_if(reported.begin(), reported.end(), [](const vn::graphics::RenderDiagnostic& diagnostic) {
+                  return diagnostic.code == vn::String(u8"vk.target.borrow_source_in_use");
+              }),
+              1)
+        << "the lender's picture-dropping rebuild was not refused by name";
+
+    // ONCE THE BORROWER IS RELEASED THE REBUILD RUNS AND THE LENDER OWNS ITS NEW PICTURE SHAPE.
+    backend->releaseRenderTarget(borrower.get());
+    backend->setRenderTarget(lender.get());
+    EXPECT_TRUE(device->targetTable().peek(lender.get()).built);
+    EXPECT_EQ(device->targetTable().peek(lender.get()).shape.samples, 4U);
+
+    backend->setDiagnosticSink({});
+    backend->shutdown();
+}
+
 TEST(VkContentTargetTest, ABorrowExtentIsCheckedAgainstTheBuiltLender)
 {
     // The extent check compared the two host declarations, so moving both sizes before the lender rebuilt

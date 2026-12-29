@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 
+#include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentGeometry.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
@@ -31,7 +32,9 @@ VN_BACKEND_VK_NS_BEGIN
  *   commands do not ask the table twice. `Build` is remembered AND its claim kept: `publishAll` publishes it when
  *   the frame completed, and a fill that FAILED never gets here - `ensureGeometry` lets the claim's own destructor
  *   return the key to `Absent`, so a refused fill can never publish itself. `Copy` is a detached entry this object
- *   owns for the rest of the frame.
+ *   owns for the rest of the frame. A REFUSED geometry (Build, Use repair or Copy) is remembered with its sentence
+ *   in the same resolved-geometry memo, so `entryOf` answers null and `failureOf` answers the one reason for every
+ *   later command of that head.
  * - IT HOLDS CLAIMS AND SHARES, NOT POINTERS INTO THE CACHE: a host may release a geometry while this frame is in
  *   flight (R6 allows it), which moves the entry out of the cache's table. A claim is self-contained (a table, a key
  *   and a token), and a borrowed entry is a `shared_ptr` (see @ref borrow), so publishing after such a release is a
@@ -124,8 +127,23 @@ class VN_BACKEND_VK_API FrameAdmissions final {
     /** @brief Gets what this frame already resolved for @p ref, or null (no second table ask). */
     ContentGeometry::GeometryEntry* entryOf(const vn::graphics::ContentRef& ref) const noexcept;
 
+    /**
+     * @brief Gets the refusal sentence this frame remembered for @p ref, or null when @p ref was not refused.
+     *
+     * @details
+     * - A refused geometry is an answer of the frame head too: every later command of the same head receives the same
+     *   sentence without asking the residency table or the cache again.
+     *
+     * @param ref The identity this frame may already have refused.
+     * @return The stored sentence (valid until the next table insert or `clear`), or null when there is no refusal.
+     */
+    const vn::String* failureOf(const vn::graphics::ContentRef& ref) const noexcept;
+
     /** @brief Remembers a `Use` answer: @p entry is the cache's resident entry for @p ref. */
     void noteUsed(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry& entry);
+
+    /** @brief Remembers a refused resolution for @p ref with the sentence later commands of this head receive. */
+    void noteRefused(const vn::graphics::ContentRef& ref, const vn::String& why);
 
     /**
      * @brief Remembers a `Build` answer: @p claim settles at the frame's completion evidence (see the class note).

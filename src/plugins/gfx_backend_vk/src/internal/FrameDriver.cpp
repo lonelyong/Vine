@@ -18,6 +18,7 @@
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
+#include <vine/backend_vk/internal/DeviceChoice.hpp>
 #include <vine/backend_vk/internal/DeviceCore.hpp>
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
@@ -228,6 +229,12 @@ bool FrameDriver::createScratch() noexcept
     // THE IMAGE CACHE MINTS THE BATCH ID (see ContentImages::openBatch): the driver holds the token while its scratch
     // exists, and drops it in destroyScratch() before the scratch goes.
     upload_batch_ = owner_.caches.openUploadBatch();
+    // EVERY DRIVER OWNS ITS OWN TIMESTAMP QUERY POOL: a borrowed driver comes up here, after the device has learned
+    // whether its queue family can write timestamps, so its frames answer the FrameTiming the advertised GpuTimings
+    // feature promises instead of staying disengaged for the session's life.
+    if (queueWritesTimestamps(owner_.timestamp_valid_bits, owner_.timestamp_period)) {
+        (void)ensureTimestampQueries(2U);
+    }
     return true;
 }
 
@@ -748,15 +755,27 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
             }
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
                 FrameHead::DrawPlan& plan = head.beginPlans(packet, 1U).front();
-                (void)planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, resolve_context);
+                if (!planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), head, plan, packet.refusal, resolve_context)) {
+                    continue; // a refused recipe names no draw: do not resolve frame stand-ins or upload its imports
+                }
                 // The destination's stand-in, its sampler and the shadow sampler are frame facts; a full-screen draw
                 // samples the target it names (assembled where the source is), not a material's slots.
                 planner_.resolveFrameTextures(head, packet.refusal, resolve_context);
                 // AND THE PASS' DECLARED IMPORTS: the textures its input list names are uploaded here (a copy may not be
                 // recorded inside a rendering instance) and resolved into `plan.imports`; the recorder places them
-                // after the source's picture set, which is a fact only it holds (see ContentDraw::recordFullscreen).
+                // after the source's picture set. The source record is already claimed for this frame, so the head can
+                // bound the uploads to the bindings that picture set leaves free - and skip them entirely when the
+                // source is absent or too wide, because that recorder will refuse the draw before binding anything.
                 if (pass_head.entry != nullptr) {
-                    planner_.resolveImports(pass_head.entry->inputs, head, plan, packet.refusal, resolve_context);
+                    const std::shared_ptr<TargetObjects>& source_record = pass_head.sources[packet_index];
+                    if (source_record != nullptr && source_record->built()) {
+                        const ContentDraw::FullscreenSource source = ContentDraw::FullscreenSource::fromTarget(*source_record);
+                        if (source.views.size() <= detail::kFullscreenSamplerBindings) {
+                            const std::size_t used = source.views.size() + (source.depth_view != VK_NULL_HANDLE ? 1U : 0U);
+                            const auto        slot_capacity = static_cast<std::uint32_t>(detail::kFullscreenSamplerBindings - used);
+                            planner_.resolveImports(pass_head.entry->inputs, slot_capacity, head, plan, packet.refusal, resolve_context);
+                        }
+                    }
                 }
                 continue;
             }
@@ -1313,17 +1332,7 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
             // the draw.
             ContentDraw::FullscreenSource source{};
             if (const std::shared_ptr<TargetObjects>& source_entry = pass_run.sources[packet_index]; source_entry != nullptr) {
-                source.views = source_entry->color_views;
-                // THE DEPTH PICTURE IS PART OF THE SOURCE'S PICTURE SET (see `ImageSource`: "every colour
-                // attachment, plus its depth while that one is sampleable"), and it takes the binding right after
-                // the colour attachments - when the ABI has a slot left for it (see kFullscreenSamplerBindings).
-                // A borrower's `depthPictureView()` is null (the lender owns that picture), so a borrowed depth
-                // is never bound here. `desc.sampled_depth` is the host's declaration: a single-sampled depth
-                // declared unread still owns an attachment image but is not a sampleable picture (see
-                // RenderTarget::setDepthPromotion), so it is not bound either.
-                if (source_entry->desc.sampled_depth && source_entry->color_views.size() < detail::kFullscreenSamplerBindings) {
-                    source.depth_view = source_entry->depthPictureView();
-                }
+                source = ContentDraw::FullscreenSource::fromTarget(*source_entry);
             }
             recorder_.recordFullscreen(scope, description, packet.plans().front(), source, &refusal, &lights);
         }
@@ -1362,11 +1371,13 @@ void FrameDriver::rewindUnrunFrame() noexcept
     // - AND THE WINDOW'S ACQUIRED IMAGE IS GIVEN BACK, because it was taken from the presentation engine and may not be
     //   re-acquired with the semaphore its acquire signalled (FrameRecording::giveBackWindowImage, which returns the
     //   image and keeps the frame's promise - that promise is what the caller's answer reads).
-    for (const FrameHead::Pass& item : frame_head_.passes()) {
-        // A WINDOW PASS OWES NOTHING HERE: its image is given back below, and the next acquire states its own
-        // starting layout (see PassTarget::rewind).
-        item.target.rewind();
-    }
+    //
+    // ORDER MATTERS: restore the moved-layout log FIRST and reset this frame's own targets SECOND. A target this frame
+    // wrote and later sampled appears in the log with the intermediate attachment layout as its `previous`, so
+    // resetting the targets first and replaying the log would put that intermediate layout back over `Undefined` - a
+    // failed frame would claim an attachment layout for an image the GPU never wrote. Restoring the log first lets the
+    // own-target reset be the last word for every image this frame owns while external sources / lenders keep their
+    // exact pre-frame record.
     const std::vector<MovedLayout>& moved_layouts = recording_.moved_layouts;
     for (auto moved_entry = moved_layouts.rbegin(); moved_entry != moved_layouts.rend(); ++moved_entry) {
         const MovedLayout& moved = *moved_entry;
@@ -1382,6 +1393,11 @@ void FrameDriver::rewindUnrunFrame() noexcept
         else if (moved.color_index < moved.images->color_layouts.size()) {
             moved.images->color_layouts[moved.color_index] = moved.previous;
         }
+    }
+    for (const FrameHead::Pass& item : frame_head_.passes()) {
+        // A WINDOW PASS OWES NOTHING HERE: its image is given back below, and the next acquire states its own
+        // starting layout (see PassTarget::rewind).
+        item.target.rewind();
     }
     recording_.giveBackWindowImage();
 }

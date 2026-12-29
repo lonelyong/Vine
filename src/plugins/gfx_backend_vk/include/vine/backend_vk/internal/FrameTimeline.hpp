@@ -14,12 +14,11 @@
  *   GPU has finished - that is a fact about the QUEUE, and it lives in `SubmissionTimeline`'s submission sequence. Keeping
  *   the two apart is the whole point (`G1`): a frame number is minted when a body STARTS, while completion belongs to
  *   the submission that body becomes, and a device may have several bodies open before either submits.
- * - WHY ONE TIMELINE. Three different things in a backend are deferred to a later frame: a replaced GPU object is
- *   parked until the command buffer that could still name it has been re-recorded, a pass that was not announced this
- *   frame has its view detached, and the load-op variant a bootstrap left behind is swapped back. Each of them, given
- *   its own countdown, can drift from the others - and a frame of drift is exactly the width of the bug class this
- *   design exists to remove ("destroyed an object a submitted command buffer still named", "cleared a target that was
- *   still being read"). So they all read one frame-token timeline.
+ * - WHY ONE TIMELINE. A frame body needs one strictly increasing identity for its lifetime - bookkeeping that outlives
+ *   one call, diagnostics that name the frame, and a way to tell a live token from a stale one. `FrameTimeline` mints
+ *   that identity and tracks which tokens are open; **completion itself belongs to `SubmissionTimeline`**, which dates
+ *   retirement against the submission sequence rather than a frame token (an open frame does not hold the completed
+ *   watermark back).
  * - SEVERAL FRAMES MAY BE OPEN AT ONCE (one per driver). A device that hands out more than one frame driver opens one
  *   frame per driver, and the numbers are MINTED AT OPENING so two open frames never share a number.
  *   `submitted` / `abandoned` close the token they name.
@@ -54,8 +53,10 @@ class VN_BACKEND_VK_API FrameTimeline {
      * @details
      * - EVERY CALL MINTS A NEW NUMBER, so two drivers that open a frame at the same time get two tokens rather than
      *   one. Numbers are strictly increasing, never reused, and independent of how many frames were submitted.
-     * - A caller that opens a frame and never submits or abandons it keeps it OPEN, which is exactly what holds the
-     *   completion watermark back (see SubmissionTimeline): a frame that is still being built may still name parked objects.
+     * - A caller that opens a frame and never submits or abandons it keeps it OPEN until one of those calls spends
+     *   it. That open set is bookkeeping for the frame token, NOT completion evidence: the completion watermark is
+     *   computed from submissions alone (see SubmissionTimeline), while a value a live frame still names is kept alive
+     *   by that frame's own share (`named` in the park seam).
      *
      * @return The token of the frame now open. It stays open until `submitted` or `abandoned` closes it.
      */

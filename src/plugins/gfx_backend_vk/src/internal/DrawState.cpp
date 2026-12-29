@@ -2,7 +2,29 @@
 
 #include <array>
 
+#include <vine/graphics/ShaderAbi.hpp>
+
 VN_BACKEND_VK_NS_BEGIN
+
+void fillVertexLayout(const vn::graphics::GeometryDescription& geometry, const bool instanced, VertexLayoutKey& out)
+{
+    out.attributes.clear();
+    for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
+        if (channel.channel.empty()) {
+            continue;
+        }
+        out.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
+    }
+    if (!instanced) {
+        return;
+    }
+    // THE INSTANCE MATRIX IS FOUR vec4 COLUMNS at locations 12-15 (see ShaderAbi's InstanceModel) and is part of the
+    // recipe's layout: a command that reads it and one that does not are two pipelines.
+    const std::uint32_t first = vn::graphics::attributeLocation(vn::graphics::VertexAttribute::InstanceModel);
+    for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
+        out.attributes.push_back(VertexLayoutSlot{ first + column, 4U });
+    }
+}
 
 bool VertexLayoutKey::operator==(const VertexLayoutKey& other) const noexcept
 {
@@ -39,8 +61,7 @@ bool RenderPassCompatibility::operator==(const RenderPassCompatibility& other) c
 bool PipelineKey::operator==(const PipelineKey& other) const noexcept
 {
     return kind == other.kind && program == other.program && vertex_layout == other.vertex_layout &&
-           compatibility == other.compatibility && depth_sampleable == other.depth_sampleable && sampled_color_count == other.sampled_color_count &&
-           sampled_depth_count == other.sampled_depth_count && variant == other.variant && topology == other.topology;
+           compatibility == other.compatibility && variant == other.variant && topology == other.topology;
 }
 
 bool DynamicState::operator==(const DynamicState& other) const noexcept
@@ -83,9 +104,6 @@ std::size_t PipelineKeyHash::operator()(const PipelineKey& key) const noexcept
     }
     mix(key.compatibility.device_depth_format.code);
     mix(key.compatibility.samples);
-    mix(key.depth_sampleable ? 1U : 0U);
-    mix(key.sampled_color_count);
-    mix(key.sampled_depth_count);
     mix(key.variant);
     mix(static_cast<std::uint64_t>(key.topology));
     return hash;
@@ -104,11 +122,11 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
          { "RenderPassCompatibility",
             "colour formats + depth format (or none) + the same attachments as OPAQUE DEVICE format codes + samples" },
          { "PipelineKey",
-            "program IDENTITY + revision + draw kind (content or full-screen) + vertex layout + compatibility + depth "
-            "sampleability + sampled colour attachment count + sampled DEPTH count + the program VARIANT (the "
-            "defines that change what its text means - the built-in shaders' `#pragma import_defines` line) + the "
-            "primitive TOPOLOGY (a Vulkan dynamic topology may move only within the pipeline's topology class, "
-            "and this engine keeps one pipeline per enum value, so the exact value is compiled in)" },
+            "program IDENTITY + revision + draw kind (content or full-screen) + vertex layout + compatibility + the "
+            "program VARIANT (the defines that change what its text means - the built-in shaders' "
+            "`#pragma import_defines` line) + the primitive TOPOLOGY (a Vulkan dynamic topology may move only within "
+            "the pipeline's topology class, and this engine keeps one pipeline per enum value, so the exact value "
+            "is compiled in)" },
          { "DynamicState",
             "depth test/write/compare + cull + polygon mode + polygon offset + line width + blend - delivered per "
             "draw with set commands" },

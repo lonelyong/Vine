@@ -113,6 +113,18 @@ struct StreamCache::Impl {
      */
     struct StreamBatch final : detail::UploadBatch<StreamKey, StreamEntry, StreamKeyHash> {};
     std::unordered_map<ContentBatchId, StreamBatch> batches;
+    /// Driver batch books created, cumulative (see Progress::batch_books): a persistent book is reused across frames.
+    std::uint64_t batch_books_{ 0 };
+
+    /** @brief Gets the driver's book, creating it on the first upload (the book then survives every frame until closeBatch). */
+    StreamBatch& batchBook(const ContentBatchId batch)
+    {
+        const auto inserted = batches.try_emplace(batch);
+        if (inserted.second) {
+            ++batch_books_;
+        }
+        return inserted.first->second;
+    }
 
     /// The books (see Progress): cumulative builds and releases, plus the live totals maintained at the one place an
     /// entry enters or leaves `streams` - so `progress()` is O(1) rather than a walk of every uploaded buffer on
@@ -226,7 +238,7 @@ struct StreamCache::Impl {
         }
         std::memcpy(mapped, bytes.data(), bytes.size());
         recordCopy(staging_buffer, buffer, static_cast<VkDeviceSize>(bytes.size()), commands, tally);
-        batches[batch].staging.emplace_back(staging_buffer, staging_memory);
+        batchBook(batch).staging.emplace_back(staging_buffer, staging_memory);
         return UploadState::Copied;
     }
 
@@ -282,7 +294,7 @@ struct StreamCache::Impl {
         // A COPY THIS BATCH ALREADY RECORDED IS ITS OWN, though it is not yet anyone else's (see batchCompleted): a
         // frame that reads one buffer twice must not copy it twice, and another driver must not see it before the
         // copy is proven.
-        StreamBatch& book = batches[batch];
+        StreamBatch& book = batchBook(batch);
         if (const auto pending = book.pending.find(key); pending != book.pending.end()) {
             if (pending->second != nullptr && !pending->second->sourceIsStale()) {
                 return pending->second;
@@ -444,7 +456,6 @@ struct StreamCache::Impl {
         }
         book.pending.clear();
         book.destroyStaging([this](VkBuffer& buffer, MemorySlice& memory) { destroyBuffer(buffer, memory); });
-        batches.erase(found);
     }
 
     /**
@@ -465,7 +476,15 @@ struct StreamCache::Impl {
         book.parkStaging([this](VkBuffer buffer, MemorySlice memory) {
             retirement.releaseLater(std::weak_ptr<const void>{}, [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
         });
-        batches.erase(found);
+    }
+
+    /** @brief Drops one driver's book; any unproven work is abandoned first so nothing it recorded is leaked. */
+    void closeBatch(const ContentBatchId batch) noexcept
+    {
+        if (device != VK_NULL_HANDLE && table != nullptr) {
+            batchAbandoned(batch);
+        }
+        batches.erase(batch);
     }
 
     /**
@@ -638,6 +657,7 @@ struct StreamCache::Impl {
         stream_releases_   = 0;
         streams_live_      = 0;
         stream_bytes_live_ = 0;
+        batch_books_       = 0;
     }
 };
 
@@ -728,6 +748,11 @@ void StreamCache::batchAbandoned(const ContentBatchId batch) noexcept
     impl->batchAbandoned(batch);
 }
 
+void StreamCache::closeBatch(const ContentBatchId batch) noexcept
+{
+    impl->closeBatch(batch);
+}
+
 bool StreamCache::hasPendingUploads(const ContentBatchId batch) const noexcept
 {
     return impl->hasPendingUploads(batch);
@@ -769,6 +794,7 @@ StreamCache::Progress StreamCache::progress() const noexcept
     // of one `Buffer` moves. Maintained where `streams` changes, so a frame's report costs O(1), not O(streams).
     out.streams_live      = impl->streams_live_;
     out.stream_bytes_live = impl->stream_bytes_live_;
+    out.batch_books       = impl->batch_books_;
     return out;
 }
 

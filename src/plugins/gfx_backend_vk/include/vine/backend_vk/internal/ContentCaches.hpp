@@ -329,15 +329,19 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @details
      * - THE DRIVER HOLDS THE TOKEN from `openUploadBatch()` to `closeUploadBatch()`; `endFrame` and
-     *   `hasPendingUploads` are keyed by it, and its frames close it (see `ContentImages::batchCompleted` /
-     *   `batchAbandoned`).
+     *   `hasPendingUploads` are keyed by it, and its frames settle their copies without dropping the reusable books
+     *   (see `ContentImages::batchCompleted` / `batchAbandoned`).
      *
      * @return The batch id (never 0).
      */
     ContentBatchId openUploadBatch();
 
     /**
-     * @brief Drops @p batch's book when its driver goes away (see `ContentImages::closeBatch`).
+     * @brief Drops @p batch's books when its driver goes away (see `ContentImages::closeBatch` / `ContentGeometry::closeBatch`).
+     *
+     * @details
+     * - BOTH UNITS DROP IT: the image cache and the stream cache each keep the driver's book across its frames, and
+     *   both release their map entries here (abandoning any unproven work first).
      *
      * @param batch The batch id @ref openUploadBatch minted for that driver.
      */
@@ -361,7 +365,9 @@ class VN_BACKEND_VK_API ContentCaches final {
      * - THE ONE PLACE THE TWO OUTCOMES MEET (see `ContentImages::batchCompleted` / `batchAbandoned` and
      *   `ContentGeometry::batchCompleted` / `batchAbandoned`, delegating to `StreamCache`): a batch whose submission completed publishes what it
      *   copied (textures and device-local streams alike); a batch that never reached the queue publishes nothing and
-     *   its pending entries are parked. Both take the cache's lock, because both tables are part of it.
+     *   its pending entries are parked. Both units keep their reusable batch books across frames; the books are
+     *   dropped by @ref closeUploadBatch when the driver's scratch is destroyed. Both take the cache's lock, because
+     *   both tables are part of it.
      * - A FRAME'S END IS ALSO WHERE OWNERSHIP IS SETTLED, in order: the geometry sweep (which ends geometry entries,
      *   then the streams their bindings named), the program sweep (which ends program revisions with their pipelines),
      *   and the image sweep (textures nobody names any more). Geometries go before streams because withdrawing a

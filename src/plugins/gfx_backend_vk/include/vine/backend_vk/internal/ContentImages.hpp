@@ -89,8 +89,11 @@ bool supportsTextureFormat(std::uint32_t optimal_tiling_features) noexcept;
  *   @ref standInView (or @ref standInCubeView for a cube-sampled BaseColor slot) with @ref standInSampler and
  *   clears the material's slot bit, so the shader never reads a binding nobody wrote (the slot bits are the
  *   shading's own switch - see ShaderAbi.hpp).
- * - A texture that cannot be represented (a depth format, say) is reported once through @p why and treated as absent;
- *   the rest of the draw still happens.
+ * - A REFUSED UPLOAD IS REMEMBERED PER REVISION (`FailedUpload`): a texture that cannot be represented (a depth
+ *   format, say) or whose prepare allocation failed is reported once through @p why and treated as absent; later
+ *   frames that name the same revision receive the remembered sentence without rebuilding image, memory, view and
+ *   staging for another refusal. A newer revision, a host release (`releaseTexture`) or the unheld sweep clears the
+ *   row and lets the next attempt run.
  *
  * @note Shared by every frame driver under the device's one `ContentLock`: every table verb takes the lock proof, so
  *       two concurrent frames resolve and upload safely while the recording path itself names no cache entry.
@@ -265,8 +268,11 @@ class VN_BACKEND_VK_API ContentImages final {
      * @brief Drops @p batch's book when its driver goes away.
      *
      * @details
-     * - THE DRIVER GUARANTEES @p batch WAS CLOSED BY `endFrame` (see @ref batchCompleted / @ref batchAbandoned), so
-     *   nothing is left in it to release: this only removes the entry a driver that never framed would leave behind.
+     * - THE BOOK PERSISTS ACROSS FRAMES: `batchCompleted` / `batchAbandoned` clear its pending, stand-in, retired and
+     *   staging contents while keeping its storage, so a steady driver reuses the same maps instead of allocating a
+     *   new book every frame. This verb is the one that removes the book itself (driver scratch destroyed).
+     * - A NORMAL DRIVER HAS ALREADY CLOSED ITS FRAME through `endFrame`; if any unproven entry is still in the book
+     *   (a driver that never framed), it is abandoned first so no recorded object is leaked.
      *
      * @param batch The batch id @ref openBatch minted for that driver.
      * @param held  The content lock proof (the caller holds the caches' lock).
@@ -281,8 +287,8 @@ class VN_BACKEND_VK_API ContentImages final {
      *   the submission was waited for, so "the command buffer that copied this texture has finished" is true.
      * - WHAT IT DOES, in one pass over the batch: promotes its PENDING entries into the table, parks the resident entry
      *   each promotion replaces (a revision replacement), destroys the staging buffers the copies read, and parks the
-     *   images an earlier replacement retired. Another driver's batch is untouched - its command buffer may still be
-     *   recording.
+     *   images an earlier replacement retired. The driver's book itself is kept (empty) for its next frame and dropped
+     *   only by @ref closeBatch. Another driver's batch is untouched - its command buffer may still be recording.
      * - A SECOND DRIVER THAT COPIED THE SAME REVISION WHILE THIS ONE WAS IN FLIGHT promotes its own copy later, and the
      *   first one is parked then: two copies, one survivor, which is the cost the alternative (waiting for another
      *   driver's frame) would charge every time.
@@ -304,7 +310,8 @@ class VN_BACKEND_VK_API ContentImages final {
      *   frame that samples the texture uses it.
      * - THE OBJECTS ARE PARKED, NOT DESTROYED: a submit that failed may still have executed part of the command buffer
      *   (the safe reading `P17` takes for layout records too), so what the driver could still name waits for the
-     *   device's watermark.
+     *   device's watermark. The driver's book itself is kept (empty) for its next frame and dropped only by
+     *   @ref closeBatch.
      *
      * @param batch The driver whose submission did not complete (see @ref BatchId).
      * @param held  The content lock proof (the caller holds the caches' lock).
@@ -355,6 +362,8 @@ class VN_BACKEND_VK_API ContentImages final {
         /// Calls to @ref samplerFor over this cache's lifetime: the witness that the frame head asks the sampler
         /// cache once per frame-level sampler, not once per packet.
         std::uint64_t sampler_lookups{ 0 };
+        /// Driver batch books created, cumulative: one per driver until @ref closeBatch, reused across its frames.
+        std::uint64_t batch_books{ 0 };
     };
 
     /**
@@ -376,6 +385,8 @@ class VN_BACKEND_VK_API ContentImages final {
      *   the texture uploads it again (that re-upload is what the release costs), while a frame that already resolved
      *   the view keeps its share, so the image is destroyed only once no frame names it and the submission watermark
      *   has passed it (see `ContentParkFn`).
+     * - A REMEMBERED REFUSAL FOR THE TEXTURE ALSO LEAVES: the release is the explicit retry door for a revision whose
+     *   upload failed, so the next frame that names it attempts the fill again.
      *
      * @param texture Texture whose images leave the cache (borrowed; the host keeps the object).
      * @param held    The content lock proof (the caller holds the caches' lock).
@@ -400,7 +411,8 @@ class VN_BACKEND_VK_API ContentImages final {
      *   document closing, a thumbnail replaced) has no way to name it any more - and without this arm the image, its
      *   device memory and the host's own pixel data stay resident for the session.
      * - WHERE: the frame's end, once, beside the stream / geometry / program sweeps (see `ContentCaches::endFrame`).
-     *   O(#resident textures) - one weak-handle read each.
+     *   O(#resident textures + #refused revisions) - one weak-handle read each. A refused row leaves when its texture
+     *   ended or moved past the refused revision (it carries no residency count).
      *
      * @param held The content lock proof (the caller holds the caches' lock).
      * @return How many images were withdrawn.
@@ -421,7 +433,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   a host release the texture while this frame is still recording.
      * - THE UPLOAD IS PREPARED BEFORE IT IS RECORDED (see the class note): an image that cannot be built, or bytes that
      *   cannot be staged, answer no view and leave @p commands untouched - so the caller's frame submits a command
-     *   buffer that names nothing this cache then destroyed.
+     *   buffer that names nothing this cache then destroyed. The refusal is remembered for this revision, so a later
+     *   frame naming it answers the same @p why without reaching the allocator; a new revision or @ref releaseTexture
+     *   is the retry trigger.
      *
      * @param texture  The texture to sample.
      * @param commands The command buffer the current frame is being recorded into.

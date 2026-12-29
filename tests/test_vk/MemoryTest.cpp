@@ -1354,6 +1354,58 @@ TEST(VkMemoryFailureTest, AnExhaustedHeapIsOneReportWithItsNumbersAndTheSessionS
     backend->shutdown();
 }
 
+
+TEST(VkMemoryFailureTest, ARepeatedTargetBuildFailureReportsOncePerEpisode)
+{
+    // A PERSISTENT BUILD FAILURE IS ONE EPISODE: the target-table refusals go through `ReportOnce` like every other
+    // target refusal, so a frame that retries a target whose attachments cannot be built does not report the same
+    // `vk.target.build_failed` on every ensure.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    int refusals = 0;
+    const auto refuse = [&refusals](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) {
+        ++refusals;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    };
+    device->setMemoryBlockCreator(refuse);
+
+    const sptr<RenderTarget> target = makeTargetNeedingANewBlock(u8"vk_repeated_build_failure");
+    (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
+    (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
+    EXPECT_GE(refusals, 2) << "the second ensure never retried the build, so the case proved nothing";
+
+    const auto build_failures = [&reported] {
+        int count = 0;
+        for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+            if (diagnostic.code.std_u8str_view() == u8"vk.target.build_failed") {
+                ++count;
+            }
+        }
+        return count;
+    };
+    EXPECT_EQ(build_failures(), 1) << "a persistent target build failure was reported once per ensure instead of once per episode";
+
+    // A SUCCESS ENDS THE EPISODE: after the pool serves a build again, the next failure reports once more.
+    device->setMemoryBlockCreator({});
+    ASSERT_EQ(backend->executeFrame(clearingFrame(target.get()), nullptr), vn::graphics::PresentOutcome::Skipped);
+    reported.clear();
+    device->setMemoryBlockCreator(refuse);
+    const sptr<RenderTarget> second = makeTargetNeedingANewBlock(u8"vk_repeated_build_failure_again");
+    (void)backend->executeFrame(clearingFrame(second.get()), nullptr);
+    EXPECT_EQ(build_failures(), 1) << "a successful build did not re-arm the build-failure episode";
+    device->setMemoryBlockCreator({});
+    backend->shutdown();
+}
+
 TEST(VkMemoryFailureTest, ATargetRefusalCarriesItsCodeItsSubjectAndTheLimit)
 {
     // A HOST ACTS ON THE VALUE, NOT ON THE SENTENCE: the CODE says which refusal it is, the SUBJECT says

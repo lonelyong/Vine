@@ -292,7 +292,9 @@ class DeviceCore::SessionOpen
         if (!createInstance()) {
             return false;
         }
-        createSurfaces();
+        if (!createSurfaces()) {
+            return false;
+        }
         installDebugSupport();
         if (!consumeInitializeDoor()) {
             return false;
@@ -309,7 +311,9 @@ class DeviceCore::SessionOpen
         if (!openMemoryPool()) {
             return false;
         }
-        attachWindows();
+        if (!attachWindows()) {
+            return false;
+        }
         probeCapabilities();
         loadPipelineCache();
         if (!openContentCaches()) {
@@ -328,14 +332,14 @@ class DeviceCore::SessionOpen
     [[nodiscard]] bool probeLoader();
     [[nodiscard]] bool openPresentation();
     [[nodiscard]] bool createInstance();
-    void               createSurfaces();
+    [[nodiscard]] bool createSurfaces();
     void               installDebugSupport();
     [[nodiscard]] bool consumeInitializeDoor();
     [[nodiscard]] bool choosePhysicalDevice();
     [[nodiscard]] bool createDevice();
     [[nodiscard]] bool createSessionDriver();
     [[nodiscard]] bool openMemoryPool();
-    void               attachWindows();
+    [[nodiscard]] bool attachWindows();
     void               probeCapabilities();
     void               loadPipelineCache();
     [[nodiscard]] bool openContentCaches();
@@ -481,11 +485,11 @@ bool DeviceCore::SessionOpen::createInstance()
     return true;
 }
 
-void DeviceCore::SessionOpen::createSurfaces()
+bool DeviceCore::SessionOpen::createSurfaces()
 {
     // THE SURFACES, while the instance is the newest object: a Vulkan surface is created on the instance and is what
     // the physical device is judged against, which is why it exists before the device is picked.
-    core_.windows.createSurfaces(core_.instance);
+    return core_.windows.createSurfaces(core_.instance);
 }
 
 void DeviceCore::SessionOpen::installDebugSupport()
@@ -785,11 +789,11 @@ bool DeviceCore::SessionOpen::openMemoryPool()
     return true;
 }
 
-void DeviceCore::SessionOpen::attachWindows()
+bool DeviceCore::SessionOpen::attachWindows()
 {
     // THE TIMESLICE WHERE EACH TARGET IS BOUND: the device (and therefore its tables) exist, so each window's surface
     // can be created and checked against the queue (see DeviceWindows::attachSurfaces).
-    core_.windows.attachSurfaces(core_.windowDevice());
+    return core_.windows.attachSurfaces(core_.windowDevice());
 }
 
 void DeviceCore::SessionOpen::probeCapabilities()
@@ -904,11 +908,10 @@ void DeviceCore::SessionOpen::loadPipelineCache()
     core_.cache_books = {};
     core_.cache_key   = PipelineCacheKey::of(properties);
     if (!core_.cache_directory.empty()) {
-        PipelineCacheRefusal refusal   = PipelineCacheRefusal::Missing;
-        initial_pipeline_cache_        = PipelineCacheFile::read(core_.cache_directory, core_.cache_key, refusal);
-        core_.cache_books.persisted    = true;
-        core_.cache_books.loaded_bytes = initial_pipeline_cache_.size();
-        core_.cache_books.discarded    = refusal != PipelineCacheRefusal::Ok && refusal != PipelineCacheRefusal::Missing;
+        PipelineCacheRefusal refusal = PipelineCacheRefusal::Missing;
+        initial_pipeline_cache_      = PipelineCacheFile::read(core_.cache_directory, core_.cache_key, refusal);
+        core_.cache_books.persisted  = true;
+        core_.cache_books.discarded  = refusal != PipelineCacheRefusal::Ok && refusal != PipelineCacheRefusal::Missing;
     }
 }
 
@@ -1031,6 +1034,9 @@ void DeviceCore::SessionOpen::finishBooks()
     core_.cache_books.hits_measured   = core_.creation_feedback;
     core_.cache_books.preload_handed  = core_.caches.pipelineCachePreloadHanded();
     core_.cache_books.preload_refused = core_.caches.pipelineCachePreloadRefused();
+    // ONLY A HANDED-OVER BLOB COUNTS AS LOADED: reading the file is not a hand-over, and a session that failed before
+    // `vkCreatePipelineCache` received it must not report loaded bytes beside `preload_handed == false`.
+    core_.cache_books.loaded_bytes    = core_.cache_books.preload_handed ? initial_pipeline_cache_.size() : 0U;
 }
 
 bool DeviceCore::open()

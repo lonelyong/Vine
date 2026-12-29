@@ -138,8 +138,10 @@ struct TargetObjects {
     /// `PassTarget`'s borrow hold from claim to clear, and a target the device is not drawing through must not pin the
     /// lender's images past the lender's release. Once the park destroys the released lender this observation expires
     /// and @ref built answers false; the next `TargetTable::ensure` then refuses with `vk.target.borrow_source_missing`
-    /// unless the lender has been built again. The edge is ONE WAY (a borrower never lends in return), so it cannot
-    /// form a cycle.
+    /// unless the lender has been built again. The edge is ONE WAY and always names an OWNED-DEPTH record: a target
+    /// that borrows in turn is refused (`vk.target.borrow_source_unreadable`), and `TargetTable` refuses to rebuild a
+    /// target another live record borrows from as a borrower (`vk.target.borrow_source_in_use`), so the graph has one
+    /// level and no cycle.
     std::weak_ptr<TargetObjects> depth_lender{};
     /// The lender's picture VIEW as it was when this record was last compared (`TargetTable::ensure`): a snapshot used
     /// only to notice that the lender rebuilt its picture. The live image and view always come from @ref depth_lender.

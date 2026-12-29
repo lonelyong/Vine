@@ -387,7 +387,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   `Device::initialize`'s content step: `create()` runs first (command pool, fence, driver id), the caches are
      *   built next, and this is called immediately after them.
      * - IT ALSO OPENS THIS DRIVER'S UPLOAD BATCH (`ContentImages::openBatch`): once this returns true, `uploadBatch()`
-     *   holds the id the image cache keys this driver's staging by.
+     *   holds the id the image and stream caches key this driver's staging and bookkeeping by.
      *
      * @return true when the descriptor pool and the uniform ring exist.
      */
@@ -400,8 +400,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - THE EXPLICIT FIRST TEARDOWN STAGE: the scratch's descriptor pool holds sets allocated against the caches'
      *   layouts, so the device calls this before it destroys the caches (see `Device::shutdown()`); `destroy()` calls
      *   it first as well.
-     * - IT ALSO CLOSES THIS DRIVER'S UPLOAD BATCH (`ContentImages::closeBatch`), so `uploadBatch()` answers 0 once
-     *   the scratch is gone.
+     * - IT ALSO CLOSES THIS DRIVER'S UPLOAD BATCH (`ContentCaches::closeUploadBatch` -> `ContentImages::closeBatch` /
+     *   `ContentGeometry::closeBatch`), so `uploadBatch()` answers 0 once the scratch is gone.
      */
     void destroyScratch() noexcept;
 
@@ -415,7 +415,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - ONE BATCH PER DRIVER (`C2`): a frame and its warm-up record their copies into the same book and wait on the
      *   same fence, so the batch whose completion publishes them is the driver's.
      * - THE IMAGE CACHE MINTS THE ID (`ContentImages::openBatch`): `createScratch()` opens this driver's batch and
-     *   `destroyScratch()` closes it.
+     *   `destroyScratch()` closes it; each unit keeps its book across the driver's frames.
      *
      * @return The id `createScratch()` opened (never 0), or 0 when no scratch exists (before `createScratch()` or
      *         after `destroyScratch()`).

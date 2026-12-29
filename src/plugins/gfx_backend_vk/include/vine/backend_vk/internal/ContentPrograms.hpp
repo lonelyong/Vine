@@ -17,7 +17,6 @@
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
-#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/ProgramVariant.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 
@@ -87,6 +86,8 @@ class VN_BACKEND_VK_API ContentPrograms final {
         /// Whether @c vertex_locations is the module's own answer; false keeps every geometry channel declared.
         bool vertex_locations_known{ false };
         bool failed{ false };
+        /// The first failure's sentence; non-empty exactly when @c failed is true.
+        vn::String failure{};
 
         /**
          * @brief Answers whether the vertex stage reads @p location.
@@ -232,12 +233,12 @@ class VN_BACKEND_VK_API ContentPrograms final {
      * - THE TEXT IS ONE THING; WHAT IT MEANS IS THE VARIANT (see ProgramVariant). A cache that keyed only the text
      *   would answer the textured variant with the untextured compile - the exact silence the engine's
      *   `#pragma import_defines` line exists to prevent.
-     * - A FAILED COMPILE IS REMEMBERED (`ProgramEntry::failed`): the row is kept with its `failed` flag and its
-     *   message is answered once; the next frame finds the row and pays nothing.
+     * - A FAILED COMPILE IS REMEMBERED (`ProgramEntry::failed` / `failure`): the row is kept with its reason
+     *   and the next lookup answers that same sentence without compiling again.
      *
      * @param description The program's text as a value (the entry only NAMES it).
      * @param variant     The defines the text is compiled under.
-     * @param why         Receives the first failure's reason.
+     * @param why         Receives the first failure's reason (also on a remembered refusal).
      * @param held        The content lock proof (the caller holds the caches' lock).
      * @return The entry, or null when the program could not be compiled.
      */
@@ -257,7 +258,9 @@ class VN_BACKEND_VK_API ContentPrograms final {
      *
      * @param program       The compiled program (both stages required).
      * @param identity      The program's identity (see `ProgramKey`; the pipeline key's program half).
-     * @param geometry      The geometry whose channels state the vertex layout.
+     * @param vertex_layout The recipe's vertex layout, as `fillVertexLayout` built it for the frame head's memo key:
+     *                      the geometry's non-empty channels in binding order, then the four instance columns when
+     *                      @p instanced.
      * @param variant       The variant the program was compiled under (see ProgramVariant).
      * @param instanced     Whether the command reads an instance stream (one more binding at 12-15).
      * @param compatibility The target's pipeline compatibility (the key's shape half).
@@ -267,16 +270,16 @@ class VN_BACKEND_VK_API ContentPrograms final {
      * @param held          The content lock proof (the caller holds the caches' lock).
      * @return The pipeline's share, or empty.
      */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&                                      program,
-                                                                        const vn::graphics::ContentRef&                          identity,
-                                                                        const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
-                                                                        const vn::graphics::ProgramVariant&                      variant,
-                                                                        bool                                                     instanced,
-                                                                        const RenderPassCompatibility&             compatibility,
-                                                                        vn::graphics::Topology                                   topology,
-                                                                        vn::String&                                              why,
-                                                                        PipelineFailure&                                         failure,
-                                                                        const ContentLock::Lock&                                 held);
+    [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&                   program,
+                                                                        const vn::graphics::ContentRef&       identity,
+                                                                        const VertexLayoutKey&                vertex_layout,
+                                                                        const vn::graphics::ProgramVariant&   variant,
+                                                                        bool                                  instanced,
+                                                                        const RenderPassCompatibility&        compatibility,
+                                                                        vn::graphics::Topology                topology,
+                                                                        vn::String&                           why,
+                                                                        PipelineFailure&                      failure,
+                                                                        const ContentLock::Lock&              held);
 
     /**
      * @brief Gets (or builds) the pipeline of a FULL-SCREEN draw: the engine's full-screen vertex stage + the draw's

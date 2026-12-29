@@ -26,6 +26,7 @@ VN_BACKEND_VK_NS_BEGIN
 
 class ContentCaches;
 class FrameScratch;
+struct TargetObjects;
 
 /**
  * @brief The content path's RECORDER: the draw packets of one pass become indexed Vulkan draws, using what the
@@ -89,6 +90,20 @@ class VN_BACKEND_VK_API ContentDraw final {
         std::span<const VkImageView> views{};
         /// The source's sampleable depth picture (`TargetObjects::depthPictureView`), bound at binding `views.size()`.
         VkImageView depth_view{ VK_NULL_HANDLE };
+
+        /**
+         * @brief Takes the exact picture set a target contributes to the full-screen ABI.
+         *
+         * @details
+         * - ONE RULE FOR THE HEAD AND THE RECORDER: the target's colour views stay in order, and its depth picture is
+         *   included only when the host declared the depth readable AND the colour attachments leave a binding for it
+         *   (`kFullscreenSamplerBindings`). The head uses the same value to bound the imports it uploads, so the
+         *   picture set cannot be counted two ways.
+         *
+         * @param target The built source record (borrowed; its views stay alive with the target).
+         * @return The source's views and sampleable depth picture, if any.
+         */
+        [[nodiscard]] static FullscreenSource fromTarget(const TargetObjects& target) noexcept;
     };
 
     /**

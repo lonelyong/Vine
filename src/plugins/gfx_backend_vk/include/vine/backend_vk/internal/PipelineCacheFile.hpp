@@ -85,8 +85,9 @@ enum class PipelineCacheRefusal : std::uint8_t
  * - THE FORMAT IS [magic][format version][key][blob size][blob], written in native byte order. A foreign byte order or
  *   a foreign device is REFUSED by the key, never trusted; the strict reading below means a corrupt or truncated file
  *   is refused rather than half-parsed.
- * - WRITING IS ATOMIC: the bytes go to a sibling temporary file which is then renamed over the target, so a session
- *   that dies mid-write leaves the previous cache intact instead of a truncated one.
+ * - WRITING IS ATOMIC: the bytes go to a sibling temporary file which is then replaced over the target in one platform
+ *   operation, so a session that dies mid-write leaves the previous cache intact instead of a truncated one and a
+ *   failed replacement never deletes the valid cache that was already there.
  * - IT DECIDES NOTHING AND REPORTS NOTHING: the refusal is a value the device classifies and reports once per episode;
  *   a cache that cannot be read is a slower start, never a failed session.
  *

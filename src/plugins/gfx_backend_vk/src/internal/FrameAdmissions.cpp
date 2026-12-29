@@ -38,7 +38,13 @@ struct PointerHash {
 /// @brief The empty value of the borrow set: membership is the only fact the frame needs to keep.
 struct BorrowTag {};
 
-using ResolvedIndex = detail::EpochTable<vn::graphics::ContentRef, ContentGeometry::GeometryEntry*, RefHash>;
+/// @brief One resolved-geometry answer: the produced entry, or the refusal sentence when resolution failed.
+struct GeometryAnswer {
+    ContentGeometry::GeometryEntry* entry{ nullptr };
+    vn::String                     failure{};
+};
+
+using ResolvedIndex = detail::EpochTable<vn::graphics::ContentRef, GeometryAnswer, RefHash>;
 using BorrowIndex   = detail::EpochTable<const void*, BorrowTag, PointerHash>;
 
 } // namespace
@@ -124,8 +130,17 @@ ContentGeometry::GeometryEntry* FrameAdmissions::entryOf(const vn::graphics::Con
     if (impl == nullptr) {
         return nullptr;
     }
-    ContentGeometry::GeometryEntry* const* const found = impl->resolved.find(ref);
-    return found != nullptr ? *found : nullptr;
+    const GeometryAnswer* const answer = impl->resolved.find(ref);
+    return answer != nullptr ? answer->entry : nullptr;
+}
+
+const vn::String* FrameAdmissions::failureOf(const vn::graphics::ContentRef& ref) const noexcept
+{
+    if (impl == nullptr) {
+        return nullptr;
+    }
+    const GeometryAnswer* const answer = impl->resolved.find(ref);
+    return answer != nullptr && answer->entry == nullptr ? &answer->failure : nullptr;
 }
 
 void FrameAdmissions::noteUsed(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry& entry)
@@ -133,7 +148,19 @@ void FrameAdmissions::noteUsed(const vn::graphics::ContentRef& ref, ContentGeome
     if (impl == nullptr) {
         impl = std::make_unique<Impl>();
     }
-    impl->resolved.insertOrAssign(ref, &entry);
+    GeometryAnswer answer;
+    answer.entry = &entry;
+    impl->resolved.insertOrAssign(ref, std::move(answer));
+}
+
+void FrameAdmissions::noteRefused(const vn::graphics::ContentRef& ref, const vn::String& why)
+{
+    if (impl == nullptr) {
+        impl = std::make_unique<Impl>();
+    }
+    GeometryAnswer answer;
+    answer.failure = why;
+    impl->resolved.insertOrAssign(ref, std::move(answer));
 }
 
 void FrameAdmissions::noteClaim(ResidencyClaims::Claim claim)
@@ -171,7 +198,9 @@ ContentGeometry::GeometryEntry* FrameAdmissions::noteCopy(const vn::graphics::Co
     // and a second entry under one key would be a second thing every later frame could find.
     impl->copies.push_back(std::make_unique<ContentGeometry::GeometryEntry>(std::move(copy)));
     ContentGeometry::GeometryEntry* const stored = impl->copies.back().get();
-    impl->resolved.insertOrAssign(ref, stored);
+    GeometryAnswer                         answer;
+    answer.entry = stored;
+    impl->resolved.insertOrAssign(ref, std::move(answer));
     return stored;
 }
 

@@ -150,25 +150,23 @@ void beginRendering(const VolkDeviceTable&       table,
 
     // THE INSTANCE: one attachment per colour output location, and the depth attachment when the set has one.
     //
-    // THE STORE POLICY IS DERIVED, NOT REPEATED: a role that RESOLVES into another picture is content nobody may read
-    // afterwards (a resolver is the only way out of a sample buffer), so keeping it is bandwidth that buys nothing -
-    // `DontCare` is the honest store and the one a tiled renderer can use to skip the flush. WHICH PASS RESOLVES is the
-    // frame's answer, not this call's: only the last writer of a target does (see resolvesSampleBuffers), so an earlier
-    // pass of the same target reaches this line with an EMPTY `picture` role and keeps its samples for the next one.
-    const bool                                                  colour_resolved = !attachments.picture.empty();
-    const bool                                                  depth_resolved  = attachments.depth_picture.present();
+    // THE STORE POLICY IS DERIVED PER ATTACHMENT, NOT FROM THE ROLE'S NON-EMPTINESS: only the attachment whose resolve
+    // VIEW exists is consumed by a resolver, so only that sample buffer's store may be dropped to `DontCare`. A
+    // picture role that names an image without a view (or a shorter role) leaves the attachment unresolved and must
+    // still STORE it - keeping it is the only way the picture survives the pass.
     const ResolvedAttachment                                    fallback{};
     std::array<VkRenderingAttachmentInfo, kMaxColorAttachments> colors{};
     for (std::size_t index = 0; index < attachments.color.size(); ++index) {
         // ONE ENTRY PER ATTACHMENT (see PassAttachmentOps): the index names the image, its view and its own op. A caller that
         // states fewer entries than the set has attachments falls back to the defaults rather than reading past the
         // span - the recorder never trusts a count it did not take from the same owner.
-        const ResolvedAttachment& op = index < ops.color.size() ? ops.color[index] : fallback;
-        colors[index]                = colorAttachmentInfo(attachments.color.views[index],
-                                                           attachments.picture.viewAt(index),
-                                                           loadOpOf(op.load),
-                                                           storeOpOf(colour_resolved ? vn::graphics::StoreOp::DontCare : op.store),
-                                                           op.clear);
+        const ResolvedAttachment& op        = index < ops.color.size() ? ops.color[index] : fallback;
+        const VkImageView         resolve   = attachments.picture.viewAt(index);
+        colors[index]                       = colorAttachmentInfo(attachments.color.views[index],
+                                                                  resolve,
+                                                                  loadOpOf(op.load),
+                                                                  storeOpOf(resolve != VK_NULL_HANDLE ? vn::graphics::StoreOp::DontCare : op.store),
+                                                                  op.clear);
     }
 
     VkRenderingAttachmentInfo depth{};
@@ -180,12 +178,13 @@ void beginRendering(const VolkDeviceTable&       table,
         // THE DEPTH RESOLVE IS ONE FIELD PAIR now (`SAMPLE_ZERO`, the only mode that cannot change the picture), where a
         // render pass needed `VkSubpassDescriptionDepthStencilResolve` and the 1.2 creation entry point. It also makes
         // the sample buffer disposable: the resolve is the only reader.
-        depth.resolveMode        = attachments.depth_picture.view != VK_NULL_HANDLE ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_NONE;
-        depth.resolveImageView   = attachments.depth_picture.view;
-        depth.resolveImageLayout = attachments.depth_picture.view != VK_NULL_HANDLE ? depth.imageLayout
-                                                                                     : stateOf(ImageLayout::Undefined).layout;
+        const VkImageView depth_resolve = attachments.depth_picture.view;
+        depth.resolveMode        = depth_resolve != VK_NULL_HANDLE ? VK_RESOLVE_MODE_SAMPLE_ZERO_BIT : VK_RESOLVE_MODE_NONE;
+        depth.resolveImageView   = depth_resolve;
+        depth.resolveImageLayout = depth_resolve != VK_NULL_HANDLE ? depth.imageLayout
+                                                                   : stateOf(ImageLayout::Undefined).layout;
         depth.loadOp             = loadOpOf(ops.depth.load);
-        depth.storeOp            = storeOpOf(depth_resolved ? vn::graphics::StoreOp::DontCare : ops.depth.store);
+        depth.storeOp            = storeOpOf(depth_resolve != VK_NULL_HANDLE ? vn::graphics::StoreOp::DontCare : ops.depth.store);
         depth.clearValue         = ops.depth.clear;
     }
 

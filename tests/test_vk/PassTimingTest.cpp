@@ -35,6 +35,7 @@ using vn::graphics::DeviceDesc;
 using vn::graphics::DevicePresentation;
 using vn::graphics::FrameDescription;
 using vn::graphics::RenderBackendRegistry;
+using vn::graphics::RenderFrameExecutor;
 using vn::graphics::RenderPass;
 using vn::graphics::RenderTarget;
 
@@ -133,6 +134,47 @@ TEST(VkPassTimingTest, TheReportAttributesTheFrameToThePassesThatSpentIt)
     }
     EXPECT_LE(sum, report.timing->gpu_micros + 1000U) << "the per-pass spans add up to more than the frame they split";
 
+    backend->shutdown();
+}
+
+
+/**
+ * @brief EVERY DRIVER MEASURES: a borrowed driver answers the FrameTiming the advertised GpuTimings feature promises.
+ *
+ * The device's own session got its timestamp query pool in probeCapabilities; a driver borrowed later (or before
+ * initialize) only went through createScratch, so it never had a pool and reported timing disengaged even while
+ * capabilities().features advertised GpuTimings.
+ */
+TEST(VkPassTimingTest, ABorrowedDriverReportsItsOwnFrameTiming)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (!backend->capabilities().features.supports(vn::graphics::Features::Feature::GpuTimings)) {
+        GTEST_SKIP() << "this device cannot write timestamps, so there is no timing to report";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    RenderFrameExecutor* const second = device->createFrameDriver();
+    ASSERT_NE(second, nullptr);
+    const sptr<RenderTarget> first_target  = makeTarget(u8"vk_borrowed_timing_first");
+    const sptr<RenderTarget> second_target = makeTarget(u8"vk_borrowed_timing_second");
+    const sptr<RenderPass>   first_pass    = makePass(u8"vk_borrowed_timing_pass_one");
+    const sptr<RenderPass>   second_pass   = makePass(u8"vk_borrowed_timing_pass_two");
+
+    (void)second->executeFrame(twoPassFrame(first_pass, first_target.get(), second_pass, second_target.get()), nullptr);
+
+    const vn::graphics::FrameReport report = second->frameReport();
+    ASSERT_TRUE(report.timing.has_value())
+        << "a borrowed driver left timing disengaged while the device advertises GpuTimings";
+    ASSERT_EQ(report.timing->passes.size(), 2U);
+    EXPECT_TRUE(report.timing->passes[0].pass.std_u8str_view() == u8"vk_borrowed_timing_pass_one");
+    EXPECT_TRUE(report.timing->passes[1].pass.std_u8str_view() == u8"vk_borrowed_timing_pass_two");
+
+    device->releaseFrameDriver(*second);
     backend->shutdown();
 }
 

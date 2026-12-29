@@ -165,6 +165,10 @@ struct ContentGeometry::Impl {
         if (GeometryEntry* const known = admissions.entryOf(ref)) {
             return known;
         }
+        if (const vn::String* const remembered = admissions.failureOf(ref)) {
+            why = *remembered;
+            return nullptr;
+        }
 
         ResidencyClaims::Decision decision = residency.admit(ref, admissions.session());
         if (decision.kind == ResidencyClaims::Decision::Kind::Use) {
@@ -183,6 +187,7 @@ struct ContentGeometry::Impl {
                     // The failed republish left a failed cache row; the residency key must not remain Resident over it
                     //, or no later frame could not re-admit the key and observe the remembered refusal.
                     (void)residency.forget(ref);
+                    admissions.noteRefused(ref, why);
                     return nullptr;
                 }
                 admissions.noteUsed(ref, *found->second);
@@ -199,8 +204,11 @@ struct ContentGeometry::Impl {
         if (decision.kind == ResidencyClaims::Decision::Kind::Build) {
             auto found = geometries.find(ref);
             if (found != geometries.end() && found->second->failed) {
-                // THE REFUSAL WAS REPORTED WHEN IT HAPPENED: the claim is left to `decision`, whose destructor returns
-                // the key to Absent, so the answer is "broken" without pretending the key is resident.
+                // THE REFUSAL WAS REPORTED WHEN IT HAPPENED AND ITS SENTENCE IS KEPT: the claim is left to `decision`,
+                // whose destructor returns the key to Absent, so the answer is "broken" without pretending the key is
+                // resident. The frame memo keeps both the answer and the sentence for every later command of this head.
+                why = found->second->failure;
+                admissions.noteRefused(ref, why);
                 return nullptr;
             }
             // THE ENTRY IS A SHARED OBJECT FROM THE MOMENT IT IS PUBLISHABLE (see borrow): a frame that resolves it
@@ -213,6 +221,7 @@ struct ContentGeometry::Impl {
             // THE FILL IS THE CLAIM'S. A failure here leaves `decision` owning the ticket, so the key returns to
             // Absent at once - the next frame may try again instead of finding it Uploading forever (`P1`, `R4`).
             if (republish(slot, description, record, why) == nullptr) {
+                admissions.noteRefused(ref, why);
                 return nullptr;
             }
             admissions.noteUsed(ref, *slot);
@@ -224,10 +233,12 @@ struct ContentGeometry::Impl {
         // COPY: another driver is building this key, so this frame gets its own bindings and keeps none of them (see
         // the class note and `FrameAdmissions`). The copy is NOT inserted into the tables: a second entry under one key
         // would be a second thing every later frame could find. ITS UPLOADS ARE THE TABLE'S, though (see `ensureStream`),
-        // so a copy that fills a missing upload hands every later reader the same bytes.
+        // so a copy that fills a missing upload hands every later reader the same bytes. A frame-owned refusal is kept
+        // in the frame's memo with its sentence so later commands of this head do not repeat the fill.
         GeometryEntry copy = shapedFor(description);
         if (!fillStreams(copy, description, record, why)) {
-            return nullptr; // the copy dies with this call: no table row remembers a frame-owned refusal
+            admissions.noteRefused(ref, why);
+            return nullptr;
         }
         return admissions.noteCopy(ref, std::move(copy));
     }
@@ -316,7 +327,7 @@ struct ContentGeometry::Impl {
     {
         auto replacement = std::make_shared<GeometryEntry>(shapedFor(description));
         if (!fillStreams(*replacement, description, record, why)) {
-            return failGeometry(slot, description);
+            return failGeometry(slot, description, why);
         }
         slot = std::move(replacement);
         return slot.get();
@@ -435,19 +446,22 @@ struct ContentGeometry::Impl {
      *   exactly what it resolved (see `GeometryEntry`).
      * - NO OBJECT IS RELEASED HERE: the uploads the entry named are the stream cache's, and they stay resident - a
      *   build that failed on ONE channel must not throw away the bytes another geometry is already drawing with.
-     * - THE REASON STAYS THE CALLER'S, which is why it is not a parameter (`G4` / `G11`): a by-value copy would be
-     *   MOVED OUT of the caller and never read, so the refusal would reach the host with an empty sentence - the exact
-     *   silence a diagnostic exists to break.
+     * - THE REASON IS COPIED ONTO THE FAILED ENTRY (`G4` / `G11`): the entry remembers the same sentence so a later
+     *   frame's lookup answers it instead of a generic one, while the caller keeps its own copy for this call.
      *
      * @param slot        The table's slot (replaced by a shaped, failed entry).
      * @param description The geometry's shape (what the replacement is shaped for).
+     * @param why         The refusal sentence to remember (copied, not moved).
      * @return Always null, so a caller can write `return failGeometry(...)` with its `why` still populated.
      */
-    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>& slot, const vn::sptr<const vn::graphics::GeometryDescription>& description)
+    GeometryEntry* failGeometry(std::shared_ptr<GeometryEntry>&                          slot,
+                                const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                                const vn::String&                                        why)
     {
-        auto broken    = std::make_shared<GeometryEntry>(shapedFor(description));
-        broken->failed = true;
-        slot           = std::move(broken);
+        auto broken     = std::make_shared<GeometryEntry>(shapedFor(description));
+        broken->failed  = true;
+        broken->failure = why;
+        slot            = std::move(broken);
         return nullptr;
     }
 
@@ -614,6 +628,12 @@ void ContentGeometry::batchAbandoned(const ContentBatchId batch, const ContentLo
 {
     (void)held;
     impl->streams.batchAbandoned(batch);
+}
+
+void ContentGeometry::closeBatch(const ContentBatchId batch, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    impl->streams.closeBatch(batch);
 }
 
 bool ContentGeometry::hasPendingUploads(const ContentBatchId batch, const ContentLock::Lock& held) const noexcept

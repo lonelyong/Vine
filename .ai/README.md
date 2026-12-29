@@ -1192,6 +1192,26 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   its validation into small helpers; a changed entry with a source material no retained leaf holds is converted by
   the synthetic build instead of being discarded. Witnesses: `test_brepstudio` 24/24, `test_brep` 44/46 (2 environment
   skips), targeted B-rep `test_gui` 53/53, `test_graphics` 907/907; no public SDK/ABI change.
+- `graphics-2026-12-29-review-68-vk-backend-memo-batches-lifetime.md` — the sixty-eighth pass, auditing `gfx_backend_vk`
+  program/pipeline memo identity, refused-upload memory, upload batch lifetime, failed-frame rewind and full-screen
+  recipe resolution: the pipeline memo key now carries the vertex layout, a refused compile keeps its sentence and a
+  stage-missing pipeline refusal is remembered, full-screen programs/pipelines use the per-head memo, upload batch
+  books survive across frames and are dropped by `closeUploadBatch`, refused texture uploads are remembered per
+  revision (T71 closed), and failed-frame rewind restores moved-layout history before resetting own targets;
+  `test_vk` 388/386 with 2 environment skips, no public SDK/ABI change.
+- `graphics-2026-12-29-review-69-vk-backend-refusals-layout-target-release.md` — the sixty-ninth pass, on `gfx_backend_vk`
+  refusal retention and ownership boundaries: refused geometry builds keep their sentence and are a per-head memo,
+  one `fillVertexLayout` recipe feeds both the frame-head pipeline key and the persistent pipeline key, a refused
+  full-screen recipe uploads no stand-ins or imported textures, and an unparked `TargetTable::release` destroys its
+  record instead of leaking its images and slices; `test_vk` 391/389 with 2 environment skips, no public SDK/ABI
+  change.
+- `graphics-2026-12-29-review-70-vk-backend-keys-resolve-and-window-edges.md` — the seventieth pass, on `gfx_backend_vk`
+  key completeness and failure-boundary correctness: the per-head pipeline memo keys target compatibility by value, the
+  full-screen source picture set bounds import uploads and stand-ins, the cache file replaces atomically without
+  delete-first fallback, descriptor-set keys include image layouts and the uniform ring, resolve `DontCare` is per
+  attachment, borrowed drivers get their own timestamp pool, target build/resize failures are `ReportOnce` episodes,
+  Probe bring-up fails on a surface/attach refusal, a lent target cannot rebuild without its own depth picture, and
+  contract docs match implementation; `test_vk` 402/400 with 2 environment skips, no public SDK/ABI change.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

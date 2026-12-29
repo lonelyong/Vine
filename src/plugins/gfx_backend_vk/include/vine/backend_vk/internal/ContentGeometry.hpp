@@ -125,6 +125,8 @@ class VN_BACKEND_VK_API ContentGeometry final {
         std::vector<IndexBinding>                         indices;
         std::uint32_t                                     vertex_count{ 0 };
         bool                                              failed{ false };
+        /// The refusal sentence when `failed` is true, so a later frame gets the same reason instead of a generic one.
+        vn::String failure{};
     };
 
     /// The stream cache's uploaded-bytes numbers (see `StreamCache::Progress`).
@@ -174,10 +176,11 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * - A REPEAT CALL PAYS NOTHING when every stream is resident, and repairs the HOLES a host release left: a
      *   release drops the buffer of the streams it named while the entry - and its other streams - stay, so the
      *   next frame uploads exactly what left (`RenderDevice::releaseContent(Buffer)`).
-     * - A REFUSED BUILD IS REMEMBERED: an entry that could not be uploaded answers null from then on, so a broken
-     *   geometry is reported once instead of failing the same way every frame. Its claim is NOT published - `Resident`
-     *   has to mean "usable" - so the key returns to `Absent` and the next frame may claim it again (it then finds the
-     *   remembered refusal and answers null without uploading).
+     * - A REFUSED BUILD IS REMEMBERED WITH ITS CAUSE: an entry that could not be uploaded answers null and the same
+     *   sentence from then on, so a broken geometry is reported once instead of failing the same way every frame. Its
+     *   claim is NOT published - `Resident` has to mean "usable" - so the key returns to `Absent` and the next frame may
+     *   claim it again (it then finds the remembered refusal and answers null without uploading). `FrameAdmissions`
+     *   caches that refusal per head too, so repeated commands of a broken geometry do not ask the cache again.
      * - THE FRAME ASKS ONCE per description: `admissions` answers every later command of the same frame, so a frame with
      *   a thousand draws of one geometry costs one admission, not a thousand.
      *
@@ -259,6 +262,14 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * @param held  The content lock proof (the caller holds the caches' lock).
      */
     void batchAbandoned(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
+
+    /**
+     * @brief Drops @p batch's stream-upload book when its driver goes away (see `StreamCache::closeBatch`).
+     *
+     * @param batch The driver's batch id.
+     * @param held  The content lock proof (the caller holds the caches' lock).
+     */
+    void closeBatch(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Gets whether this unit has a stream copy recorded into a command buffer that has not been waited for yet.

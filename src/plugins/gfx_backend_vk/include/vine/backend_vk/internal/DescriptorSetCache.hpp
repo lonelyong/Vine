@@ -45,10 +45,11 @@ inline constexpr std::uint64_t kSetSweepIntervalFrames = 120U;
  *   is a longer-lived binding cache over the device's layouts. Both move with the driver, but their lifetimes and
  *   eviction rules are independent - a ring replacement clears the sets because they name its old buffer, while a
  *   cached set otherwise outlives frames and is swept or evicted on its own policy.
- * - THE KEY IS THE VALUE: a `VkDescriptorImageInfo` names a view AND a sampler, so both are in the key; the two
- *   layouts (`content` / `fullscreen`) are different objects even for the same views, so `fullscreen` is in the key
- *   too. A cached set is never evicted while it was used in the current frame: an earlier command of this command
- *   buffer may still name it.
+ * - THE KEY IS THE VALUE: a `VkDescriptorImageInfo` names a view, a sampler AND the image layout it is read in, so
+ *   all three are in the key; the two layouts (`content` / `fullscreen`) are different objects even for the same views,
+ *   so `fullscreen` is in the key too, and the ring buffer the dynamic uniform bindings name is part of it so a set
+ *   can never be returned for a different ring generation. A cached set is never evicted while it was used in the
+ *   current frame: an earlier command of this command buffer may still name it.
  * - THE POOL IS SIZED FROM ONE CAPACITY (`max_cached_sets`): the cache holds at most that many cached sets plus the
  *   per-draw set. A miss at capacity evicts the least-recently-used set not used in the current frame; a frame that
  *   used every cached set reports `VK_NULL_HANDLE` (the caller skips the draw).

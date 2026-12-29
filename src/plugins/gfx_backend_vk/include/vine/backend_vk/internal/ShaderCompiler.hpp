@@ -76,7 +76,8 @@ struct SpirvModule {
  *   process (a `std::once_flag`), because every compilation in every device shares it.
  *
  * @param stage The stage to compile (its source and entry point; an empty source is refused).
- * @param out   Receives the SPIR-V words on success, untouched on failure.
+ * @param out   Receives the SPIR-V words on success; cleared on failure (empty words, unknown input metadata),
+ *              never left holding a previous module.
  * @param why   Receives glslang's own log (the reason phrase at the front) on failure, or an empty string on success.
  * @return true when the stage compiled and linked.
  */
@@ -95,7 +96,8 @@ struct SpirvModule {
  *
  * @param stage   The stage to compile (its source and entry point; an empty source is refused).
  * @param defines The names to define, in order (empty compiles the text as it stands).
- * @param out     Receives the SPIR-V words on success, untouched on failure.
+ * @param out     Receives the SPIR-V words on success; cleared on failure (empty words, unknown input
+ *                metadata), never left holding a previous module.
  * @param why     Receives glslang's own log on failure, or an empty string on success.
  * @return true when the stage compiled and linked.
  */

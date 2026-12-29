@@ -112,6 +112,19 @@ struct ContentImages::Impl {
         VkImageView                      view{ VK_NULL_HANDLE };
     };
 
+    /**
+     * @brief One refused texture revision: the texture revision that failed and the sentence its later lookups receive.
+     *
+     * @details
+     * - REMEMBERED PER `(id, revision)` like `StreamEntry::failed`: a refused upload costs one prepare attempt (and one
+     *   failed allocation) until the revision moves, the host releases the texture, or the unheld sweep ends the row.
+     *   The weak handle names the source without holding it; the key is the identity the refusal describes.
+     */
+    struct FailedUpload {
+        vn::wptr<const vn::graphics::Texture> source;
+        vn::String                            reason;
+    };
+
     const VolkDeviceTable* table{ nullptr };
     VkDevice               device{ VK_NULL_HANDLE };
     /// The physical device whose format features gate a texture's format (borrowed; outlives this cache).
@@ -129,6 +142,8 @@ struct ContentImages::Impl {
     /// Resident rows by texture id: the table holds one revision per texture, so the id maps to its current
     /// key and promotion/release find the row they replace without scanning every resident texture.
     std::unordered_map<vn::graphics::Handle, vn::graphics::ContentRef> resident_by_id;
+    /// Refused texture revisions, keyed by `(id, revision)`: checked by `viewFor` before any allocation is attempted.
+    std::unordered_map<vn::graphics::ContentRef, FailedUpload> failed_textures;
 
     /**
      * @brief One driver's upload bookkeeping (see BatchId): what it recorded and has not proven, and what it replaced.
@@ -152,8 +167,20 @@ struct ContentImages::Impl {
         std::array<std::shared_ptr<Entry>, 2U> stand_ins{};
     };
     std::unordered_map<ContentBatchId, Batch> batches;
+    /// Batch books created, cumulative (see Progress::batch_books): a persistent book is reused across a driver's frames.
+    std::uint64_t batch_books_{ 0 };
     /// The next batch id (see openBatch): starts at 1 and is never reused, so no batch is 0 ("nobody").
     ContentBatchId next_batch_{ 1 };
+
+    /** @brief Gets the driver's book, creating it on the first upload (the book then survives every frame until closeBatch). */
+    Batch& batchBook(const ContentBatchId batch)
+    {
+        const auto inserted = batches.try_emplace(batch);
+        if (inserted.second) {
+            ++batch_books_;
+        }
+        return inserted.first->second;
+    }
 
     /**
      * @brief What the PREPARE phase built for one upload: one host-visible buffer holding every layer and mip, the image
@@ -639,7 +666,7 @@ struct ContentImages::Impl {
         // NOT visible here - it gets its own entry and copy, because binding an image whose fill is only in another
         // command buffer (one that may not even be submitted yet) is the cross-driver race this publication rule
         // exists to prevent (`Batch::stand_ins`).
-        Batch& book = batches[batch];
+        Batch& book = batchBook(batch);
         if (book.stand_ins[kind_index] && book.stand_ins[kind_index]->view != VK_NULL_HANDLE) {
             return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index] };
         }
@@ -816,6 +843,7 @@ void ContentImages::destroy() noexcept
     }
     impl->sampler_cache.destroy();
     impl->resident_by_id.clear();
+    impl->failed_textures.clear();
     impl->table              = nullptr;
     impl->device             = VK_NULL_HANDLE;
     impl->physical           = VK_NULL_HANDLE;
@@ -828,6 +856,7 @@ void ContentImages::destroy() noexcept
     impl->pending_bytes_     = 0;
     impl->stand_in_requests  = 0;
     impl->max_texture_extent = 0U;
+    impl->batch_books_       = 0;
 }
 
 ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) const noexcept
@@ -845,6 +874,7 @@ ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) c
     // cannot be the same number by accident and a frame's `contentNumbers()` costs O(1), not O(pending uploads).
     out.pending       = impl->pending_count_;
     out.pending_bytes = impl->pending_bytes_;
+    out.batch_books   = impl->batch_books_;
     return out;
 }
 
@@ -856,6 +886,16 @@ std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, 
     }
     std::size_t                    dropped = 0U;
     const vn::graphics::ContentRef ref     = texture.ref();
+    // A REMEMBERED UPLOAD REFUSAL GOES TOO: a host release is the explicit retry door for a revision whose upload
+    // failed, so the next frame that names the texture attempts its fill again.
+    for (auto failed = impl->failed_textures.begin(); failed != impl->failed_textures.end();) {
+        if (failed->first.id == ref.id) {
+            failed = impl->failed_textures.erase(failed);
+        }
+        else {
+            ++failed;
+        }
+    }
     // EVERY REVISION OF THIS TEXTURE GOES: an announcement names the OBJECT, not one version of it (the rule
     // `StreamCache::releaseBuffers` states for a buffer), so a superseded or pending revision leaves with the
     // current one. THE IMAGES LEAVE THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see ContentRetirement): the next frame
@@ -901,6 +941,17 @@ std::uint32_t ContentImages::sweepUnheldTextures(const ContentLock::Lock& held) 
         return 0;
     }
     std::uint32_t withdrawn = 0;
+    // REFUSED REVISIONS ARE PART OF THE OWNERSHIP SWEEP TOO: a failed row whose texture ended or moved to a newer
+    // revision nobody can ask for again leaves with no residency count to move (it never became an entry).
+    for (auto failed = impl->failed_textures.begin(); failed != impl->failed_textures.end();) {
+        const vn::sptr<const vn::graphics::Texture> live = failed->second.source.lock();
+        if (live == nullptr || live->ref() != failed->first) {
+            failed = impl->failed_textures.erase(failed);
+        }
+        else {
+            ++failed;
+        }
+    }
     for (auto entry = impl->textures.begin(); entry != impl->textures.end();) {
         auto next = entry;
         ++next;
@@ -946,8 +997,9 @@ ContentImages::BatchId ContentImages::openBatch(const ContentLock::Lock& held) n
 void ContentImages::closeBatch(const BatchId batch, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    // THE DRIVER GUARANTEES THE BOOK WAS CLOSED BY `endFrame` (see the header), so dropping it releases nothing - it
-    // only removes an empty entry a driver that never framed would leave behind.
+    // A NORMAL DRIVER ALREADY SETTLED ITS FRAME through `endFrame`; any unproven entry still here belongs to a driver
+    // that never framed, so abandon it through the same park rule before dropping the book itself.
+    batchAbandoned(batch, held);
     impl->batches.erase(batch);
 }
 
@@ -1040,7 +1092,7 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
     for (std::shared_ptr<Impl::Entry>& entry : book.retired) {
         impl->parkEntry(std::move(entry));
     }
-    impl->batches.erase(found);
+    book.retired.clear();
 }
 
 void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock& held) noexcept
@@ -1080,7 +1132,7 @@ void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock&
     for (std::shared_ptr<Impl::Entry>& entry : book.retired) {
         impl->parkEntry(std::move(entry));
     }
-    impl->batches.erase(found);
+    book.retired.clear();
 }
 
 bool ContentImages::hasPendingUploads(const BatchId batch, const ContentLock::Lock& held) const noexcept
@@ -1120,10 +1172,18 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     if (found != impl->textures.end()) {
         return TextureView{ found->second->view, found->second };
     }
+    // A REFUSED REVISION IS REMEMBERED (see FailedUpload): the next frame that samples it pays one map lookup and
+    // answers the same sentence instead of rebuilding the image, memory, view and staging for another refusal.
+    if (const auto failed = impl->failed_textures.find(ref); failed != impl->failed_textures.end()) {
+        if (why != nullptr) {
+            *why = failed->second.reason;
+        }
+        return {};
+    }
     // A COPY THIS BATCH ALREADY RECORDED IS ITS OWN, though it is not yet anyone else's: a frame that samples one
     // texture twice must not copy it twice, and another driver must not see it before the copy is proven (see
     // batchCompleted).
-    Impl::Batch& book = impl->batches[batch];
+    Impl::Batch& book = impl->batchBook(batch);
     if (const auto pending = book.pending.find(ref); pending != book.pending.end()) {
         return TextureView{ pending->second->view, pending->second };
     }
@@ -1143,12 +1203,24 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     // refusal releases objects no command names yet - and the recording half, which runs only once everything exists,
     // has nothing left to refuse (a mid-record failure used to destroy an image the command buffer already held a
     // barrier and copies for, and the frame then submitted that command buffer).
-    if (!impl->createTextureImage(*texture, *entry, why)) {
+    vn::String reason;
+    const auto remember_failure = [&]() {
+        if (reason.empty()) {
+            reason = vn::String(u8"vk: a material texture could not be uploaded");
+        }
+        impl->failed_textures.insert_or_assign(ref, Impl::FailedUpload{ texture, reason });
+        if (why != nullptr) {
+            *why = reason;
+        }
+    };
+    if (!impl->createTextureImage(*texture, *entry, &reason)) {
+        remember_failure();
         return {};
     }
     Impl::StagedUpload staged;
-    if (!impl->prepareUpload(*texture, staged, why)) {
+    if (!impl->prepareUpload(*texture, staged, &reason)) {
         impl->destroyEntry(*entry);
+        remember_failure();
         return {};
     }
     entry->bytes = staged.bytes;

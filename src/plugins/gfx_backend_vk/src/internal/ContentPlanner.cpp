@@ -1,5 +1,6 @@
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
 
+#include <cassert>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -141,46 +142,6 @@ void applySlotSampler(ContentImages&               images,
     }
 }
 
-/**
- * @brief Captures the vertex layout one geometry's non-empty channels declare (see ContentPrograms::ensureContentPipeline).
- *
- * @param geometry The geometry whose channels are read.
- * @param out      Cleared and filled with one slot per non-empty channel, in binding order.
- */
-void buildGeometryLayout(const vn::graphics::GeometryDescription& geometry, VertexLayoutKey& out)
-{
-    out.attributes.clear();
-    for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
-        if (channel.channel.empty()) {
-            continue;
-        }
-        out.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
-    }
-}
-
-/**
- * @brief Answers whether @p layout still matches the channels @p geometry declares, without building a key.
- *
- * @param layout   The snapshot stored in a pipeline memo entry.
- * @param geometry The geometry being resolved now.
- * @return true when the same channels with the same locations and component counts are present in order.
- */
-bool sameGeometryLayout(const VertexLayoutKey& layout, const vn::graphics::GeometryDescription& geometry) noexcept
-{
-    std::size_t index = 0U;
-    for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
-        if (channel.channel.empty()) {
-            continue;
-        }
-        if (index >= layout.attributes.size() || layout.attributes[index].location != channel.location ||
-            layout.attributes[index].components != channel.channel.components) {
-            return false;
-        }
-        ++index;
-    }
-    return index == layout.attributes.size();
-}
-
 } // namespace
 
 ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
@@ -217,10 +178,30 @@ std::size_t ContentPlanner::ProgramLookupHash::operator()(const ProgramLookupKey
 
 std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupKey& key) const noexcept
 {
-    const std::uint64_t recipe = (static_cast<std::uint64_t>(key.variant) << 32U) ^
-                                 (static_cast<std::uint64_t>(key.topology) << 1U) ^ (key.instanced ? 1U : 0U);
-    const std::uint64_t compatibility_bits = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.compatibility));
-    return detail::mixHash(detail::mixHash(mixContentRef(key.program) ^ recipe) ^ compatibility_bits);
+    std::uint64_t recipe = static_cast<std::uint64_t>(key.kind);
+    recipe               = detail::mixHash(recipe ^ key.variant);
+    recipe               = detail::mixHash(recipe ^ static_cast<std::uint64_t>(key.topology));
+    recipe               = detail::mixHash(recipe ^ (key.instanced ? 1U : 0U));
+    // THE COMPATIBILITY IS HASHED BY VALUE, like every other field `operator==` reads: two target records with one
+    // attachment shape are one recipe, while a target rebuilt into another shape is another recipe.
+    std::uint64_t compatibility = 0U;
+    for (const vn::graphics::RenderTarget::ColorFormat format : key.compatibility.color_formats) {
+        compatibility = detail::mixHash(compatibility ^ static_cast<std::uint64_t>(format));
+    }
+    compatibility = detail::mixHash(compatibility ^ (key.compatibility.depth_format.has_value()
+                                                        ? static_cast<std::uint64_t>(*key.compatibility.depth_format) + 1U
+                                                        : 0U));
+    for (const DeviceFormat format : key.compatibility.device_color_formats) {
+        compatibility = detail::mixHash(compatibility ^ format.code);
+    }
+    compatibility = detail::mixHash(compatibility ^ key.compatibility.device_depth_format.code);
+    compatibility = detail::mixHash(compatibility ^ key.compatibility.samples);
+    std::uint64_t hash = detail::mixHash(mixContentRef(key.program) ^ recipe ^ compatibility);
+    std::uint64_t layout = 0x9E3779B97F4A7C15ULL ^ static_cast<std::uint64_t>(key.vertex_layout.attributes.size());
+    for (const VertexLayoutSlot& slot : key.vertex_layout.attributes) {
+        layout = detail::mixHash(layout ^ (static_cast<std::uint64_t>(slot.location) << 32U) ^ slot.components);
+    }
+    return detail::mixHash(hash ^ layout);
 }
 
 void ContentPlanner::openHead(const FrameHead& head)
@@ -240,15 +221,76 @@ ContentPrograms::ProgramEntry* ContentPlanner::resolveProgram(const vn::sptr<con
                                                               const ContentLock::Lock&                                      held)
 {
     const ProgramLookupKey key{ description->ref(), variant.bits() };
-    if (ContentPrograms::ProgramEntry** const known = program_entries_.find(key); known != nullptr) {
-        return *known;
+    if (ProgramMemoEntry* const known = program_entries_.find(key); known != nullptr) {
+        if (known->entry == nullptr) {
+            why = known->failure;
+        }
+        return known->entry;
     }
     ++program_resolutions_;
-    ContentPrograms::ProgramEntry* const entry = programs_.ensureProgram(description, variant, why, held);
-    if (entry != nullptr) {
-        (void)program_entries_.insertOrAssign(key, entry);
+    vn::String                           refusal;
+    ContentPrograms::ProgramEntry* const entry = programs_.ensureProgram(description, variant, refusal, held);
+    ProgramMemoEntry                     memo{ entry, {} };
+    if (entry == nullptr) {
+        why          = refusal;
+        memo.failure = std::move(refusal);
     }
+    (void)program_entries_.insertOrAssign(key, std::move(memo));
     return entry;
+}
+
+bool ContentPlanner::tryPipelineMemo(const PipelineLookupKey&          key,
+                                     const ResolveContext&             context,
+                                     VkPipeline&                       pipeline,
+                                     vn::String&                       why,
+                                     ContentPrograms::PipelineFailure& failure)
+{
+    PipelineMemoEntry* const known = pipeline_entries_.find(key);
+    if (known == nullptr) {
+        return false;
+    }
+    if (known->pipeline == VK_NULL_HANDLE) {
+        failure = known->failure;
+        why     = known->why;
+        return true;
+    }
+    // THE SAME RECIPE IS ALREADY BORROWED FOR THIS FRAME: the plan only needs the handle; the admissions book
+    // already keeps the pipeline alive for the frame's life.
+    if (known->borrowed_by == &context.admissions) {
+        pipeline = known->pipeline;
+        return true;
+    }
+    if (const std::shared_ptr<const void> hold = known->handle.lock()) {
+        context.admissions.borrow(hold);
+        known->borrowed_by = &context.admissions;
+        pipeline           = known->pipeline;
+        return true;
+    }
+    return false;
+}
+
+void ContentPlanner::storePipelineMemo(const PipelineLookupKey&                                 key,
+                                       const ResolveContext&                                    context,
+                                       const std::shared_ptr<ContentPrograms::PipelineHandle>& handle,
+                                       VkPipeline&                                              pipeline)
+{
+    PipelineMemoEntry entry;
+    entry.pipeline    = handle->pipeline;
+    entry.handle      = handle;
+    entry.borrowed_by = &context.admissions;
+    (void)pipeline_entries_.insertOrAssign(key, std::move(entry));
+    context.admissions.borrow(handle);
+    pipeline = handle->pipeline;
+}
+
+void ContentPlanner::storePipelineFailure(const PipelineLookupKey&             key,
+                                          const ContentPrograms::PipelineFailure failure,
+                                          const vn::String&                     why)
+{
+    PipelineMemoEntry entry;
+    entry.failure = failure;
+    entry.why     = why;
+    (void)pipeline_entries_.insertOrAssign(key, std::move(entry));
 }
 
 bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&                      program,
@@ -263,42 +305,60 @@ bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&
                                             vn::String&                                               why,
                                             ContentPrograms::PipelineFailure&                         failure)
 {
-    const PipelineLookupKey key{ identity, &compatibility, variant.bits(), topology, instanced };
-    PipelineMemoEntry* const known = pipeline_entries_.find(key);
-    if (known != nullptr && known->pipeline != VK_NULL_HANDLE && known->compatibility == compatibility &&
-        sameGeometryLayout(known->geometry_layout, *geometry))
-    {
-        // THE SAME RECIPE IS ALREADY BORROWED FOR THIS FRAME: the plan only needs the handle; the admissions book
-        // already keeps the pipeline alive for the frame's life.
-        if (known->borrowed_by == &context.admissions) {
-            pipeline = known->pipeline;
-            return true;
-        }
-        if (const std::shared_ptr<const void> hold = known->handle.lock()) {
-            context.admissions.borrow(hold);
-            known->borrowed_by = &context.admissions;
-            pipeline           = known->pipeline;
-            return true;
-        }
+    pipeline = VK_NULL_HANDLE;
+    PipelineLookupKey& key = pipeline_key_scratch_;
+    key.kind               = vn::graphics::DrawKind::Scene;
+    key.program            = identity;
+    key.compatibility      = compatibility;
+    key.variant            = variant.bits();
+    key.topology           = topology;
+    key.instanced          = instanced;
+    fillVertexLayout(*geometry, instanced, key.vertex_layout);
+    if (tryPipelineMemo(key, context, pipeline, why, failure)) {
+        return pipeline != VK_NULL_HANDLE;
     }
 
     ++pipeline_resolutions_;
     const std::shared_ptr<ContentPrograms::PipelineHandle> handle = programs_.ensureContentPipeline(
-      program, identity, geometry, variant, instanced, compatibility, topology, why, failure, context.held);
+      program, identity, key.vertex_layout, variant, instanced, compatibility, topology, why, failure, context.held);
     if (handle == nullptr) {
+        storePipelineFailure(key, failure, why);
         return false;
     }
-    PipelineMemoEntry entry;
-    entry.pipeline = handle->pipeline;
-    buildGeometryLayout(*geometry, entry.geometry_layout);
-    entry.compatibility = compatibility;
-    entry.handle        = handle;
-    entry.borrowed_by   = &context.admissions;
-    // THE ENTRY IS REPLACED WHEN A SNAPSHOT STILL MATCHED THE KEY BUT NOT THE VALUE (a caller that reused one
-    // compatibility object for a different shape) - the lookup is then a miss, never a stale pipeline.
-    (void)pipeline_entries_.insertOrAssign(key, std::move(entry));
-    context.admissions.borrow(handle);
-    pipeline = handle->pipeline;
+    storePipelineMemo(key, context, handle, pipeline);
+    return true;
+}
+
+bool ContentPlanner::resolveFullscreenPipeline(const ContentPrograms::ProgramEntry& fragment,
+                                               const vn::graphics::ContentRef&      identity,
+                                               const ContentPrograms::ProgramEntry& vertex,
+                                               const RenderPassCompatibility&       compatibility,
+                                               const ResolveContext&                context,
+                                               VkPipeline&                          pipeline,
+                                               vn::String&                          why,
+                                               ContentPrograms::PipelineFailure&    failure)
+{
+    pipeline = VK_NULL_HANDLE;
+    PipelineLookupKey& key = pipeline_key_scratch_;
+    key.kind               = vn::graphics::DrawKind::Fullscreen;
+    key.program            = identity;
+    key.compatibility      = compatibility;
+    key.variant            = 0U;
+    key.topology           = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
+    key.instanced          = false;
+    key.vertex_layout.attributes.clear();
+    if (tryPipelineMemo(key, context, pipeline, why, failure)) {
+        return pipeline != VK_NULL_HANDLE;
+    }
+
+    ++pipeline_resolutions_;
+    const std::shared_ptr<ContentPrograms::PipelineHandle> handle =
+      programs_.ensureFullscreenPipeline(fragment, identity, vertex, compatibility, why, failure, context.held);
+    if (handle == nullptr) {
+        storePipelineFailure(key, failure, why);
+        return false;
+    }
+    storePipelineMemo(key, context, handle, pipeline);
     return true;
 }
 
@@ -456,12 +516,16 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
 bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&              draw,
                                     const vn::graphics::PassDraw&                pass,
                                     const RenderPassCompatibility& compatibility,
+                                    FrameHead&                                    head,
                                     FrameHead::DrawPlan&                         plan,
                                     ContentRefusal&                              refusal,
                                     const ResolveContext&                        context)
 {
     // AN EMPTY PLAN IS "THIS DRAW RECORDS NOTHING" - via clear(), not a fresh DrawPlan (see planCommand).
     plan.clear();
+    // A NEW HEAD RETIRES THE PREVIOUS FRAME'S MEMOS BEFORE ANY LOOKUP, exactly as planCommand does: a frame whose
+    // first packet is a full-screen draw must not reuse the previous frame's recipe rows.
+    openHead(head);
     // THE PROGRAM'S TEXT: the ONE value the frame carries (there is no live program field).
     vn::sptr<const vn::graphics::ShaderProgramDescription> fragment_description = draw.program_description;
     if (fragment_description == nullptr) {
@@ -472,16 +536,14 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     }
 
     vn::String                           build_why;
-    ++program_resolutions_;
-    ContentPrograms::ProgramEntry* const fragment = programs_.ensureProgram(fragment_description, ProgramVariant{}, build_why, context.held);
+    ContentPrograms::ProgramEntry* const fragment = resolveProgram(fragment_description, ProgramVariant{}, build_why, context.held);
     if (fragment == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
                        build_why.empty() ? vn::String(u8"vk: the full-screen fragment program could not be compiled") : std::move(build_why));
         return false;
     }
-    ++program_resolutions_;
-    ContentPrograms::ProgramEntry* const vertex = programs_.ensureProgram(programs_.fullscreenVertex(), ProgramVariant{}, build_why, context.held);
+    ContentPrograms::ProgramEntry* const vertex = resolveProgram(programs_.fullscreenVertex(), ProgramVariant{}, build_why, context.held);
     if (vertex == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
@@ -499,19 +561,15 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     fullscreen_state.depth                         = vn::graphics::DepthPolicy::Disabled;
     plan.resolved          = vn::graphics::resolveRenderState(vn::graphics::RenderState{}, fullscreen_state, vn::graphics::Topology::Triangles);
     plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
-    vn::String                                             pipeline_why;
-    ContentPrograms::PipelineFailure                       pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
-    const std::shared_ptr<ContentPrograms::PipelineHandle> pipeline_handle =
-        programs_.ensureFullscreenPipeline(*fragment, fragment_description->ref(), *vertex, compatibility, pipeline_why, pipeline_failure, context.held);
-    if (pipeline_handle == nullptr) {
+    vn::String                       pipeline_why;
+    ContentPrograms::PipelineFailure pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
+    if (!resolveFullscreenPipeline(*fragment, fragment_description->ref(), *vertex, compatibility, context, plan.pipeline, pipeline_why, pipeline_failure)) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(pipeline_failure == ContentPrograms::PipelineFailure::StageMissing ? ContentRefusalCause::ProgramStageMissing
                                                                                                              : ContentRefusalCause::FullscreenPipelineRefused),
                        pipeline_why.empty() ? vn::String(u8"vk: the full-screen pipeline could not be built") : std::move(pipeline_why));
         return false;
     }
-    plan.pipeline = pipeline_handle->pipeline;
-    context.admissions.borrow(pipeline_handle); // see planCommand: the handle is a copy of what the frame must keep alive
     return true;
 }
 
@@ -651,23 +709,25 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
 }
 
 void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSource> inputs,
+                                    const std::uint32_t                              slot_capacity,
                                     FrameHead&                                       head,
                                     FrameHead::DrawPlan&                             plan,
                                     ContentRefusal&                                  refusal,
                                     const ResolveContext&                            context)
 {
+    assert(slot_capacity <= plan.imports.size());
     plan.import_count = 0;
     for (const vn::graphics::ImageSource& input : inputs) {
         if (!input.isImported() || input.texture == nullptr) {
             continue; // a produced input's binding is the source's picture set, which the recorder assembles
         }
-        // THE SPAN IS THE CAP (see the header): a full-screen set offers kFullscreenSamplerBindings sampler
-        // bindings in total, so more declarations than that have no binding whatever the source's picture set is.
-        if (plan.import_count == plan.imports.size()) {
+        // THE SOURCE'S PICTURE SET IS THE CAP (see the header): the frame head computed how many sampler bindings the
+        // source leaves free, so an import beyond that capacity is refused here and never uploaded.
+        if (plan.import_count == slot_capacity) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::FullscreenImportSkipped),
-                           vn::String(u8"vk: a full-screen pass declares more imported textures than the full-screen ABI's "
-                                      u8"sampler span holds; the extra bindings sample the 1x1 stand-in"));
+                           vn::String(u8"vk: a full-screen pass declares more imported textures than its source's picture set "
+                                      u8"leaves sampler bindings for; the extra bindings sample the 1x1 stand-in"));
             break;
         }
         FrameHead::SlotBinding& binding = plan.imports[plan.import_count];

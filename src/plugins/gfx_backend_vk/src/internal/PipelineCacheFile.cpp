@@ -9,6 +9,16 @@
 #include <thread>
 #include <type_traits>
 
+#if defined(_WIN32)
+#    ifndef NOMINMAX
+#        define NOMINMAX
+#    endif
+#    ifndef WIN32_LEAN_AND_MEAN
+#        define WIN32_LEAN_AND_MEAN
+#    endif
+#    include <windows.h>
+#endif
+
 VN_BACKEND_VK_NS_BEGIN
 
 namespace
@@ -53,6 +63,30 @@ void take(const std::byte* data, std::size_t& cursor, T& value)
 {
     std::memcpy(&value, data + cursor, sizeof(T));
     cursor += sizeof(T);
+}
+
+/**
+ * @brief Replaces @p target with @p partial in one operation, leaving @p target untouched when the replacement fails.
+ *
+ * @details
+ * - THE PLATFORM'S ATOMIC REPLACE, not delete-then-rename: on Windows `MoveFileExW(REPLACE_EXISTING |
+ *   WRITE_THROUGH)` replaces a file and fails if the destination cannot be replaced; on POSIX `rename` is the atomic
+ *   replacement. A failed write therefore never removes the previous valid cache (and one writer cannot delete another
+ *   writer's freshly published file).
+ *
+ * @param partial The complete temporary file.
+ * @param target  The cache file path to replace.
+ * @return true when @p target now holds @p partial's bytes.
+ */
+[[nodiscard]] bool replaceFileAtomically(const std::filesystem::path& partial, const std::filesystem::path& target) noexcept
+{
+#if defined(_WIN32)
+    return MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    std::error_code error;
+    std::filesystem::rename(partial, target, error);
+    return !error;
+#endif
 }
 
 } // namespace
@@ -220,16 +254,10 @@ bool PipelineCacheFile::write(const std::filesystem::path& directory,
         }
     }
 
-    // ATOMIC ON POSIX; WINDOWS REFUSES A RENAME ONTO AN EXISTING FILE, so the target goes first. A crash between the
-    // two loses the cache, never correctness - the next session starts cold and writes it again.
-    std::filesystem::rename(partial, path, error);
-    if (error) {
+    // ATOMIC REPLACEMENT, NEVER A DELETE FIRST: a failed replacement removes only the temporary file, so whatever
+    // valid cache was already there survives a permissions failure or a lost race with another writer.
+    if (!replaceFileAtomically(partial, path)) {
         error.clear();
-        std::filesystem::remove(path, error);
-        error.clear();
-        std::filesystem::rename(partial, path, error);
-    }
-    if (error) {
         std::filesystem::remove(partial, error);
         return false;
     }

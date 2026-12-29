@@ -168,30 +168,35 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
     return true;
 }
 
-void DeviceWindows::createSurfaces(const VkInstance instance)
+bool DeviceWindows::createSurfaces(const VkInstance instance)
 {
     if (!presenting()) {
-        return;
+        return true;
     }
     // THE SURFACES, while the instance is the newest object: a Vulkan surface is created on the instance and is what
     // the physical device is judged against, which is why it exists before the device is picked.
     for (const auto& target : targets_) {
         vn::String why;
         if (!target->createSurface(instance, &why)) {
-            owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                          DiagnosticCategory::UnsupportedRequest,
+            const bool probe = ownsWindow();
+            owner_.report(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
+                                          probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.surface_failed",
                                           why.empty() ? vn::String(u8"vk: the host window's surface could not be created") : std::move(why)));
+            if (probe) {
+                return false; // a Probe session promised its window and cannot silently continue off-screen
+            }
             stopPresenting();
             break;
         }
     }
+    return true;
 }
 
-void DeviceWindows::attachSurfaces(const WindowDevice& device)
+bool DeviceWindows::attachSurfaces(const WindowDevice& device)
 {
     if (!presenting()) {
-        return;
+        return true;
     }
     // THE TIMESLICE WHERE EACH TARGET IS BOUND: the device (and therefore its tables) exist, so each window's surface
     // can be created and checked against the queue. THE FIRST CHAIN IS OWED TO THE FIRST FRAME (see WindowTarget), so
@@ -200,18 +205,23 @@ void DeviceWindows::attachSurfaces(const WindowDevice& device)
     for (const auto& target : targets_) {
         vn::String why;
         if (!target->attach(device, &why)) {
+            const bool probe = ownsWindow();
             // ONE CODE, ONE EPISODE: the same `reports_.creation[Reports::Creation::Attach]` createTarget reads, so the bring-up
             // refusal and a later target ask cannot report the same condition twice.
             if (reports_.creation[Reports::Creation::Attach].shouldReport()) {
-                owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                              DiagnosticCategory::UnsupportedRequest,
+                owner_.report(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
+                                              probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.attach_failed",
                                               why.empty() ? vn::String(u8"vk: the window target could not be attached to this device") : std::move(why)));
+            }
+            if (probe) {
+                return false; // the device-owned window was the Probe promise (see createSurfaces)
             }
             stopPresenting();
             break;
         }
     }
+    return true;
 }
 
 SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindowHandle handle, const WindowDevice* const device)

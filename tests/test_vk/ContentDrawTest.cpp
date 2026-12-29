@@ -32,6 +32,7 @@
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/Light.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/Primitive.hpp>
@@ -56,6 +57,8 @@
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ShaderCompiler.hpp>
+#include <vine/backend_vk/internal/TargetObjects.hpp>
+#include <vine/backend_vk/internal/TargetTable.hpp>
 
 #include "PlanTestSupport.hpp"
 
@@ -1712,6 +1715,359 @@ TEST(VkContentDrawTest, AFullscreenCopySamplesTheSourceTarget)
     backend->shutdown();
 }
 
+TEST(VkContentDrawTest, AFullscreenRecipeIsMemoizedOncePerHead)
+{
+    // The full-screen path used to bypass the per-head program/pipeline memos: every packet asked `ensureProgram`
+    // twice and `ensureFullscreenPipeline` directly, so a pass with several packets sharing one fragment program paid
+    // each lookup per packet. Both now travel through the same per-head memos as content recipes.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>           source      = makeTarget();
+    const sptr<RenderTarget>           destination = makeTarget();
+    const sptr<ShaderProgram>          scene       = makeProgram();
+    const sptr<Geometry>               geometry    = makeTriangle();
+    const sptr<vn::graphics::Material> red         = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<ShaderProgram>          copy        = vn::graphics::fullscreenCopyProgram(0);
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = scene;
+    command.program_description  = scene->description();
+    command.material             = red;
+    command.material_description = red->description();
+
+    auto scene_commands = std::make_shared<std::vector<DrawItem>>();
+    scene_commands->push_back(std::move(command));
+    DrawPacket scene_draw;
+    scene_draw.kind        = DrawKind::Scene;
+    scene_draw.view.camera = identityCamera();
+    scene_draw.commands    = scene_commands;
+    ASSERT_EQ(backend->executeFrame(drawingFrame(source.get(), std::move(scene_draw)), nullptr), PresentOutcome::Skipped);
+
+    const auto screen_packet = [&] {
+        DrawPacket draw;
+        draw.kind                = DrawKind::Fullscreen;
+        draw.view.camera         = identityCamera();
+        draw.source              = source.get();
+        draw.program_description = copy->description();
+        return draw;
+    };
+    FrameDescription       frame;
+    FrameDescription::Pass entry;
+    entry.pass  = vn::test::framePassForTest();
+    entry.order = 0;
+    PassDraw pass;
+    pass.target      = destination.get();
+    pass.state.depth = DepthPolicy::Disabled;
+    pass.packets.push_back(screen_packet());
+    pass.packets.push_back(screen_packet());
+    entry.draw = std::move(pass);
+    frame.passes.push_back(std::move(entry));
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.program_resolutions - before.program_resolutions, 2U)
+        << "two packets sharing the full-screen fragment and vertex program did not resolve each program once per head";
+    EXPECT_EQ(after.pipeline_resolutions - before.pipeline_resolutions, 1U) << "two packets sharing one full-screen recipe resolved its pipeline twice";
+
+    const ColorReadback read = backend->readColorImage(destination, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    const vn::backend_vk::RecordingNumbers second_before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers second_after = device->recordingNumbers();
+    EXPECT_EQ(second_after.program_resolutions - second_before.program_resolutions, 2U)
+        << "a steady full-screen frame did not retire the per-head program memo";
+    EXPECT_EQ(second_after.pipeline_resolutions - second_before.pipeline_resolutions, 1U)
+        << "a steady full-screen frame did not retire the per-head pipeline memo";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AFailedFullscreenRecipeUploadsNoImportsOrStandIns)
+{
+    // A full-screen packet whose program/pipeline was refused at the frame head is not a draw: the old branch resolved
+    // the frame stand-ins and uploaded every declared import before asking whether the recipe had a pipeline. Those
+    // uploads are real device work and memory for a picture that can never record.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    auto broken = vn::make_shared<ShaderProgram>();
+    broken->setName(u8"vk_failed_fullscreen_program");
+    broken->addStage(ShaderStage{ ShaderStageType::Fragment, String(u8"#version 450\nvoid main() { this is not glsl }\n"), String(u8"main") });
+
+    const sptr<RenderTarget> destination = makeTarget();
+    const sptr<Texture2D>    imported    = makeTexelQuad();
+
+    DrawPacket draw;
+    draw.kind                = DrawKind::Fullscreen;
+    draw.view.camera         = identityCamera();
+    draw.program_description = broken->description();
+
+    FrameDescription frame = fullscreenFrame(destination.get(), std::move(draw));
+    ASSERT_EQ(frame.passes.size(), 1U);
+    frame.passes.front().inputs.push_back(vn::graphics::ImageSource::imported(imported));
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+    const auto report = backend->frameReport();
+    ASSERT_TRUE(report.uploads.has_value());
+    EXPECT_EQ(report.uploads->texture_uploads, 0U)
+        << "a refused full-screen recipe uploaded stand-ins or imported textures for a draw it cannot record";
+    EXPECT_EQ(report.uploads->texture_bytes, 0U);
+    EXPECT_GT(backend->diagnosticCount(vn::graphics::DiagnosticCategory::CompileFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AFullscreenDrawWithoutABuiltSourceUploadsNoImports)
+{
+    // A VALID RECIPE WITH AN UNBUILT SOURCE IS STILL NOT A DRAW: the recorder refuses `screen_no_source`, so the head
+    // must not upload the pass' declared imports for a packet with no picture set to bind them beside.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const sptr<RenderTarget> source      = makeTarget(); // never drawn into, so never built
+    const sptr<RenderTarget> destination = makeTarget();
+    const sptr<Texture2D>    imported    = makeTexelQuad();
+    const sptr<ShaderProgram> copy       = vn::graphics::fullscreenCopyProgram(0);
+
+    DrawPacket draw;
+    draw.kind                = DrawKind::Fullscreen;
+    draw.view.camera         = identityCamera();
+    draw.source              = source.get();
+    draw.program_description = copy->description();
+
+    FrameDescription frame = fullscreenFrame(destination.get(), std::move(draw));
+    ASSERT_EQ(frame.passes.size(), 1U);
+    frame.passes.front().inputs.push_back(vn::graphics::ImageSource::imported(imported));
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+    const auto report = backend->frameReport();
+    ASSERT_TRUE(report.uploads.has_value());
+    EXPECT_EQ(report.uploads->texture_uploads, 0U)
+        << "an unbuilt full-screen source uploaded an imported texture for a draw the recorder refuses";
+    EXPECT_EQ(report.uploads->texture_bytes, 0U);
+    EXPECT_GT(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AFullscreenImportTheSourceLeavesNoBindingForUploadsNothing)
+{
+    // THE SOURCE'S PICTURE SET BOUNDS THE IMPORTS: a four-colour source with a readable depth fills all five
+    // full-screen sampler bindings, so a declared import has no slot. The head reports `screen_import_skipped` and
+    // must not upload that import before the recorder finds no binding for it.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    auto source = vn::make_shared<RenderTarget>();
+    source->setName(String(u8"vk_five_binding_source"));
+    for (int attachment = 0; attachment < 4; ++attachment) {
+        source->attachColor(RenderTarget::ColorFormat::RGBA8);
+    }
+    source->attachDepth(RenderTarget::DepthFormat::D24);
+    source->setSize(kTargetSize, kTargetSize);
+
+    const sptr<RenderTarget> destination = makeTarget();
+    const sptr<Texture2D>    imported    = makeTexelQuad();
+    const sptr<ShaderProgram> copy       = vn::graphics::fullscreenCopyProgram(0);
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    FrameDescription frame;
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = vn::test::framePassForTest();
+        entry.order = 0;
+        PassDraw pass;
+        pass.target                   = source.get();
+        pass.attachment_policy        = AttachmentPolicy{};
+        pass.attachment_policy->color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+        entry.draw = std::move(pass);
+        frame.passes.push_back(std::move(entry));
+    }
+    {
+        DrawPacket draw;
+        draw.kind                = DrawKind::Fullscreen;
+        draw.view.camera         = identityCamera();
+        draw.source              = source.get();
+        draw.program_description = copy->description();
+
+        FrameDescription::Pass entry;
+        entry.pass  = vn::test::framePassForTest();
+        entry.order = 1;
+        entry.inputs.push_back(vn::graphics::ImageSource::imported(imported));
+        PassDraw pass;
+        pass.target      = destination.get();
+        pass.state.depth = DepthPolicy::Disabled;
+        pass.packets.push_back(std::move(draw));
+        entry.draw = std::move(pass);
+        frame.passes.push_back(std::move(entry));
+    }
+
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const auto report = backend->frameReport();
+    ASSERT_TRUE(report.uploads.has_value());
+    EXPECT_EQ(report.uploads->texture_uploads, 0U)
+        << "an imported texture with no binding to land in was uploaded anyway";
+    EXPECT_EQ(report.uploads->texture_bytes, 0U);
+
+    int import_skipped = 0;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code == u8"vk.content.screen_import_skipped") {
+            ++import_skipped;
+        }
+    }
+    EXPECT_EQ(import_skipped, 1) << "the import with no binding was not reported exactly once";
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AnUnparkedTargetTableDestroysAReleasedRecordAtOnce)
+{
+    // `TargetTable::open` promises an empty park means "destroy at release". `release` used to drop the record's share
+    // without calling `destroyTarget`, leaking every VkImage/view and pool slice a table without a submission timeline
+    // had built.
+    RecorderDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::TargetTable targets;
+    vn::backend_vk::TargetTable::Limits limits;
+    limits.supported_sample_counts = static_cast<std::uint32_t>(VK_SAMPLE_COUNT_1_BIT);
+    limits.buildable_color_formats = vn::backend_vk::buildableColorFormats(fixture.handles.physical);
+    limits.max_color_attachments   = 4U;
+    limits.max_target_extent       = 4096U;
+    targets.open(vn::backend_vk::TargetTable::Device{ fixture.handles.device, &fixture.table, &fixture.allocator }, limits, {}, {});
+
+    auto target = vn::make_shared<RenderTarget>();
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->setSize(16, 16);
+    const std::uint64_t used_before = fixture.allocator.stats().used_bytes;
+    const std::shared_ptr<vn::backend_vk::TargetObjects> record = targets.ensure(*target);
+    ASSERT_NE(record, nullptr);
+    ASSERT_GT(fixture.allocator.stats().used_bytes, used_before);
+
+    EXPECT_TRUE(targets.release(target.get()));
+    EXPECT_EQ(targets.lookup(target.get()), nullptr);
+    EXPECT_EQ(fixture.allocator.stats().used_bytes, used_before)
+        << "an unparked release leaked the record's images and pool slices";
+    targets.close();
+}
+
+TEST(VkContentDrawTest, AFailedFrameThatSamplesItsOwnTargetLeavesItUndefined)
+{
+    // A target this frame wrote may later be sampled by a full-screen pass, which moves its record to
+    // `ShaderReadOnly`. On a failed submit the rewind restored the moved-layout log AFTER resetting own targets, so the
+    // intermediate `ColorAttachment` came back over `Undefined` for an image the GPU never wrote. The log is restored
+    // first and the own-target reset is the last word.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>             source        = makeTarget();
+    const sptr<RenderTarget>             destination   = makeTarget();
+    const sptr<ShaderProgram>            scene         = makeProgram();
+    const sptr<Geometry>                 geometry      = makeTriangle();
+    const sptr<vn::graphics::Material>   red           = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<ShaderProgram>            copy          = vn::graphics::fullscreenCopyProgram(0);
+    const sptr<vn::graphics::RenderPass> writing_pass  = vn::make_shared<vn::graphics::RenderPass>();
+    const sptr<vn::graphics::RenderPass> sampling_pass = vn::make_shared<vn::graphics::RenderPass>();
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = scene;
+    command.program_description  = scene->description();
+    command.material             = red;
+    command.material_description = red->description();
+    auto scene_commands          = std::make_shared<std::vector<DrawItem>>();
+    scene_commands->push_back(std::move(command));
+    DrawPacket scene_draw;
+    scene_draw.kind        = DrawKind::Scene;
+    scene_draw.view.camera = identityCamera();
+    scene_draw.commands    = scene_commands;
+
+    DrawPacket screen_draw;
+    screen_draw.kind                = DrawKind::Fullscreen;
+    screen_draw.view.camera         = identityCamera();
+    screen_draw.source              = source.get();
+    screen_draw.program_description = copy->description();
+
+    FrameDescription frame;
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = writing_pass.get();
+        entry.order = 0;
+        PassDraw pass;
+        pass.target                         = source.get();
+        pass.attachment_policy              = AttachmentPolicy{};
+        pass.attachment_policy->color       = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+        pass.attachment_policy->clear_depth = true;
+        pass.packets.push_back(std::move(scene_draw));
+        entry.draw = std::move(pass);
+        frame.passes.push_back(std::move(entry));
+    }
+    {
+        FrameDescription::Pass entry;
+        entry.pass  = sampling_pass.get();
+        entry.order = 1;
+        PassDraw pass;
+        pass.target      = destination.get();
+        pass.state.depth = DepthPolicy::Disabled;
+        pass.packets.push_back(std::move(screen_draw));
+        entry.draw = std::move(pass);
+        frame.passes.push_back(std::move(entry));
+    }
+
+    // WARM-UP: targets, pipeline and content exist before the failed frame, so the rewind's records are the only thing
+    // under test.
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    device->refuseNextSubmit();
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+
+    const std::shared_ptr<vn::backend_vk::TargetObjects> source_record = device->targetTable().lookup(source.get());
+    ASSERT_NE(source_record, nullptr);
+    EXPECT_TRUE(source_record->fresh.load()) << "a failed frame left the source claiming a picture";
+    for (const vn::backend_vk::ImageLayout layout : source_record->color_layouts) {
+        EXPECT_EQ(layout, vn::backend_vk::ImageLayout::Undefined) << "the failed frame left the source in a layout its later sample moved it to";
+    }
+    EXPECT_EQ(source_record->depthPictureLayout(), vn::backend_vk::ImageLayout::Undefined);
+    const std::shared_ptr<vn::backend_vk::TargetObjects> destination_record = device->targetTable().lookup(destination.get());
+    ASSERT_NE(destination_record, nullptr);
+    EXPECT_TRUE(destination_record->fresh.load());
+    for (const vn::backend_vk::ImageLayout layout : destination_record->color_layouts) {
+        EXPECT_EQ(layout, vn::backend_vk::ImageLayout::Undefined);
+    }
+
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const ColorReadback read = backend->readColorImage(destination, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+
 TEST(VkContentDrawTest, AComputeStageIsRefusedRatherThanDropped)
 {
     // NO STAGE IS DROPPED SILENTLY. This backend stages no compute program, and the loop used to `continue` past the
@@ -1760,6 +2116,76 @@ TEST(VkContentDrawTest, AComputeStageIsRefusedRatherThanDropped)
 
     backend->shutdown();
 }
+
+TEST(VkContentDrawTest, AFailedProgramAndPipelineRecipeAreResolvedOncePerHead)
+{
+    // A refused recipe is a per-head memo result too. Before the memo kept failures, a frame with several commands
+    // naming one failed program (or one incomplete-stage program) re-entered `ensureProgram` / the pipeline path per
+    // command, and the failure report's sentence was lost across frames.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<Geometry>     geometry = makeTriangle();
+
+    const auto frame_for = [&](const sptr<ShaderProgram>& program) {
+        std::vector<DrawItem> commands;
+        commands.reserve(3U);
+        for (int index = 0; index < 3; ++index) {
+            DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+            command.program             = program;
+            command.program_description = program->description();
+            commands.push_back(std::move(command));
+        }
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = std::make_shared<const std::vector<DrawItem>>(std::move(commands));
+        return drawingFrame(target.get(), std::move(draw));
+    };
+
+    auto compute_only = vn::make_shared<ShaderProgram>();
+    compute_only->setName(u8"vk_memo_compute_program");
+    compute_only->addStage(ShaderStage{ ShaderStageType::Compute, String(u8"#version 450\nvoid main() {}\n"), String(u8"main") });
+    const FrameDescription compute_frame = frame_for(compute_only);
+
+    const vn::backend_vk::RecordingNumbers compute_before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(compute_frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers compute_after = device->recordingNumbers();
+    EXPECT_EQ(compute_after.program_resolutions - compute_before.program_resolutions, 1U)
+        << "three commands naming one failed program resolved it three times in one head";
+    EXPECT_EQ(compute_after.pipeline_resolutions - compute_before.pipeline_resolutions, 0U);
+
+    const vn::backend_vk::RecordingNumbers compute_again_before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(compute_frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers compute_again_after = device->recordingNumbers();
+    EXPECT_EQ(compute_again_after.program_resolutions - compute_again_before.program_resolutions, 1U)
+        << "a steady failed-program frame did not retire its per-head memo";
+
+    const sptr<ShaderProgram>              fragment_only       = makeFragmentOnlyProgram(kFragmentStage);
+    const FrameDescription                 missing_stage_frame = frame_for(fragment_only);
+    const vn::backend_vk::RecordingNumbers pipeline_before     = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(missing_stage_frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers pipeline_after = device->recordingNumbers();
+    EXPECT_EQ(pipeline_after.program_resolutions - pipeline_before.program_resolutions, 1U);
+    EXPECT_EQ(pipeline_after.pipeline_resolutions - pipeline_before.pipeline_resolutions, 1U)
+        << "three commands naming one stage-missing recipe reached ensureContentPipeline three times";
+
+    const vn::backend_vk::RecordingNumbers pipeline_again_before = device->recordingNumbers();
+    ASSERT_EQ(backend->executeFrame(missing_stage_frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::RecordingNumbers pipeline_again_after = device->recordingNumbers();
+    EXPECT_EQ(pipeline_again_after.program_resolutions - pipeline_again_before.program_resolutions, 1U);
+    EXPECT_EQ(pipeline_again_after.pipeline_resolutions - pipeline_again_before.pipeline_resolutions, 1U)
+        << "the remembered stage-missing refusal was not a per-head memo result";
+
+    backend->shutdown();
+}
+
 
 TEST(VkContentDrawTest, ADuplicateStageIsRefusedRatherThanOverwritingItsModule)
 {

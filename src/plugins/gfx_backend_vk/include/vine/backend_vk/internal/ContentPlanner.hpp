@@ -137,6 +137,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param draw              The full-screen draw (its fragment program is read).
      * @param pass              The pass drawing it (state is read).
      * @param compatibility     The destination's pipeline compatibility (the attachment formats and the colour count).
+     * @param head              The frame's head (retires the per-head memos when a new frame starts).
      * @param plan              Receives what was resolved (cleared on entry).
      * @param refusal           Receives the reason the draw could not be resolved, with its code and category.
      * @param context           The frame head's shared resolution inputs: its lock proof and admissions book are
@@ -146,6 +147,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
     [[nodiscard]] bool planFullscreen(const vn::graphics::DrawPacket&              draw,
                                       const vn::graphics::PassDraw&                pass,
                                       const RenderPassCompatibility& compatibility,
+                                      FrameHead&                                    head,
                                       FrameHead::DrawPlan&                         plan,
                                       ContentRefusal&                              refusal,
                                       const ResolveContext&                        context);
@@ -214,21 +216,24 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @details
      * - THE WITNESS FOR ONE PROGRAM RESOLUTION PER HEAD AND VARIANT (`G11`): a draw list whose thousands of chunk
      *   placements share a program resolves its compiled modules once, so this number stays flat instead of growing
-     *   with the command count.
+     *   with the command count. A refused compile is a memo result too, so a failed program is not retried per
+     *   command of the same head.
      *
      * @return The cumulative count of `ensureProgram` calls (successful or refused).
      */
     std::uint64_t programResolutions() const noexcept;
 
     /**
-     * @brief Gets how many content-pipeline lookups this planner performed over its lifetime (its per-head memo's misses).
+     * @brief Gets how many pipeline lookups this planner performed over its lifetime (its per-head memo's misses).
      *
      * @details
-     * - THE WITNESS FOR ONE PIPELINE RESOLUTION PER PIPELINE RECIPE PER HEAD (`G11`): the memo keys on the program,
-     *   variant, instance flag, topology, target compatibility and geometry layout, so ten thousand placements with
-     *   the same vertex layout and state rebuild one pipeline key and look the pipeline up once.
+     * - THE WITNESS FOR ONE PIPELINE RESOLUTION PER PIPELINE RECIPE PER HEAD (`G11`): the memo keys on the draw kind,
+     *   program, variant, instance flag, topology, target compatibility and vertex layout (empty for a full-screen
+     *   recipe), so ten thousand placements with the same vertex layout and state look the pipeline up once, and a
+     *   refused recipe is not rebuilt per command either.
      *
-     * @return The cumulative count of `ensureContentPipeline` calls (successful or refused).
+     * @return The cumulative count of `ensureContentPipeline` / `ensureFullscreenPipeline` calls (successful or
+     *         refused).
      */
     std::uint64_t pipelineResolutions() const noexcept;
 
@@ -237,28 +242,34 @@ class VN_BACKEND_VK_API ContentPlanner final {
      *
      * @details
      * - THE DECLARATION DECIDES WHAT IS BOUND, THE SOURCE DECIDES WHERE: the imported textures of the pass' input
-     *   list take the sampler bindings the source's picture set leaves free. The RECORDER places them, because it is
-     *   the party that knows the picture set; this verb resolves each texture the way a material slot is resolved:
-     *   uploaded (or found resident) on the frame's command buffer, its entry borrowed for the frame, its declared
-     *   sampler state built when it names one. The recording path therefore reads a value and asks no cache (`C3`).
-     * - THE SPAN IS THE CAP: a full-screen set offers `kFullscreenSamplerBindings` sampler bindings in total, so a
-     *   pass declaring more imports than that is refused here (`vk.content.screen_import_skipped`) and the extras
-     *   sample the stand-in - a declaration past the ABI's span is never silently satisfied.
+     *   list take the sampler bindings the source's picture set leaves free. The frame head has the source's record
+     *   from the read-set claim and passes the remaining binding count as @p slot_capacity, so an import the source
+     *   leaves no binding for is refused BEFORE it is uploaded; the RECORDER places the accepted ones after the
+     *   source's picture set. Each accepted texture is resolved the way a material slot is resolved: uploaded (or
+     *   found resident) on the frame's command buffer, its entry borrowed for the frame, its declared sampler state
+     *   built when it names one. The recording path therefore reads a value and asks no cache (`C3`).
+     * - CAPACITY IS THE PICTURE SET'S, NOT ONE NUMBER FOR ALL SOURCES: a source that already fills bindings (or
+     *   leaves fewer than an input list declares) bounds how many imports can upload; the first beyond
+     *   @p slot_capacity is refused here (`vk.content.screen_import_skipped`) and the extras sample the stand-in -
+     *   a declaration the picture set cannot place is neither silently satisfied nor uploaded for a draw that cannot
+     *   use it.
      * - ONE ABSENT SLOT IS NOT A SKIPPED DRAW (the material path's rule): a texture the cache cannot serve, or one
      *   that is not complete yet, stays the stand-in and the refusal names the cause.
      *
-     * @param inputs     The pass' declared inputs, resolved for this frame (`FrameDescription::Pass::inputs`).
-     * @param head       The frame's stand-in and samplers (see @ref resolveTextures).
-     * @param plan       Receives the import bindings (`plan.imports` / `plan.import_count`).
-     * @param refusal    Receives the first reason an import is not bound.
-     * @param context    The frame head's shared resolution inputs: the lock proof, command buffer, batch,
-     *                   admissions book and barrier tally.
+     * @param inputs        The pass' declared inputs, resolved for this frame (`FrameDescription::Pass::inputs`).
+     * @param slot_capacity Sampler bindings the source's picture set leaves free (`0..kFullscreenSamplerBindings`).
+     * @param head          The frame's stand-in and samplers (see @ref resolveTextures).
+     * @param plan          Receives the import bindings (`plan.imports` / `plan.import_count`).
+     * @param refusal       Receives the first reason an import is not bound.
+     * @param context       The frame head's shared resolution inputs: the lock proof, command buffer, batch,
+     *                      admissions book and barrier tally.
      */
     void resolveImports(std::span<const vn::graphics::ImageSource> inputs,
-                        FrameHead&                                   head,
-                        FrameHead::DrawPlan&                         plan,
-                        ContentRefusal&                              refusal,
-                        const ResolveContext&                        context);
+                        std::uint32_t                            slot_capacity,
+                        FrameHead&                               head,
+                        FrameHead::DrawPlan&                     plan,
+                        ContentRefusal&                          refusal,
+                        const ResolveContext&                    context);
 
   private:
     struct MaterialLookupKey {
@@ -283,12 +294,23 @@ class VN_BACKEND_VK_API ContentPlanner final {
         std::size_t operator()(const ProgramLookupKey& key) const noexcept;
     };
 
+    /// One program memo row: a compiled entry, or a refused compile with the sentence every command receives.
+    struct ProgramMemoEntry {
+        ContentPrograms::ProgramEntry* entry{ nullptr };
+        vn::String                     failure{};
+    };
+
     struct PipelineLookupKey {
+        vn::graphics::DrawKind          kind{ vn::graphics::DrawKind::Scene };
         vn::graphics::ContentRef        program{};
-        const RenderPassCompatibility*  compatibility{ nullptr };
+        /// The target shape the pipeline is compiled against, BY VALUE: two records with one shape are one recipe,
+        /// and a target rebuilt into another shape is a different recipe without the key ever naming a record.
+        RenderPassCompatibility         compatibility{};
         std::uint32_t                   variant{ 0U };
         vn::graphics::Topology          topology{ vn::graphics::Topology::Triangles };
         bool                            instanced{ false };
+        /// The geometry's non-empty channels plus the instance columns for an instanced command (the recipe's layout).
+        VertexLayoutKey                 vertex_layout{};
 
         friend bool operator==(const PipelineLookupKey&, const PipelineLookupKey&) noexcept = default;
     };
@@ -297,13 +319,13 @@ class VN_BACKEND_VK_API ContentPlanner final {
         std::size_t operator()(const PipelineLookupKey& key) const noexcept;
     };
 
-    /// One resolved content pipeline plus the snapshots that verify the memo key still describes the request.
+    /// One pipeline memo row: a resolved handle plus the snapshot that verifies the compatibility, or the refused recipe.
     struct PipelineMemoEntry {
-        VkPipeline                pipeline{ VK_NULL_HANDLE };
-        VertexLayoutKey           geometry_layout{};
-        RenderPassCompatibility   compatibility{};
-        std::weak_ptr<const void> handle{};
-        const FrameAdmissions*    borrowed_by{ nullptr };
+        VkPipeline                       pipeline{ VK_NULL_HANDLE };
+        std::weak_ptr<const void>        handle{};
+        const FrameAdmissions*           borrowed_by{ nullptr };
+        ContentPrograms::PipelineFailure failure{ ContentPrograms::PipelineFailure::DriverRefused };
+        vn::String                       why{};
     };
 
     /**
@@ -326,6 +348,51 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                                                 const vn::graphics::ProgramVariant&                           variant,
                                                                 vn::String&                                                   why,
                                                                 const ContentLock::Lock&                                      held);
+
+    /**
+     * @brief Answers a pipeline memo hit (resolved handle or remembered refusal) for @p key when it is still valid.
+     *
+     * @details
+     * - A RESOLVED HIT borrows the handle into this frame's admissions once and returns the raw pipeline; a hit whose
+     *   weak handle has expired is a miss so the caller rebuilds through the cache. A refused row answers its stored
+     *   failure and sentence without reaching `ContentPrograms`.
+     *
+     * @param key      The recipe key (its layout and compatibility value included).
+     * @param context  The frame head's resolution inputs (admissions and lock proof are used).
+     * @param pipeline Receives the resolved `VkPipeline` on a successful hit.
+     * @param why      Receives the remembered failure reason on a refused hit.
+     * @param failure  Receives which failure it was on a refused hit.
+     * @return true when the memo answered the call (success or remembered refusal); false on a miss.
+     */
+    [[nodiscard]] bool tryPipelineMemo(const PipelineLookupKey&          key,
+                                       const ResolveContext&             context,
+                                       VkPipeline&                       pipeline,
+                                       vn::String&                       why,
+                                       ContentPrograms::PipelineFailure& failure);
+
+    /**
+     * @brief Stores one resolved pipeline in the per-head memo under @p key and borrows it into this frame.
+     *
+     * @param key      The recipe key.
+     * @param context  The frame head's resolution inputs (admissions receive the share).
+     * @param handle   The pipeline's share.
+     * @param pipeline Receives the resolved `VkPipeline`.
+     */
+    void storePipelineMemo(const PipelineLookupKey&                               key,
+                           const ResolveContext&                                 context,
+                           const std::shared_ptr<ContentPrograms::PipelineHandle>& handle,
+                           VkPipeline&                                            pipeline);
+
+    /**
+     * @brief Stores one refused pipeline recipe in the per-head memo under @p key.
+     *
+     * @param key     The recipe key.
+     * @param failure Which failure it was.
+     * @param why     The sentence every command of this head receives.
+     */
+    void storePipelineFailure(const PipelineLookupKey&             key,
+                              ContentPrograms::PipelineFailure      failure,
+                              const vn::String&                     why);
 
     /**
      * @brief Gets the content pipeline for one recipe, memoized once per head.
@@ -355,20 +422,44 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                               vn::String&                                               why,
                                               ContentPrograms::PipelineFailure&                         failure);
 
+    /**
+     * @brief Gets the full-screen pipeline for one recipe, memoized once per head.
+     *
+     * @param fragment      The compiled fragment program.
+     * @param identity      The fragment program's identity.
+     * @param vertex        The compiled engine full-screen vertex stage.
+     * @param compatibility The destination's pipeline compatibility.
+     * @param context       The frame head's resolution inputs (admissions and lock proof are used).
+     * @param pipeline      Receives the resolved `VkPipeline` on success.
+     * @param why           Receives the failure reason when the pipeline cannot be built.
+     * @param failure       Receives which pipeline failure it was.
+     * @return true when @p pipeline is a usable handle.
+     */
+    [[nodiscard]] bool resolveFullscreenPipeline(const ContentPrograms::ProgramEntry& fragment,
+                                                 const vn::graphics::ContentRef&      identity,
+                                                 const ContentPrograms::ProgramEntry& vertex,
+                                                 const RenderPassCompatibility&       compatibility,
+                                                 const ResolveContext&                context,
+                                                 VkPipeline&                          pipeline,
+                                                 vn::String&                          why,
+                                                 ContentPrograms::PipelineFailure&    failure);
+
     ContentPrograms& programs_;
     ContentGeometry& geometry_;
     ContentImages&   images_;
     /// Per-head memo tables: retired by epoch when FrameHead::frameSerial changes.
     detail::EpochTable<MaterialLookupKey, std::uint32_t, MaterialLookupHash>             material_entries_{};
-    detail::EpochTable<ProgramLookupKey, ContentPrograms::ProgramEntry*, ProgramLookupHash> program_entries_{};
+    detail::EpochTable<ProgramLookupKey, ProgramMemoEntry, ProgramLookupHash>             program_entries_{};
     detail::EpochTable<PipelineLookupKey, PipelineMemoEntry, PipelineLookupHash>          pipeline_entries_{};
+    /// One recipe key rebuilt in place so a steady lookup copies no layout vector into the table.
+    PipelineLookupKey pipeline_key_scratch_{};
     /// The head generation the memo tables describe (lagging until the first resolution of a new head).
     std::uint64_t memo_frame_serial_{ std::numeric_limits<std::uint64_t>::max() };
     /// How many material declarations needed slot resolution (see materialResolutions).
     std::uint64_t material_resolutions_{ 0U };
     /// How many program lookups reached `ContentPrograms::ensureProgram` (see programResolutions).
     std::uint64_t program_resolutions_{ 0U };
-    /// How many pipeline lookups reached `ContentPrograms::ensureContentPipeline` (see pipelineResolutions).
+    /// How many pipeline lookups reached `ensureContentPipeline` / `ensureFullscreenPipeline` (see pipelineResolutions).
     std::uint64_t pipeline_resolutions_{ 0U };
 };
 

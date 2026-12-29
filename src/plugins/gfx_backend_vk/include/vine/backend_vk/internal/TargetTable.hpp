@@ -303,7 +303,9 @@ class VN_BACKEND_VK_API TargetTable final {
      *
      * @details
      * - ONE VERB FOR BOTH HALVES: the entry leaves the map now (a later frame rebuilds it) and the images die once no
-     *   frame that could still name them is in flight - which is the park's decision, not this table's.
+     *   frame that could still name them is in flight - which is the park's decision, not this table's. Without a park
+     *   seam (a table with no submission timeline) the record is destroyed at once, so releasing never leaks its
+     *   images, views or pool slices.
      *
      * @param target The target's identity.
      * @return true when the table held it, false when it was never built or already released.
@@ -397,8 +399,11 @@ class VN_BACKEND_VK_API TargetTable final {
         BorrowSource,      ///< A borrower named a lender this device has not built (or one with no depth).
         BorrowUnreadable,  ///< A borrower named a lender whose multisampled depth has no single-sample picture.
         BorrowExtent,      ///< A borrower's extent differs from its lender's.
+        BorrowSourceInUse, ///< A target another live target borrows its depth from tried to rebuild without its own depth picture.
         TooManyColors,     ///< A target asked for more colour attachments than the device (or the API) allows.
         ColorFormat,       ///< A target asked for a colour format this device cannot serve as a target.
+        ResizeFailed,      ///< A target's attachments could not be rebuilt at a new extent.
+        BuildFailed,       ///< A target's attachments could not be built (a created image/view failed).
         Count              ///< Not a cause: the number of causes.
     };
 

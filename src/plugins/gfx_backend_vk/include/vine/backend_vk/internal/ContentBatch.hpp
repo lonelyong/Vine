@@ -13,8 +13,10 @@ VN_BACKEND_VK_NS_BEGIN
  * - A BATCH IS A FRAME DRIVER (`C2`), not one upload: a frame and its warm-up record into the same command buffer and
  *   wait on the same fence, so "the command buffer that recorded these copies has completed" is a fact about the
  *   DRIVER. `ContentCaches::openUploadBatch()` mints the id when a driver's scratch is created and
- *   `ContentCaches::closeUploadBatch()` drops its book when the scratch is destroyed; `ContentCaches::endFrame` closes
- *   the batch with the frame's outcome, and `ContentCaches::hasPendingUploads` asks whether a copy is in flight.
+ *   `ContentCaches::closeUploadBatch()` drops its reusable books when the scratch is destroyed; each unit creates its
+ *   book on the driver's first upload and keeps it across frames, while `ContentCaches::endFrame` settles the frame's
+ *   outcome (publishing or abandoning pending copies) without dropping the book. `ContentCaches::hasPendingUploads`
+ *   asks whether a copy is in flight.
  * - ONE CONCEPT, TWO TABLES (`G1` / `G6`): the image cache (`ContentImages`) and the stream cache (`StreamCache`)
  *   each keep their own pending entries and staging buffers under this id, and neither includes the other - the id
  *   lives in its own header so both name the same value without one unit depending on the other.

@@ -518,3 +518,141 @@ TEST(VkContentImagesTest, ManyTexturesInOneBatchPromoteAndReplaceByIdentity)
     fixture.pool = VK_NULL_HANDLE;
     images.destroy();
 }
+
+TEST(VkContentImagesTest, ARefusedUploadIsRememberedUntilReleaseOrNewRevision)
+{
+    // T71: a refused texture upload used to rebuild the image, memory, view, staging buffer and allocation on every
+    // frame the texture was bound. The refusal is remembered by revision now, the later lookup answers the same
+    // sentence without touching the pool, and a new revision or `releaseTexture` is the retry trigger.
+    ImagesDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    ContentLock             content_lock;
+    ContentImages           images;
+    const ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+
+    const VkCommandBuffer commands = fixture.beginCommand();
+    ASSERT_NE(commands, VK_NULL_HANDLE);
+    const ContentImages::BatchId batch   = images.openBatch(held);
+    const sptr<Texture2D>        texture = makeTexture();
+
+    int refusals = 0;
+    fixture.allocator.setBlockCreator([&refusals](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) {
+        ++refusals;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    });
+
+    String first_why;
+    EXPECT_EQ(images.viewFor(texture, commands, batch, held, &first_why, nullptr).view, VK_NULL_HANDLE);
+    ASSERT_FALSE(first_why.empty());
+    ASSERT_GT(refusals, 0) << "the injection was never reached: the case proved nothing";
+    const int after_first = refusals;
+
+    String second_why;
+    EXPECT_EQ(images.viewFor(texture, commands, batch, held, &second_why, nullptr).view, VK_NULL_HANDLE);
+    EXPECT_EQ(second_why, first_why) << "the remembered refusal lost its sentence";
+    EXPECT_EQ(refusals, after_first) << "the refused revision reached the allocator again";
+    {
+        const ContentImages::Progress progress = images.progress(held);
+        EXPECT_EQ(progress.builds, 0U);
+        EXPECT_EQ(progress.live, 0U);
+        EXPECT_EQ(progress.pending, 0U);
+    }
+
+    // A NEW REVISION IS NEW PIXELS and retries; its own refusal is remembered separately.
+    auto                       replacement = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
+    const std::span<std::byte> texel       = replacement->mipData(0);
+    texel[0]                               = std::byte{ 0U };
+    texel[1]                               = std::byte{ 0U };
+    texel[2]                               = std::byte{ 255U };
+    texel[3]                               = std::byte{ 255U };
+    texture->setImage(replacement);
+    String revised_why;
+    EXPECT_EQ(images.viewFor(texture, commands, batch, held, &revised_why, nullptr).view, VK_NULL_HANDLE);
+    ASSERT_GT(refusals, after_first) << "a new revision did not retry the refused upload";
+    ASSERT_FALSE(revised_why.empty());
+    const int after_revision = refusals;
+    String    revised_again_why;
+    EXPECT_EQ(images.viewFor(texture, commands, batch, held, &revised_again_why, nullptr).view, VK_NULL_HANDLE);
+    EXPECT_EQ(revised_again_why, revised_why);
+    EXPECT_EQ(refusals, after_revision) << "the refused new revision reached the allocator again";
+
+    // A RECOVERED POOL DOES NOT RETROACTIVELY CLEAR THE REMEMBERED REFUSAL; releaseTexture is the retry door.
+    fixture.allocator.setBlockCreator({});
+    String still_refused_why;
+    EXPECT_EQ(images.viewFor(texture, commands, batch, held, &still_refused_why, nullptr).view, VK_NULL_HANDLE);
+    EXPECT_EQ(still_refused_why, revised_why);
+    EXPECT_EQ(refusals, after_revision);
+    EXPECT_EQ(images.releaseTexture(*texture, held), 0U) << "a refused revision is not a resident entry";
+
+    String                           served_why;
+    const ContentImages::TextureView view = images.viewFor(texture, commands, batch, held, &served_why, nullptr);
+    ASSERT_NE(view.view, VK_NULL_HANDLE) << served_why.as_std_str();
+    fixture.endCommand(commands);
+    images.batchCompleted(batch, held);
+    EXPECT_EQ(images.progress(held).live, 1U);
+
+    fixture.table.vkDestroyCommandPool(fixture.handles.device, fixture.pool, nullptr);
+    fixture.pool = VK_NULL_HANDLE;
+    images.destroy();
+}
+
+TEST(VkContentImagesTest, ABatchBookIsReusedAcrossFramesAndDroppedByCloseBatch)
+{
+    // A batch is a frame driver's book, opened when the driver's scratch is created and dropped by `closeBatch`. The
+    // frame end clears the book's contents but keeps its storage for the next frame; erasing it per frame made every
+    // driver's next upload rebuild the pending and retired maps. `batch_books` counts book creations.
+    ImagesDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    ContentLock             content_lock;
+    ContentImages           images;
+    const ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+
+    const ContentImages::BatchId batch  = images.openBatch(held);
+    const sptr<Texture2D>        first  = makeTexture();
+    const sptr<Texture2D>        second = makeTexture();
+    const sptr<Texture2D>        third  = makeTexture();
+    String                       why;
+
+    {
+        const VkCommandBuffer commands = fixture.beginCommand();
+        ASSERT_NE(commands, VK_NULL_HANDLE);
+        ASSERT_NE(images.viewFor(first, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
+        fixture.endCommand(commands);
+    }
+    EXPECT_EQ(images.progress(held).batch_books, 1U);
+    images.batchCompleted(batch, held);
+    EXPECT_EQ(images.progress(held).batch_books, 1U) << "completing the frame dropped the driver's book";
+
+    {
+        const VkCommandBuffer commands = fixture.beginCommand();
+        ASSERT_NE(commands, VK_NULL_HANDLE);
+        ASSERT_NE(images.viewFor(second, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
+        fixture.endCommand(commands);
+    }
+    EXPECT_EQ(images.progress(held).batch_books, 1U) << "the next frame built a second book for one driver";
+    images.batchCompleted(batch, held);
+    EXPECT_EQ(images.progress(held).live, 2U);
+
+    images.closeBatch(batch, held);
+    const ContentImages::BatchId replacement = images.openBatch(held);
+    {
+        const VkCommandBuffer commands = fixture.beginCommand();
+        ASSERT_NE(commands, VK_NULL_HANDLE);
+        ASSERT_NE(images.viewFor(third, commands, replacement, held, &why, nullptr).view, VK_NULL_HANDLE);
+        fixture.endCommand(commands);
+    }
+    EXPECT_EQ(images.progress(held).batch_books, 2U) << "closeBatch did not drop the driver's book";
+    images.batchCompleted(replacement, held);
+
+    fixture.table.vkDestroyCommandPool(fixture.handles.device, fixture.pool, nullptr);
+    fixture.pool = VK_NULL_HANDLE;
+    images.destroy();
+}

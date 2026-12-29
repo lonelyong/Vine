@@ -278,6 +278,78 @@ TEST(AttachmentOpsTest, AResolvedRoleDoesNotStoreItsSampleBuffers)
         << "a resolving pass names the picture it resolves into";
 }
 
+
+/*
+ * @brief THE RESOLVE DECISION IS PER ATTACHMENT: an entry without a resolve VIEW is not consumed by a resolver.
+ *
+ * A picture role that names an image but no view (or names fewer pictures than colours) leaves that attachment
+ * unresolved; its sample buffer must therefore still be STORED. The old rule looked only at whether the picture role
+ * was non-empty and discarded every colour sample buffer, including one nothing resolved.
+ */
+TEST(AttachmentOpsTest, AColourWithoutAResolveViewKeepsItsStore)
+{
+    static const VkImage s_sample_images[2]{ reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(1)),
+                                             reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(2)) };
+    static const VkImageView s_sample_views[2]{ reinterpret_cast<VkImageView>(static_cast<std::uintptr_t>(3)),
+                                                reinterpret_cast<VkImageView>(static_cast<std::uintptr_t>(4)) };
+    static const VkImageView s_picture_view = reinterpret_cast<VkImageView>(static_cast<std::uintptr_t>(5));
+    static const vn::backend_vk::ImageLayout s_from[2]{ vn::backend_vk::ImageLayout::ColorAttachment,
+                                                        vn::backend_vk::ImageLayout::ColorAttachment };
+
+    const VkImage     picture_images[2]{ reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(6)),
+                                        reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(7)) };
+    const VkImageView picture_views[2]{ s_picture_view, VK_NULL_HANDLE };
+    PassAttachmentSet attachments;
+    attachments.extent  = VkExtent2D{ 16U, 16U };
+    attachments.color   = vn::backend_vk::PassRole{ s_sample_images, s_sample_views, s_from };
+    attachments.picture = vn::backend_vk::PassRole{ picture_images, picture_views, s_from };
+
+    std::array<ResolvedAttachment, 2> storage{};
+    const PassAttachmentOps           ops = resolveAttachmentOps(true, nullptr, storage, 2U);
+    VolkDeviceTable                   table{};
+    table.vkCmdPipelineBarrier2 = &ignoreDependency;
+    table.vkCmdBeginRendering   = &captureInstance;
+
+    CapturedEntry::reset();
+    beginRendering(table, VK_NULL_HANDLE, attachments, ops, nullptr);
+    ASSERT_EQ(CapturedEntry::color_count, std::size_t{ 2 });
+    EXPECT_EQ(CapturedEntry::color_store[0], VK_ATTACHMENT_STORE_OP_DONT_CARE)
+        << "the attachment with a resolve view is consumed by its resolver";
+    EXPECT_NE(CapturedEntry::color_resolve[0], VK_NULL_HANDLE);
+    EXPECT_EQ(CapturedEntry::color_store[1], VK_ATTACHMENT_STORE_OP_STORE)
+        << "an attachment without a resolve view must keep its samples";
+    EXPECT_EQ(CapturedEntry::color_resolve[1], VK_NULL_HANDLE);
+}
+
+TEST(AttachmentOpsTest, ADepthWithoutAResolveViewKeepsItsStore)
+{
+    static const VkImage s_sample_image  = reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(8));
+    static const VkImageView s_sample_view = reinterpret_cast<VkImageView>(static_cast<std::uintptr_t>(9));
+    static const VkImage s_picture_image = reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(10));
+    static const vn::backend_vk::ImageLayout s_from = vn::backend_vk::ImageLayout::DepthAttachment;
+
+    PassAttachmentSet attachments;
+    attachments.extent              = VkExtent2D{ 16U, 16U };
+    attachments.depth.image         = s_sample_image;
+    attachments.depth.view          = s_sample_view;
+    attachments.depth.from          = s_from;
+    attachments.depth_picture.image = s_picture_image;
+    attachments.depth_picture.view  = VK_NULL_HANDLE;
+    attachments.depth_picture.from  = s_from;
+
+    PassAttachmentOps ops{};
+    ops.depth.load  = LoadOp::Load;
+    ops.depth.store = StoreOp::Store;
+    VolkDeviceTable table{};
+    table.vkCmdPipelineBarrier2 = &ignoreDependency;
+    table.vkCmdBeginRendering   = &captureInstance;
+
+    CapturedEntry::reset();
+    beginRendering(table, VK_NULL_HANDLE, attachments, ops, nullptr);
+    EXPECT_EQ(CapturedEntry::depth_store, VK_ATTACHMENT_STORE_OP_STORE)
+        << "a depth picture without a resolve view is not consumed, so its store must survive";
+}
+
 /**
  * @brief The neutral load/store ops become Vulkan's attachment enums one to one.
  *

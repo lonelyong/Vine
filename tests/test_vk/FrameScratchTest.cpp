@@ -376,6 +376,47 @@ TEST(VkFrameScratchTest, APacketSliceOverflowGrowsTheRingToTheFramesWholeDemand)
     scratch.destroy();
 }
 
+
+TEST(VkFrameScratchTest, ASetKeyIncludesTheImageLayout)
+{
+    // THE KEY IS THE DESCRIPTOR VALUE: the same view and sampler read through a different image layout is a different
+    // descriptor set. Before the layout entered the key, the second call returned the first set whose descriptors still
+    // carried the old layout.
+    ScratchDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    FrameScratch scratch;
+    ASSERT_TRUE(scratch.create(fixture.table,
+                               fixture.handles.device,
+                               fixture.allocator,
+                               256U,
+                               fixture.content_layout,
+                               fixture.draw_layout,
+                               fixture.fullscreen_layout,
+                               4U));
+
+    std::array<VkDescriptorImageInfo, vn::backend_vk::detail::kFullscreenSamplerBindings> read_only{};
+    for (VkDescriptorImageInfo& slot : read_only) {
+        slot.imageView   = fixture.views[0];
+        slot.sampler     = fixture.sampler;
+        slot.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    std::array<VkDescriptorImageInfo, vn::backend_vk::detail::kFullscreenSamplerBindings> general = read_only;
+    for (VkDescriptorImageInfo& slot : general) {
+        slot.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    }
+
+    scratch.beginFrame();
+    const VkDescriptorSet first = scratch.fullscreenSetFor(read_only, fixture.views[0], fixture.sampler);
+    const VkDescriptorSet second = scratch.fullscreenSetFor(general, fixture.views[0], fixture.sampler);
+    ASSERT_NE(first, VK_NULL_HANDLE);
+    ASSERT_NE(second, VK_NULL_HANDLE);
+    EXPECT_NE(first, second) << "a different image layout reused the cached descriptor set";
+    EXPECT_EQ(scratch.setBuilds(), 2U);
+    EXPECT_EQ(scratch.fullscreenSetFor(read_only, fixture.views[0], fixture.sampler), first);
+    scratch.destroy();
+}
 TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
 {
     ScratchDevice fixture;

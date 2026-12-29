@@ -1,6 +1,7 @@
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -17,8 +18,6 @@
 #include <vine/backend_vk/internal/ShaderCompiler.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
-#include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/ShaderAbi.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -330,7 +329,11 @@ struct ContentPrograms::Impl {
             // later occupant of its slot. The row's lease is re-stated for the live value, so the frame-end sweep does
             // not end a row this frame just used when the host re-described one identity (a revision set back).
             found->second.source = description;
-            return found->second.failed ? nullptr : &found->second;
+            if (found->second.failed) {
+                why = found->second.failure;
+                return nullptr;
+            }
+            return &found->second;
         }
 
         ProgramEntry entry;
@@ -402,6 +405,7 @@ struct ContentPrograms::Impl {
             // A REFUSED COMPILE KEEPS NO MODULE: a stage that compiled before a later refusal would otherwise stay in
             // the remembered failed row until the frame-end sweep - an object held for content no frame can draw.
             destroyModules(entry);
+            entry.failure = why;
         }
         if (entry.vertex_entry.empty()) {
             entry.vertex_entry = "main";
@@ -422,6 +426,25 @@ struct ContentPrograms::Impl {
     }
 
     /**
+     * @brief Remembers @p key's refusal under @p failure (see `PipelineRefusal`).
+     *
+     * @details
+     * - ONE BODY FOR BOTH REFUSAL KINDS (`G1` / `G6`): a missing stage and a driver refusal are both remembered per
+     *   key, and both must join `program_pipelines` so withdrawing the program clears the refusal with it.
+     *
+     * @param key     The pipeline key whose refusal is remembered.
+     * @param failure Which failure it was.
+     * @param why     The sentence every later lookup receives.
+     */
+    void rememberRefusal(const PipelineKey& key, const PipelineFailure failure, const vn::String& why)
+    {
+        const auto inserted = refused_pipelines.emplace(key, PipelineRefusal{ failure, why });
+        if (inserted.second) {
+            program_pipelines[key.program].push_back(key);
+        }
+    }
+
+    /**
      * @brief Gets (or builds) one graphics pipeline from a fully stated key and its shader/vertex-input data.
      *
      * @details
@@ -431,8 +454,8 @@ struct ContentPrograms::Impl {
      * - BOTH STAGES MUST HAVE A MODULE, and that is answered here: this is the one cache entry every content and
      *   full-screen pipeline creation passes through, so the requirement is stated once for every path instead of by
      *   each caller (`PipelineFailure::StageMissing`).
-     * - A DRIVER REFUSAL IS REMEMBERED per key: one `vkCreateGraphicsPipelines` attempt and one report per failing
-     *   state, instead of retrying the same state every frame (`PipelineRefusal`).
+     * - A STAGE-MISSING OR DRIVER REFUSAL IS REMEMBERED per key: one attempt/report per failing state, instead of
+     *   retrying the same state every frame (`PipelineRefusal`).
      *
      * @param key               The cache key (the portable identity plus the state this device bakes).
      * @param vertex            The compiled vertex module.
@@ -457,19 +480,19 @@ struct ContentPrograms::Impl {
                                                                 vn::String&                                         why,
                                                                 PipelineFailure&                                    failure)
     {
-        if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
-            failure = PipelineFailure::StageMissing;
-            why     = vertex == VK_NULL_HANDLE ? vn::String(u8"vk: the program declares no vertex stage, so there is no graphics pipeline to state")
-                                               : vn::String(u8"vk: the program declares no fragment stage, so there is no graphics pipeline to state");
-            return nullptr;
-        }
-
         if (const auto found = pipelines.find(key); found != pipelines.end()) {
             return found->second;
         }
         if (const auto refused = refused_pipelines.find(key); refused != refused_pipelines.end()) {
             failure = refused->second.failure;
             why     = refused->second.why;
+            return nullptr;
+        }
+        if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
+            failure = PipelineFailure::StageMissing;
+            why     = vertex == VK_NULL_HANDLE ? vn::String(u8"vk: the program declares no vertex stage, so there is no graphics pipeline to state")
+                                               : vn::String(u8"vk: the program declares no fragment stage, so there is no graphics pipeline to state");
+            rememberRefusal(key, failure, why);
             return nullptr;
         }
 
@@ -490,10 +513,7 @@ struct ContentPrograms::Impl {
         if (built.pipeline == VK_NULL_HANDLE) {
             failure = PipelineFailure::DriverRefused;
             why     = vn::String(u8"vk: the graphics pipeline could not be built (see the loader's report)");
-            const auto refused = refused_pipelines.emplace(key, PipelineRefusal{ failure, why });
-            if (refused.second) {
-                program_pipelines[key.program].push_back(key);
-            }
+            rememberRefusal(key, failure, why);
             return nullptr;
         }
         ++created_;
@@ -518,7 +538,8 @@ struct ContentPrograms::Impl {
      *
      * @param program           The compiled program (both stages required).
      * @param identity          The program's identity (see `ProgramKey`; the pipeline key's program half).
-     * @param geometry          The geometry whose channels state the vertex layout.
+     * @param vertex_layout     The recipe's vertex layout (`fillVertexLayout`'s answer): geometry channels then the
+     *                          instance columns when @p instanced.
      * @param variant           The variant the program was compiled under (see ProgramVariant).
      * @param instanced         Whether the command reads an instance stream (one more binding at 12-15).
      * @param compatibility     The target's pipeline compatibility (the key's shape half).
@@ -527,42 +548,28 @@ struct ContentPrograms::Impl {
      * @param failure           Receives which failure it was (see PipelineFailure).
      * @return The pipeline's share, or empty.
      */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&                                      program,
-                                                                        const vn::graphics::ContentRef&                          identity,
-                                                                        const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
-                                                                        const ProgramVariant&                                    variant,
-                                                                        bool                                                     instanced,
-                                                                        const RenderPassCompatibility&             compatibility,
-                                                                        vn::graphics::Topology                                   topology,
-                                                                        vn::String&                                              why,
-                                                                        PipelineFailure&                                         failure)
+    [[nodiscard]] std::shared_ptr<PipelineHandle> ensureContentPipeline(const ProgramEntry&             program,
+                                                                        const vn::graphics::ContentRef& identity,
+                                                                        const VertexLayoutKey&          vertex_layout,
+                                                                        const ProgramVariant&           variant,
+                                                                        const bool                      instanced,
+                                                                        const RenderPassCompatibility&  compatibility,
+                                                                        const vn::graphics::Topology    topology,
+                                                                        vn::String&                     why,
+                                                                        PipelineFailure&                failure)
     {
-        PipelineKey& key               = pipeline_key_scratch;
-        key.kind                = vn::graphics::DrawKind::Scene;
-        key.program             = identity;
-        key.variant             = variant.bits();
-        key.depth_sampleable    = false;
-        key.sampled_color_count = 0U;
-        key.sampled_depth_count = 0U;
-        key.topology            = topology;
+        PipelineKey& key  = pipeline_key_scratch;
+        key.kind          = vn::graphics::DrawKind::Scene;
+        key.program       = identity;
+        key.variant       = variant.bits();
+        key.topology      = topology;
         assignCompatibility(key.compatibility, compatibility);
-        key.vertex_layout.attributes.clear();
-        for (const vn::graphics::GeometryChannel& channel : geometry->channels()) {
-            if (channel.channel.empty()) {
-                continue;
-            }
-            key.vertex_layout.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
-        }
-        const std::size_t geometry_channels = key.vertex_layout.attributes.size();
-        if (instanced) {
-            // THE INSTANCE MATRIX IS FOUR vec4 COLUMNS at locations 12-15 (see ShaderAbi's InstanceModel), supplied by
-            // ONE binding whose stride is the matrix - the same shape the engine's vertex stage declares under
-            // `VN_INSTANCED`. Putting the entries in the key's slot list is what makes two layouts different keys.
-            const std::uint32_t first = vn::graphics::attributeLocation(vn::graphics::VertexAttribute::InstanceModel);
-            for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
-                key.vertex_layout.attributes.push_back(VertexLayoutSlot{ first + column, 4U });
-            }
-        }
+        key.vertex_layout = vertex_layout;
+        // THE LAYOUT IS THE RECIPE'S OWN VALUE (`fillVertexLayout`): the instance columns are the TAIL appended by that
+        // one rule when `instanced`, so the geometry channels are the prefix before them.
+        const std::size_t instance_slots = instanced ? static_cast<std::size_t>(vn::graphics::kInstanceMatrixColumns) : 0U;
+        assert(key.vertex_layout.attributes.size() >= instance_slots);
+        const std::size_t geometry_channels = key.vertex_layout.attributes.size() - instance_slots;
         // THE HIT PAYS NOTHING BUT THE LOOKUP: the key was rebuilt in the scratch's own vectors and the vertex input
         // arrays below are only needed by the creation path.
         if (const auto found = pipelines.find(key); found != pipelines.end()) {
@@ -652,9 +659,6 @@ struct ContentPrograms::Impl {
         key.kind                = vn::graphics::DrawKind::Fullscreen;
         key.program             = identity;
         key.variant             = 0U;
-        key.depth_sampleable    = false;
-        key.sampled_color_count = 0U;
-        key.sampled_depth_count = 0U;
         key.topology            = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
         assignCompatibility(key.compatibility, compatibility);
         key.vertex_layout.attributes.clear();
@@ -1011,19 +1015,19 @@ ContentPrograms::ProgramEntry* ContentPrograms::ensureProgram(const vn::sptr<con
     return impl->ensureProgram(description, variant, why);
 }
 
-std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentPipeline(const ProgramEntry&                                      program,
-                                                                                        const vn::graphics::ContentRef&                          identity,
-                                                                                        const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
-                                                                                        const vn::graphics::ProgramVariant&                      variant,
-                                                                                        const bool                                               instanced,
-                                                                                        const RenderPassCompatibility&             compatibility,
-                                                                                        const vn::graphics::Topology                             topology,
-                                                                                        vn::String&                                              why,
-                                                                                        PipelineFailure&                                         failure,
-                                                                                        const ContentLock::Lock&                                 held)
+std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentPipeline(const ProgramEntry&                   program,
+                                                                                        const vn::graphics::ContentRef&       identity,
+                                                                                        const VertexLayoutKey&                vertex_layout,
+                                                                                        const vn::graphics::ProgramVariant&   variant,
+                                                                                        const bool                            instanced,
+                                                                                        const RenderPassCompatibility&        compatibility,
+                                                                                        const vn::graphics::Topology          topology,
+                                                                                        vn::String&                           why,
+                                                                                        PipelineFailure&                      failure,
+                                                                                        const ContentLock::Lock&              held)
 {
     (void)held;
-    return impl->ensureContentPipeline(program, identity, geometry, variant, instanced, compatibility, topology, why, failure);
+    return impl->ensureContentPipeline(program, identity, vertex_layout, variant, instanced, compatibility, topology, why, failure);
 }
 
 std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureFullscreenPipeline(const ProgramEntry&                          fragment,

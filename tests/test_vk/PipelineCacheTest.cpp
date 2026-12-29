@@ -329,6 +329,27 @@ TEST(VkPipelineCacheFileTest, AnotherFormatVersionOrEmptyBlobIsRefused)
     EXPECT_FALSE(directory.hasFile());
 }
 
+
+TEST(VkPipelineCacheFileTest, AFailedReplacementLeavesTheExistingPathAlone)
+{
+    // A WRITE THAT CANNOT REPLACE ITS TARGET MUST NOT DESTROY WHAT IS THERE: the old fallback removed the target and
+    // retried, turning an unrelated rename failure into data loss (and a directory at the cache path into a file).
+    TempDirectory            directory;
+    std::error_code          error;
+    const std::filesystem::path target = directory.path / PipelineCacheFile::kFileName;
+    ASSERT_TRUE(std::filesystem::create_directories(target, error));
+    ASSERT_TRUE(std::filesystem::is_directory(target));
+
+    EXPECT_FALSE(PipelineCacheFile::write(directory.path, foreignKey(), someBlob()))
+        << "replacing a directory with the cache file must be refused";
+    EXPECT_TRUE(std::filesystem::is_directory(target)) << "a failed write replaced or removed the existing path";
+    std::size_t entries = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(directory.path)) {
+        (void)entry;
+        ++entries;
+    }
+    EXPECT_EQ(entries, 1U) << "a failed write left its temporary file behind";
+}
 TEST(VkPipelineCacheFileTest, TwoWritersToOneDirectoryKeepOneWholeBlob)
 {
     // Every writer used the same `<name>.tmp`, so two devices or processes sharing a directory could
