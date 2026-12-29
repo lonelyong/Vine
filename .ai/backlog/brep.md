@@ -24,13 +24,14 @@
 
 ## 3. Relative spans for `TopologyMap` (per-projection record copy)
 
-- **Trigger**: the next batch that may change the public `TopologyMap` contract/layout, or a measured projection where
-  the per-body record copy becomes a visible cost.
-- **What**: `TessellationCache` stores each body's projection as shared immutable data, so lookup/store move only a
-  handle under the lock and copy no records; `tessellateToAssembly()` still copies and rebases each body's
-  `ElementRecord` vectors once outside the lock when it materializes the projection's `TopologyMap`, because
-  `ElementSpan::entry` stores absolute projection entry indices. On the 2026-12-29 fixed-machine benchmark
-  (200,004 faces + 400,008 edges) this copy/rebase costs ~2.4 ms while the whole warm projection is ~3.4 ms
-  (`../memory/graphics.md`). Removing it needs relative spans in `TopologyMap` (a public contract/layout change) or an
+- **Trigger**: the next batch that may change the public `TopologyMap` contract/layout, or a measured multi-body
+  projection where the per-body record copy at a nonzero entry base becomes a visible cost.
+- **What**: `TessellationCache` stores each body's projection as a shared immutable entries vector plus local-index
+  `TopologyMap`, so lookup/store move only a handle under the lock and copy no records. `tessellateToAssembly()`
+  shares that immutable map directly when the body sits at model entry base zero (a single-body or first-body
+  projection copies no element records; warm 200,004-face/400,008-edge projection is ~0.5 ms, validation ~0.5 ms);
+  a body placed after another still copies and rebases both `ElementRecord` vectors once outside the lock (~2.4 ms
+  for the 600k records before base-zero sharing), because `ElementSpan::entry` stores absolute projection entry
+  indices. Removing that remaining copy needs relative spans in `TopologyMap` (a public contract/layout change) or an
   immutable shared per-body projection exposed by `TopologyMap`; `retain()` still copies a prebuilt projection's
-  records once when a document adopts it.
+  records once when a document adopts it (`../memory/graphics.md`).

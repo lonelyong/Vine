@@ -330,11 +330,12 @@ flowchart LR
   mesher writes and cleans triangulations attached to shared `TopoDS_TShape`s, so the OCCT mesh + extraction section
   is serialized across threads by a process-local `brep` lock; the cache lock sits outside that section and distinct
   source shapes still follow the same safe contract (`P13`). Each cache entry holds one shared immutable per-body
-  projection (chunk entries plus local face/edge records); lookup/store move only that shared handle under the lock
-  (no `ElementRecord` vector is copied under the mutex), replaced and evicted entries are destroyed only after the
-  lock is released, and the lock is never held during backend tessellation. A projection still materializes its own
-  `TopologyMap` after the lock by copying the body-local records once (rebasing `ElementSpan::entry` to the
-  projection's entry base in the same pass), because `TopologyMap` stores absolute entry indices.
+  projection (chunk entries plus a local-index `TopologyMap`); lookup/store move only that shared handle under the
+  lock (no `ElementRecord` vector is copied under the mutex), replaced and evicted entries are destroyed only after
+  the lock is released, and the lock is never held during backend tessellation. A projection shares that map
+  directly when the body is at model entry base zero; a body placed after another copies and rebases the body-local
+  records once after the lock (rebasing `ElementSpan::entry` to the projection's entry base), because `TopologyMap`
+  stores absolute entry indices.
   `TessellationCache::retain(assembly, display, options)` is the additive bridge for a consumer that receives an
   already-built projection (for example a product document opened from a file): it validates each body record against
   the source body (source body existence, matching topology-map counts, model entries with the requested mesh kind and
@@ -570,7 +571,7 @@ flowchart LR
 | F3 | Assembly-preserving tessellation projection | `brep::tessellateToAssembly()` expands occurrence paths into `models::Model` plus `AssemblyTopology` with per-body maps and shared entries | in place |
 | F4 | Delete and offset B-rep faces | `brep::deleteFaces()` / `brep::offsetFace()` produce a new `Body` revision or a refusal, with an element map; arbitrary replace-face is backlog `BS8` | in place (deleteFaces and planar offsetFace; replace-face deferred) |
 | F5 | XCAF STEP/BREP assembly reader | `brepio` reads product definitions/occurrences, names, transforms, shared subassemblies and bodies into `Assembly` | in place |
-| F6 | Derived tessellation cache and projection progress | document/product caches derived body projection by immutable body revision with bounded LRU capacity; cache hits share immutable body-local entries/records and materialize rebased per-projection `TopologyMap`s; long projection/edit entries observe progress/cancellation through a thread-safe derived cache | in place |
+| F6 | Derived tessellation cache and projection progress | document/product caches derived body projection by immutable body revision with bounded LRU capacity; cache hits share immutable body-local entries and local-index `TopologyMap`, sharing the map at entry base zero and rebasing a copy for a later body; long projection/edit entries observe progress/cancellation through a thread-safe derived cache | in place |
 | F7 | Atomic assembly edit transaction | `brep::AssemblyEdit` stages body/part/definition/root changes in stable ids, commits one validated snapshot or a refusal, and shares unchanged definitions/parts/bodies | in place |
 | F8 | Assembly STEP writer | `brepio::BrepExporter::exportAssembly()` validates an assembly snapshot and writes its reachable shared definition/occurrence graph, names, transforms and body shapes as a STEP product structure | in place |
 
@@ -690,11 +691,12 @@ flowchart LR
 
 ### 3.7 F6 Derived tessellation cache by body revision
 
-- **Behaviour**: `brep::TessellationCache` caches a body's tessellated chunk entries and local face/edge records as
+- **Behaviour**: `brep::TessellationCache` caches a body's tessellated chunk entries and local-index `TopologyMap` as
   one shared immutable projection, keyed by the immutable `Body` revision object and exact `TessellationOptions`;
   lookup/store move only the shared handle under the cache lock, and `tessellateToAssembly(assembly, options, cache)`
-  reuses a cached body on a hit and recomputes on a miss, while building a fresh model node table and copying/rebasing
-  fresh `AssemblyTopology`/`TopologyMap` records for the projection outside the cache lock. `retain(assembly, display, options)` seeds the
+  reuses a cached body on a hit and recomputes on a miss, while building a fresh model node table and sharing the
+  local map at entry base zero or copying/rebasing fresh `TopologyMap` records for a later body outside the cache
+  lock. `retain(assembly, display, options)` seeds the
   same entries from an already-built projection, validating each body record (source body, topology-map counts,
   requested mesh kinds, entry ownership and span range fit), rebasing its span entry indices to that body's local
   chunk slots and retaining only the newest valid records that can survive the cache's `capacity()`; a product document

@@ -342,6 +342,10 @@ TEST(BrepSourceTest, TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed)
     const auto hit_a = tessellateToAssembly(*part_a, options, &cache);
     ASSERT_NE(hit_a.get(), nullptr);
     EXPECT_EQ(onlyMesh(hit_a), mesh_a) << "a hit reuses the cached chunk mesh";
+    ASSERT_EQ(first_a->topology->bodies().size(), 1u);
+    ASSERT_EQ(hit_a->topology->bodies().size(), 1u);
+    EXPECT_EQ(hit_a->topology->bodies()[0].topology_map.get(), first_a->topology->bodies()[0].topology_map.get())
+      << "a body at entry base zero shares its immutable local topology map on a cache hit";
     EXPECT_EQ(cache.size(), 2u);
 
     const auto second_c = tessellateToAssembly(*part_c, options, &cache);

@@ -6584,3 +6584,27 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   environment skips; RelWithDebInfo 410 pass, 2 environment skips), `test_graphics` 913/913, `test_brep` 54 (52 pass,
   2 backend-conditional skips) in Debug and RelWithDebInfo, `test_brepstudio` 32/32, `test_brepio` 28/28; plugin
   Debug/RelWithDebInfo builds and all doc/static gates green. No public SDK, plugin ABI or value-layout change.
+
+## 2026-12-29 — base-zero topology-map sharing and one-pass dense validation
+
+- **Shared local `TopologyMap`**: `TessellationCache` entries now own one shared immutable `TopologyMap` with body-local
+  entry indices (instead of two loose record vectors). `tessellateToAssembly()` shares that map directly when the
+  body sits at model entry base zero, so a single-body or first-body projection copies no `ElementRecord`; a body
+  placed after another still copies and rebases both vectors once outside the cache lock. `retain()` builds the same
+  local map from a prebuilt projection.
+- **Measured** (same 33,334-box / 200,004-face / 400,008-edge fixture and `build-rel` OCCT debug link):
+  warm cache projection dropped from ~3.4 ms to ~0.5 ms (best/steady runs 0.5-0.8 ms), with display memory down
+  ~32 MB (no duplicated record vectors). `multi_bench` 1024 small bodies remained ~1.0 ms single-body / ~1.7 ms
+  many-parts, unchanged; cache reuse and rebasing checks stay covered by
+  `BrepStudioKitTest.TessellationCacheHitsShareImmutableRecordsAcrossSnapshotsAndThreads`,
+  `BrepStudioKitTest.RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow`, and
+  `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed` (now also asserts the base-zero map share).
+- **Dense validation in one pass**: `validateAssembly()` now starts its byte-marker table from the element count
+  instead of scanning ids for a maximum first, grows it only for small gaps in edited bodies, and keeps the sorted
+  fallback beyond the same `2^26` / `8x+1024` bounds. On the 200,004-face fixture validation dropped from ~0.8 ms to
+  ~0.5 ms.
+- **Verification**: `test_brep` 54 (52 pass, 2 backend-conditional skips) in Debug and RelWithDebInfo,
+  `test_brepstudio` 32/32, `test_brepio` 28/28, `test_graphics` 913/913, `test_vk` 412 cases excluding
+  `HostWindowReadTest.*` (Debug 409 pass + 3 environment skips, RelWithDebInfo 410 pass + 2 skips); doc/static gates
+  green. No public SDK, plugin ABI or public value layout changed (`TopologyMap` and `TessellationCache` public
+  headers changed comments only).

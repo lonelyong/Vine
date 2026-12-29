@@ -186,7 +186,7 @@ struct TessellatedAssembly;
  *
  * @details
  * - Entries are keyed by the body's stable `BodyId` and hold one immutable `Body` revision with its tessellated
- *   chunk entries plus local face/edge records; an unchanged body revision therefore reuses the same mesh buffers
+ *   chunk entries and local-index `TopologyMap`; an unchanged body revision therefore reuses the same mesh buffers
  *   across projections while an edited body (a new revision with the same id) misses, is tessellated once, and
  *   replaces the superseded revision's entry so it does not occupy a second cache slot. The cache owns a shared
  *   reference to each keyed body so an evicted source snapshot cannot leave a dangling key or let a new object reuse
@@ -273,9 +273,9 @@ class VN_BREP_API TessellationCache {
      *
      * @details
      * - This is the bridge for a consumer that receives a precomputed `TessellatedAssembly` (for example from a file
-     *   read) and then owns a cache for later edits: it copies each body record's chunk entries and local face/edge
-     *   records into this cache under the immutable source `Body` and @p options, so the first later projection hits
-     *   unchanged bodies instead of tessellating the whole assembly again.
+     *   read) and then owns a cache for later edits: it copies each body record's chunk entries and local element
+     *   records into a local-index map in this cache under the immutable source `Body` and @p options, so the first
+     *   later projection hits unchanged bodies instead of tessellating the whole assembly again.
      * - Records are retained only when the body record is consistent with the source and @p options: the source body
      *   exists, the topology-map counts match the source body, every entry belongs to the projection's model with a
      *   non-null mesh of the requested kind, and every span names one of the record's own entries and lies inside

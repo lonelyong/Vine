@@ -629,16 +629,20 @@ void fillFaceChunkRange(const std::vector<TopoDS_Face>&              faces,
 }
 
 /**
- * @brief One body's tessellated entries and local element records.
+ * @brief One body's tessellated entries and local topology map.
+ *
+ * @details
+ * - The map's spans name entries `0..entries.size()-1` of this body's own projection. A projection that places the
+ *   body at model entry base zero can share the immutable map directly; another base copies and rebases the records
+ *   into the paired `TopologyMap`.
  */
 struct BodyTessellation {
     std::vector<vn::models::Model::Entry> entries;
-    std::vector<ElementRecord>            face_records;
-    std::vector<ElementRecord>            edge_records;
+    vn::sptr<const TopologyMap>           topology_map;
 };
 
 /**
- * @brief Materializes a body's local element records for one projection, rebasing every span's entry index.
+ * @brief Materializes a body's local element records for one projection whose entry base is nonzero.
  *
  * @param records    Body-local face or edge records; borrowed.
  * @param entry_base First model entry index of this body in the assembly projection.
@@ -1007,9 +1011,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             return false;
         }
         stage.complete();
-        out.entries      = std::move(entries);
-        out.face_records = std::move(face_records);
-        out.edge_records = std::move(edge_records);
+        auto topology_map = vn::make_shared<TopologyMap>(std::move(face_records), std::move(edge_records));
+        out.entries       = std::move(entries);
+        out.topology_map  = std::move(topology_map);
         return true;
     }
     catch (const Standard_Failure&) {
@@ -1365,14 +1369,15 @@ std::optional<RetainedBody> retainedBodyData(const Assembly& assembly, const Ass
         }
         return true;
     };
-    data.face_records = record.topology_map->faces();
-    if (!rebase(data.face_records) || !elementSpansFit(data.face_records, data.entries, true)) {
+    std::vector<ElementRecord> face_records = record.topology_map->faces();
+    if (!rebase(face_records) || !elementSpansFit(face_records, data.entries, true)) {
         return std::nullopt;
     }
-    data.edge_records = record.topology_map->edges();
-    if (!rebase(data.edge_records) || !elementSpansFit(data.edge_records, data.entries, false)) {
+    std::vector<ElementRecord> edge_records = record.topology_map->edges();
+    if (!rebase(edge_records) || !elementSpansFit(edge_records, data.entries, false)) {
         return std::nullopt;
     }
+    data.topology_map = vn::make_shared<TopologyMap>(std::move(face_records), std::move(edge_records));
     return RetainedBody{ record.part, source_body, std::move(data) };
 }
 
@@ -1386,7 +1391,8 @@ class TessellationCacheAccess {
      * @details
      * - The cached projection is shared, not copied: only the handle moves under the cache lock, so a hit neither
      *   copies the body's element records under the mutex nor blocks another projection on their size. The caller
-     *   copies and rebases only into its own projection's topology map after the lock is released.
+     *   shares the immutable map when the body sits at entry base zero, or copies and rebases its records after the
+     *   lock is released when another body precedes it.
      *
      * @param cache   Cache to read.
      * @param body    Immutable body revision key.
@@ -1478,7 +1484,7 @@ class TessellationCacheAccess {
                 retired = impl.takeOverflow();
             }
         }
-        // Retired entries and their record vectors die here, after the cache mutex is released.
+        // Retired entries and the topology maps they keep alive die here, after the cache mutex is released.
     }
 };
 
@@ -1885,8 +1891,9 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                     if (scope.isCancelled()) {
                         return {};
                     }
-                    if (fresh->face_records.size() != body.topology().elementCount(ElementKind::Face) ||
-                        fresh->edge_records.size() != body.topology().elementCount(ElementKind::Edge)) {
+                    if (fresh->topology_map == nullptr ||
+                        fresh->topology_map->faceCount() != body.topology().elementCount(ElementKind::Face) ||
+                        fresh->topology_map->edgeCount() != body.topology().elementCount(ElementKind::Edge)) {
                         return {}; // the source topology table does not describe this shape revision
                     }
                     if (cache != nullptr) {
@@ -1902,14 +1909,20 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                 const std::uint32_t     base_entry = static_cast<std::uint32_t>(entries.size());
                 const std::uint32_t     body_entry_count = static_cast<std::uint32_t>(projection.entries.size());
                 entries.insert(entries.end(), projection.entries.begin(), projection.entries.end());
-                std::vector<ElementRecord> face_records = rebaseBodyRecords(projection.face_records, base_entry);
-                std::vector<ElementRecord> edge_records = rebaseBodyRecords(projection.edge_records, base_entry);
+                // A BODY AT ENTRY BASE ZERO SHARES ITS IMMUTABLE LOCAL MAP: its span indices already name this
+                // model's entries 0..n-1, so the hot single-body projection copies no element records at all. A body
+                // placed after another one copies and rebases both tables for its own base.
+                vn::sptr<const TopologyMap> topology_map = projection.topology_map;
+                if (base_entry != 0U) {
+                    std::vector<ElementRecord> face_records = rebaseBodyRecords(projection.topology_map->faces(), base_entry);
+                    std::vector<ElementRecord> edge_records = rebaseBodyRecords(projection.topology_map->edges(), base_entry);
+                    topology_map = vn::make_shared<TopologyMap>(std::move(face_records), std::move(edge_records));
+                }
 
                 AssemblyBodyRecord body_record;
                 body_record.part         = part.id();
                 body_record.body         = body.id();
-                body_record.topology_map = vn::make_shared<TopologyMap>(
-                  std::move(face_records), std::move(edge_records));
+                body_record.topology_map = std::move(topology_map);
                 body_record.entries.reserve(body_entry_count);
                 for (std::uint32_t offset = 0u; offset < body_entry_count; ++offset) {
                     const std::uint32_t entry_index = base_entry + offset;

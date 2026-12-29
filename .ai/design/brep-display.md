@@ -567,7 +567,7 @@ The generic model, tessellation, `SceneBuild` and picking suites stay green; B-r
 covered by BrepStudio's suites and MeshStudio's mesh scene/selection suites. The 2026-12-29 fixed-machine benchmark
 (33,334 boxes = 200,004 faces / 400,008 edges; numbers in `../memory/graphics.md`) records 14 chunk placements
 (7 face + 7 edge), sub-millisecond scene build/reconcile/hide/display-mode changes, microsecond-scale warm triangle
-and line picks through the lazy per-chunk BVHs, a ~3.4 ms warm cache projection and a cold projection dominated by
+and line picks through the lazy per-chunk BVHs, a ~0.5 ms warm cache projection and a cold projection dominated by
 OCCT meshing; draw items are chunk-placement/pass terms with no face/edge-count term. Thresholds stay: draw items
 bounded by chunk placement, select-all cost as bitset/address work plus at most one binding per placement, and open
 time with no triangle/segment BVH build.
@@ -606,8 +606,10 @@ mesh model.
 
 - The 2026-12-29 fixed-machine benchmark is recorded in `../memory/graphics.md`: chunk budgets remain 65,536, line
   picking uses the lazy per-stream segment BVH (no further tree triggered), and the tessellation cache shares
-  immutable per-body projections. Each projection still copies and rebases its per-body `TopologyMap` records once
-  outside the cache lock (~2.4 ms for 200,004 faces + 400,008 edges); removing that copy waits for a relative-span
+  immutable per-body projections. A body at model entry base zero shares its cached local-index `TopologyMap`
+  directly, so the single-body 200,004-face + 400,008-edge warm projection copies no records (~0.5 ms, validation
+  ~0.5 ms); a body placed after another still copies and rebases its `TopologyMap` records once outside the lock
+  (~2.4 ms for the 600k records before base-zero sharing), and removing that copy waits for a relative-span
   `TopologyMap` contract change (`../backlog/brep.md` item 3).
 - A generic `GeometryPartition`/batch builder stays deferred to backlog `graphics.md` `T121` until a second product
   consumer exists (`../backlog/graphics.md` `T121`).
