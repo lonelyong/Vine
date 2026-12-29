@@ -1,6 +1,9 @@
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -15,14 +18,116 @@
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
+#include <vine/geom/spatial/Aabb.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
+#include <vine/math/Matrix4x4.hpp>
+#include <vine/math/Vector3.hpp>
+#include <vine/models/Mesh.hpp>
+#include <vine/models/Model.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
+#include "BrepDisplayDiagnostics.hpp"
 #include "BrepDisplayOptions.hpp"
 
 namespace brepstudio
 {
+
+/**
+ * @brief Logs one successful read: display size, tessellation options, elapsed time and the model's world bounds.
+ *
+ * @details
+ * - The bounds are the union of every mesh entry's local position box placed by the accumulated node transforms -
+ *   the extent view fitting and the shadow camera see, so a corrupted node shows up here before any view exists.
+ * - A box that is non-finite or beyond @ref kCorruptDisplayCoordinate is reported at warning level as well as the
+ *   informational summary. The walk is O(vertices) and runs on the worker thread that read the file (logging is
+ *   thread-safe).
+ *
+ * @param display_name Display name of the read.
+ * @param display      Tessellated display projection to summarise; borrowed.
+ * @param options      Tessellation options the projection was built with.
+ * @param elapsed_ms   Time the read took, in milliseconds.
+ */
+inline void logBrepReadSummary(const vn::String& display_name, const vn::brep::TessellatedAssembly& display,
+                               const vn::brep::TessellationOptions& options, const long long elapsed_ms)
+{
+    if (display.model == nullptr) {
+        return;
+    }
+    const vn::models::Model&                        model   = *display.model;
+    const std::span<const vn::models::Model::Node>  nodes   = model.nodes();
+    const std::span<const vn::models::Model::Entry> entries = model.meshes();
+
+    std::size_t vertices  = 0;
+    std::size_t triangles = 0;
+    std::size_t segments  = 0;
+    for (const vn::models::Model::Entry& entry : entries) {
+        if (entry.mesh != nullptr) {
+            vertices += entry.mesh->vertexCount();
+            triangles += entry.mesh->triangleCount();
+            segments += entry.mesh->segmentCount();
+        }
+    }
+
+    // Local box per entry (built once; repeated placements share an entry), placed by the accumulated node
+    // transforms. Nodes are walked from the root; `visited` guards a malformed or cyclic node table.
+    std::vector<vn::geom::spatial::Aabbd> entry_boxes(entries.size(), vn::geom::spatial::Aabbd::empty());
+    std::vector<bool>                     entry_box_ready(entries.size(), false);
+    vn::geom::spatial::Aabbd              bounds        = vn::geom::spatial::Aabbd::empty();
+    std::size_t                           placed_nodes  = 0;
+
+    struct PendingNode
+    {
+        std::uint32_t   node;
+        vn::math::Mat4d parent;
+    };
+    std::vector<PendingNode> pending;
+    std::vector<bool>        visited(nodes.size(), false);
+    if (model.root() < nodes.size()) {
+        pending.push_back(PendingNode{ model.root(), vn::math::Mat4d{} });
+    }
+    while (!pending.empty()) {
+        const PendingNode item = pending.back();
+        pending.pop_back();
+        if (item.node >= nodes.size() || visited[item.node]) {
+            continue;
+        }
+        visited[item.node] = true;
+        ++placed_nodes;
+        const vn::models::Model::Node& node  = nodes[item.node];
+        const vn::math::Mat4d          world = item.parent * node.transform;
+        for (const std::uint32_t entry_index : node.meshes) {
+            if (entry_index >= entries.size() || entries[entry_index].mesh == nullptr) {
+                continue;
+            }
+            if (!entry_box_ready[entry_index]) {
+                vn::geom::spatial::Aabbd box = vn::geom::spatial::Aabbd::empty();
+                for (const vn::math::Vec3f& point : entries[entry_index].mesh->positions()) {
+                    box.expandBy(vn::math::Vec3d(static_cast<double>(point.x), static_cast<double>(point.y),
+                                                 static_cast<double>(point.z)));
+                }
+                entry_boxes[entry_index]      = box;
+                entry_box_ready[entry_index] = true;
+            }
+            if (entry_boxes[entry_index].isValid()) {
+                bounds.expandBy(entry_boxes[entry_index].transformed(world));
+            }
+        }
+        for (const std::uint32_t child : node.children) {
+            pending.push_back(PendingNode{ child, world });
+        }
+    }
+
+    VN_LOGI("brepstudio: read '{}' in {} ms (deflection {}, angle {}): {} nodes, {} entries, {} vertices, {} triangles, "
+            "{} segments; bounds {}",
+            display_name.as_std_str(), elapsed_ms, options.deflection, options.angle, placed_nodes, entries.size(),
+            vertices, triangles, segments, brepBoundsText(bounds));
+    if (brepDisplayBoundsLookCorrupt(bounds)) {
+        VN_LOGW("brepstudio: the display bounds of '{}' look corrupt (non-finite or beyond {}): a tessellated vertex "
+                "is garbage, so view fitting and the shadow camera will fail",
+                display_name.as_std_str(), kCorruptDisplayCoordinate);
+    }
+}
 
 /**
  * @brief Reads one `file` source into the kit's `brep` document payload.
@@ -46,8 +151,11 @@ inline std::unique_ptr<vn::Object> readBrepFormatPayload(const vn::appfw::Docume
         VN_LOGW("brepstudio: a B-rep format reads file: sources only");
         return nullptr;
     }
+    const auto read_started = std::chrono::steady_clock::now();
     brepstudio::kit::BrepFileReadResult read =
       brepstudio::kit::readBrepFile(vn::appfw::fileSourcePath(source), options, std::move(progress));
+    const long long read_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - read_started).count();
     if (!read.ok()) {
         VN_LOGW("brepstudio: {}", read.reason.as_std_str());
         return nullptr;
@@ -58,6 +166,9 @@ inline std::unique_ptr<vn::Object> readBrepFormatPayload(const vn::appfw::Docume
     payload->assembly             = std::move(read.assembly);
     payload->display              = std::move(read.display);
     payload->tessellation_options = options;
+    if (payload->display != nullptr) {
+        logBrepReadSummary(payload->display_name, *payload->display, options, read_ms);
+    }
     return payload;
 }
 

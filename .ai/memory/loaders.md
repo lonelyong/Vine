@@ -76,7 +76,10 @@ therefore never see them and are never forced to build them.
   and triangle counts; tests `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts` and
   `Tessellation.aTriangulationNamingANodeOutsideItsListIsRepaired` (`tests/test_brep`). A trimmed scan of the model
   (3223 bodies, 270k faces, STEPControl_Reader subprocess per batch) found ~46 corrupt faces per full mesh run,
-  clustered on a few repeated body definitions (`b183..b199`, `b304..b310`).
+  clustered on a few repeated body definitions (`b183..b199`, `b304..b310`). Read/scene/build logging checks the
+  bounds at each hop: `brepstudio: read '<name>' ... bounds ...` (BrepRead.hpp `logBrepReadSummary`),
+  `brepstudio: scene '<name>': ... bounds ...` and `brepstudio: view fitted: eye/target` (BrepRenderView.hpp), and
+  the engine warns `engine.shadow.bounds_implausible` with the numbers before the light camera throws.
 - **How `BrepLoader` reports progress**: `XSControl_Reader::ReadFile` / `ReadStream` take no progress range, so a
   STEP parse reports its `kParseShare` (0.15) by the bytes OCCT's scanner pulls through the `std::istream` it is
   handed (`CountingStreamBuf` wraps the stream buffer with a 64 KiB get area: a refill reports its bytes, and

@@ -25,6 +25,7 @@
 #include <vine/appfw/gui/SelectionDomains.hpp>
 #include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/gui/View3D.hpp>
+#include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/LightRig.hpp>
@@ -36,7 +37,9 @@
 #include <vine/graphics/Tool.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/brep/Edit.hpp>
+#include <vine/logging/Log.hpp>
 
+#include "BrepDisplayDiagnostics.hpp"
 #include "BrepDisplayMode.hpp"
 #include "BrepDocument.hpp"
 #include "BrepHighlight.hpp"
@@ -124,6 +127,8 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
     void activate() override
     {
+        VN_LOGI("brepstudio: activating view for '{}'",
+                (document_ != nullptr ? document_->title() : vn::String()).as_std_str());
         if (view_ == nullptr) {
             buildScene();
         }
@@ -134,6 +139,12 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         if (!fitted_) {
             control_->fitToScreen();
             fitted_ = true;
+            if (const vn::sptr<vn::graphics::Camera> camera = view_->camera(); camera != nullptr) {
+                const vn::math::Vec3d eye    = camera->eye();
+                const vn::math::Vec3d target = camera->target();
+                VN_LOGI("brepstudio: view fitted: eye ({}, {}, {}), target ({}, {}, {}), near {}, far {}", eye.x, eye.y,
+                        eye.z, target.x, target.y, target.z, camera->nearPlane(), camera->farPlane());
+            }
         }
         control_->renderFrame();
     }
@@ -524,8 +535,14 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         if (bounds.isEmpty()) {
             return false;
         }
+        VN_LOGD("brepstudio: framing {} occurrence(s): bounds {}", paths.size(), brepBoundsText(bounds));
+        if (brepDisplayBoundsLookCorrupt(bounds)) {
+            VN_LOGW("brepstudio: the framed bounds look corrupt (non-finite or beyond {}): {}",
+                    kCorruptDisplayCoordinate, brepBoundsText(bounds));
+        }
         auto* manipulator = dynamic_cast<vn::graphics::OrbitCameraManipulator*>(view_->manipulator());
         if (manipulator == nullptr || !manipulator->fitToBox(bounds)) {
+            VN_LOGW("brepstudio: the camera refused to fit the framed bounds {}", brepBoundsText(bounds));
             return false;
         }
         if (control_ != nullptr) {
@@ -738,7 +755,9 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         recipe.stats_overlay                  = true;
         recipe.view_cube_overlay              = true;
         recipe.transparent                    = std::move(transparent);
-        (void)control_->setRecipe(recipe);
+        if (!control_->setRecipe(recipe)) {
+            VN_LOGW("brepstudio: the viewer refused the picture recipe");
+        }
     }
 
     void clearSceneContent()
@@ -774,6 +793,26 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         }
         else if (edge_scene_ != nullptr) {
             edge_scene_->clear();
+        }
+
+        // WHAT THE PICTURE IS BUILT FROM, LOGGED BEFORE THE RECIPE IS APPLIED: the same visible-content bounds the
+        // shadow pass (BuiltinPipelineBuilder::buildShadowPass) and the first fit read. When the recipe build below
+        // refuses or throws, these lines name the extent that caused it.
+        const vn::geom::spatial::Aabbd main_bounds = main_scene->boundingBox();
+        VN_LOGI("brepstudio: scene '{}': {} nodes, {} placements, split edge scene={}; bounds {}",
+                (document_ != nullptr ? document_->title() : vn::String()).as_std_str(), scene_.nodeCount(),
+                scene_.displayMap().placements().size(), scene_.splitEdgeScene() ? "yes" : "no",
+                brepBoundsText(main_bounds));
+        bool bounds_corrupt = brepDisplayBoundsLookCorrupt(main_bounds);
+        if (scene_.splitEdgeScene() && edge_scene_ != nullptr) {
+            const vn::geom::spatial::Aabbd edge_bounds = edge_scene_->boundingBox();
+            VN_LOGD("brepstudio: edge scene bounds {}", brepBoundsText(edge_bounds));
+            bounds_corrupt = bounds_corrupt || brepDisplayBoundsLookCorrupt(edge_bounds);
+        }
+        if (bounds_corrupt) {
+            VN_LOGW("brepstudio: the scene bounds look corrupt (a coordinate is non-finite or beyond {}): the view fit "
+                    "and the shadow camera will fail",
+                    kCorruptDisplayCoordinate);
         }
 
         applyViewerRecipe(scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_

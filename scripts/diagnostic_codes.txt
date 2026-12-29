@@ -114,6 +114,7 @@ engine.present.view_foreign           — a view bound to another engine cannot 
 engine.present.no_chain               — a view with no chain has nothing to present: build a chain and adopt it first
 engine.present.pass_unregistered      — the pass named for presentation is not registered on this surface' engine
 engine.shadow.not_built               — shadow-casting lights have no shadow pass (or fewer maps than casters): they are drawn unshadowed
+engine.shadow.bounds_implausible      — the shadow camera's content bounding box is non-finite or too large to frame: a vertex of the content is corrupt (a garbage tessellation node)
 engine.recipe.samples_refused_on_deferred_path — the built-in recipe's Deferred picture cannot be drawn multisampled (its geometry is rasterised once into the G-buffer): build it forward
 engine.recipe.samples_above_limit     — the recipe's sample count is above what the device offers: lower it (see Capabilities::limits.max_samples)
 engine.recipe.extent_above_limit      — an off-screen target of the recipe is larger than the device builds: lower offscreen_width / offscreen_height (see Capabilities::limits.max_target_extent)

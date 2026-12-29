@@ -1,5 +1,6 @@
 #include "BuiltinPipelineBuilder.hpp"
 
+#include <cmath>
 #include <vector>
 
 #include <vine/Format.hpp>
@@ -98,6 +99,34 @@ class Backdrop final : public Scene {
 bool spotConeFitsShadowMap(const Light& light) noexcept
 {
     return light.type() != LightType::Spot || light.outerConeAngle() <= kMaxSpotShadowConeDegrees;
+}
+
+/**
+ * @brief Whether a content box cannot be a real scene: a non-finite coordinate or one past any authored model.
+ *
+ * @details
+ * - A coordinate past `1e12` (millimetres: a million kilometres) is orders of magnitude beyond an authored model,
+ *   while a corrupt vertex (for example an uninitialised `Poly_Triangulation` slot, `.ai/design/brep-operations.md`
+ *   P11) lands there or is non-finite. The shadow matrix builders would otherwise throw out of the build with only
+ *   the Camera's generic message, leaving no trace of the extent that caused it.
+ *
+ * @param bounds Content bounding box the shadow camera is fitted to.
+ * @return true when any corner coordinate is non-finite or outside +/- 1e12; an empty box answers false.
+ */
+bool shadowBoundsLookImplausible(const vn::geom::spatial::Aabbd& bounds) noexcept
+{
+    if (!bounds.isValid()) {
+        return false; // no visible content: the builders' default box is a legal fallback
+    }
+    const auto   low       = bounds.min();
+    const auto   high      = bounds.max();
+    const double values[6] = { low.x, low.y, low.z, high.x, high.y, high.z };
+    for (const double value : values) {
+        if (!std::isfinite(value) || value > 1.0e12 || value < -1.0e12) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -583,6 +612,17 @@ BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const sptr<const Li
     // order and RenderPass stays a generic stage.
     shadow_map->setShadowOf(shadow_light_owner);
     const vn::geom::spatial::Aabbd shadow_bounds = request.content->boundingBox();
+    // A CONTENT BOX NO MODEL CAN HAVE IS NAMED BEFORE THE LIGHT CAMERA IS BUILT: the matrix builders below throw
+    // `std::invalid_argument` out of `Camera::lookAt` / `setOrthographic` once the extent is corrupt, and that message
+    // cannot carry the numbers. The warning names the box, so a host log shows the extent that broke the build.
+    if (shadowBoundsLookImplausible(shadow_bounds)) {
+        engine_->reportEngineProblem(detail::engineProblem(
+          u8"engine.shadow.bounds_implausible", vn::graphics::DiagnosticCategory::GeometryRejected,
+          vn::format(u8"the shadow camera's content bounds ({}, {}, {}) .. ({}, {}, {}) are non-finite or beyond what a "
+                     u8"light camera can frame: a vertex of the content is corrupt",
+                     shadow_bounds.min().x, shadow_bounds.min().y, shadow_bounds.min().z, shadow_bounds.max().x,
+                     shadow_bounds.max().y, shadow_bounds.max().z)));
+    }
     shadow_map->setProducerViewProjection(shadow_light.type() == LightType::Spot ? spotShadowMatrix(shadow_light, shadow_bounds, *light_camera)
                                                                                  : directionalShadowMatrix(shadow_light, shadow_bounds, *light_camera));
 
