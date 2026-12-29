@@ -22,44 +22,15 @@
   not part of `../design/brep-display.md`; a future consumer would add a vertex/shell display path keyed by the
   existing source `ElementId` rather than adding vertices to `Model` or minting a second source identity.
 
-## 3. Large-model B-rep benchmark and chunk tuning
+## 3. Relative spans for `TopologyMap` (per-projection record copy)
 
-- **Trigger**: a fixed-machine benchmark run on a 200,000-face + 200,000-edge fixture, or the reported 7,000-face /
-  200,000-triangle model needs measured thresholds.
-- **What**: record draw items per frame, open time, memory, cold/warm pick latency (triangle and line picking) and
-  hide/rebuild cost for the chunked model/topology-map path; tune the internal face-triangle and edge-segment chunk
-  budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
-  Structural scale work has landed: chunk entries with spatial Morton packing, topology map, lazy triangle BVH,
-  generic line picking with tolerance-aware hierarchical bounds rejection and local-space conformal walks,
-  shared per-body display range tables derived lazily, node-entry placement lookup, owner-resolved bulk element
-  visits, an address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2), retained scene
-  placement leaves across revisions plus `TessellationCache::retain()` seeding the first edit from the opened
-  projection, hardened in follow-up (`../research/graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md`,
-  `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md`), structured into per-kind scene
-  partitions and view/document/Tessellation helpers
-  (`../research/graphics-2026-12-29-review-67-brepstudio-structure.md`), and the vk backend's indexed
-  frame admissions plus shared packet-constant ring slices
-  (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`), and the 2026-12-29 scaling wave
-  landed once-per-face chunk sanitize/direct fill, reusable task scratch, linear topology membership validation,
-  document-sized `TessellationCache` with stable-body replacement, shared derived bounds/lazy triangle and segment
-  BVHs, and base-material highlight binding sharing (`../design/brep-display.md`, `../design/graphics-scene.md`).
-  The fixed-fixture 200,000-face/edge benchmark and chunk-budget tuning remain open (chunk budgets were left at
-  65,536).
-
-## 4. Tessellation-cache record copies on cache hits
-
-- **Trigger**: the fixed-machine large-assembly benchmark of item 3, or an edit/reload measurement on a multi-body
-  assembly, shows the per-body record copies in `TessellationCache` or the cache lock as a visible cost.
-- **What**: `TessellationCacheAccess::lookup()` and `store()` copy each body's `ElementRecord` vectors under the cache
-  mutex, and `tessellateToAssembly()` copies them again when rebasing `ElementSpan::entry` to the projection's global
-  entry index; `TessellationCache::retain()` similarly copies a prebuilt projection's per-body records once when a
-  document opens or reloads (the newest valid records that fit `capacity()`; the data is moved into the cache, not
-  copied twice). The copy is structural while a `brep::TopologyMap` stores absolute projection entry indices;
-  removing it needs either relative spans (a public `TopologyMap` contract change) or an immutable shared per-body
-  projection (a cache API change). The 2026-12-29 wave made the cache keyed by stable `BodyId`, replacing a
-  superseded revision/options entry in place and sharing immutable mesh pointers on hits, while piecewise `ElementRecord`
-  copies remain; the document now sizes the cache to its assembly body count (capped at 4096). The measured cost of
-  those copies on the fixed-machine benchmark remains open
-  (`../research/graphics-2026-12-28-review-63-brep-display-and-pick-path.md` §5,
-  `../research/graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md` §5,
-  `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md` §5).
+- **Trigger**: the next batch that may change the public `TopologyMap` contract/layout, or a measured projection where
+  the per-body record copy becomes a visible cost.
+- **What**: `TessellationCache` stores each body's projection as shared immutable data, so lookup/store move only a
+  handle under the lock and copy no records; `tessellateToAssembly()` still copies and rebases each body's
+  `ElementRecord` vectors once outside the lock when it materializes the projection's `TopologyMap`, because
+  `ElementSpan::entry` stores absolute projection entry indices. On the 2026-12-29 fixed-machine benchmark
+  (200,004 faces + 400,008 edges) this copy/rebase costs ~2.4 ms while the whole warm projection is ~3.4 ms
+  (`../memory/graphics.md`). Removing it needs relative spans in `TopologyMap` (a public contract/layout change) or an
+  immutable shared per-body projection exposed by `TopologyMap`; `retain()` still copies a prebuilt projection's
+  records once when a document adopts it.

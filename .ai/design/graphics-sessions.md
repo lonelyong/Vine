@@ -89,7 +89,7 @@ Everything not shareable is **one copy per session**, so it needs no lock: owner
   **by value** to the driver (`FrameHead`: one `FrameHead::DrawPlan` per draw packet, with the frame-level texture / sampler facts hanging off the head); texture uploads are
   recorded into the frame's command buffer at the frame head as well; `record` / `recordFullscreen` read only those values. A whole frame's acquisition count is a constant **4**
   (1 at the frame head + 1 each for the frame head's and the frame tail's bookkeeping + 1 in `endFrame`) and **does not grow with the draw count** (`VkFrameHeadTest`).
-- **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentBatchId` (minted by `ContentImages::openBatch()` when the driver creates its scratch), and the frame tail
+- **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentBatchId` (minted by the upload-batch coordinator when the driver creates its scratch), and the frame tail
   releases **only its own** batch; a replaced image is parked to the watermark, because another driver's in-flight frame may still hold the old view.
 - **Pipelines are the exception, and they were always on a miss**: a pipeline key includes state (topology / blend / depth), state is resolved per command, and the frame head
   cannot compute it — but the pipeline table is written only on **creation**, which is an ms-scale miss anyway, so one exclusive lock there does not change the conclusion.
@@ -395,7 +395,7 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | `DeviceWindows` | the window half: the `WindowSystem`, the Probe own window, the window targets, the presentation state (the one source of `capabilities().presentation`) and the window reports | `DeviceWindows.cpp` |
 | `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set; the frame body as named phases (`executeFrame`: `Run` → `claimPasses` → `recordFrame` → `submitFrame` → `presentFrame`; `prepareFrame`: `submitWarmupBatch`) | state private; the device reads witness getters (`uploadBatch`, `frameHeadStorageGrows`, `recordingNumbers`, `scratchNumbers`); its identity is a `graphics::FrameDriverId` (issued by `SubmissionTimeline`) |
 | `ContentCaches` | the device coordinator: one exclusive `ContentLock` + `ContentPrograms` / `ContentGeometry` / `ContentImages` + device settings | split out of `ContentDraw` |
-| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residency; textures/samplers/stand-ins; `ContentImages` mints the upload batch ids (`openBatch()` / `closeBatch()`) | one owner per concept (`G1`) |
+| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residency; textures/samplers/stand-ins; `ContentImages` and `StreamCache` consume the coordinator's upload batch id (`ContentUploadBatches` / `ContentCaches::openUploadBatch()`) and drop their books in `closeBatch()` | one owner per concept (`G1`) |
 | `ContentPlanner` | frame-head resolver over the three units (writes `FrameHead::DrawPlan` values) | borrowed by the driver beside `ContentDraw` |
 | `FrameScratch` | ring / descriptor pools / set tables | split out of `ContentDraw` |
 | `ResidencyClaims` | the three states + publish / withdraw / retire | reuses `RetirementQueue`'s epoch semantics |

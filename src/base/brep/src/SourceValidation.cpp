@@ -1,6 +1,6 @@
 #include <vine/brep/Assembly.hpp>
 
-
+#include <algorithm>
 #include <cstdint>
 #include <unordered_set>
 #include <vector>
@@ -13,7 +13,6 @@
 #endif
 
 VN_BREP_NS_BEGIN
-
 
 vn::String validateAssembly(const Assembly& assembly)
 {
@@ -52,6 +51,7 @@ vn::String validateAssembly(const Assembly& assembly)
         }
     }
 
+    std::vector<std::uint8_t> element_markers;
     for (const vn::sptr<const Part>& part : assembly.parts()) {
         if (part->bodies().empty()) {
             return vn::format(u8"part definition {} has no body", part->id().value());
@@ -85,18 +85,54 @@ vn::String validateAssembly(const Assembly& assembly)
                 return vn::format(u8"part {} body {} has no topology elements", part->id().value(),
                                   body->id().value());
             }
-            std::size_t total_elements = 0u;
+            std::size_t          total_elements = 0u;
+            ElementId::Value     max_element_id = 0u;
             for (const ElementKind kind : kElementKinds) {
                 total_elements += topology.elementCount(kind);
             }
-            std::unordered_set<std::uint64_t> element_ids;
-            element_ids.reserve(total_elements);
             for (const ElementKind kind : kElementKinds) {
                 for (const ElementId id : topology.elements(kind)) {
-                    if (!id.isValid() || !element_ids.insert(id.value()).second) {
-                        return vn::format(u8"part {} body {} has an invalid or duplicate element id",
-                                          part->id().value(), body->id().value());
+                    max_element_id = std::max(max_element_id, id.value());
+                }
+            }
+            const auto reject_elements = [&]() {
+                return vn::format(u8"part {} body {} has an invalid or duplicate element id",
+                                  part->id().value(), body->id().value());
+            };
+            // Fresh and rebuilt body topologies allocate dense ids from one per-body counter, so a byte marker
+            // table checks uniqueness in O(elements) without a hash node per id. A hand-written topology with a
+            // sparse/huge id falls back to sorting so a hostile value cannot force a huge allocation.
+            constexpr std::size_t kMaxMarkerBytes = 1u << 26;
+            if (max_element_id <= kMaxMarkerBytes &&
+                max_element_id <= static_cast<ElementId::Value>(total_elements) * 8u + 1024u) {
+                element_markers.assign(static_cast<std::size_t>(max_element_id) + 1u, 0u);
+                for (const ElementKind kind : kElementKinds) {
+                    for (const ElementId id : topology.elements(kind)) {
+                        if (!id.isValid()) {
+                            return reject_elements();
+                        }
+                        std::uint8_t& marker = element_markers[static_cast<std::size_t>(id.value())];
+                        if (marker != 0u) {
+                            return reject_elements();
+                        }
+                        marker = 1u;
                     }
+                }
+            }
+            else {
+                std::vector<ElementId::Value> element_ids;
+                element_ids.reserve(total_elements);
+                for (const ElementKind kind : kElementKinds) {
+                    for (const ElementId id : topology.elements(kind)) {
+                        if (!id.isValid()) {
+                            return reject_elements();
+                        }
+                        element_ids.push_back(id.value());
+                    }
+                }
+                std::sort(element_ids.begin(), element_ids.end());
+                if (std::adjacent_find(element_ids.begin(), element_ids.end()) != element_ids.end()) {
+                    return reject_elements();
                 }
             }
         }

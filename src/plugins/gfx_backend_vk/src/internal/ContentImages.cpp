@@ -170,8 +170,6 @@ struct ContentImages::Impl {
     std::unordered_map<ContentBatchId, Batch> batches;
     /// Batch books created, cumulative (see Progress::batch_books): a persistent book is reused across a driver's frames.
     std::uint64_t batch_books_{ 0 };
-    /// The next batch id (see openBatch): starts at 1 and is never reused, so no batch is 0 ("nobody").
-    ContentBatchId next_batch_{ 1 };
 
     /** @brief Gets the driver's book, creating it on the first upload (the book then survives every frame until closeBatch). */
     Batch& batchBook(const ContentBatchId batch)
@@ -973,14 +971,6 @@ std::uint32_t ContentImages::sweepUnheldTextures(const ContentLock::Lock& held) 
         entry = next;
     }
     return withdrawn;
-}
-
-ContentImages::BatchId ContentImages::openBatch(const ContentLock::Lock& held) noexcept
-{
-    (void)held;
-    // IDS START AT 1 AND ARE NEVER REUSED (see BatchId): 0 is "nobody", and the driver holds the token from
-    // `createScratch()` to `destroyScratch()`.
-    return impl->next_batch_++;
 }
 
 void ContentImages::closeBatch(const BatchId batch, const ContentLock::Lock& held) noexcept

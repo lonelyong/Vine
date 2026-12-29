@@ -54,6 +54,17 @@ namespace
 {
 
 /**
+ * @brief Mints a batch id for this standalone cache test; production ids come from `ContentUploadBatches`.
+ *
+ * @return A fresh non-zero batch id.
+ */
+ContentImages::BatchId nextBatchId() noexcept
+{
+    static ContentImages::BatchId next = 1U;
+    return next++;
+}
+
+/**
  * @brief The real device an image cache needs: an allocator over its pool and a command pool to record into.
  */
 struct ImagesDevice {
@@ -230,7 +241,8 @@ TEST(VkContentImagesTest, TwoTexturesInOneBatchAreBothPendingAndPublished)
     const VkCommandBuffer commands = fixture.beginCommand();
     ASSERT_NE(commands, VK_NULL_HANDLE);
 
-    const ContentImages::BatchId batch = images.openBatch(held);
+    // AN ARBITRARY NON-ZERO ID: the cache consumes the coordinator's batch id and mints none of its own.
+    const ContentImages::BatchId batch = 41U;
     String                       why;
     const ContentImages::TextureView first_view = images.viewFor(first, commands, batch, held, &why, nullptr);
     ASSERT_NE(first_view.view, VK_NULL_HANDLE) << std::string(reinterpret_cast<const char*>(why.data()), why.size());
@@ -278,8 +290,8 @@ TEST(VkContentImagesTest, PendingTotalsFollowCompletedAbandonedReleasedUploads)
     const VkCommandBuffer commands = fixture.beginCommand();
     ASSERT_NE(commands, VK_NULL_HANDLE);
 
-    const ContentImages::BatchId batch_one = images.openBatch(held);
-    const ContentImages::BatchId batch_two = images.openBatch(held);
+    const ContentImages::BatchId batch_one = nextBatchId();
+    const ContentImages::BatchId batch_two = nextBatchId();
     String                       why;
     ASSERT_NE(images.viewFor(a, commands, batch_one, held, &why, nullptr).view, VK_NULL_HANDLE);
     ASSERT_NE(images.viewFor(b, commands, batch_one, held, &why, nullptr).view, VK_NULL_HANDLE);
@@ -324,7 +336,7 @@ TEST(VkContentImagesTest, PendingTotalsFollowCompletedAbandonedReleasedUploads)
     // A RELEASE WHILE THE COPY IS STILL PENDING TAKES IT OUT OF THE PENDING TOTALS TOO.
     const VkCommandBuffer commands_again = fixture.beginCommand();
     ASSERT_NE(commands_again, VK_NULL_HANDLE);
-    const ContentImages::BatchId batch_three = images.openBatch(held);
+    const ContentImages::BatchId batch_three = nextBatchId();
     ASSERT_NE(images.viewFor(d, commands_again, batch_three, held, &why, nullptr).view, VK_NULL_HANDLE);
     EXPECT_EQ(images.progress(held).pending, 1U);
     fixture.endCommand(commands_again);
@@ -362,7 +374,7 @@ TEST(VkContentImagesTest, ReleasingResidentAndPendingRevisionsCountsEveryEntry)
     {
         const VkCommandBuffer commands = fixture.beginCommand();
         ASSERT_NE(commands, VK_NULL_HANDLE);
-        const ContentImages::BatchId batch = images.openBatch(held);
+        const ContentImages::BatchId batch = nextBatchId();
         ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
         fixture.endCommand(commands);
         images.batchCompleted(batch, held);
@@ -381,7 +393,7 @@ TEST(VkContentImagesTest, ReleasingResidentAndPendingRevisionsCountsEveryEntry)
     {
         const VkCommandBuffer commands = fixture.beginCommand();
         ASSERT_NE(commands, VK_NULL_HANDLE);
-        const ContentImages::BatchId batch = images.openBatch(held);
+        const ContentImages::BatchId batch = nextBatchId();
         ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
         fixture.endCommand(commands);
         const ContentImages::Progress pending = images.progress(held);
@@ -423,7 +435,7 @@ TEST(VkContentImagesTest, APendingRevisionSupersededBeforeCompletionIsRetired)
     String                why;
     const VkCommandBuffer commands = fixture.beginCommand();
     ASSERT_NE(commands, VK_NULL_HANDLE);
-    const ContentImages::BatchId batch = images.openBatch(held);
+    const ContentImages::BatchId batch = nextBatchId();
     ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
 
     auto replacement = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
@@ -472,7 +484,7 @@ TEST(VkContentImagesTest, ManyTexturesInOneBatchPromoteAndReplaceByIdentity)
 
     const VkCommandBuffer commands = fixture.beginCommand();
     ASSERT_NE(commands, VK_NULL_HANDLE);
-    const ContentImages::BatchId batch = images.openBatch(held);
+    const ContentImages::BatchId batch = nextBatchId();
     String                       why;
     for (const sptr<Texture2D>& texture : textures) {
         ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
@@ -504,7 +516,7 @@ TEST(VkContentImagesTest, ManyTexturesInOneBatchPromoteAndReplaceByIdentity)
 
     const VkCommandBuffer commands_again = fixture.beginCommand();
     ASSERT_NE(commands_again, VK_NULL_HANDLE);
-    const ContentImages::BatchId batch_again = images.openBatch(held);
+    const ContentImages::BatchId batch_again = nextBatchId();
     ASSERT_NE(images.viewFor(textures.front(), commands_again, batch_again, held, &why, nullptr).view, VK_NULL_HANDLE);
     fixture.endCommand(commands_again);
     images.batchCompleted(batch_again, held);
@@ -545,7 +557,7 @@ TEST(VkContentImagesTest, ARefusedUploadIsRememberedUntilReleaseOrNewRevision)
 
     const VkCommandBuffer commands = fixture.beginCommand();
     ASSERT_NE(commands, VK_NULL_HANDLE);
-    const ContentImages::BatchId batch   = images.openBatch(held);
+    const ContentImages::BatchId batch   = nextBatchId();
     const sptr<Texture2D>        texture = makeTexture();
 
     int refusals = 0;
@@ -624,7 +636,7 @@ TEST(VkContentImagesTest, ABatchBookIsReusedAcrossFramesAndDroppedByCloseBatch)
     const ContentLock::Lock held = content_lock.lock();
     ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
-    const ContentImages::BatchId batch  = images.openBatch(held);
+    const ContentImages::BatchId batch  = nextBatchId();
     const sptr<Texture2D>        first  = makeTexture();
     const sptr<Texture2D>        second = makeTexture();
     const sptr<Texture2D>        third  = makeTexture();
@@ -651,7 +663,7 @@ TEST(VkContentImagesTest, ABatchBookIsReusedAcrossFramesAndDroppedByCloseBatch)
     EXPECT_EQ(images.progress(held).live, 2U);
 
     images.closeBatch(batch, held);
-    const ContentImages::BatchId replacement = images.openBatch(held);
+    const ContentImages::BatchId replacement = nextBatchId();
     {
         const VkCommandBuffer commands = fixture.beginCommand();
         ASSERT_NE(commands, VK_NULL_HANDLE);

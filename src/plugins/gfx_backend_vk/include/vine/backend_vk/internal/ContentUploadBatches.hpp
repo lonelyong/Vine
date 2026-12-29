@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <utility>
 #include <unordered_set>
 #include <vector>
 
@@ -31,11 +33,13 @@ enum class ContentBatchVerdict : std::uint8_t
 class ContentUploadBatches;
 
 /**
- * @brief A move-only borrowing handle for one driver's upload batch (see `ContentUploadBatches`).
+ * @brief A move-only handle for one driver's upload batch (see `ContentUploadBatches`).
  *
  * @details
  * - Destruction closes the batch and abandons any pending work that was never submitted; `close` is idempotent.
- * - It borrows its coordinator and must be destroyed before the coordinator (`ContentCaches`) is destroyed.
+ * - The handle observes the coordinator's lifetime through a weak token rather than assuming destruction order:
+ *   once the coordinator is gone the handle becomes empty (`valid()` is false) and its later destruction touches no
+ *   freed state. A handle and its coordinator still must not be destroyed concurrently on two threads.
  */
 class ContentBatchHandle final {
   public:
@@ -47,28 +51,34 @@ class ContentBatchHandle final {
     ~ContentBatchHandle();
 
   public:
-    /** @brief Gets the batch id, or 0 when this handle is empty/closed. */
+    /** @brief Gets the batch id, or 0 when this handle is empty/closed or its coordinator is gone. */
     ContentBatchId id() const noexcept
     {
-        return owner_ != nullptr ? id_ : 0U;
+        return valid() ? id_ : 0U;
     }
 
-    /** @brief Answers whether this handle owns a live batch. */
+    /** @brief Answers whether this handle owns a live batch of a still-living coordinator. */
     bool valid() const noexcept
     {
-        return owner_ != nullptr && id_ != 0U;
+        return owner_ != nullptr && id_ != 0U && !lifetime_.expired();
     }
 
   private:
     friend class ContentUploadBatches;
-    ContentBatchHandle(ContentUploadBatches* owner, ContentBatchId id) noexcept
+    ContentBatchHandle(ContentUploadBatches* owner, ContentBatchId id, std::weak_ptr<const void> lifetime) noexcept
       : owner_(owner)
       , id_(id)
+      , lifetime_(std::move(lifetime))
     {
     }
 
-    ContentUploadBatches* owner_{ nullptr };
-    ContentBatchId        id_{ 0 };
+    /// Closes the owned batch when the coordinator's lifetime token is still alive; a no-op after coordinator teardown.
+    void closeIfAlive() noexcept;
+
+    ContentUploadBatches*     owner_{ nullptr };
+    ContentBatchId            id_{ 0 };
+    /// Weak observation of the coordinator's lifetime token; empty when the owner has been destroyed.
+    std::weak_ptr<const void> lifetime_{};
 };
 
 /**
@@ -79,7 +89,9 @@ class ContentBatchHandle final {
  *   publication rules; this coordinator only mints ids, holds the open-batch table, fans one verdict out to every
  *   participant exactly once, and owns `Unproven` staging quarantined beyond driver teardown.
  * - `ContentCaches` owns this object and the one `ContentLock`; `finish`/`abandon`/`hasPending` receive the caller's
- *   lock proof, while the handle's destructor reaches `closeFromHandle`, which takes that same lock once.
+ *   lock proof, while the handle's destructor reaches `closeFromHandle`, which takes that same lock once. Each handle
+ *   holds a weak token of this coordinator, so destroying the coordinator first leaves the handle inert instead of
+ *   dangling.
  */
 class VN_BACKEND_VK_API ContentUploadBatches final {
   public:
@@ -96,7 +108,7 @@ class VN_BACKEND_VK_API ContentUploadBatches final {
     };
 
   public:
-    explicit ContentUploadBatches(ContentLock& lock) noexcept;
+    explicit ContentUploadBatches(ContentLock& lock);
     ~ContentUploadBatches();
 
     ContentUploadBatches(const ContentUploadBatches&)            = delete;
@@ -106,7 +118,16 @@ class VN_BACKEND_VK_API ContentUploadBatches final {
     /** @brief Registers the upload participants (call before opening batches). */
     void setParticipants(Participants participants);
 
-    /** @brief Mints a new batch id and returns its borrowing RAII handle (called under the content lock). */
+    /**
+     * @brief Mints a new batch id and returns its owning RAII handle (called under the content lock).
+     *
+     * @details
+     * - A host allocation failure while recording the batch returns an EMPTY handle (`valid() == false`) rather
+     *   than throwing from this no-throw verb: the caller sees "no batch could be opened" and refuses its scratch.
+     * - The id is never reused, even for a failed open.
+     *
+     * @return The handle, or an empty one when the open table could not record the batch.
+     */
     [[nodiscard]] ContentBatchHandle open() noexcept;
 
     /** @brief Fans one verdict out to every participant and owns any `Unproven` cleanup handed to quarantine. */
@@ -142,6 +163,8 @@ class VN_BACKEND_VK_API ContentUploadBatches final {
     void closeFromHandle(ContentBatchId batch) noexcept;
 
     ContentLock&                        lock_;
+    /// Shared only with this coordinator and its handles; a handle's weak view expires with the coordinator.
+    std::shared_ptr<const void>         lifetime_token_{ std::make_shared<const int>(0) };
     Participants                        participants_{};
     ContentBatchId                      next_{ 1U };
     std::unordered_set<ContentBatchId>  open_{};

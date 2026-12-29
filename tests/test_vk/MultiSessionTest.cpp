@@ -1177,7 +1177,7 @@ TEST(VkMultiSessionTest, APassHandleKeepsItsTargetAliveAfterARelease)
 
 TEST(VkMultiSessionTest, AFrameKeepsTheSourceItReadsUntilTheFrameEnds)
 {
-    // A FRAME OWNS WHAT IT NAMES, NOT ONLY WHAT IT DRAWS INTO (see FrameRecording::read_records). Off-screen frame
+    // A FRAME OWNS WHAT IT NAMES, NOT ONLY WHAT IT DRAWS INTO (see FrameHead::Pass::sources / shadow_map). Off-screen frame
     // bodies OVERLAP: while one driver records, another may complete a frame - and that frame end runs the park. A
     // host release of the source in between must not destroy images the recording frame is still going to submit, so
     // the frame keeps the record it resolved. The instrument is the RECORD'S SHARE COUNT, read here without taking the

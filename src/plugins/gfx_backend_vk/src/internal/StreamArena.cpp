@@ -66,8 +66,16 @@ bool StreamArena::addBlock(const VkDeviceSize bytes) noexcept
         return false;
     }
     block.size = capacity;
-    block.free.emplace_back(0U, capacity);
-    blocks_.push_back(std::move(block));
+    try {
+        block.free.emplace_back(0U, capacity);
+        blocks_.push_back(std::move(block));
+    }
+    catch (...) {
+        // The arena's contract is no-throw allocation failure: release the Vulkan block we created so a host memory
+        // failure leaves no buffer behind, and let the caller see the same "no room" answer as a pool refusal.
+        detail::destroyBuffer(*table_, device_, *allocator_, block.buffer, block.memory);
+        return false;
+    }
     ++blocks_created_;
     next_block_size_ = std::min(next_block_size_ * 2U, VkDeviceSize{ 64U * 1024U * 1024U });
     return true;
@@ -101,9 +109,12 @@ StreamSlice StreamArena::allocate(const VkDeviceSize bytes) noexcept
         return {};
     }
     Block& block = blocks_.back();
-    block.free.clear();
-    if (block.size > needed) {
-        block.free.emplace_back(needed, block.size - needed);
+    // A fresh block starts with exactly one free range [0, size); carve from its front without allocating again.
+    if (block.size == needed) {
+        block.free.clear();
+    }
+    else {
+        block.free.front() = { needed, block.size - needed };
     }
     ++slices_allocated_;
     return StreamSlice{ block.buffer, 0U, needed, static_cast<std::uint32_t>(blocks_.size() - 1U) };
@@ -118,7 +129,15 @@ void StreamArena::release(StreamSlice& slice) noexcept
     Block& block = blocks_[slice.block];
     auto   it    = std::lower_bound(block.free.begin(), block.free.end(), slice.offset,
                                     [](const std::pair<VkDeviceSize, VkDeviceSize>& range, const VkDeviceSize value) { return range.first < value; });
-    it = block.free.insert(it, { slice.offset, slice.size });
+    try {
+        it = block.free.insert(it, { slice.offset, slice.size });
+    }
+    catch (...) {
+        // A no-throw release cannot report a free-list allocation failure. Dropping the range leaks those bytes
+        // until the block itself is destroyed, which is safe and bounded by the block; the caller's slice is cleared.
+        slice = {};
+        return;
+    }
     // Merge with next.
     auto next = it + 1;
     if (next != block.free.end() && it->first + it->second == next->first) {
@@ -225,7 +244,13 @@ bool StagingArena::addBlock(const VkDeviceSize bytes) noexcept
         return false;
     }
     block.capacity = capacity;
-    blocks_.push_back(block);
+    try {
+        blocks_.push_back(block);
+    }
+    catch (...) {
+        detail::destroyBuffer(*table_, device_, *allocator_, block.buffer, block.memory);
+        return false;
+    }
     ++blocks_created_;
     return true;
 }

@@ -150,9 +150,28 @@ ProgramEntry* ProgramStore::ensureProgram(const vn::sptr<const vn::graphics::Sha
         entry.fragment_entry = "main";
     }
 
-    const auto inserted = programs_.emplace(key, std::move(entry));
+    // TWO INDEXES, ONE OWNERSHIP: the program table holds the row and `program_variants_` is the reverse index
+    // `withdrawProgram`/`collectUnheld` walk. A failure between the two inserts must roll the first back (and
+    // destroy any modules it already holds), or that row would never be found by a release or the frame-end sweep.
+    std::pair<std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash>::iterator, bool> inserted;
+    try {
+        inserted = programs_.emplace(key, std::move(entry));
+    }
+    catch (...) {
+        // `emplace` did not install the row; the local entry still owns the compiled modules.
+        destroyModules(entry);
+        throw;
+    }
     if (inserted.second) {
-        program_variants_[key.program].push_back(key.variant);
+        try {
+            program_variants_[key.program].push_back(key.variant);
+        }
+        catch (...) {
+            ProgramEntry removed = std::move(inserted.first->second);
+            programs_.erase(inserted.first);
+            destroyModules(removed);
+            throw;
+        }
     }
     if (inserted.first->second.failed) {
         return nullptr;

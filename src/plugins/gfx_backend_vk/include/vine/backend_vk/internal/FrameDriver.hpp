@@ -28,6 +28,7 @@
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/FrameReport.hpp>
+#include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/PrepareReport.hpp>
 #include <vine/graphics/PresentTarget.hpp>
 #include <vine/graphics/RenderBackend.hpp>
@@ -144,6 +145,16 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
 
   public:
     explicit FrameDriver(DeviceCore& owner_device) noexcept;
+
+    /**
+     * @brief Releases every object this driver owns (idempotent with @ref destroy).
+     *
+     * @details
+     * - The driver owns its command pool, command buffer, fences, clock, scratch and batch handle: a driver destroyed
+     *   without an explicit `destroy()` (an allocation failure after `create()`, a `unique_ptr` unwinding) still
+     *   releases them. The device remains the owner of the idle queue that makes that destructor safe.
+     */
+    ~FrameDriver() override;
 
     FrameDriver(const FrameDriver&)            = delete;
     FrameDriver& operator=(const FrameDriver&) = delete;
@@ -409,8 +420,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - A SEPARATE STEP, because the scratch borrows the three descriptor-set layouts and those belong to
      *   `Device::initialize`'s content step: `create()` runs first (command pool, fence, driver id), the caches are
      *   built next, and this is called immediately after them.
-     * - IT ALSO OPENS THIS DRIVER'S UPLOAD BATCH (`ContentImages::openBatch`): once this returns true, `uploadBatch()`
-     *   holds the id the image and stream caches key this driver's staging and bookkeeping by.
+     * - IT ALSO OPENS THIS DRIVER'S UPLOAD BATCH (`ContentUploadBatches::open` through
+     *   `ContentCaches::openUploadBatch`): once this returns true, `uploadBatch()` holds the id the image and stream
+     *   caches key this driver's staging and bookkeeping by. An empty handle (host allocation failure) refuses the
+     *   scratch and destroys what `scratch_.create` built, so a failed driver leaves nothing behind.
      *
      * @return true when the descriptor pool and the uniform ring exist.
      */
@@ -437,8 +450,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @details
      * - ONE BATCH PER DRIVER (`C2`): a frame and its warm-up record their copies into the same book and wait on the
      *   same fence, so the batch whose completion publishes them is the driver's.
-     * - THE IMAGE CACHE MINTS THE ID (`ContentImages::openBatch`): `createScratch()` opens this driver's batch and
-     *   `destroyScratch()` closes it; each unit keeps its book across the driver's frames.
+     * - THE COORDINATOR MINTS THE ID (`ContentUploadBatches::open`): `createScratch()` opens this driver's batch and
+     *   `destroyScratch()` closes it; each unit consumes the same id and keeps its own book across the driver's frames.
      *
      * @return The id `createScratch()` opened (never 0), or 0 when no scratch exists (before `createScratch()` or
      *         after `destroyScratch()`).
@@ -472,6 +485,56 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     ScratchNumbers scratchNumbers() const noexcept;
 
   private:
+    /**
+     * @brief Reads the device content caches' cumulative numbers for this frame's own book delta.
+     *
+     * @details
+     * - The cache coordinator is device-level; the DELTA (which builds this frame caused) is a frame report fact, so
+     *   the mapping lives with the frame driver that closes the books rather than on `DeviceCore`.
+     *
+     * @return The snapshot (see `ContentTotals`).
+     */
+    [[nodiscard]] ContentTotals contentNumbers() const noexcept;
+
+    /**
+     * @brief Resolves the SHADOW MAP a pass samples out of what it declared - the facts only, no commands.
+     *
+     * @details
+     * - WHICH INPUT: the first one whose TARGET says it is a shadow map (`RenderTarget::shadowOf`), whose depth this
+     *   device actually built and whose host left promotable, and whose producer published how to read it
+     *   (`producerViewProjection().has_value()`) - the SDK's rule, restated here because this backend consumes the
+     *   frame value directly. A G-buffer's depth is not a shadow: a target nobody stated a light for is skipped.
+     * - WHY IT TAKES NO COMMANDS: this is the RESOLUTION - which record, which view, whose light, which matrix - and
+     *   it runs where the frame resolves its READ SET (`resolveReadSet`), with the frame's lends in hand and under the
+     *   target map's own lock. The transition the picture needs IS a command, so it stays in the record loop, where
+     *   the pass slot already owns the record and no lock is taken.
+     * - IT ANSWERS THE RECORD TOO: the pass slot keeps the map alive, so a release announced after the claim parks the
+     *   map instead of taking it away from a frame that is still going to sample it (R6).
+     *
+     * @param inputs The pass' resolved inputs, in declaration order.
+     * @param lent   The depths THIS frame lends to another target (see RenderTarget::shareDepth); such an image cannot
+     *               be a sampled picture and a pass' depth attachment at once, so it is skipped. A small span, scanned
+     *               linearly: a frame lends a handful at most, and the claim path allocates nothing.
+     * @param record Receives the record the map is read from; cleared when the pass samples no readable map.
+     * @param out    Receives the binding; empty (`view == VK_NULL_HANDLE`) when the pass samples no readable map.
+     * @return true when a map was resolved.
+     */
+    bool resolveShadowSource(std::span<const vn::graphics::ImageSource>   inputs,
+                             std::span<const vn::graphics::RenderTarget*> lent,
+                             std::shared_ptr<TargetObjects>&              record,
+                             ShadowSource&                                out) const;
+
+    /**
+     * @brief Notes every residency kind into @p ledger (see frameReport).
+     *
+     * @details
+     * - EVERY KIND, ALWAYS: a row's existence is how a host learns this backend accounts for that kind, so a kind
+     *   this device retains nothing of is reported as `live = 0` rather than left out.
+     * - `Materials` is that kind here, and it is MEASURED rather than missing: material values are written into each
+     *   frame's own scratch (see FrameScratch), so nothing survives a frame - `live` and `bytes` are both a real 0.
+     */
+    void noteResidency(vn::graphics::ResidencyLedger& ledger) const;
+
     /**
      * @brief Closes one frame's books: what the frame built is the difference from @p before.
      *
@@ -615,7 +678,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// This driver's id in the submission timeline (see SubmissionTimeline).
     FrameDriverId driver_id_{ 0 };
     bool          driver_id_live_{ false };
-    /// This driver's upload batch handle (see `uploadBatch()`): opened by `createScratch()`, closed by its destructor.
+    /// This driver's upload batch handle (see `uploadBatch()`): opened by `createScratch()`, closed by `destroyScratch()`.
     ContentBatchHandle          upload_batch_{};
 
     /**

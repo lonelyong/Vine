@@ -195,7 +195,10 @@ TEST(TargetTableTest, ClearingTheDeviceMakesLiveClaimSetsHarmless)
     EXPECT_TRUE(other.claim(&target));
     EXPECT_TRUE(table.holderOf(&target).has_value());
 
-    // The stale claim set's release must not free the NEW owner's claim.
+    // A stale claim set re-claiming the target is refused and drops its obsolete row; releasing must not free the NEW
+    // owner's claim.
+    EXPECT_FALSE(claims.claim(&target)) << "a stale claim set claimed a target another driver now owns";
+    EXPECT_EQ(claims.size(), 0U) << "a refused stale claim stayed in the claim set";
     claims.release(&target);
     EXPECT_EQ(table.holderOf(&target), kSecond) << "a stale claim set released another driver's claim";
 }
@@ -315,4 +318,26 @@ TEST(TargetTableTest, AReportSinkMayReadTheTableWithoutDeadlocking)
     // table's business; deadlocking in the sink is not (the deadline caught the old shape).
 
     table->close();
+}
+
+TEST(TargetTableTest, ARefusedZeroExtentTargetLeavesNoRecord)
+{
+    // A repair changes no GPU object: a refused zero-extent target must not insert an empty row, or lookup would find
+    // an unbuilt record and release would claim it had something to free.
+    TargetTable table;
+    vn::backend_vk::DeviceFacts facts;
+    const auto* fake_table = reinterpret_cast<const VolkDeviceTable*>(static_cast<std::uintptr_t>(1));
+    auto*       fake_pool  = reinterpret_cast<vn::backend_vk::MemoryAllocator*>(static_cast<std::uintptr_t>(1));
+    table.open(TargetTable::Device{ reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(1)), fake_table, fake_pool, nullptr },
+               facts,
+               TargetTable::Report{},
+               TargetTable::Park{});
+
+    vn::graphics::RenderTarget target;
+    target.setSize(0, 0);
+
+    EXPECT_EQ(table.ensure(target), nullptr);
+    EXPECT_EQ(table.lookup(&target), nullptr) << "a refused repair left an empty target record in the map";
+    EXPECT_FALSE(table.release(&target)) << "release claimed a target the table never built";
+    EXPECT_FALSE(table.peek(&target).built);
 }

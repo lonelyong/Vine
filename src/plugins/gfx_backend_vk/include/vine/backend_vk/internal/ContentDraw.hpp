@@ -103,13 +103,34 @@ class VN_BACKEND_VK_API ContentDraw final {
          * @details
          * - ONE RULE FOR THE HEAD AND THE RECORDER: the target's colour views stay in order, and its depth picture is
          *   included only when the host declared the depth readable AND the colour attachments leave a binding for it
-         *   (`kFullscreenSamplerBindings`). The head uses the same value to bound the imports it uploads, so the
-         *   picture set cannot be counted two ways.
+         *   (`kFullscreenSamplerBindings`). The head uses @ref samplerBindingCount to bound the imports it uploads, so
+         *   the picture set cannot be counted two ways.
          *
          * @param target The built source record (borrowed; its views stay alive with the target).
          * @return The source's views and sampleable depth picture, if any.
          */
         [[nodiscard]] static FullscreenSource fromTarget(const TargetObjects& target) noexcept;
+
+        /**
+         * @brief Gets how many full-screen sampler bindings this picture set occupies.
+         *
+         * @details
+         * - The colour views fill bindings `0..views.size() - 1`, and the depth picture takes binding `views.size()`
+         *   only while a slot remains in `kFullscreenSamplerBindings`. The frame head uses this count to size the
+         *   imports it uploads and the recorder uses it to place them, so the rule lives here once instead of being
+         *   recomputed by both callers.
+         *
+         * @return The occupied binding count; equal to `views.size()` when the colour views alone fill the span or no
+         *         depth picture is present.
+         */
+        [[nodiscard]] std::uint32_t samplerBindingCount() const noexcept
+        {
+            const auto colors = static_cast<std::uint32_t>(views.size());
+            if (colors >= detail::kFullscreenSamplerBindings) {
+                return colors;
+            }
+            return colors + (depth_view != VK_NULL_HANDLE ? 1U : 0U);
+        }
     };
 
     /**
@@ -425,15 +446,17 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   `RecordedState`): Vulkan keeps dynamic state across `vkCmdBindPipeline`, so re-stating viewport, scissor and
      *   the raster half after every bind would be a command per item with no new meaning.
      *
+     * @param table    The device entry points (immutable while the device is up).
      * @param commands The command buffer being recorded.
      * @param pipeline The pipeline this draw needs.
      */
-    void bindPipeline(VkCommandBuffer commands, VkPipeline pipeline) noexcept;
+    void bindPipeline(const VolkDeviceTable& table, VkCommandBuffer commands, VkPipeline pipeline) noexcept;
 
     /**
      * @brief States the ONE viewport, scissor, line width, depth bias and raster state a draw needs - skipping what the
      *        command buffer already holds.
      *
+     * @param table             The device entry points (immutable while the device is up).
      * @param commands          The command buffer being recorded.
      * @param viewport          The pass' rectangle (or the whole target).
      * @param scissor           The same rectangle as a scissor.
@@ -444,12 +467,13 @@ class VN_BACKEND_VK_API ContentDraw final {
      *                          which states the other front face for this draw. A full-screen draw has no placement:
      *                          its rectangle is authored in clip space, so a caller passes false.
      */
-    void recordCallState(VkCommandBuffer   commands,
-                         const VkViewport& viewport,
-                         const VkRect2D&   scissor,
-                         const DynamicState& dynamic,
-                         std::uint32_t     color_attachments,
-                         bool              reverses_winding) noexcept;
+    void recordCallState(const VolkDeviceTable& table,
+                         VkCommandBuffer       commands,
+                         const VkViewport&     viewport,
+                         const VkRect2D&       scissor,
+                         const DynamicState&   dynamic,
+                         std::uint32_t         color_attachments,
+                         bool                  reverses_winding) noexcept;
 
   private:
     /**

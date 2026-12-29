@@ -362,7 +362,7 @@ keeps the old argument.
   one owner (the device's residency) and are lent to a frame for its life; they are destroyed only when no submitted
   work names them (the park's timeline) and no value the device lent still names them (`use_count` probe, re-asked at a
   later frame end), and neither window makes a release wait (`R6`). `RetirementQueue::ReleaseFn` receives the timeline
-  so a release act may ask for another window; the pass handle, `FrameRecording::read_records` and `FrameAdmissions::borrow`
+  so a release act may ask for another window; the pass handle, `FrameHead::Pass::sources` / `shadow_map` and `FrameAdmissions::borrow`
   are the values that keep a record or a content entry alive until the frame ends (both originally named follow-ups are
   closed - see its appended correction).
 

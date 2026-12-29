@@ -139,8 +139,9 @@ class VN_BACKEND_VK_API ContentImages final {
      * - A BATCH IS A FRAME DRIVER (`C2`), and a frame and its warm-up are the same driver: the staging buffer of one
      *   driver's uploads may be destroyed the moment THAT driver's submission completed, and no sooner - releasing it
      *   with another driver's frame end is the use-after-free two concurrent frames would otherwise hand the driver.
-     * - 0 IS "NOBODY": ids come from @ref openBatch, start at 1 and are never reused, so a real batch is never 0.
-     * - THE ID IS THE SHARED `ContentBatchId` (see `ContentBatch.hpp`): this cache MINTS it, and the geometry unit
+     * - 0 IS "NOBODY": ids are minted by `ContentUploadBatches` (through `ContentCaches::openUploadBatch`) starting at
+     *   1 and are never reused, so a real batch is never 0.
+     * - THE ID IS THE SHARED `ContentBatchId` (see `ContentBatch.hpp`): this cache CONSUMES it, and the geometry unit
      *   keeps its own pending book under the same id. `BatchId` stays as this unit's spelling of that shared value.
      */
     using BatchId = ContentBatchId;
@@ -197,20 +198,6 @@ class VN_BACKEND_VK_API ContentImages final {
     void setRetirement(ContentParkFn park, const ContentLock::Lock& held);
 
     /**
-     * @brief Mints the next upload batch id for one driver (see @ref BatchId).
-     *
-     * @details
-     * - THE TABLE'S OWNER MINTS ITS IDS (`G1`): ids start at 1 and are never reused, and 0 ("nobody") is never
-     *   handed out. The caller holds the token from here until @ref closeBatch.
-     * - A DRIVER OPENS ITS BATCH WHEN ITS SCRATCH EXISTS (see `FrameDriver::createScratch`) and closes it when the
-     *   scratch goes (see `FrameDriver::destroyScratch`), so no two drivers share one book.
-     *
-     * @param held The content lock proof (the caller holds the caches' lock).
-     * @return The fresh batch id (never 0).
-     */
-    BatchId openBatch(const ContentLock::Lock& held) noexcept;
-
-    /**
      * @brief Drops @p batch's book when its driver goes away.
      *
      * @details
@@ -220,7 +207,7 @@ class VN_BACKEND_VK_API ContentImages final {
      * - A NORMAL DRIVER HAS ALREADY CLOSED ITS FRAME through `endFrame`; if any unproven entry is still in the book
      *   (a driver that never framed), it is abandoned first so no recorded object is leaked.
      *
-     * @param batch The batch id @ref openBatch minted for that driver.
+     * @param batch The batch id the coordinator minted for that driver.
      * @param held  The content lock proof (the caller holds the caches' lock).
      */
     void closeBatch(BatchId batch, const ContentLock::Lock& held) noexcept;

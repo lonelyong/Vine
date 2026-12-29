@@ -90,9 +90,14 @@ void ContentCaches::destroy() noexcept
 
 void ContentCaches::destroyAll(const ContentLock::Lock& held) noexcept
 {
+    // TEARDOWN DESTROYS, IT DOES NOT PARK: clearing each unit's park seam BEFORE closing the open batch books means
+    // `batches_.destroy(held)` cannot route a closed batch's pending entries into the device's retirement queue
+    // while the units are being torn down. The caller holds the lock (or is `create`, which already holds it), so
+    // this calls the units' unguarded teardown verbs.
+    images_.setRetirement({}, held);
+    geometry_.setRetirement({}, held);
+    programs_.setRetirement({}, held);
     batches_.destroy(held);
-    // EACH UNIT TEARS ITSELF DOWN: park cleared, objects destroyed, counters blanked. The caller holds the lock (or
-    // is `create`, which already holds it), so this calls the units' unguarded teardown verbs.
     programs_.destroy();
     geometry_.destroy();
     images_.destroy();
@@ -118,13 +123,10 @@ void ContentCaches::setRetirement(ContentParkFn park)
     images_.setRetirement(std::move(park), held);
 }
 
-
-
 float ContentCaches::lineWidthLimit() const noexcept
 {
     return facts_ != nullptr ? facts_->max_line_width : 1.0F;
 }
-
 
 bool ContentCaches::fillModeNonSolid() const noexcept
 {
@@ -200,11 +202,6 @@ ContentCaches::Numbers ContentCaches::numbers() const
     out.images   = images_.progress(held);
     return out;
 }
-
-
-
-
-
 
 void ContentCaches::overrideMaxSamplerCountForTest(const std::uint32_t max_samplers) noexcept
 {

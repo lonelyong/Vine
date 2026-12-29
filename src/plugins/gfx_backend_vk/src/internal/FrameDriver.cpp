@@ -94,7 +94,7 @@ struct FrameDriver::FrameRun {
     {
         // THE FRAME'S BOOKS OPEN HERE AND CLOSE ON EVERY EXIT (see closeFrameBooks): the report always describes the
         // frame that just ended - an empty one included - and the upload numbers are this frame's own delta.
-        workspace.content_before = driver.owner_.contentNumbers();
+        workspace.content_before = driver.contentNumbers();
         workspace.submitted      = false;
         // A FRAME'S DEVICE TIME STARTS DISENGAGED (see FrameTiming): only a reading of this frame's own pair may
         // engage it, so a frame that never reached the queue - or reached it and did not finish - answers "not
@@ -150,6 +150,11 @@ FrameDriver::FrameDriver(DeviceCore& owner_device) noexcept
   , recorder_(owner_device.caches, scratch_)
   , planner_(owner_device.caches)
 {}
+
+FrameDriver::~FrameDriver()
+{
+    destroy();
+}
 
 void FrameDriver::setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program)
 {
@@ -227,9 +232,15 @@ bool FrameDriver::createScratch() noexcept
                          owner_.caches.fullscreenSetLayout())) {
         return false;
     }
-    // THE IMAGE CACHE MINTS THE BATCH ID (see ContentImages::openBatch): the driver holds the token while its scratch
-    // exists, and drops it in destroyScratch() before the scratch goes.
+    // THE COORDINATOR MINTS THE BATCH ID (see ContentUploadBatches::open): the driver holds the handle while its
+    // scratch exists, and drops it in destroyScratch() before the scratch goes. An empty handle means the coordinator
+    // could not record the open batch (host allocation failure), so the scratch comes back down and the driver fails
+    // cleanly instead of recording under batch 0.
     upload_batch_ = owner_.caches.openUploadBatch();
+    if (!upload_batch_.valid()) {
+        scratch_.destroy();
+        return false;
+    }
     // EVERY DRIVER OWNS ITS OWN CLOCK: a borrowed driver comes up here, after the device has learned whether its
     // queue family can write timestamps, so its frames answer the FrameTiming the advertised GpuTimings feature
     // promises instead of staying disengaged for the session's life.
@@ -320,9 +331,103 @@ FrameDriver::ScratchNumbers FrameDriver::scratchNumbers() const noexcept
     return ScratchNumbers{ scratch_.ringBuilds(), scratch_.setBuilds(), scratch_.setsLive() };
 }
 
+ContentTotals FrameDriver::contentNumbers() const noexcept
+{
+    const ContentCaches::Numbers numbers = owner_.caches.numbers();
+    ContentTotals                totals;
+    totals.stream_builds           = numbers.geometry.stream_builds;
+    totals.stream_bytes            = numbers.geometry.stream_bytes;
+    totals.program_builds          = numbers.programs.program_builds;
+    totals.pipeline_builds         = numbers.programs.pipeline_builds;
+    totals.texture_builds          = numbers.images.builds;
+    totals.texture_bytes           = numbers.images.bytes;
+    // THE LOCK'S OWN NUMBERS, read WITHOUT it (both are atomic): a frame's `locked` delta must not depend on the
+    // sample taking the lock it measures.
+    totals.cache_lock_acquisitions = owner_.caches.lockAcquisitions();
+    totals.cache_lock_waits        = owner_.caches.lockWaits();
+    return totals;
+}
+
+bool FrameDriver::resolveShadowSource(std::span<const vn::graphics::ImageSource>   inputs,
+                                      std::span<const vn::graphics::RenderTarget*> lent,
+                                      std::shared_ptr<TargetObjects>&              record,
+                                      ShadowSource&                                out) const
+{
+    record.reset();
+    out = ShadowSource{};
+    for (const vn::graphics::ImageSource& input : inputs) {
+        if (input.target == nullptr || !input.isProduced()) {
+            continue;
+        }
+        const vn::graphics::RenderTarget&    map       = *input.target;
+        const std::shared_ptr<TargetObjects> map_entry = owner_.target_table.lookup(&map);
+        if (map_entry == nullptr || !map_entry->built() || !map_entry->hasDepth()) {
+            continue;
+        }
+        const vn::rptr<const vn::graphics::Light> light           = map.shadowOf();
+        const std::optional<vn::math::Mat4d>      view_projection = map.producerViewProjection();
+        if (light == nullptr || !view_projection.has_value()) {
+            continue; // not a map, or a map nobody said how to read (shading nothing is the honest answer)
+        }
+        if (!map.isDepthPromoted()) {
+            // The host said this target's depth is NOT to be read as a texture (RenderTarget::setDepthPromotion):
+            // binding it anyway would serve a picture the host declared it does not want (`TargetDesc::sampled_depth`
+            // is the build fact that keeps a multisampled resolve from being created for it).
+            continue;
+        }
+        if (std::find(lent.begin(), lent.end(), &map) != lent.end()) {
+            // LENDING REVOKES SAMPLING: another target in this frame draws against this map's depth, so the image
+            // has to stay a depth attachment - a shader cannot sample it and a pass cannot attach it in the same
+            // frame (see RenderTarget::shareDepth). Skipped rather than transitioned, because the transition the
+            // borrower's pass depends on is the one already in effect.
+            continue;
+        }
+        // A MAP THAT BORROWS ITS DEPTH OWNS NO PICTURE, so there is nothing for a shader to read: sampling it would
+        // bind a null view with the switch on. The borrower's depth belongs to its lender, which is what the pass
+        // that SAMPLES would have to name instead. A multisampled map declared UNREAD has no picture for the same
+        // reason (see TargetObjects::hasDepthPicture): nothing was resolved into one.
+        const VkImageView picture = map_entry->depthPictureView();
+        if (picture == VK_NULL_HANDLE) {
+            continue;
+        }
+
+        out.view                = picture;
+        out.view_token          = map_entry->depthPictureViewToken();
+        out.has_view_projection = true;
+        out.view_projection     = *view_projection;
+        out.light               = light->id();
+        record                  = map_entry;
+        return true;
+    }
+    return false;
+}
+
+void FrameDriver::noteResidency(vn::graphics::ResidencyLedger& ledger) const
+{
+    const ContentCaches::Numbers     numbers          = owner_.caches.numbers();
+    const ContentGeometry::Progress& geometry_numbers = numbers.geometry;
+    const ContentPrograms::Progress& program_numbers  = numbers.programs;
+    const ContentImages::Progress&   image_numbers    = numbers.images;
+    ledger.note(vn::graphics::ResidencyRow{ .kind    = vn::graphics::ResidencyKind::Geometry,
+                                            .live    = geometry_numbers.streams_live,
+                                            .bytes   = geometry_numbers.stream_bytes_live,
+                                            .built   = geometry_numbers.stream_builds,
+                                            .retired = geometry_numbers.stream_releases });
+    ledger.note(vn::graphics::ResidencyRow{ .kind    = vn::graphics::ResidencyKind::Textures,
+                                            .live    = image_numbers.live,
+                                            .bytes   = image_numbers.live_bytes,
+                                            .built   = image_numbers.builds,
+                                            .retired = image_numbers.releases });
+    ledger.note(vn::graphics::ResidencyRow{ .kind = vn::graphics::ResidencyKind::Materials, .bytes = 0U });
+    ledger.note(vn::graphics::ResidencyRow{ .kind    = vn::graphics::ResidencyKind::Programs,
+                                            .live    = program_numbers.pipelines_live,
+                                            .built   = program_numbers.pipeline_builds,
+                                            .retired = program_numbers.pipeline_releases });
+}
+
 void FrameDriver::closeFrameBooks(const ContentTotals& before, const vn::graphics::FrameCounters& counters) noexcept
 {
-    const ContentTotals after = owner_.contentNumbers();
+    const ContentTotals after = contentNumbers();
     books_.counters            = counters;
     // `stream_releases` / `texture_releases` stay 0 for a frame: this device only lets go when a host says so, which
     // happens BETWEEN frames - and an explicit release is an announcement, not a frame's own number (see
@@ -674,7 +779,7 @@ void FrameDriver::resolveReadSet(FrameHead& head, FrameRecording& recording) noe
             pass_head.sources[index] = source;
         }
         if (pass_head.entry != nullptr) {
-            (void)owner_.resolveShadowSource(pass_head.entry->inputs, recording.lent_depths, pass_head.shadow_map, pass_head.shadow);
+            (void)resolveShadowSource(pass_head.entry->inputs, recording.lent_depths, pass_head.shadow_map, pass_head.shadow);
         }
     }
 }
@@ -723,9 +828,9 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
                     const std::shared_ptr<TargetObjects>& source_record = pass_head.sources[packet_index];
                     if (source_record != nullptr && source_record->built()) {
                         const ContentDraw::FullscreenSource source = ContentDraw::FullscreenSource::fromTarget(*source_record);
-                        if (source.views.size() <= detail::kFullscreenSamplerBindings) {
-                            const std::size_t used = source.views.size() + (source.depth_view != VK_NULL_HANDLE ? 1U : 0U);
-                            const auto        slot_capacity = static_cast<std::uint32_t>(detail::kFullscreenSamplerBindings - used);
+                        const std::uint32_t used = source.samplerBindingCount();
+                        if (used <= detail::kFullscreenSamplerBindings) {
+                            const std::uint32_t slot_capacity = detail::kFullscreenSamplerBindings - used;
                             planner_.resolveImports(pass_head.entry->inputs, slot_capacity, head, plan, packet.refusal, resolve_context);
                         }
                     }
@@ -1462,7 +1567,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     if (!workspace_.recording.claim_refused) {
         claim_conflicts_.clear(); // no pass lost its target this preparation: the conflict episode is over
     }
-    const ContentTotals after = owner_.contentNumbers();
+    const ContentTotals after = contentNumbers();
     report.halves             = after.program_builds - run.workspace.content_before.program_builds;
     report.pipelines          = after.pipeline_builds - run.workspace.content_before.pipeline_builds;
     report.uploads            = (after.stream_builds - run.workspace.content_before.stream_builds) + (after.texture_builds - run.workspace.content_before.texture_builds);
@@ -1536,7 +1641,7 @@ vn::graphics::FrameReport FrameDriver::frameReport() const noexcept
         // the materials row as a measured zero), composed here where the tables are reachable. Material blocks and
         // descriptor sets are per-frame objects, so no row claims them.
         vn::graphics::ResidencyLedger ledger;
-        owner_.noteResidency(ledger);
+        noteResidency(ledger);
         retention.residency = std::move(ledger);
 
         // WHAT THE POOL HOLDS NOW (see DeviceMemory): the byte account the ledger deliberately does not total. It is

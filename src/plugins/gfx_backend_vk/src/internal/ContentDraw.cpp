@@ -259,12 +259,12 @@ std::uint64_t ContentDraw::contentSetReuses() const noexcept
     return content_set_reuses_;
 }
 
-void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
+void ContentDraw::bindPipeline(const VolkDeviceTable& table, const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
 {
     if (recorded_.pipeline == pipeline) {
         return;
     }
-    caches_.table().vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    table.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     ++state_commands_;
     // THE STATE SURVIVES THE BIND, BECAUSE THE DYNAMIC SET IS A CONSTANT HERE. A bind resets no dynamic state, and a
     // value only stops being usable when the NEW pipeline does not declare that state. Every pipeline this backend
@@ -275,15 +275,14 @@ void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline 
     recorded_.pipeline = pipeline;
 }
 
-void ContentDraw::recordCallState(const VkCommandBuffer commands,
+void ContentDraw::recordCallState(const VolkDeviceTable& table,
+                                  const VkCommandBuffer commands,
                                   const VkViewport&     viewport,
                                   const VkRect2D&       scissor,
                                   const DynamicState&   dynamic,
                                   const std::uint32_t   color_attachments,
                                   const bool            reverses_winding) noexcept
 {
-    const VolkDeviceTable& table = caches_.table();
-
     // THE RECTANGLE IS A PASS FACT (it is computed from the pass' draw size), so a pass with N draws used to state it N
     // times. Now it is stated when it differs - which, inside one pass, is never after the first draw.
     if (!recorded_.wasSet(DynamicStateField::Viewport) || !sameViewport(recorded_.viewport, viewport)) {
@@ -556,6 +555,8 @@ void ContentDraw::record(const DrawScope&                         scope,
     const FrameHead& head = *scope.head;
     const CallSetup  setup = setupCall(scope, draw);
     const VkCommandBuffer commands = setup.commands;
+    const VolkDeviceTable& table = caches_.table();
+    const VkPipelineLayout content_layout = caches_.contentPipelineLayout();
 
     const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
         out.refuse(kind, code, std::move(text));
@@ -689,12 +690,12 @@ void ContentDraw::record(const DrawScope&                         scope,
             continue;
         }
 
-        bindPipeline(commands, plan.pipeline);
+        bindPipeline(table, commands, plan.pipeline);
         // THE STATE, ONE SHADOW DIFF (see recordCallState): the pass' rectangle, the dynamic half and the raster half are
         // each stated when they differ from what this command buffer already holds - so a pass with N draws that share a
         // state states it once, and a pass whose draws differ pays exactly for the differences.
         const DynamicState dynamic = resolveDynamicState(resolved);
-        recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, command.reversesWinding());
+        recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, command.reversesWinding());
         const VkDescriptorSet sets[2]{ content_set, draw_set };
         // THE SLICES REACH THE SHADERS AS DYNAMIC OFFSETS, in binding order across both sets - the order the table in
         // ContentAbi names: the material slice, the shared packet slice's lights and shadow, then this draw's block.
@@ -702,22 +703,22 @@ void ContentDraw::record(const DrawScope&                         scope,
                                         static_cast<std::uint32_t>(packet_slice),
                                         static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
                                         static_cast<std::uint32_t>(slice) };
-        caches_.table().vkCmdBindDescriptorSets(commands,
-                                             VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                             caches_.contentPipelineLayout(),
-                                             0U,
-                                             2U,
-                                             sets,
-                                             4U,
-                                             offsets);
+        table.vkCmdBindDescriptorSets(commands,
+                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                      content_layout,
+                                      0U,
+                                      2U,
+                                      sets,
+                                      4U,
+                                      offsets);
 
         const detail::PushRangeConstants push = pushConstantsOf(folded_projection, model_view);
-        caches_.table().vkCmdPushConstants(commands,
-                                        caches_.contentPipelineLayout(),
-                                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
-                                        0U,
-                                        sizeof(push),
-                                        &push);
+        table.vkCmdPushConstants(commands,
+                                 content_layout,
+                                 VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                 0U,
+                                 sizeof(push),
+                                 &push);
 
         // THE BIND LISTS ARE THE RECORDER'S, NOT THE CALL'S (see bind_buffers_ in the header): a pass binds once per
         // command, and two vectors built per command made the recording path's allocations grow with its draw count
@@ -739,7 +740,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         }
         if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
             if (!bind_buffers_.empty()) {
-                caches_.table().vkCmdBindVertexBuffers(
+                table.vkCmdBindVertexBuffers(
                   commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
                 ++buffer_binds_;
             }
@@ -754,7 +755,7 @@ void ContentDraw::record(const DrawScope&                         scope,
             // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena. The binding is
             // shadowed like the vertex streams: it persists until another index buffer replaces it.
             if (recorded_.index_buffer != plan.index_buffer || recorded_.index_offset != plan.index_offset) {
-                caches_.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, plan.index_offset, VK_INDEX_TYPE_UINT32);
+                table.vkCmdBindIndexBuffer(commands, plan.index_buffer, plan.index_offset, VK_INDEX_TYPE_UINT32);
                 recorded_.index_buffer = plan.index_buffer;
                 recorded_.index_offset = plan.index_offset;
                 ++buffer_binds_;
@@ -762,13 +763,13 @@ void ContentDraw::record(const DrawScope&                         scope,
             if (lights != nullptr) {
                 *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
             }
-            caches_.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
+            table.vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
         }
         else if (plan.vertex_count > 0U) {
             if (lights != nullptr) {
                 *lights = setup.packed_lights;
             }
-            caches_.table().vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);
+            table.vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);
         }
         else {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
@@ -834,6 +835,8 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     const FrameHead& head = *scope.head;
     const CallSetup  setup = setupCall(scope, draw);
     const VkCommandBuffer commands = setup.commands;
+    const VolkDeviceTable& table = caches_.table();
+    const VkPipelineLayout fullscreen_layout = caches_.fullscreenPipelineLayout();
 
     // THE SLOTS, IN ONE DECLARED ORDER (see FullscreenSource, kFullscreenSamplerBindings and the pass' declared
     // imports): binding N is the source's colour attachment N, the source's DEPTH picture follows them at C, and the
@@ -853,9 +856,10 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
                        u8", so the draw was skipped");
         return;
     }
-    const bool          depth_bound  = source.depth_view != VK_NULL_HANDLE && color_count < kFullscreenSamplerBindings;
-    const std::uint32_t depth_slot   = color_count;
-    const std::uint32_t first_import = depth_slot + (depth_bound ? 1U : 0U);
+    const std::uint32_t used_bindings = source.samplerBindingCount();
+    const bool          depth_bound   = used_bindings > color_count;
+    const std::uint32_t depth_slot    = color_count;
+    const std::uint32_t first_import  = used_bindings;
     // THE DECLARATION THAT HAS NO BINDING IS REPORTED, not folded into the stand-in silently: the recorder is the party
     // that knows the source's picture set, so it is where "does this import fit" is answered.
     if (first_import + plan.import_count > kFullscreenSamplerBindings) {
@@ -899,7 +903,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     }
 
     // THE SHADOW THIS CALL SHADES WITH: the map the pass resolved (the same resolution a content draw uses - see
-    // DeviceCore::resolveShadowSource), packed into this call's block. An empty source packs the engine's "no shadow reaches
+    // FrameDriver::resolveShadowSource), packed into this call's block. An empty source packs the engine's "no shadow reaches
     // this pass" block (`params.x = 0`) and the set binds the white stand-in - which is what a full-screen pass that
     // declares the shadow ABI but resolved no map states.
     // THE SAME RING AND THE SAME RULE as the content path: the packet's light and shadow blocks are written into one
@@ -922,22 +926,22 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         return;
     }
 
-    bindPipeline(commands, pipeline);
+    bindPipeline(table, commands, pipeline);
     // THE SAME STATE PATH AS THE CONTENT DRAW (see recordCallState), except the bias: this draw is the canonical triangle
     // at the far plane, so it states zero rather than the pass' polygon offset. It also states the SDK's front face
     // (false): a full-screen rectangle is generated in clip space and carries no placement to mirror.
     DynamicState dynamic = resolveDynamicState(resolved);
     dynamic.polygon_offset = {}; // the canonical full-screen triangle states no depth bias
-    recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, false);
+    recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, false);
     // The full-screen set's dynamic bindings are the lights and the shadow block, in binding order (see ContentAbi).
     const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(packet_slice),
                                      static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()) };
-    caches_.table().vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, caches_.fullscreenPipelineLayout(), 0U, 1U, &set, 2U, offsets);
+    table.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, fullscreen_layout, 0U, 1U, &set, 2U, offsets);
     if (lights != nullptr) {
         *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
     }
     // The full-screen triangle: three vertices generated from gl_VertexIndex, no buffer, no index stream.
-    caches_.table().vkCmdDraw(commands, 3U, 1U, 0U, 0U);
+    table.vkCmdDraw(commands, 3U, 1U, 0U, 0U);
 }
 
 VN_BACKEND_VK_NS_END

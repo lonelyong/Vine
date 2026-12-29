@@ -239,9 +239,10 @@ class FrameHead final {
         /// A full-screen packet's imported textures, in declaration order (see ContentPlanner::resolveImports): an
         /// absent entry is one the cache could not serve, and its binding samples the stand-in. The capacity is the
         /// full-screen ABI's sampler span; the recorder places them after the source's picture set - not at a constant
-        /// binding (see ContentDraw::recordFullscreen).
+        /// binding (see ContentDraw::recordFullscreen). Entries at or past @ref import_count are ignored, and
+        /// `resolveImports` writes every entry it counts, so `clear` does not zero the whole array per plan.
         std::array<SlotBinding, detail::kFullscreenSamplerBindings> imports{};
-        /// How many entries of @ref imports the pass declared (the rest are untouched).
+        /// How many entries of @ref imports the pass declared (the rest are ignored).
         std::uint32_t import_count{ 0 };
 
         /** @brief Releases what this plan names; the stream vector keeps its capacity. */
@@ -260,7 +261,6 @@ class FrameHead final {
             index_offset      = 0;
             index_count       = 0;
             first_index       = 0;
-            imports           = {};
             import_count      = 0U;
         }
     };
@@ -622,8 +622,9 @@ class FrameHead final {
         if (++frame_serial_ == 0U) {
             frame_serial_ = 1U;
         }
-        for (Pass& slot : passes_) {
-            slot.clear();
+        // Slots past `used_` were cleared when the frame that last used them ended: only the live ones hold records.
+        for (std::size_t index = 0; index < used_; ++index) {
+            passes_[index].clear();
         }
         materials_.clear();
         for (std::uint32_t index = 0; index < geometry_plan_count_; ++index) {

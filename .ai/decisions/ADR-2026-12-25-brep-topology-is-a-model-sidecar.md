@@ -1,6 +1,9 @@
 # ADR-2026-12-25: B-rep topology map is a model sidecar, not a Geometry subclass or a Model field
 
 - Status: accepted (implemented; the fixed-fixture benchmark and chunk-budget tuning remain in `../backlog/brep.md`)
+- Status update (2026-12-29): the fixed 200,000-face benchmark and chunk-budget tuning landed; numbers and budget
+  sweep are in `../memory/graphics.md`, and the only remaining item is the relative-span record copy in
+  `../backlog/brep.md` item 3.
 - Date: 2026-12-25
 - Related: `../design/brep-display.md`, `../design/brep-operations.md` 2.12, `../design/meshstudio-editing.md` 2.1-2.2,
   `../design/graphics-geometry.md`, `../backlog/graphics.md` `T121`

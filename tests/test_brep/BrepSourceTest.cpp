@@ -31,6 +31,8 @@
 #include <vine/progress/ProgressIndicator.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
+#include "TopologyBuild.hpp"
+
 using vn::brep::Assembly;
 using vn::brep::AssemblyDefinition;
 using vn::brep::AssemblyEdit;
@@ -1256,6 +1258,65 @@ TEST(BrepSourceTest, ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle)
     EXPECT_FALSE(validateAssembly(*cycle).empty()) << "a definition cycle is not a valid source snapshot";
 }
 
+TEST(BrepSourceTest, ValidateAssemblyRefusesInvalidAndDuplicateElementIds)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a body shape needs the backend";
+    }
+    vn::models::Box box(2.0f, 4.0f, 6.0f);
+    const vn::sptr<vn::models::BrepShape> shape = makeBrep(box);
+    ASSERT_NE(shape, nullptr);
+
+    const auto assemblyWithTopology = [&](std::vector<EdgeEndpoints> endpoints,
+                                           std::vector<ElementId> edges,
+                                           std::vector<ElementId> faces) {
+        vn::brep::detail::TopologyData data;
+        data.tables[static_cast<std::size_t>(ElementKind::Edge)]  = std::move(edges);
+        data.tables[static_cast<std::size_t>(ElementKind::Face)]  = std::move(faces);
+        data.edge_endpoints                                       = std::move(endpoints);
+        data.face_wire_offsets.assign(data.tables[static_cast<std::size_t>(ElementKind::Face)].size() + 1u, 0u);
+        data.shell_face_offsets.push_back(0u);
+
+        vn::sptr<const Body> body = vn::make_shared<Body>(
+          BodyId(1u), vn::String::fromUtf8("custom"), shape,
+          vn::brep::detail::TopologyAccess::create(std::move(data)));
+        const auto part = oneBodyPart(body);
+        Occurrence occurrence;
+        occurrence.id     = OccurrenceId(1u);
+        occurrence.name   = vn::String::fromUtf8("instance");
+        occurrence.target = part->id();
+        const auto root = vn::make_shared<AssemblyDefinition>(
+          AssemblyId(1u), vn::String::fromUtf8("assembly"), std::vector<Occurrence>{ occurrence });
+        return vn::make_shared<Assembly>(
+          root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
+          std::vector<vn::sptr<const Part>>{ part });
+    };
+
+    // Dense duplicate across two element kinds: one edge and one face share id 2.
+    const auto duplicate =
+      assemblyWithTopology(std::vector<EdgeEndpoints>(2u), std::vector<ElementId>{ ElementId(2u), ElementId(3u) },
+                           std::vector<ElementId>{ ElementId(2u) });
+    EXPECT_FALSE(validateAssembly(*duplicate).empty()) << "duplicate element ids are refused on the dense path";
+
+    // Zero is the unset id and is refused before indexing a marker.
+    const auto unset = assemblyWithTopology(std::vector<EdgeEndpoints>(1u), std::vector<ElementId>{ ElementId(0u) },
+                                            std::vector<ElementId>{ ElementId(2u) });
+    EXPECT_FALSE(validateAssembly(*unset).empty()) << "an unset element id is refused";
+
+#if defined(VN_BREP_TEST_HAS_OCCT)
+    // Sparse huge ids force the sorted fallback; distinct ids are accepted and duplicates are still refused.
+    constexpr ElementId::Value kFarId = 1ull << 40u;
+    const auto sparse = assemblyWithTopology(std::vector<EdgeEndpoints>(2u),
+                                             std::vector<ElementId>{ ElementId(kFarId), ElementId(3u) },
+                                             std::vector<ElementId>{ ElementId(4u) });
+    EXPECT_TRUE(validateAssembly(*sparse).empty()) << "distinct sparse element ids are valid";
+    const auto sparse_duplicate =
+      assemblyWithTopology(std::vector<EdgeEndpoints>(2u),
+                           std::vector<ElementId>{ ElementId(kFarId), ElementId(kFarId) },
+                           std::vector<ElementId>{ ElementId(4u) });
+    EXPECT_FALSE(validateAssembly(*sparse_duplicate).empty()) << "the sparse fallback still refuses duplicates";
+#endif
+}
 
 TEST(BrepSourceTest, OffsetFaceMovesAPlanarFaceAndReportsAnElementMap)
 {

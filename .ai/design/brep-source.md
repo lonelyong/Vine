@@ -329,14 +329,22 @@ flowchart LR
   document; lookups/stores copy derived data under the lock and never hold it during backend tessellation. OCCT's
   mesher writes and cleans triangulations attached to shared `TopoDS_TShape`s, so the OCCT mesh + extraction section
   is serialized across threads by a process-local `brep` lock; the cache lock sits outside that section and distinct
-  source shapes still follow the same safe contract (`P13`). `TessellationCache::retain(assembly, display, options)`
-  is the additive bridge for a consumer that receives an already-built projection (for example a product document
-  opened from a file): it validates each body record against the source body (source body existence, matching
-  topology-map counts, model entries with the requested mesh kind and non-null meshes, and spans that use the record's
-  own entries and fit their mesh ranges), then moves that body's chunk entries and local face/edge records into the
-  cache under the immutable `Body` and options. The document seeds its cache from the installed projection at
-  open/reload, so the first later edit already hits every unchanged body instead of re-tessellating the whole
-  assembly; malformed body records are skipped and never poison the cache. Progress and cancel live in the run-scoped
+  source shapes still follow the same safe contract (`P13`). Each cache entry holds one shared immutable per-body
+  projection (chunk entries plus local face/edge records); lookup/store move only that shared handle under the lock
+  (no `ElementRecord` vector is copied under the mutex), replaced and evicted entries are destroyed only after the
+  lock is released, and the lock is never held during backend tessellation. A projection still materializes its own
+  `TopologyMap` after the lock by copying the body-local records once (rebasing `ElementSpan::entry` to the
+  projection's entry base in the same pass), because `TopologyMap` stores absolute entry indices.
+  `TessellationCache::retain(assembly, display, options)` is the additive bridge for a consumer that receives an
+  already-built projection (for example a product document opened from a file): it validates each body record against
+  the source body (source body existence, matching topology-map counts, model entries with the requested mesh kind and
+  non-null meshes, and spans that use the record's own entries and fit their mesh ranges), then copies that body's
+  chunk entries and local face/edge records once into the shared projection under the immutable `Body` and options.
+  The document seeds its cache from the installed projection at open/reload, so the first later edit already hits
+  every unchanged body instead of re-tessellating the whole assembly; malformed body records are skipped and never
+  poison the cache. The shared source validator runs on every projection and edit; per-body element-id uniqueness
+  uses one dense byte-marker table reused across bodies in O(elements) (no hash node per id), falling back to sorting
+  for sparse/huge ids so a hostile value cannot force a large allocation. Progress and cancel live in the run-scoped
   range, not in `TessellationOptions` or the source (`G14`).
 
 ### 2.6 Editing produces a new body revision and an explicit element map (G4, G11, G12)
@@ -562,7 +570,7 @@ flowchart LR
 | F3 | Assembly-preserving tessellation projection | `brep::tessellateToAssembly()` expands occurrence paths into `models::Model` plus `AssemblyTopology` with per-body maps and shared entries | in place |
 | F4 | Delete and offset B-rep faces | `brep::deleteFaces()` / `brep::offsetFace()` produce a new `Body` revision or a refusal, with an element map; arbitrary replace-face is backlog `BS8` | in place (deleteFaces and planar offsetFace; replace-face deferred) |
 | F5 | XCAF STEP/BREP assembly reader | `brepio` reads product definitions/occurrences, names, transforms, shared subassemblies and bodies into `Assembly` | in place |
-| F6 | Derived tessellation cache and projection progress | document/product caches derived body projection by immutable body revision with bounded LRU capacity; long projection/edit entries observe progress/cancellation through a thread-safe derived cache | in place |
+| F6 | Derived tessellation cache and projection progress | document/product caches derived body projection by immutable body revision with bounded LRU capacity; cache hits share immutable body-local entries/records and materialize rebased per-projection `TopologyMap`s; long projection/edit entries observe progress/cancellation through a thread-safe derived cache | in place |
 | F7 | Atomic assembly edit transaction | `brep::AssemblyEdit` stages body/part/definition/root changes in stable ids, commits one validated snapshot or a refusal, and shares unchanged definitions/parts/bodies | in place |
 | F8 | Assembly STEP writer | `brepio::BrepExporter::exportAssembly()` validates an assembly snapshot and writes its reachable shared definition/occurrence graph, names, transforms and body shapes as a STEP product structure | in place |
 
@@ -682,10 +690,11 @@ flowchart LR
 
 ### 3.7 F6 Derived tessellation cache by body revision
 
-- **Behaviour**: `brep::TessellationCache` caches a body's tessellated chunk entries and local face/edge records keyed
-  by the immutable `Body` revision object and exact `TessellationOptions`; `tessellateToAssembly(assembly,
-  options, cache)` reuses a cached body on a hit and recomputes on a miss, while building a fresh model node table and
-  fresh `AssemblyTopology`/`TopologyMap` records for the projection. `retain(assembly, display, options)` seeds the
+- **Behaviour**: `brep::TessellationCache` caches a body's tessellated chunk entries and local face/edge records as
+  one shared immutable projection, keyed by the immutable `Body` revision object and exact `TessellationOptions`;
+  lookup/store move only the shared handle under the cache lock, and `tessellateToAssembly(assembly, options, cache)`
+  reuses a cached body on a hit and recomputes on a miss, while building a fresh model node table and copying/rebasing
+  fresh `AssemblyTopology`/`TopologyMap` records for the projection outside the cache lock. `retain(assembly, display, options)` seeds the
   same entries from an already-built projection, validating each body record (source body, topology-map counts,
   requested mesh kinds, entry ownership and span range fit), rebasing its span entry indices to that body's local
   chunk slots and retaining only the newest valid records that can survive the cache's `capacity()`; a product document
@@ -1090,7 +1099,7 @@ signatures and documentation become the contract when they land.
 | # | Criterion | Test case / command |
 | --- | --- | --- |
 | T1 | A multi-part STEP reads into a stable-id definition/occurrence graph with shared subassembly/part definitions, occurrence names/transforms and body counts | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `BrepSourceTest.AssemblyResolvesStableDefinitionIdsAndSortsById` |
-| T2 | `Topology` indexes vertices/edges/faces/shells by `ElementKind` with body-unique ids and complete boundary incidence (edge endpoints, ordered closed face wires of oriented coedges, oriented shell face uses, indexed reverse adjacency sorted ascending by `ElementId`); source element addresses carry a `PlacedBody` context plus kind and id; `ElementMap` preserves surviving ids and reports deleted/created elements across all kinds without ordinal guessing | `BrepSourceTest.MakeBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.BoxTopologyExposesCompleteBoundaryIncidence`, `BrepSourceTest.CurvedPrimitiveTopologiesMaintainBoundaryLoopsAndAdjacency`, `BrepSourceTest.TopologyIncidenceQueriesRejectUnknownElements`, `BrepSourceTest.ElementAddressCarriesOccurrencePartBodyAndElementIdentity`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`, `BrepSourceTest.ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle` |
+| T2 | `Topology` indexes vertices/edges/faces/shells by `ElementKind` with body-unique ids and complete boundary incidence (edge endpoints, ordered closed face wires of oriented coedges, oriented shell face uses, indexed reverse adjacency sorted ascending by `ElementId`); source element addresses carry a `PlacedBody` context plus kind and id; `ElementMap` preserves surviving ids and reports deleted/created elements across all kinds without ordinal guessing | `BrepSourceTest.MakeBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.BoxTopologyExposesCompleteBoundaryIncidence`, `BrepSourceTest.CurvedPrimitiveTopologiesMaintainBoundaryLoopsAndAdjacency`, `BrepSourceTest.TopologyIncidenceQueriesRejectUnknownElements`, `BrepSourceTest.ElementAddressCarriesOccurrencePartBodyAndElementIdentity`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`, `BrepSourceTest.ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle`, `BrepSourceTest.ValidateAssemblyRefusesInvalidAndDuplicateElementIds` |
 | T3 | Assembly tessellation expands shared subassembly occurrences into unique paths, shares part entries across occurrences, pairs node/body records and creates no per-face nodes; pair validation rejects a projection of a structurally different, renamed or moved source snapshot | `BrepSourceTest.TessellateAssemblySharesPartEntriesAndPairsMaps`, `BrepSourceTest.TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUniquePaths`, `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs`, `BrepSourceTest.TessellatedAssemblyMatchesOnlyItsSourceAndNodePathsAreUnique`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
 | T4 | Deleting a face on a box yields a five-face open body with an all-kind element map (surviving vertices/edges/faces keep ids, reshaped shell gets a fresh id) and rebuilt boundary incidence/adjacency (boundary edges lose the removed face, open-shell edge uses update); offsetting one planar face moves it along its outward normal and reports an element map; stale/unknown/non-planar/non-finite requests leave input unchanged; cancellation refuses without mutation | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation`, `BrepSourceTest.OffsetFaceMovesAPlanarFaceAndReportsAnElementMap`, `BrepSourceTest.OffsetFaceRefusesUnknownNonPlanarAndInvalidRequests`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation` |
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |

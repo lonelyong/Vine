@@ -148,14 +148,8 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     void setRetirement(ContentParkFn park);
 
-
-
-
-
     /** @brief Gets the widest line the device accepts, in pixels (`DeviceFacts::max_line_width`). */
     float lineWidthLimit() const noexcept;
-
-
 
     /** @brief Answers whether non-solid polygon modes are legal on this device (`DeviceFacts::fill_mode_non_solid`). */
     bool fillModeNonSolid() const noexcept;
@@ -199,16 +193,6 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @return The numbers; `programs`, `geometry` and `images` describe the same instant.
      */
     Numbers numbers() const;
-
-
-
-
-
-
-
-
-
-
 
     /** @brief Explicit owner-local test override for the sampler state count (see Device::limitSamplerCountForTest). */
     void overrideMaxSamplerCountForTest(std::uint32_t max_samplers) noexcept;
@@ -322,10 +306,12 @@ class VN_BACKEND_VK_API ContentCaches final {
 
   private:
     mutable ContentLock lock_{};
-    ContentUploadBatches batches_{ lock_ };
+    // THE UNITS BEFORE THEIR COORDINATOR: `batches_`'s participant callbacks reach the units, so reverse member
+    // destruction drops the coordinator first while the units it calls are still alive; `lock_` outlives both.
     ContentPrograms     programs_{};
     ContentGeometry     geometry_{};
     ContentImages       images_{};
+    ContentUploadBatches batches_{ lock_ };
     const DeviceFacts*         facts_{ nullptr };
 };
 

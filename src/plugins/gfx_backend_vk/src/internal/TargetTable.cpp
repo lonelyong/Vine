@@ -254,11 +254,30 @@ void TargetTable::Claims::open(TargetTable& table, const FrameDriverId driver) n
 
 bool TargetTable::Claims::claim(const Target target)
 {
-    if (table_ == nullptr || !table_->tryClaim(target, driver_)) {
+    if (table_ == nullptr) {
         return false;
     }
-    if (std::find(held_.begin(), held_.end(), target) == held_.end()) {
-        held_.push_back(target);
+    if (const auto held = std::find(held_.begin(), held_.end(), target); held != held_.end()) {
+        // A repeat by this driver: the table's answer is the same first claim, without a second held_ entry. If a
+        // session boundary cleared the table and another driver now owns the target, drop this set's stale row.
+        if (table_->tryClaim(target, driver_)) {
+            return true;
+        }
+        held_.erase(held);
+        return false;
+    }
+    // RECORD THE HOLD BEFORE TAKING THE CLAIM: if the vector allocation throws, the table was never touched; if the
+    // table refuses or its map allocation throws, the recorded hold is removed, so a claim never exists untracked.
+    held_.push_back(target);
+    try {
+        if (!table_->tryClaim(target, driver_)) {
+            held_.pop_back();
+            return false;
+        }
+    }
+    catch (...) {
+        held_.pop_back();
+        throw;
     }
     return true;
 }
@@ -406,10 +425,8 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     }
 
     // THE CURRENT RECORD, if any, without inserting an empty entry for a refused request.
-    TargetObjects* existing = nullptr;
-    if (const auto found = targets_.find(&target); found != targets_.end()) {
-        existing = found->second.get();
-    }
+    auto           target_row = targets_.find(&target);
+    TargetObjects* existing   = target_row != targets_.end() ? target_row->second.get() : nullptr;
     const bool current_built = existing != nullptr && existing->built();
     if (existing != nullptr) {
         const bool now_borrows = lender_target != nullptr;
@@ -449,12 +466,29 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     }
     episodes_[TargetRefusalCause::BorrowSourceInUse].rearm();
 
-    const auto [entry, inserted] = targets_.try_emplace(&target);
-    (void)inserted;
-    if (entry->second == nullptr) {
-        entry->second = std::make_shared<TargetObjects>();
+    // A REPAIR CHANGES NO GPU OBJECT AND MUST NOT INSERT A ROW: a refused zero-extent target used to leave an empty
+    // record in the map, so `lookup` found an unbuilt row and `release` answered true for a target never built.
+    if (answer.action == TargetAction::Repair) {
+        const TargetRefusal refusal{ TargetRefusalCause::SizeUnknown, std::nullopt, std::nullopt };
+        reportRefusal(episodes_, sink, target, request, *facts_, refusal, pending);
+        return nullptr;
     }
-    TargetObjects& images = *entry->second;
+
+    // THE ROW IS CREATED ONLY ONCE THE REQUEST IS ACCEPTED, and the record is built BEFORE the map insert: an
+    // allocation failure building `TargetObjects` or inserting its row must leave the map exactly as it was (no
+    // empty record `lookup` could find and `release` could claim, the same rule as a refused Repair above).
+    if (target_row == targets_.end() || target_row->second == nullptr) {
+        std::shared_ptr<TargetObjects> created = std::make_shared<TargetObjects>();
+        if (target_row == targets_.end()) {
+            const auto inserted = targets_.try_emplace(&target, std::move(created));
+            (void)inserted.second;
+            target_row = inserted.first;
+        }
+        else {
+            target_row->second = std::move(created);
+        }
+    }
+    TargetObjects& images = *target_row->second;
     const auto     answer_record = [&lender_out, &lender_record](std::shared_ptr<TargetObjects> built) -> std::shared_ptr<TargetObjects> {
         if (built != nullptr && lender_out != nullptr) {
             *lender_out = lender_record;
@@ -463,12 +497,8 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     };
 
     switch (answer.action) {
-    case TargetAction::None: return answer_record(entry->second);
-    case TargetAction::Repair: {
-        const TargetRefusal refusal{ TargetRefusalCause::SizeUnknown, std::nullopt, std::nullopt };
-        reportRefusal(episodes_, sink, target, request, *facts_, refusal, pending);
-        return nullptr;
-    }
+    case TargetAction::None: return answer_record(target_row->second);
+    case TargetAction::Repair: return nullptr; // refused above; kept so the enum stays exhaustive
     case TargetAction::ResizeInPlace:
         images.desc = request.wanted;
         if (!resizeTarget(*device_.table, device_.device, *device_.allocator, images, device_.tokens)) {
@@ -477,7 +507,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
             return nullptr;
         }
         episodes_[TargetRefusalCause::ResizeFailed].rearm();
-        return answer_record(entry->second);
+        return answer_record(target_row->second);
     case TargetAction::Rebuild:
         // The shape changed: the attachments are rebuilt; pipelines are keyed by compatibility, so the ones built for
         // the old shape are simply never asked for again.
@@ -492,7 +522,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
             return nullptr;
         }
         episodes_[TargetRefusalCause::BuildFailed].rearm();
-        return answer_record(entry->second);
+        return answer_record(target_row->second);
     }
     return nullptr;
 }
@@ -596,12 +626,11 @@ TargetTable::Numbers TargetTable::claimNumbers() const noexcept
     return out;
 }
 
-bool TargetTable::tryClaim(const Target target, const FrameDriverId driver) noexcept
+bool TargetTable::tryClaim(const Target target, const FrameDriverId driver)
 {
     const std::lock_guard<std::mutex> claims_held(claims_mutex_);
-    const auto                        found = holders_.find(target);
-    if (found == holders_.end()) {
-        holders_.emplace(target, driver);
+    const auto [found, inserted] = holders_.try_emplace(target, driver);
+    if (inserted) {
         ++numbers_.claimed;
         return true;
     }

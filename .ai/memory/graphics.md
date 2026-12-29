@@ -6475,3 +6475,112 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `FrameWorkspace` grouping driver-owned reusable per-frame storage, `FrameClock` stamp-buffer ownership and one
   `ReportEpisodes<FrameCause>` set. New witnesses: `TargetPolicyTest.*` and
   `VkContentTargetTest.ABorrowerRebuildsWhenItsLenderReplacesTheDepthPicture`.
+
+## 2026-12-29 — B-rep large-model benchmark and projection path
+
+- **Fixture/build**: 33,334 unit boxes in one compound body = 200,004 faces / 400,008 edges, 400,008 face
+  triangles / 400,008 edge segments; 12th Gen Intel Core i9-12900K on WSL2, `build-rel` RelWithDebInfo project
+  libraries linked to the workspace OCCT 8.0.2 debug libraries (absolute mesh/open times are conservative).
+- **Observed**: box compound shape ~3.8 s, body/topology build ~3.5 s, cold tessellation ~19 s, max RSS ~4.8 GiB;
+  displayed model after projection ~1.6 GiB. Warm cache projection was 42.7 ms before the fixes below and is
+  ~3.4 ms after: (a) `TessellationCache` stores one shared immutable per-body projection, lookup/store move only
+  that handle under the lock (no `ElementRecord` copy under the mutex) and retired entries are destroyed after the
+  lock is released, (b) `validateAssembly` checks body element-id uniqueness with one reused dense byte-marker table
+  (40 ms -> ~0.9 ms; sorted fallback for sparse/huge ids), and (c) projection copies/rebases each body's
+  `TopologyMap` records in one pass (~2.4 ms for 600k records). The remaining structural copy needs a relative-span
+  `TopologyMap` contract change (`backlog/brep.md` item 3).
+- **Scene/pick** (BrepScene + generic Picker, 1024x768, 1000 random pixels = 910 face hits / 885 line hits):
+  14 placements (7 face + 7 edge), full scene build 0.8 ms, reconcile 0.0 ms, hide/show <=0.002 ms, display-mode
+  switch 0.025 ms, collect draw items 1.8 ms face / 1.6 ms edge. Triangle pick cold 50 ms / warm 6.7 ms per 1000-ray
+  batch (~6.7 us/pick); line pick cold 84 ms / warm 33 ms per 1000-ray batch (~33 us/pick) through the lazy per-chunk
+  segment BVH. No further line-tree change is triggered.
+- **Chunk budget sweep** (both budgets equal, one body; 65,536 kept):
+  - 8,192: 98 entries (49 face + 49 edge), face pick 53.9/18.7 ms cold/warm, line pick 77.5/37.5 ms.
+  - 16,384: 50 entries (25 + 25), face pick 50.9/13.0 ms, line pick 76.4/33.8 ms.
+  - 32,768: 26 entries (13 + 13), face pick 51.0/9.5 ms, line pick 78.6/33.2 ms.
+  - 65,536: 14 entries (7 + 7), face pick 49.9/6.6 ms, line pick 78.4/28.2 ms.
+  - 131,072: 8 entries (4 + 4), face pick 52.5/5.4 ms, line pick 83.0/29.6 ms.
+- **Witnesses/verification**: `BrepSourceTest.ValidateAssemblyRefusesInvalidAndDuplicateElementIds`; existing
+  `TessellationCache*` / `BrepStudioKitTest.TessellationCache*`; `test_brep` 54 (52 pass, 2 backend-conditional skips),
+  `test_brepstudio` 32, `test_brepio` 28. No public SDK or ABI change.
+
+## 2026-12-29 — hardening: cache retirement, batch-handle lifetime, arena failure cleanup
+
+- **B-rep cache retirement and single-pass rebase**: `TessellationCache` now drops replaced/evicted entries only after
+  releasing its mutex (`clear()` swaps the map out, `store()` keeps the one retired entry in an optional and destroys
+  it after the lock, `setCapacity()` collects evictions outside); `tessellateToAssembly()` materializes each body's
+  face/edge records through one `rebaseBodyRecords()` copy-and-offset pass. Warm 200,004-face/400,008-edge projection
+  measured 4.8 ms -> ~3.4 ms (validation ~0.9 ms + rebase ~2.4 ms).
+- **Batch handle lifetime**: `ContentBatchHandle` now holds a weak lifetime token of `ContentUploadBatches`; a handle
+  whose coordinator was destroyed first answers `valid() == false` / `id() == 0` and destroys without touching freed
+  state or the borrowed lock, closing the fallback-teardown use-after-free. Witness:
+  `VkContentUploadBatchesTest.AHandleClosesItsBatchOnceAndSurvivesAnEarlierDestroyedCoordinator`.
+- **Arena allocation failure**: `StreamArena::addBlock` / `StagingArena::addBlock` catch container-allocation failure
+  after creating a VkBuffer, destroy that block and return false; `StreamArena::allocate` carves a fresh block's only
+  free range in place (no second allocation). No public SDK or backend ABI change.
+- **Verification**: `test_vk` 413 cases / 60 suites (excluding `HostWindowReadTest.*` 410 cases, 407 pass, 3
+  environment skips in the last run), `test_brep` 54 (52 pass, 2 backend-conditional skips), `test_brepstudio` 32,
+  `test_brepio` 28, `test_graphics` 913/913; all doc/static gates green.
+
+## 2026-12-29 — review 71: vk ownership seams, single batch-id authority, frame-driver ownership
+
+- **Single batch-id authority**: removed `ContentImages::openBatch()` and `Impl::next_batch_`; `ContentUploadBatches::open()`
+  (through `ContentCaches::openUploadBatch()`) is now the only minter of `ContentBatchId` in production and tests.
+  `open()` catches `std::bad_alloc` and answers an empty handle; `FrameDriver::createScratch()` refuses that empty handle
+  and tears down the scratch it just created. Standalone `ContentImages` tests mint their own ids through a test-local
+  counter (one case uses an arbitrary id 41 as the witness that the cache accepts caller-supplied ids).
+- **Frame-driver ownership**: added `~FrameDriver()` calling `destroy()`; `DeviceCore` declares `session` /
+  `extra_sessions` after every borrowed resource (device, queue, pool, caches, targets), so reverse member destruction
+  releases drivers before their borrows. `ContentCaches` declares `batches_` after its participant units and clears each
+  unit's park seam before closing open batch books in `destroyAll()`.
+- **DeviceCore responsibility**: moved `resolveShadowSource`, `contentNumbers` and `noteResidency` from `DeviceCore`
+  into `FrameDriver` (the only consumer): DeviceCore now owns shared device state/services and loss/memory
+  classification; FrameDriver owns frame read-set resolution and frame-report composition.
+- **Two-index consistency**: `ProgramStore::ensureProgram` and `PipelineStore` (`rememberRefusal` / `buildPipeline`) now
+  roll back the primary row and destroy any already-created shader module / pipeline / counter on a failed reverse-index
+  insert, so a program release or frame-end sweep can always find every owned row.
+- **Verification**: `test_vk` 413 cases / 60 suites (excluding `HostWindowReadTest.*` 410 cases, 408 pass, 2 environment
+  skips in Debug and 407 pass, 3 environment skips in RelWithDebInfo), `test_brep` 54 (52 pass, 2 backend-conditional
+  skips), `test_graphics` 913/913; plugin, tests and all doc/static gates green.
+
+## 2026-12-29 — review 72: target-claim transaction, repair pollution and clear-path costs
+
+- **Claim transaction**: `TargetTable::Claims::claim` now records its held-target entry before taking the table claim
+  and rolls it back on a refusal or map-allocation exception, so a claim can never exist without an owning claim set
+  (which would pin the target forever); `TargetTable::tryClaim` no longer claims `noexcept` while allocating its map row.
+- **Refused repair leaves no row**: `TargetTable::ensureLocked` returns on `TargetAction::Repair` before inserting into
+  the target map, so a refused zero-extent target no longer leaves an empty record (`lookup` stays null, `release`
+  answers false). Witness: `TargetTableTest.ARefusedZeroExtentTargetLeavesNoRecord`.
+- **Clear path and recorder projection**: `FrameHead::clear()` clears only the live pass slots (slots beyond `used_`
+  were cleared when their frame ended), and `DrawPlan::clear()` resets `import_count` without zeroing the unused import
+  array; `ContentDraw::record` / `recordFullscreen` fetch the immutable device table and pipeline layout once per call
+  instead of repeating the cache/program/pipeline accessor chain per command.
+- **Verification**: `test_vk` 414 cases / 60 suites (excluding `HostWindowReadTest.*` 411 cases: 408 pass, 3
+  environment skips in the clean Debug and RelWithDebInfo runs; one earlier RelWithDebInfo run hit the known
+  load-sensitive `VkPassTimingTest` flake and passed on rerun), `test_graphics` 913/913, `test_brep` 54 (52 pass, 2
+  backend-conditional skips); plugin Debug/RelWithDebInfo builds and all doc/static gates green.
+
+## 2026-12-29 — review 73: transactional rows, cache ownership and ABI occupancy
+
+- **TargetTable row transaction**: `ensureLocked` builds `TargetObjects` before inserting the map row, so a failed
+  allocation leaves no empty record (same rule as refused `Repair`); `tryClaim` resolves one holder lookup with
+  `try_emplace`, and a stale claim set re-claiming a target another driver now owns is refused and drops its obsolete
+  held row. Witness: `TargetTableTest.ClearingTheDeviceMakesLiveClaimSetsHarmless` (now asserts the refused stale
+  claim leaves `size() == 0`).
+- **Tessellation cache consistency**: `TessellationCache::store` rolls back its LRU row when the table insert throws,
+  builds a replacement before moving the old entry out, and `setCapacity` reserves retirement storage before changing
+  the bound; one `takeOverflow` helper drives both eviction paths and `lookup` drops any previous caller share after
+  releasing the cache mutex.
+- **ABI occupancy and teardown order**: `ContentDraw::FullscreenSource::samplerBindingCount()` is the one full-screen
+  binding occupancy rule used by both the planner's import capacity and `recordFullscreen`; `ContentUploadBatches`
+  closes a batch's participants before erasing its open row in `destroy(held)` too (witness
+  `VkContentUploadBatchesTest.DestroyUnderTheLockClosesOpenBatchesBeforeQuarantine`). `StreamArena::release` no longer
+  terminates on a free-list allocation failure (drops the range until block destroy); `PipelineStore::buildPipeline`
+  shares one rollback path and handles a duplicate-key insert without leaking the just-built pipeline.
+- **Docs and cleanup**: reconciled the B-rep benchmark numbers in `backlog/brep.md` / `design/brep-display.md`
+  (warm projection ~3.4 ms, record copy/rebase ~2.4 ms), replaced stale `FrameRecording::read_records` references with
+  `FrameHead::Pass::sources` / `shadow_map`, and removed stray blank-line gaps and an empty doc reference.
+- **Verification**: `test_vk` 415 cases / 60 suites (excluding `HostWindowReadTest.*` 412 cases: Debug 409 pass, 3
+  environment skips; RelWithDebInfo 410 pass, 2 environment skips), `test_graphics` 913/913, `test_brep` 54 (52 pass,
+  2 backend-conditional skips) in Debug and RelWithDebInfo, `test_brepstudio` 32/32, `test_brepio` 28/28; plugin
+  Debug/RelWithDebInfo builds and all doc/static gates green. No public SDK, plugin ABI or value-layout change.

@@ -45,6 +45,17 @@ namespace
 {
 
 /**
+ * @brief Mints a batch id for this standalone cache test; production ids come from `ContentUploadBatches`.
+ *
+ * @return A fresh non-zero batch id.
+ */
+ContentImages::BatchId nextBatchId() noexcept
+{
+    static ContentImages::BatchId next = 1U;
+    return next++;
+}
+
+/**
  * @brief The real device a stand-in cache needs: an allocator over its pool and a command pool to record into.
  */
 struct ImagesDevice {
@@ -152,9 +163,9 @@ TEST(VkStandInTest, ADriverGetsItsOwnPendingStandInUntilTheFirstCopyCompletes)
         const ContentLock::Lock held = content_lock.lock();
         ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
-        const ContentImages::BatchId batch_a = images.openBatch(held);
-        const ContentImages::BatchId batch_b = images.openBatch(held);
-        const ContentImages::BatchId batch_c = images.openBatch(held);
+        const ContentImages::BatchId batch_a = nextBatchId();
+        const ContentImages::BatchId batch_b = nextBatchId();
+        const ContentImages::BatchId batch_c = nextBatchId();
 
         String                          why;
         const ContentImages::StandInViews first = images.ensureStandIns(commands_a, batch_a, held, &why, nullptr);

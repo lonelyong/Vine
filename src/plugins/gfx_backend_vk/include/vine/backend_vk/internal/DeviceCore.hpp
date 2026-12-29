@@ -34,8 +34,6 @@
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/Capabilities.hpp>
-#include <vine/graphics/FrameReport.hpp>
-#include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
@@ -409,49 +407,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     /** @brief Closes the region @ref beginLabel opened (a no-op without the extension). */
     void endLabel(const VkCommandBuffer commands) const noexcept;
 
-    /** @brief Reads the content path's cumulative numbers (see ContentTotals). */
-    ContentTotals contentNumbers() const noexcept;
-
-    /**
-     * @brief Resolves the SHADOW MAP a pass samples out of what it declared - the facts only, no commands.
-     *
-     * @details
-     * - WHICH INPUT: the first one whose TARGET says it is a shadow map (`RenderTarget::shadowOf`), whose depth this
-     *   device actually built and whose host left promotable, and whose producer published how to read it
-     *   (`producerViewProjection().has_value()`) - that is the SDK's rule, restated here because this backend consumes
-     *   the frame value directly. A G-buffer's depth is not a shadow: a
-     *   target nobody stated a light for is skipped, which is the defect the rule exists to prevent.
-     * - WHY IT TAKES NO COMMANDS: this is the RESOLUTION - which record, which view, whose light, which
-     *   matrix - and it runs where the frame CLAIMS its passes (see `FrameDriver::claimPasses`), with the frame's lends
-     *   in hand and under the target map's own lock. The transition the picture needs IS a command, so it stays in the
-     *   record loop, where the pass slot already owns the record and no lock is taken.
-     * - IT ANSWERS THE RECORD TOO: the pass slot keeps the map alive, so a release announced after the claim parks the
-     *   map instead of taking it away from a frame that is still going to sample it (R6).
-     *
-     * @param inputs The pass' resolved inputs, in declaration order.
-     * @param lent   The depths THIS frame lends to another target (see RenderTarget::shareDepth); such an image cannot
-     *               be a sampled picture and a pass' depth attachment at once, so it is skipped. A small span, scanned
-     *               linearly: a frame lends a handful at most, and the claim path allocates nothing.
-     * @param record Receives the record the map is read from; cleared when the pass samples no readable map.
-     * @param out    Receives the binding; empty (`view == VK_NULL_HANDLE`) when the pass samples no readable map.
-     * @return true when a map was resolved.
-     */
-    bool resolveShadowSource(std::span<const vn::graphics::ImageSource>   inputs,
-                             std::span<const vn::graphics::RenderTarget*> lent,
-                             std::shared_ptr<TargetObjects>&              record,
-                             ShadowSource&                                out) const;
-
-    /**
-     * @brief Notes every residency kind into @p ledger (see frameReport).
-     *
-     * @details
-     * - EVERY KIND, ALWAYS: a row's existence is how a host learns this backend accounts for that kind, so a kind
-     *   this device retains nothing of is reported as `live = 0` rather than left out.
-     * - `Materials` is that kind here, and it is MEASURED rather than missing: material values are written into each
-     *   frame's own scratch (see FrameScratch), so nothing survives a frame - `live` and `bytes` are both a real 0.
-     */
-    void noteResidency(vn::graphics::ResidencyLedger& ledger) const;
-
     /// The device-scoped resource generation tokens shared by every resource owner.
     ResourceTokens& resourceTokens() noexcept
     {
@@ -583,11 +538,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// The sink a built diagnostic is handed to: the `Device` installs its `RenderDiagnostic` route here.
     std::function<void(const vn::graphics::RenderDiagnostic&)> report_sink{};
 
-    /// THE DEVICE'S OWN FRAME DRIVER: it owns the command machinery, the frame books and the gate.
-    std::unique_ptr<FrameDriver> session{};
-    /// Every OTHER driver a host borrowed (see Device::createFrameDriver); the device owns them too.
-    std::vector<std::unique_ptr<FrameDriver>> extra_sessions{};
-    ///
     /// THE DEVICE'S TWO LOCKS, ONE FOR EACH QUESTION.
     /// - `body_gate` answers "may any frame body run while this verb runs?" (see graphics::FrameGate). FRAME BODIES
     ///   TAKE IT SHARED, so two drivers record and submit at the same time (S6c-2); a frame that PRESENTS takes it
@@ -706,6 +656,13 @@ class VN_BACKEND_VK_API DeviceCore final {
     TargetTable target_table{};
     /// Frames in flight on this device today: one, because `executeFrame` submits and waits inside the call.
     static constexpr std::uint32_t kFramesInFlight = 1U;
+
+    /// THE DEVICE'S OWN FRAME DRIVER: it owns the command machinery, the frame books and the gate.
+    /// Declared AFTER every resource it borrows (device, queue, allocator, caches, targets) so reverse member
+    /// destruction releases the drivers before the resources they name, even when no explicit close() ran.
+    std::unique_ptr<FrameDriver> session{};
+    /// Every OTHER driver a host borrowed (see Device::createFrameDriver); the device owns them too.
+    std::vector<std::unique_ptr<FrameDriver>> extra_sessions{};
 
     /// True once a queue/acquire/present call answered `VK_ERROR_DEVICE_LOST`: the session is over (see
     /// DeviceCore::noteDeviceLost), so `initialized()` stops answering true and the host rebuilds it. ATOMIC because a

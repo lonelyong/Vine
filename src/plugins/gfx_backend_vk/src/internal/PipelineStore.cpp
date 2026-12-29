@@ -269,9 +269,17 @@ const VolkDeviceTable& PipelineStore::table() const noexcept
 
 void PipelineStore::rememberRefusal(const PipelineKey& key, const PipelineFailure failure, const vn::String& why)
 {
+    // The refusal row and its reverse program index are one ownership: if the index insert fails, the row must not
+    // remain visible to lookups without a withdrawal path that can find it.
     const auto inserted = refused_pipelines_.emplace(key, PipelineRefusal{ failure, why });
     if (inserted.second) {
-        program_pipelines_[key.program].push_back(key);
+        try {
+            program_pipelines_[key.program].push_back(key);
+        }
+        catch (...) {
+            refused_pipelines_.erase(inserted.first);
+            throw;
+        }
     }
 }
 
@@ -325,9 +333,39 @@ std::shared_ptr<PipelineHandle> PipelineStore::buildPipeline(const PipelineKey& 
     }
     auto handle      = std::make_shared<PipelineHandle>();
     handle->pipeline = built.pipeline;
-    const auto inserted = pipelines_.emplace(key, handle);
-    if (inserted.second) {
+    // One rollback for every failed install: destroy the built pipeline, neutralize the local handle and undo the
+    // counters the build just raised.
+    const auto rollback = [this, &built, &handle]() {
+        if (built.pipeline != VK_NULL_HANDLE && table_ != nullptr && device_ != VK_NULL_HANDLE) {
+            table_->vkDestroyPipeline(device_, built.pipeline, nullptr);
+        }
+        handle->pipeline = VK_NULL_HANDLE;
+        --created_;
+        if (built.cache_hit) {
+            --cache_hits_;
+        }
+    };
+    std::pair<std::unordered_map<PipelineKey, std::shared_ptr<PipelineHandle>, PipelineKeyHash>::iterator, bool> inserted;
+    try {
+        inserted = pipelines_.emplace(key, handle);
+    }
+    catch (...) {
+        rollback();
+        throw;
+    }
+    if (!inserted.second) {
+        // A concurrent (or re-entered) build installed the same key first: answer the installed row and keep no
+        // orphan pipeline from this attempt.
+        rollback();
+        return inserted.first->second;
+    }
+    try {
         program_pipelines_[key.program].push_back(key);
+    }
+    catch (...) {
+        pipelines_.erase(inserted.first);
+        rollback();
+        throw;
     }
     return handle;
 }

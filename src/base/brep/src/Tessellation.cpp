@@ -638,6 +638,26 @@ struct BodyTessellation {
 };
 
 /**
+ * @brief Materializes a body's local element records for one projection, rebasing every span's entry index.
+ *
+ * @param records    Body-local face or edge records; borrowed.
+ * @param entry_base First model entry index of this body in the assembly projection.
+ * @return A copy with every present `ElementSpan::entry` shifted by @p entry_base.
+ */
+std::vector<ElementRecord> rebaseBodyRecords(const std::vector<ElementRecord>& records, const std::uint32_t entry_base)
+{
+    std::vector<ElementRecord> rebased;
+    rebased.reserve(records.size());
+    for (const ElementRecord& record : records) {
+        rebased.emplace_back(record);
+        if (rebased.back().span.has_value()) {
+            rebased.back().span->entry += entry_base;
+        }
+    }
+    return rebased;
+}
+
+/**
  * @brief Tessellates one body shape into ordinary chunk entries and local element records.
  *
  * @details
@@ -1061,9 +1081,9 @@ struct TessellationCache::Impl {
 
 #if defined(VN_BREP_HAS_OCCT)
     struct Entry {
-        vn::sptr<const Body> body;
-        TessellationOptions       options;
-        BodyTessellation          data;
+        vn::sptr<const Body>             body;
+        TessellationOptions              options;
+        vn::sptr<const BodyTessellation> data;
     };
 
     struct Key {
@@ -1086,22 +1106,46 @@ struct TessellationCache::Impl {
         std::list<Key>::iterator     order_it;
     };
 
-    /// Keyed by (stable PartId, BodyId) so a new revision replaces the old entry without cross-part collisions.
-    std::unordered_map<Key, StoredEntry, KeyHash> entries;
-    std::list<Key>                                lru; ///< Front is most recently used; back is evicted first.
-#endif
+    using Entries = std::unordered_map<Key, StoredEntry, KeyHash>;
 
-    /// Drops least-recently-used entries until the capacity bound holds.
-    void evictOverflow()
+    /// Keyed by (stable PartId, BodyId) so a new revision replaces the old entry without cross-part collisions.
+    Entries        entries;
+    std::list<Key> lru; ///< Front is most recently used; back is evicted first.
+
+    /// Takes the least-recently-used entry when the capacity bound is exceeded, returning it to destroy after the
+    /// cache lock is released; nullopt when no entry is due (or the order list is exhausted).
+    std::optional<Entry> takeOverflow()
     {
-#if defined(VN_BREP_HAS_OCCT)
-        while (entries.size() > capacity && !lru.empty()) {
+        if (entries.size() <= capacity) {
+            return std::nullopt;
+        }
+        while (!lru.empty()) {
             const Key victim = lru.back();
             lru.pop_back();
-            entries.erase(victim);
+            const auto found = entries.find(victim);
+            if (found == entries.end()) {
+                continue; // defensive: ignore an order row whose entry is no longer in the table
+            }
+            Entry retired = std::move(found->second.entry);
+            entries.erase(found);
+            return retired;
         }
-#endif
+        return std::nullopt;
     }
+
+    /// Drops least-recently-used entries until the capacity bound holds, returning the retired entries to destroy
+    /// after the cache lock is released.
+    void evictOverflow(std::vector<Entry>& retired)
+    {
+        while (entries.size() > capacity) {
+            std::optional<Entry> victim = takeOverflow();
+            if (!victim.has_value()) {
+                break;
+            }
+            retired.push_back(std::move(*victim));
+        }
+    }
+#endif
 };
 
 TessellationCache::TessellationCache()
@@ -1112,7 +1156,10 @@ TessellationCache::TessellationCache(const std::size_t capacity)
   : impl_(std::make_unique<Impl>())
 {
     impl_->capacity = capacity;
-    impl_->evictOverflow();
+#if defined(VN_BREP_HAS_OCCT)
+    std::vector<Impl::Entry> retired;
+    impl_->evictOverflow(retired);
+#endif
 }
 
 TessellationCache::~TessellationCache() = default;
@@ -1125,9 +1172,14 @@ void TessellationCache::clear() noexcept
 {
 #if defined(VN_BREP_HAS_OCCT)
     if (impl_ != nullptr) {
-        const std::lock_guard<std::mutex> lock(impl_->mutex);
-        impl_->entries.clear();
-        impl_->lru.clear();
+        // SWAP FIRST, DESTROY AFTER THE LOCK: clearing a large cache must not make another projection wait on record
+        // vector destruction, and the swap itself is constant-time and non-throwing.
+        Impl::Entries retired;
+        {
+            const std::lock_guard<std::mutex> lock(impl_->mutex);
+            impl_->entries.swap(retired);
+            impl_->lru.clear();
+        }
     }
 #endif
 }
@@ -1146,9 +1198,21 @@ void TessellationCache::setCapacity(const std::size_t capacity)
     if (impl_ == nullptr) {
         return;
     }
+#if defined(VN_BREP_HAS_OCCT)
+    std::vector<Impl::Entry> retired;
+    {
+        const std::lock_guard<std::mutex> lock(impl_->mutex);
+        const std::size_t excess = impl_->entries.size() > capacity ? impl_->entries.size() - capacity : 0U;
+        // RESERVE BEFORE CHANGING THE BOUND: if the retirement vector cannot allocate, the cache keeps its old
+        // capacity and entries instead of reporting a bound its entry count still exceeds.
+        retired.reserve(excess);
+        impl_->capacity = capacity;
+        impl_->evictOverflow(retired);
+    }
+#else
     const std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->capacity = capacity;
-    impl_->evictOverflow();
+#endif
 }
 
 std::size_t TessellationCache::size() const noexcept
@@ -1317,74 +1381,104 @@ std::optional<RetainedBody> retainedBodyData(const Assembly& assembly, const Ass
 class TessellationCacheAccess {
   public:
     /**
-     * @brief Returns the cached body projection for @p body when its revision and options match.
+     * @brief Returns the cached immutable body projection for @p body when its revision and options match.
+     *
+     * @details
+     * - The cached projection is shared, not copied: only the handle moves under the cache lock, so a hit neither
+     *   copies the body's element records under the mutex nor blocks another projection on their size. The caller
+     *   copies and rebases only into its own projection's topology map after the lock is released.
      *
      * @param cache   Cache to read.
      * @param body    Immutable body revision key.
      * @param options Projection options.
-     * @param out     Receives a copy of the cached result on a hit.
+     * @param out     Receives the immutable cached body projection on a hit.
      * @return true on a cache hit.
      */
     static bool lookup(TessellationCache& cache,
                        const vn::brep::PartId part,
                        const Body&    body,
                        const TessellationOptions& options,
-                       BodyTessellation&  out)
+                       vn::sptr<const BodyTessellation>& out)
     {
         if (cache.impl_ == nullptr) {
             return false;
         }
-        auto&                              impl = *cache.impl_;
-        const std::lock_guard<std::mutex>  lock(impl.mutex);
-        const auto                         found = impl.entries.find(TessellationCache::Impl::Key{ part, body.id() });
-        if (found == impl.entries.end() || found->second.entry.body.get() != &body ||
-            !sameOptions(found->second.entry.options, options)) {
-            return false;
+        vn::sptr<const BodyTessellation> hit;
+        {
+            auto&                             impl = *cache.impl_;
+            const std::lock_guard<std::mutex> lock(impl.mutex);
+            const auto                        found = impl.entries.find(TessellationCache::Impl::Key{ part, body.id() });
+            if (found == impl.entries.end() || found->second.entry.body.get() != &body ||
+                !sameOptions(found->second.entry.options, options)) {
+                return false;
+            }
+            impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
+            hit = found->second.entry.data;
         }
-        impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
-        out = found->second.entry.data;
+        // Replacing a caller's previous share may drop the last reference to a large projection; do that after the
+        // cache mutex is released.
+        out = std::move(hit);
         return true;
     }
 
     /**
-     * @brief Stores @p data under @p body's immutable revision and @p options.
+     * @brief Stores the shared immutable projection @p data under @p body's immutable revision and @p options.
      *
      * @details
-     * - Takes @p data by value so a caller that no longer needs its local copy (`retain()`) moves it into the cache,
-     *   while a projection that still needs the body's entries to build the model keeps its local copy unchanged.
+     * - Takes the already-shared projection handle so a fresh projection shares its one copy with the cache and a
+     *   later hit only adds a reference; no record vector is copied under the cache lock.
      *
      * @param cache   Cache to write.
      * @param body    Immutable body revision key; keeps the address alive while cached.
      * @param options Projection options the data was produced with.
-     * @param data    Body projection data; copied by an lvalue caller, moved by an rvalue caller.
+     * @param data    Immutable body projection to share; ignored when empty.
      */
     static void store(TessellationCache& cache,
                       const vn::brep::PartId part,
                       const vn::sptr<const Body>& body,
                       const TessellationOptions& options,
-                      BodyTessellation data)
+                      const vn::sptr<const BodyTessellation>& data)
     {
-        if (cache.impl_ == nullptr || body == nullptr) {
+        if (cache.impl_ == nullptr || body == nullptr || data == nullptr) {
             return;
         }
-        auto&                             impl = *cache.impl_;
-        const std::lock_guard<std::mutex> lock(impl.mutex);
-        if (impl.capacity == 0u) {
-            return;
+        auto& impl = *cache.impl_;
+        std::optional<TessellationCache::Impl::Entry> retired;
+        {
+            const std::lock_guard<std::mutex> lock(impl.mutex);
+            if (impl.capacity == 0u) {
+                return;
+            }
+            const TessellationCache::Impl::Key key{ part, body->id() };
+            const auto                         found = impl.entries.find(key);
+            if (found != impl.entries.end()) {
+                // Same stable id: a new revision (or new options) replaces the superseded entry in place. Build the
+                // replacement before moving the old entry out, then keep the old shared projection until the lock
+                // is released.
+                TessellationCache::Impl::Entry replacement{ body, options, data };
+                retired.emplace(std::move(found->second.entry));
+                found->second.entry = std::move(replacement);
+                impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
+            }
+            else {
+                impl.lru.push_front(key);
+                try {
+                    const auto inserted = impl.entries.emplace(key, TessellationCache::Impl::StoredEntry{
+                                                                       TessellationCache::Impl::Entry{ body, options, data },
+                                                                       impl.lru.begin() });
+                    if (!inserted.second) {
+                        impl.lru.pop_front();
+                        return;
+                    }
+                }
+                catch (...) {
+                    impl.lru.pop_front(); // the order row and the table row are one ownership
+                    throw;
+                }
+                retired = impl.takeOverflow();
+            }
         }
-        const TessellationCache::Impl::Key key{ part, body->id() };
-        const auto                         found = impl.entries.find(key);
-        if (found != impl.entries.end()) {
-            // Same stable id: a new revision (or new options) replaces the superseded entry in place.
-            found->second.entry = TessellationCache::Impl::Entry{ body, options, std::move(data) };
-            impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
-            return;
-        }
-        impl.lru.push_front(key);
-        impl.entries.emplace(key, TessellationCache::Impl::StoredEntry{
-                                   TessellationCache::Impl::Entry{ body, options, std::move(data) },
-                                   impl.lru.begin() });
-        impl.evictOverflow();
+        // Retired entries and their record vectors die here, after the cache mutex is released.
     }
 };
 
@@ -1418,7 +1512,9 @@ void TessellationCache::retain(const Assembly& assembly, const TessellatedAssemb
     }
     std::reverse(pending.begin(), pending.end());
     for (RetainedBody& item : pending) {
-        TessellationCacheAccess::store(*this, item.part, item.body, options, std::move(item.data));
+        const vn::sptr<const BodyTessellation> shared =
+          vn::make_shared<BodyTessellation>(std::move(item.data));
+        TessellationCacheAccess::store(*this, item.part, item.body, options, shared);
     }
 #else
     (void)assembly;
@@ -1773,8 +1869,8 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                     return {};
                 }
 
-                BodyTessellation body_tessellation;
-                bool             cached = false;
+                vn::sptr<const BodyTessellation> body_tessellation;
+                bool                             cached = false;
                 if (cache != nullptr) {
                     cached = TessellationCacheAccess::lookup(*cache, part.id(), body, options, body_tessellation);
                 }
@@ -1782,44 +1878,38 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                     body_progress.complete();
                 }
                 if (!cached) {
-                    if (!tessellateShapeBody(*shape->shape(), options, body_tessellation, std::move(body_progress))) {
+                    auto fresh = vn::make_shared<BodyTessellation>();
+                    if (!tessellateShapeBody(*shape->shape(), options, *fresh, std::move(body_progress))) {
                         return {};
                     }
                     if (scope.isCancelled()) {
                         return {};
                     }
-                    if (body_tessellation.face_records.size() !=
-                          body.topology().elementCount(ElementKind::Face) ||
-                        body_tessellation.edge_records.size() !=
-                          body.topology().elementCount(ElementKind::Edge)) {
+                    if (fresh->face_records.size() != body.topology().elementCount(ElementKind::Face) ||
+                        fresh->edge_records.size() != body.topology().elementCount(ElementKind::Edge)) {
                         return {}; // the source topology table does not describe this shape revision
                     }
                     if (cache != nullptr) {
-                        TessellationCacheAccess::store(*cache, part.id(), body_pointer, options, body_tessellation);
+                        TessellationCacheAccess::store(*cache, part.id(), body_pointer, options, fresh);
                     }
+                    body_tessellation = fresh;
+                }
+                if (body_tessellation == nullptr) {
+                    return {};
                 }
 
-                const std::uint32_t base_entry = static_cast<std::uint32_t>(entries.size());
-                const std::uint32_t body_entry_count = static_cast<std::uint32_t>(body_tessellation.entries.size());
-                for (vn::models::Model::Entry& entry : body_tessellation.entries) {
-                    entries.push_back(std::move(entry));
-                }
-                for (ElementRecord& record : body_tessellation.face_records) {
-                    if (record.span.has_value()) {
-                        record.span->entry += base_entry;
-                    }
-                }
-                for (ElementRecord& record : body_tessellation.edge_records) {
-                    if (record.span.has_value()) {
-                        record.span->entry += base_entry;
-                    }
-                }
+                const BodyTessellation& projection = *body_tessellation;
+                const std::uint32_t     base_entry = static_cast<std::uint32_t>(entries.size());
+                const std::uint32_t     body_entry_count = static_cast<std::uint32_t>(projection.entries.size());
+                entries.insert(entries.end(), projection.entries.begin(), projection.entries.end());
+                std::vector<ElementRecord> face_records = rebaseBodyRecords(projection.face_records, base_entry);
+                std::vector<ElementRecord> edge_records = rebaseBodyRecords(projection.edge_records, base_entry);
 
                 AssemblyBodyRecord body_record;
                 body_record.part         = part.id();
                 body_record.body         = body.id();
                 body_record.topology_map = vn::make_shared<TopologyMap>(
-                  std::move(body_tessellation.face_records), std::move(body_tessellation.edge_records));
+                  std::move(face_records), std::move(edge_records));
                 body_record.entries.reserve(body_entry_count);
                 for (std::uint32_t offset = 0u; offset < body_entry_count; ++offset) {
                     const std::uint32_t entry_index = base_entry + offset;

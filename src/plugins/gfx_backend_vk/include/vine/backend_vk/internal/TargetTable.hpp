@@ -250,7 +250,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @param target     The host's target (borrowed; its identity is the table's key).
      * @param lender_out Receives the strong lender share this call resolved (when @p target borrows), or null.
      *                   Kept by the claiming frame's `PassTarget` until the frame ends, so the park may destroy a
-     *                   released lender only after no frame still attaches its image (``).
+     *                   released lender only after no frame still attaches its image (see PassTarget).
      * @return The record holding @p target's objects (shared, so a release announced right after this call parks it
      *         instead of destroying it), or null when the objects could not be built or do not fit the target.
      */
@@ -340,8 +340,7 @@ class VN_BACKEND_VK_API TargetTable final {
                                                 std::optional<vn::graphics::RenderDiagnostic>& pending,
                                                 std::shared_ptr<TargetObjects>*                lender_out);
 
-
-    bool   tryClaim(Target target, FrameDriverId driver) noexcept;
+    bool   tryClaim(Target target, FrameDriverId driver);
     void   releaseOne(Target target, FrameDriverId driver) noexcept;
 
   private:

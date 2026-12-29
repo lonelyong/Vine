@@ -136,8 +136,10 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   the solid is still one ordinary model node and its chunks are ordinary entries. Spatial packing makes a chunk's
   AABB useful for frustum culling, per-draw BVH rejection and line-pick bounds rejection.
 - **Boundary**: a chunk is not a user-level part; product structure (part/body/occurrence) lives in the B-rep source
-  graph (`brep-source.md` 2.3), never in chunk entry ranges. Chunk budgets are policy values, not public ABI; Morton
-  order is deterministic and never changes face/edge ordinals or `ElementSpan` identity.
+  graph (`brep-source.md` 2.3), never in chunk entry ranges. Chunk budgets are policy values, not public ABI: face
+  triangle and edge segment budgets are both 65,536 per chunk, kept from the 2026-12-29 200,000-face/400,000-edge
+  sweep as the draw-count/warm-pick balance (`../memory/graphics.md`); Morton order is deterministic and never
+  changes face/edge ordinals or `ElementSpan` identity.
 
 ### 2.5 A placement is the draw unit of a chunk entry
 
@@ -222,8 +224,9 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   cached `subtreeBounds()` before entering its children; the triangle query rejects each placement by the geometry's
   cached local bounds before preparing a lazy draw tree, so one pick does not build the trees of distant chunks; the
   line query uses a tolerance-inflated transformed box reject at container and geometry level, queries conformal
-  placements (rigid/uniform-scale) in local space without transforming both endpoints of every segment, and keeps the
-  exact world-space walk for non-uniform/sheared placements with the same `LineIntersectionResult` contract.
+  placements (rigid/uniform-scale) in local space without transforming both endpoints of every segment, uses the
+  scene-owned lazy segment BVH for line primitives at or above the 512-segment threshold, and keeps the exact
+  world-space walk for non-uniform/sheared placements with the same `LineIntersectionResult` contract.
   BrepStudio's pick tool maps the hit through its display map to a source element address; part and body picking
   resolve the nearest visible face or edge placement (so an Edge-mode view or an edge silhouette outside the faces
   still picks), and MeshStudio maps its hits through `MeshScene`'s placement table to `(node, entry)`/triangle.
@@ -483,8 +486,8 @@ The complete signatures and contracts live in the headers; this page records own
   during scene construction.
 - **How to prevent it**: `Geometry` builds its lazy per-primitive triangle tree only for a placement whose ray reaches
   the cached local bounds; small draws use the linear walk over that same cached box; edge picking uses the generic
-  line query with transformed-bounds rejection and spatial chunk packing, with a lazy line-tree extension still
-  deferred until a measured need.
+  line query with transformed-bounds rejection, spatial chunk packing and the lazy per-stream segment BVH shared
+  across placements by `DerivedStreamCache`.
 
 ### 6.5 P5 A view-owned filter rewrites shared mesh bytes
 
@@ -561,11 +564,13 @@ The complete signatures and contracts live in the headers; this page records own
 ## 8. Tests and Acceptance
 
 The generic model, tessellation, `SceneBuild` and picking suites stay green; B-rep product display/selection is
-covered by BrepStudio's suites and MeshStudio's mesh scene/selection suites. A fixed-machine benchmark for 200,000
-faces + 200,000 edges still records draw items per frame, open time, memory, cold/warm pick latency and hide/rebuild
-cost before thresholds are set: draw items must be chunk-placement/pass terms plus overlays with no term proportional
-to face/edge count; select-all cost must be bitset/address work plus at most one binding per placement; open time
-must not include a triangle BVH build.
+covered by BrepStudio's suites and MeshStudio's mesh scene/selection suites. The 2026-12-29 fixed-machine benchmark
+(33,334 boxes = 200,004 faces / 400,008 edges; numbers in `../memory/graphics.md`) records 14 chunk placements
+(7 face + 7 edge), sub-millisecond scene build/reconcile/hide/display-mode changes, microsecond-scale warm triangle
+and line picks through the lazy per-chunk BVHs, a ~3.4 ms warm cache projection and a cold projection dominated by
+OCCT meshing; draw items are chunk-placement/pass terms with no face/edge-count term. Thresholds stay: draw items
+bounded by chunk placement, select-all cost as bitset/address work plus at most one binding per placement, and open
+time with no triangle/segment BVH build.
 
 | # | Criterion | Case / command |
 | --- | --- | --- |
@@ -599,21 +604,20 @@ mesh model.
 
 ### 9.2 Known gaps and backlog
 
-- The fixed-fixture performance benchmark (draw item count, open time, memory, cold/warm pick latency, hide/rebuild
-  cost at 200,000 faces + 200,000 edges) is not yet recorded; thresholds are set with that measurement. Edge
-  picking now rejects by transformed draw bounds and walks conformal placements in local space, but still walks
-  candidate segments linearly within a chunk (no lazy line tree yet); the benchmark is the trigger for adding one
-  if needed (`../backlog/brep.md` item 3).
+- The 2026-12-29 fixed-machine benchmark is recorded in `../memory/graphics.md`: chunk budgets remain 65,536, line
+  picking uses the lazy per-stream segment BVH (no further tree triggered), and the tessellation cache shares
+  immutable per-body projections. Each projection still copies and rebases its per-body `TopologyMap` records once
+  outside the cache lock (~2.4 ms for 200,004 faces + 400,008 edges); removing that copy waits for a relative-span
+  `TopologyMap` contract change (`../backlog/brep.md` item 3).
 - A generic `GeometryPartition`/batch builder stays deferred to backlog `graphics.md` `T121` until a second product
   consumer exists (`../backlog/graphics.md` `T121`).
 - Per-element hide and a view-owned filtered index stream wait for a product command (`N2`, `P5`); visibility in this
   design is the node/scene gate.
-- Structural costs that wait for the large-assembly benchmark: the tessellation cache's per-body record copies on
-  cache hits and its one-time `retain()` copy when a document adopts a prebuilt projection on open/reload
-  (`../backlog/brep.md` item 4); and the per-placement derived caches (local bounds and lazy pick trees) of cloned
-  `Geometry` leaves (shared per stream identity by `DerivedStreamCache`; `../design/graphics-scene.md`). `BrepDocument` sizes its `TessellationCache` to the installed
-  assembly's distinct body count within its internal record budget, and cache stores replace a body's superseded
-  revision and purge obsolete-options entries, so edits and options changes do not evict unchanged bodies.
+- The per-placement derived caches (local bounds and lazy triangle/segment trees) of cloned `Geometry` leaves share
+  per stream identity through `DerivedStreamCache` (`../design/graphics-scene.md`); the one-time `retain()` copy when
+  a document adopts a prebuilt projection stays as an open-time cost. `BrepDocument` sizes its `TessellationCache` to
+  the installed assembly's distinct body count within its internal record budget, and cache stores replace a body's
+  superseded revision and purge obsolete-options entries, so edits and options changes do not evict unchanged bodies.
   `BrepScene` now reconciles unchanged node structure and reuses unchanged placement leaves across revisions, and
   `BrepDisplayMap` derives each body/kind range table lazily on the first query, so a content change no longer scans
   or converts the whole display; `SceneBuild` converts a shared entry once and clones its placements' streams, so it
