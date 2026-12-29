@@ -112,7 +112,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
     ~BrepRenderView() override
     {
-        highlight_.clearScene();
+        clearHighlight();
         if (view_ != nullptr) {
             view_->cancelGesture(vn::graphics::Tool::CancelReason::FocusLost);
             view_->deactivateTool();
@@ -744,8 +744,25 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         context.edge_nodes            = scene_.edgeNodes();
         context.selected_node_indices = selected_nodes;
         context.edge_scene_active     = scene_.splitEdgeScene();
+        context.face_scene            = view_ != nullptr ? view_->scene().get() : nullptr;
+        context.edge_scene            = scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_.get() : nullptr;
         context.placement_visible     = [this](const std::uint32_t placement) { return placementIsVisible(placement); };
         highlight_.apply(context);
+    }
+
+    void clearHighlight()
+    {
+        const vn::sptr<vn::graphics::Scene> main_scene =
+          view_ != nullptr ? view_->scene() : vn::sptr<vn::graphics::Scene>{};
+        std::optional<vn::graphics::Scene::Edit> face_batch;
+        std::optional<vn::graphics::Scene::Edit> edge_batch;
+        if (main_scene != nullptr) {
+            face_batch.emplace(*main_scene);
+        }
+        if (edge_scene_ != nullptr && edge_scene_ != main_scene) {
+            edge_batch.emplace(*edge_scene_);
+        }
+        highlight_.clearScene();
     }
 
     void applyViewerRecipe(vn::sptr<vn::graphics::Scene> transparent)
@@ -865,7 +882,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             return;
         }
 
-        highlight_.clearScene();
+        clearHighlight();
         const vn::sptr<const vn::brep::Assembly> assembly =
           document_ != nullptr ? document_->sharedAssembly() : vn::sptr<const vn::brep::Assembly>{};
         const vn::sptr<const vn::brep::TessellatedAssembly> display =
@@ -893,7 +910,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             view_->cancelGesture(vn::graphics::Tool::CancelReason::ContentChanged);
         }
         if (view_ == nullptr) {
-            highlight_.clearScene();
+            clearHighlight();
             scene_.clear();
             updateSelectionSummary();
             return;

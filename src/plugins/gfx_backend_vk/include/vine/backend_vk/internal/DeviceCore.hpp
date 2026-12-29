@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -16,14 +17,18 @@
 
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+#include <vine/backend_vk/internal/DeviceQueue.hpp>
 #include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/DeviceWindows.hpp>
+#include <vine/backend_vk/internal/PresentationDevice.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/ReportEpisodes.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
@@ -123,22 +128,8 @@ class VN_BACKEND_VK_API DeviceCore final {
      */
     using MemoryReports = ReportEpisodes<MemoryRefusal>;
 
-    /**
-     * @brief What one @ref submitAndWait did: the submission's number, the driver's two answers and the evidence rules
-     *        applied to them.
-     *
-     * @details
-     * - ONE VALUE, NOT A PAIR OF CALLS: the caller reads all of these together to decide its books, its publish and its
-     *   refusal sentence (see submitAndWait).
-     */
-    struct SubmissionOutcome {
-        std::uint64_t submission{ 0 };      ///< Submission sequence number; 0 = never numbered (the door was armed).
-        VkResult      submit{ VK_SUCCESS }; ///< `vkQueueSubmit2`'s answer (or the door's refusal).
-        VkResult      wait{ VK_SUCCESS };   ///< `vkWaitForFences`'s answer (`submission`'s submit result when not submitted).
-        bool          submitted{ false };   ///< The queue accepted the command buffer.
-        bool          completed{ false };   ///< The fence signalled: the command buffer ran to completion.
-        bool          lost{ false };        ///< A result was `VK_ERROR_DEVICE_LOST` and `noteDeviceLost` classified it.
-    };
+    /// The submission outcome defined by `DeviceQueue` (kept as a nested name for existing callers).
+    using SubmissionOutcome = ::vn::backend_vk::SubmissionOutcome;
 
   public:
     DeviceCore();
@@ -339,46 +330,7 @@ class VN_BACKEND_VK_API DeviceCore final {
     }
 
     /**
-     * @brief Submits one command buffer on the device queue, waits for its fence and applies the submission's evidence
-     *        rules - the ONE spelling of the submit/wait protocol.
-     *
-     * @details
-     * - VULKAN 1.3 SUBMIT FORM (`VkCommandBufferSubmitInfo` + `VkSubmitInfo2`): the wait semaphore info is attached only
-     *   when @p wait_semaphore is not null (its stage is @p wait_stage); the signal semaphore info is attached only
-     *   when @p signal_semaphore is not null, at `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT` (a signal's stage mask is not
-     *   consulted, but it must be a valid value).
-     * - THE QUEUE LOCK IS PRIVATE TO THIS TYPE: `queue_submit_` is taken for the `vkQueueSubmit2` call only - the fence
-     *   wait stays outside it, which is what keeps two frames' device time overlapping.
-     * - THE DOOR AND THE NUMBER: one `refuseNextSubmit` is consumed before numbering; an armed door answers
-     *   `VK_ERROR_OUT_OF_HOST_MEMORY` with `submission == 0`. `noteSubmission()` runs inside the lock, so the numbers
-     *   follow the queue's order.
-     * - COMPLETION EVIDENCE (the one rule): `submission != 0 && (completed || !submitted)` calls `noteCompletion`. A
-     *   completed submission is proven; a submission the queue never took is proven at once (nothing it named will
-     *   execute); a submitted buffer whose fence did not signal stays pending.
-     * - THE FENCE IS RESET ONLY WHEN COMPLETED (`VUID-vkResetFences-pFences-01123`): a refused submit never associated
-     *   it, and a failed wait leaves it on an unfinished queue command.
-     * - A FAILURE IS CLASSIFIED HERE: when not completed, `noteDeviceLost` classifies the submit and the wait results;
-     *   @ref SubmissionOutcome::lost says whether either was `VK_ERROR_DEVICE_LOST`.
-     *
-     * @param commands         The command buffer to submit.
-     * @param fence            The fence the submission signals and this call waits on.
-     * @param wait_semaphore   The semaphore the submission waits on, or `VK_NULL_HANDLE`.
-     * @param wait_stage       The wait semaphore's stage (ignored when @p wait_semaphore is null).
-     * @param signal_semaphore The semaphore the submission signals, or `VK_NULL_HANDLE`.
-     * @return What the submit, wait, evidence and loss classification answered.
-     */
-    [[nodiscard]] SubmissionOutcome submitAndWait(VkCommandBuffer       commands,
-                                                  VkFence               fence,
-                                                  VkSemaphore           wait_semaphore   = VK_NULL_HANDLE,
-                                                  VkPipelineStageFlags2 wait_stage       = 0,
-                                                  VkSemaphore           signal_semaphore = VK_NULL_HANDLE) noexcept;
-
-    /**
-     * @brief Runs one readback copy's submit-and-wait under the device's queue lock (see ReadbackStaging::run).
-     *
-     * @details
-     * - THE ONE READER OF `queue_submit_` FOR A READBACK: the staging unit stays seam-free and does not see the lock
-     *   (`C10`), so the device hands it the queue and its own external-synchronization lock.
+     * @brief Runs one readback copy's submit-and-wait through the queue's transient path.
      *
      * @param staging The copy to run (its command buffer is already recorded).
      * @return What the end / submit / wait answered.
@@ -515,38 +467,57 @@ class VN_BACKEND_VK_API DeviceCore final {
      */
     void noteResidency(vn::graphics::ResidencyLedger& ledger) const;
 
-    /**
-     * @brief Gets the Vulkan handles and the memory pool a window target borrows from this session.
-     *
-     * @details
-     * - ONE VALUE THE TWO WINDOW STEPS SHARE: `Device::createSurfaceTarget` attaches a target made after the session
-     *   is up, and `DeviceWindows::attachSurfaces` binds the targets a session brought up (see WindowDevice).
-     * - Call it only when the session is up: before `initialize()` and after `shutdown()` the handles are null.
-     *
-     * @return The aggregate (borrowed; the device owns every object it names).
-     */
-    WindowDevice windowDevice() noexcept;
+    /// The device-scoped resource generation tokens shared by every resource owner.
+    ResourceTokens& resourceTokens() noexcept
+    {
+        return resource_tokens_;
+    }
+
+    /// The queue service that owns all queue/device synchronization (borrowed).
+    DeviceQueue& queueService() noexcept
+    {
+        return queue_service;
+    }
+
+    /// The window-facing presentation facet of the queue service (borrowed).
+    PresentationDevice& presentationService() noexcept
+    {
+        return presentation_service;
+    }
+
+    /// Returns the wait-idle gate proof when the caller already holds `body_gate`; empty otherwise.
+    [[nodiscard]] std::optional<WaitIdleProof> waitIdleProof() const noexcept
+    {
+        if (!body_gate.heldByThisThread()) {
+            return std::nullopt;
+        }
+        return WaitIdleProof{ this };
+    }
 
     /**
-     * @brief Publishes @p value as this device's whole capabilities value (see @ref capabilities).
+     * @brief Publishes the finished immutable facts value whole under the publication guard.
      *
-     * @details
-     * - ONE WHOLE VALUE, NOT FIELD BY FIELD: `Device::capabilities()` is askable from any thread (`N6`), so a reader
-     *   must never see a half-written struct while bring-up or teardown moves it.
-     * - Bring-up assembles the value locally and calls this once; `close()` publishes an empty one.
-     *
-     * @param value The value to publish (an empty one when the session ends).
+     * @param facts The complete facts assembled from the exact logical-device create-info.
      */
-    void publishCapabilities(const vn::graphics::Capabilities& value) noexcept;
+    void publishFacts(DeviceFacts facts) noexcept;
+
+    /** @brief Clears the published facts under the guard after every unit borrow has been cleared. */
+    void clearFacts() noexcept;
 
     /**
-     * @brief Gets the last published capabilities value, whole (safe from any thread, `N6`).
+     * @brief Gets the session's published device facts for a borrowing unit.
      *
-     * @details
-     * - The presentation bit is not part of it: `DeviceWindows::presenting()` is its one source and the caller merges
-     *   it (see `Device::capabilities`).
+     * @return The immutable facts, or null when no session is published.
+     */
+    const DeviceFacts* facts() const noexcept
+    {
+        return facts_published_.load(std::memory_order_acquire) ? &facts_ : nullptr;
+    }
+
+    /**
+     * @brief Derives the host capabilities report from the published facts and runtime presentation state.
      *
-     * @return A consistent snapshot of the device's capability value.
+     * @return The derived report, or an empty value before bring-up/after shutdown.
      */
     vn::graphics::Capabilities capabilities() const noexcept;
 
@@ -605,17 +576,10 @@ class VN_BACKEND_VK_API DeviceCore final {
   private:
     friend class Device;
     friend class FrameDriver;
+    friend class DeviceQueue;
+    friend class PresentationDevice;
+    friend class WindowTarget;
     class SessionOpen;
-
-    ///
-    /// THE QUEUE'S EXTERNAL SYNCHRONIZATION (Vulkan: host access to a `VkQueue` must be serialized). Two drivers submit
-    /// on two threads (S6c-2), and a readback submits from the host's - so every `vkQueueSubmit` and `vkDeviceWaitIdle`
-    /// runs under this lock. It is held for the DRIVER CALL ONLY: the fence wait, where the time goes, stays outside,
-    /// which is what keeps two frames' device time overlapping.
-    ///
-    /// `vkQueuePresentKHR` is the one queue call that does not take it: a window frame holds `body_gate` EXCLUSIVELY, so
-    /// no other submitter can be inside while it presents (see executeFrame).
-    mutable std::mutex queue_submit_{};
 
     /**
      * @brief Parks @p destroy behind both windows (see releaseLater); called with the timeline lock held.
@@ -628,8 +592,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const SubmissionTimeline& when);
 
   private:
-    /// Build-refusal episode for a prepare naming a foreign target.
-    vn::graphics::ReportOnce prepare_target_report{};
     /// The memory pool's refusal episodes, one per class (see DeviceCore::noteMemoryRefusal).
     MemoryReports memory_reports{};
 
@@ -665,15 +627,15 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// dropped, because the host's sink may call back into the device and would otherwise meet a mutex it holds.
     vn::graphics::ReportOnce host_reentry_report{};
     mutable std::mutex       reentry_mutex{};
-    /// Guards the published capabilities value: a reader is any thread (see @ref capabilities) while bring-up and
-    /// teardown publish it whole (`publishCapabilities`).
-    mutable std::mutex caps_mutex{};
-    /// The creation input (`DeviceDesc`) and the capabilities this device reports (`Capabilities`; written only
-    /// through `publishCapabilities`, read through `capabilities`, and the presentation bit answers from
-    /// `windows.presenting()`). The window half takes no lock of its own: a frame or host verb that reaches it holds
-    /// `body_gate`; its bring-up is `initialize()`'s (see `DeviceWindows`).
-    vn::graphics::DeviceDesc   desc{};
-    vn::graphics::Capabilities caps{};
+    /// Guards whole-value publication/reading of `facts_`: a host reads `capabilities()` on any thread while
+    /// bring-up or teardown publishes/clears the facts.
+    mutable std::mutex facts_mutex_{};
+    /// The creation input (`DeviceDesc`).
+    vn::graphics::DeviceDesc desc{};
+    /// The immutable session facts published whole after the logical device exists; units borrow a const pointer
+    /// and clear it before `clearFacts()`.
+    DeviceFacts         facts_{};
+    std::atomic<bool>   facts_published_{ false };
 
     VkInstance               instance{ VK_NULL_HANDLE };
     VkDebugUtilsMessengerEXT messenger{ VK_NULL_HANDLE };
@@ -692,7 +654,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     PFN_vkSetDebugUtilsObjectNameEXT debug_object_name{ nullptr };
     /// The device-level entry points (volk declares no free functions for them, see the include note).
     VolkDeviceTable                  device_table{};
-    VkPhysicalDeviceMemoryProperties memory{};
 
     /**
      * @brief The session's device memory: EVERY resource's slices come from here (see MemoryAllocator).
@@ -719,53 +680,19 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   KEPT when it ends, because the save is part of the ending.
      */
     std::filesystem::path cache_directory{};
-    PipelineCacheKey      cache_key{};
     PipelineCacheReport   cache_books{};
-
-    /// The sample counts the device's COLOUR and DEPTH attachments both offer, as Vulkan spells them
-    /// (`VK_SAMPLE_COUNT_*_BIT`): one target has one sample count, so a count either attachment cannot do is a count
-    /// this device cannot build (see `TargetTable::ensure`).
-    std::uint32_t supported_sample_counts{ VK_SAMPLE_COUNT_1_BIT };
-
-    /// Whether this device can resolve a multisampled DEPTH *the way this backend states it*. Dynamic rendering makes the
-    /// resolve a field (`resolveMode` / `resolveImageView`) instead of a structure, but the MODE is the device's answer:
-    /// `VK_RESOLVE_MODE_SAMPLE_ZERO_BIT` in `supportedDepthResolveModes`, the only one no multisampled draw can change.
-    /// Asked once in `initialize`, refused per shape in `TargetTable::ensure`.
-    bool depth_resolve_supported{ false };
-
-    /// Whether this device answers PIPELINE CREATION FEEDBACK (Vulkan 1.3 or `VK_EXT_pipeline_creation_feedback`): the
-    /// one observable that says a pipeline came out of the persisted cache rather than being compiled again.
-    bool creation_feedback{ false };
-
-    /**
-     * @brief The device's clock TICK, in nanoseconds (`VkPhysicalDeviceLimits::timestampPeriod`).
-     *
-     * @details
-     * - THE TICK IS THE DEVICE'S; THE QUERY POOL IS THE DRIVER'S (see `FrameDriver`). A frame's GPU time is one
-     *   pair of queries written around its command buffer, and which pool holds them is a per-driver fact - while what
-     *   a tick is worth is a property of this GPU that never changes.
-     * - A clock the session cannot USE stays 0, its drivers keep no pool, and the report answers timing DISENGAGED
-     *   rather than a fabricated zero (see FrameTiming): the chosen family reported no timestamp bits, or the device a
-     *   zero period (the one rule is `queueWritesTimestamps`).
-     */
-    float timestamp_period{ 0.0F };
-
-    /**
-     * @brief The chosen queue family's timestamp answer (`VkQueueFamilyProperties::timestampValidBits`).
-     *
-     * @details
-     * - THIS FAMILY, NOT THE DEVICE: `timestampComputeAndGraphics` is the device-wide floor ("all graphics and compute
-     *   queues support at least 36 bits"), and reading the floor's absence as "this queue cannot" left the frame timing
-     *   off on devices whose chosen graphics family does support timestamps. Vulkan defines the family's value as 0
-     *   (no support) or 36..64, and `queueWritesTimestamps` is the one place the pair (bits, period) becomes a decision.
-     * - IT NEVER CHANGES for the session: the family is chosen once in `initialize`, and the one queue every frame
-     *   records on is created from it.
-     */
-    std::uint32_t timestamp_valid_bits{ 0 };
 
     /// THE CONTENT PATH, DEVICE HALF: compiled programs, uploaded streams, pipelines, the shared layouts and the
     /// image cache. The frame's own half (the uniform ring and the descriptor pool) is each driver's `FrameScratch`.
     ContentCaches caches{};
+
+    /// One atomic token source per session (see ResourceTokens).
+    ResourceTokens resource_tokens_{};
+
+    /// The device's queue/device synchronization owner and its presentation facet; declared before the window half
+    /// so the window targets are destroyed while both services are still alive.
+    DeviceQueue        queue_service{ *this };
+    PresentationDevice presentation_service{ *this, queue_service };
 
     /// The window half: the window system, the Probe own window, the presented targets and the presentation state
     /// (`DeviceWindows`; its declaration order owns the surfaces-before-connections lifetime order).

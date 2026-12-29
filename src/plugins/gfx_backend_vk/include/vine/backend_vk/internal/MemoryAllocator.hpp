@@ -13,6 +13,8 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
+struct DeviceFacts;
+
 /**
  * @brief What a slice of device memory is FOR: the one fact the allocator turns into a Vulkan memory TYPE.
  *
@@ -308,32 +310,20 @@ class VN_BACKEND_VK_API MemoryAllocator final
 
   public:
     /**
-     * @brief Binds the allocator to a logical device; blocks are created lazily by @ref allocate.
+     * @brief Opens the pool against the immutable session device facts.
      *
-     * @details
-     * - THE DEVICE FACTS IT KEEPS are the entry points, the handle, the memory properties (to answer which type serves
-     *   a purpose, and how large that type's heap is), the device's largest single allocation and
-     *   `bufferImageGranularity` (the placement rule). None of them is owned: the allocator must be closed before the
-     *   device is destroyed.
-     * - A SECOND `open` WITHOUT `close` is refused (it would orphan the blocks of the first).
-     * - THE HEAP AND `maxMemoryAllocationSize` ARE THE TWO CEILINGS A BLOCK RESPECTS (see the class note): the first
-     *   is carried by @p memory, the second is stated here because it names a different fact - a platform may refuse a
-     *   single allocation at 1 GiB while its heap is many times that.
-     * - THE SINGLE-BUFFER CEILING SITS HERE FOR THE SAME REASON, one step earlier in a resource's life: it gates
-     *   buffer CREATION, not allocation, but it is the same device fact about one resource's size, it is read from the
-     *   same properties query, and its one consumer (the buffer factory) already borrows this pool.
-     *
-     * @param table               The device's entry points (volk table, borrowed).
-     * @param device              The logical device (borrowed).
-     * @param memory              The device's memory properties.
-     * @param max_allocation_bytes `VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize`; 0 means the
-     *                            answer was not read (not "this device allows nothing").
-     * @param max_buffer_bytes    `VkPhysicalDeviceMaintenance4Properties::maxBufferSize`; 0 means the answer was not
-     *                            read (see @ref acceptsBufferSize).
-     * @param granularity         `VkPhysicalDeviceLimits::bufferImageGranularity`; 0 is read as 1.
-     * @param block_sizes         The first-fill sizes per purpose (see MemoryBlockSizes).
-     * @return true when the allocator is open; false when it already was, or the device is null.
+     * @param table       The device's entry points (borrowed).
+     * @param device      The logical device.
+     * @param facts       Session device facts (borrowed; must outlive the open pool).
+     * @param block_sizes First-fill sizes per purpose.
+     * @return true when the allocator is open.
      */
+    [[nodiscard]] bool open(const VolkDeviceTable& table,
+                            VkDevice               device,
+                            const DeviceFacts&     facts,
+                            MemoryBlockSizes       block_sizes = MemoryBlockSizes{});
+
+    /// Standalone/unit-test opening with explicit ceiling facts (not used by a session).
     [[nodiscard]] bool open(const VolkDeviceTable&                  table,
                             VkDevice                               device,
                             const VkPhysicalDeviceMemoryProperties& memory,

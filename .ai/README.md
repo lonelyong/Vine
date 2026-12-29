@@ -1212,6 +1212,19 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   attachment, borrowed drivers get their own timestamp pool, target build/resize failures are `ReportOnce` episodes,
   Probe bring-up fails on a surface/attach refusal, a lent target cannot rebuild without its own depth picture, and
   contract docs match implementation; `test_vk` 402/400 with 2 environment skips, no public SDK/ABI change.
+- `graphics-2026-12-29-vk-backend-structure-refactor-design.md` — draft design proposal for a structural refactor of
+  `gfx_backend_vk` plus companion large-scene B-rep scaling: one device queue service owning synchronization,
+  submission sequence/proof and per-operation presentation outcomes while `DeviceCore` keeps the session's one loss
+  recorder, leased platform connections/surfaces and typed presentation state with an explicit rebuild state, one
+  guarded immutable `DeviceFacts` value whose derived `Capabilities` feeds enforcement, a frame transaction/workspace
+  clock with cause-indexed episodes owned by their units, column-owned target attachments and pure validation with
+  reverse borrow-edge checks, canonical cache recipe keys with complete vertex input state and device-scoped resource
+  generation tokens, separated program/pipeline stores with a shared dynamic-state contract, one content upload-batch
+  owner with a borrowing RAII driver batch handle and refused/unproven staging quarantine, stream arena slices with
+  direct-write preservation and batched multi-block barriers, source-lease-validated shared geometry recipes and frame
+  geometry plans, shared derived bounds/lazy placement-metric triangle+segment BVHs and base-material highlight
+  bindings, and once-per-face B-rep tessellation/stable-key cache/direct-fill scaling with measured chunk budgets;
+  migration waves and all audit passes folded in; no public SDK/ABI or value-layout change.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

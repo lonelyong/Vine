@@ -4,6 +4,7 @@
 #include <utility>
 
 #include <vine/backend_vk/internal/DeviceCore.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -68,7 +69,7 @@ bool DeviceWindows::ensureOwnWindow(vn::String* why)
     return true;
 }
 
-void DeviceWindows::pump() noexcept
+void DeviceWindows::pump(const FrameGate::Exclusive& proof) noexcept
 {
     if (own_window_ == nullptr) {
         return;
@@ -80,14 +81,14 @@ void DeviceWindows::pump() noexcept
         return;
     }
     // THE OWNER DECIDES (N4): a close request on a window whose whole purpose is presenting ends the presentation.
-    releaseOwnWindow();
+    releaseOwnWindow(proof);
     // AND THE SESSION SAYS SO: `capabilities().presentation` answers "can this device present a picture right now"
     // (see Capabilities). The window is gone and its target is detached, so the answer is false until a host asks
     // again (`createSurfaceTarget` brings up a new window and sets it back to true).
     stopPresenting();
 }
 
-void DeviceWindows::releaseOwnWindow() noexcept
+void DeviceWindows::releaseOwnWindow(const FrameGate::Exclusive& proof) noexcept
 {
     own_window_close_.disconnect();
     own_window_close_requested_ = false;
@@ -95,12 +96,12 @@ void DeviceWindows::releaseOwnWindow() noexcept
         return;
     }
     // SURFACES FIRST, THE WINDOW LAST (`Window`'s own note): a `VkSurfaceKHR` still names the native window while the
-    // window exists, so the targets detach before it goes. A target is left Detached - the next frame that names it
-    // answers the window's own state instead of touching a dead surface.
+    // window exists, so the targets detach before it goes. The frame already holds the exclusive body gate, so the
+    // detach uses that proof instead of re-entering it.
     const vn::windowing::NativeWindowHandle own_handle = own_window_->nativeHandle();
     for (const auto& target : targets_) {
         if (target != nullptr && target->nativeHandle() == own_handle) {
-            target->setWindowHandle({});
+            target->setWindowHandleWithProof({}, proof);
         }
     }
     own_window_.reset();
@@ -117,8 +118,6 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
     // THE INSTANCE'S SURFACE CAPABILITY IS INDEPENDENT OF WHETHER A WINDOW IS PRESENT RIGHT NOW: a Handle device whose
     // creation handle is invalid still enables the surface extensions, so a valid handle supplied after
     // `initialize()` can attach instead of naming entry points the instance never loaded.
-    surfaces_enabled_ = mode_ != DevicePresentation::None && surfaces_available;
-    swapchain_enabled_ = false;
     // A SESSION THAT CANNOT PRESENT ANSWERS BEFORE IT MAKES A WINDOW: the surface extensions are a fact about this
     // machine, known before anything is created. A Probe device PROMISED a window, so a missing one is a failed session
     // (the same answer as a window that would not come up) instead of a visible window that never presents; a Handle
@@ -146,7 +145,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
                                           why.empty() ? vn::String(u8"vk: the device-owned (Probe) window could not be brought up") : std::move(why)));
             return false;
         }
-        targets_.push_back(std::make_unique<WindowTarget>(system(), own_window_->nativeHandle()));
+        targets_.push_back(std::make_unique<WindowTarget>(system(), owner_.presentationService(), own_window_->nativeHandle()));
     }
     if (presenting() && mode_ == DevicePresentation::Handle && !handle.isValid() && targets_.empty()) {
         // ONE CODE, ONE EPISODE, ONE SEVERITY: the same `reports_.creation[Reports::Creation::HandleMissing]` episode createTarget
@@ -163,7 +162,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
     if (presenting() && mode_ == DevicePresentation::Handle && targets_.empty()) {
         // The SDK's Handle form names the window as a CREATION input; the target object exists before the instance so
         // the surface can be created as soon as it does.
-        targets_.push_back(std::make_unique<WindowTarget>(system(), handle));
+        targets_.push_back(std::make_unique<WindowTarget>(system(), owner_.presentationService(), handle));
     }
     return true;
 }
@@ -193,7 +192,7 @@ bool DeviceWindows::createSurfaces(const VkInstance instance)
     return true;
 }
 
-bool DeviceWindows::attachSurfaces(const WindowDevice& device)
+bool DeviceWindows::attachSurfaces()
 {
     if (!presenting()) {
         return true;
@@ -204,7 +203,7 @@ bool DeviceWindows::attachSurfaces(const WindowDevice& device)
     // created stays not-attached: the host still holds the object it was given, and every later call answers the truth.
     for (const auto& target : targets_) {
         vn::String why;
-        if (!target->attach(device, &why)) {
+        if (!target->attach(&why)) {
             const bool probe = ownsWindow();
             // ONE CODE, ONE EPISODE: the same `reports_.creation[Reports::Creation::Attach]` createTarget reads, so the bring-up
             // refusal and a later target ask cannot report the same condition twice.
@@ -224,7 +223,7 @@ bool DeviceWindows::attachSurfaces(const WindowDevice& device)
     return true;
 }
 
-SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindowHandle handle, const WindowDevice* const device)
+SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindowHandle handle, const bool session_up)
 {
     // A DISPLAY-LESS DEVICE ANSWERS SILENTLY: that is a first-class state, not a failure (see SurfaceTargetStatus).
     if (mode_ == DevicePresentation::None) {
@@ -290,15 +289,18 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
         }
     }
 
-    auto target = std::make_unique<WindowTarget>(system(), window_handle);
-    if (device != nullptr) {
+    auto target = std::make_unique<WindowTarget>(system(), owner_.presentationService(), window_handle);
+    if (session_up) {
         vn::String reason;
-        if (!surfacesEnabled() || !swapchainEnabled()) {
-            reason = !surfacesEnabled()
+        const DeviceFacts* facts = owner_.facts();
+        const bool surfaces = facts != nullptr && facts->surface_extensions_enabled;
+        const bool swapchain = facts != nullptr && facts->swapchain_enabled;
+        if (!surfaces || !swapchain) {
+            reason = !surfaces
                          ? vn::String(u8"vk: the session was created without surface extensions, so a window target cannot be attached to it")
                          : vn::String(u8"vk: the device was created without VK_KHR_swapchain, so a window target cannot present on it");
         }
-        else if (!target->attach(*device, &reason)) {
+        else if (!target->attach(&reason)) {
             reason = reason.empty() ? vn::String(u8"vk: the window target could not be attached to this device") : std::move(reason);
         }
         else {
@@ -352,7 +354,66 @@ void DeviceWindows::releaseTargets() noexcept
     stopPresenting();
 }
 
-void DeviceWindows::close() noexcept
+
+void DeviceWindows::reportPresenterMissing() noexcept
+{
+    if (reports_.window[Reports::Window::Presenter].shouldReport()) {
+        owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                                      DiagnosticCategory::UnsupportedRequest,
+                                      u8"vk.window.presenter_missing",
+                                      u8"vk: a window pass names no presenter this device handed out; it was left out"));
+    }
+}
+
+void DeviceWindows::reportWindowNotReady(const WindowTarget& target) noexcept
+{
+    if (!reports_.window[Reports::Window::NotReady].shouldReport()) {
+        return;
+    }
+    const WindowTarget::PresentationState state = target.presentationState();
+    const vn::String message =
+        state == WindowTarget::PresentationState::Detached
+            ? vn::String(u8"vk: a window pass names this device's presenter, but the window is detached (its host window is gone, or the move to a new handle could not be rebuilt); the pass was left out")
+        : state == WindowTarget::PresentationState::SurfaceLost
+            ? vn::String(u8"vk: a window pass names this device's presenter, but its surface was lost; announce the window handle again")
+        : state == WindowTarget::PresentationState::NotAttached
+            ? vn::String(u8"vk: a window pass names this device's presenter, but it was never attached to this device (or its attach was refused); the pass was left out")
+            : vn::String(u8"vk: a window pass names this device's presenter, but it has no live swapchain - the last (re)build produced none, and its own refusal was reported when it happened; the pass was left out");
+    owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"vk.window.not_ready", message));
+}
+
+void DeviceWindows::reportAcquireFailure(const WindowTarget& target, const vn::String& why) noexcept
+{
+    const WindowTarget::PresentationState state = target.presentationState();
+    if (state == WindowTarget::PresentationState::Detached || state == WindowTarget::PresentationState::NotAttached ||
+        state == WindowTarget::PresentationState::SurfaceLost) {
+        reportWindowNotReady(target);
+        return;
+    }
+    if (reports_.window[Reports::Window::Acquire].shouldReport()) {
+        owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                                      DiagnosticCategory::UnsupportedRequest,
+                                      u8"vk.window.acquire_failed",
+                                      why.empty() ? vn::String(u8"vk: the window's next image could not be acquired") : why));
+    }
+}
+
+void DeviceWindows::rearmPresenter() noexcept
+{
+    reports_.window[Reports::Window::Presenter].rearm();
+}
+
+void DeviceWindows::rearmNotReady() noexcept
+{
+    reports_.window[Reports::Window::NotReady].rearm();
+}
+
+void DeviceWindows::rearmAcquire() noexcept
+{
+    reports_.window[Reports::Window::Acquire].rearm();
+}
+
+void DeviceWindows::close(const FrameGate::Exclusive& proof) noexcept
 {
     // THE SURFACES GO WHILE THEIR INSTANCE IS STILL VALID (a VkSurfaceKHR is a child of it, see releaseTargets);
     // THE WINDOW GOES AFTER THE SURFACES AND BEFORE THE CONNECTIONS: a VkSurfaceKHR still names the native window
@@ -360,9 +421,7 @@ void DeviceWindows::close() noexcept
     // WindowSystem's lifetime warning). Whether or not a Vulkan session came up: a window created before a failed
     // instance must not outlive it.
     releaseTargets();
-    releaseOwnWindow();
-    surfaces_enabled_ = false;
-    swapchain_enabled_ = false;
+    releaseOwnWindow(proof);
     if (window_system_ != nullptr) {
         window_system_->close();
         window_system_.reset();

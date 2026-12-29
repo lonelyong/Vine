@@ -4,14 +4,19 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 
 #include <volk.h>
 
 #include <vine/String.hpp>
+
 #include <vine/graphics/Sampler.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+struct DeviceFacts;
 
 /**
  * @brief The content path's device sampler cache: one `VkSampler` per distinct `Sampler` value, plus the default
@@ -67,38 +72,20 @@ class VN_BACKEND_VK_API SamplerCache final
      * @param device The logical device.
      * @return true when the default sampler exists; false when the device is null or the driver refused it.
      */
-    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device);
+    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, const DeviceFacts& facts, ResourceTokens& tokens);
 
     /** @brief Destroys every cached sampler and resets the limits and witnesses to their defaults (idempotent). */
     void destroy() noexcept;
 
     /**
-     * @brief Sets the largest anisotropy factor the device honours (clamped up to 1).
+     * @brief Explicit owner-local test override for the sampler-state count; empty restores the device facts.
      *
-     * @param max_anisotropy The device's `maxSamplerAnisotropy`, or 1 when the feature is not enabled.
+     * @param max_samplers Override count, or nullopt to use `DeviceFacts::max_sampler_count`.
      */
-    void setMaxAnisotropy(float max_anisotropy) noexcept;
+    void overrideMaxSamplerCountForTest(std::optional<std::uint32_t> max_samplers) noexcept;
 
-    /**
-     * @brief Sets the largest absolute LOD bias the device honours (clamped to non-negative).
-     *
-     * @param max_lod_bias The device's `maxSamplerLodBias`.
-     */
-    void setMaxSamplerLodBias(float max_lod_bias) noexcept;
-
-    /**
-     * @brief Sets how many distinct sampler states the device may hold (0 = unstated, which refuses nothing).
-     *
-     * @param max_samplers The device's `maxSamplerAllocationCount`.
-     */
-    void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
-
-    /**
-     * @brief States whether the device enabled `samplerMirrorClampToEdge`.
-     *
-     * @param enabled Whether the feature is enabled for this device.
-     */
-    void setSamplerMirrorClampToEdge(bool enabled) noexcept;
+    /** @brief Explicit owner-local test override for `samplerMirrorClampToEdge`; empty restores the device fact. */
+    void overrideSamplerMirrorClampToEdgeForTest(std::optional<bool> enabled) noexcept;
 
     /**
      * @brief Gets the cached `VkSampler` for @p sampler, creating it on a miss.
@@ -114,7 +101,7 @@ class VN_BACKEND_VK_API SamplerCache final
      * @param why     Receives the refusal reason, or null when the caller only needs the answer.
      * @return The cached sampler, or `VK_NULL_HANDLE` when the state was refused or no session is up.
      */
-    VkSampler samplerFor(const vn::graphics::Sampler& sampler, vn::String* why = nullptr);
+    VkSampler samplerFor(const vn::graphics::Sampler& sampler, vn::String* why = nullptr, ResourceToken* token = nullptr);
 
     /**
      * @brief Gets the default stand-in sampler created by @ref create.
@@ -122,6 +109,9 @@ class VN_BACKEND_VK_API SamplerCache final
      * @return The sampler, or `VK_NULL_HANDLE` before @ref create or after @ref destroy.
      */
     VkSampler standIn() const noexcept;
+
+    /** @brief Gets the generation token of @p sampler (`VK_NULL_HANDLE` gives an invalid token). */
+    ResourceToken tokenOf(VkSampler sampler) const noexcept;
 
     /**
      * @brief Gets how many @ref samplerFor calls the cache served over its lifetime.
@@ -133,11 +123,12 @@ class VN_BACKEND_VK_API SamplerCache final
   private:
     const VolkDeviceTable* table_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };
-    float                  max_anisotropy_{ 1.0F };
-    float                  max_sampler_lod_bias_{ 2.0F };
-    std::uint32_t          max_sampler_count_{ 0U };
-    bool                   mirror_clamp_to_edge_{ false };
+    const DeviceFacts*     facts_{ nullptr };
+    ResourceTokens*        tokens_{ nullptr };
+    std::optional<std::uint32_t> max_sampler_count_override_{};
+    std::optional<bool>          mirror_clamp_to_edge_override_{};
     std::unordered_map<vn::graphics::Sampler, VkSampler, Hash> samplers_{};
+    std::unordered_map<VkSampler, ResourceToken>               tokens_by_handle_{};
     VkSampler              stand_in_sampler_{ VK_NULL_HANDLE };
     std::uint64_t          lookups_{ 0U };
 };

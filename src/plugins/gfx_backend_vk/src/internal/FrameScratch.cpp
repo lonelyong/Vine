@@ -21,6 +21,7 @@ struct FrameScratch::Impl {
     VkDevice               device{ VK_NULL_HANDLE };
     /// The device's memory pool (borrowed: the device owns it and outlives this scratch).
     MemoryAllocator*     allocator{ nullptr };
+    ResourceTokens*      tokens{ nullptr };
     std::uint32_t        uniform_alignment{ detail::kDefaultUniformAlignment };
     /// The descriptor pool, cached sets and per-draw set; the ring buffer is handed to it only on set builds.
     DescriptorSetCache sets{};
@@ -40,12 +41,13 @@ struct FrameScratch::Impl {
      * - REPLACING IT DROPS THE SET CACHE: every cached set names the old buffer (see ensureRing).
      */
     struct UniformRing {
-        VkBuffer     buffer{ VK_NULL_HANDLE };
-        MemorySlice  memory{};
-        std::byte*   mapped{ nullptr };
-        VkDeviceSize capacity{ 0 };
-        VkDeviceSize cursor{ 0 };
-        VkDeviceSize demand{ 0 };
+        VkBuffer      buffer{ VK_NULL_HANDLE };
+        MemorySlice   memory{};
+        std::byte*    mapped{ nullptr };
+        VkDeviceSize  capacity{ 0 };
+        VkDeviceSize  cursor{ 0 };
+        VkDeviceSize  demand{ 0 };
+        ResourceToken token{};
     };
     UniformRing ring;
 
@@ -124,7 +126,8 @@ struct FrameScratch::Impl {
         }
         sets.clear();
         destroyRing();
-        ring = UniformRing{ buffer, memory, static_cast<std::byte*>(mapped), capacity, 0U, 0U };
+        const ResourceToken token = tokens != nullptr ? tokens->mint() : ResourceToken{};
+        ring = UniformRing{ buffer, memory, static_cast<std::byte*>(mapped), capacity, 0U, 0U, token };
         ++ring_builds_;
         return true;
     }
@@ -182,6 +185,7 @@ FrameScratch::~FrameScratch()
 bool FrameScratch::create(const VolkDeviceTable&      table,
                           const VkDevice              device,
                           MemoryAllocator&            allocator,
+                          ResourceTokens&             tokens,
                           const std::uint32_t         uniform_alignment,
                           const VkDescriptorSetLayout content_set_layout,
                           const VkDescriptorSetLayout draw_set_layout,
@@ -196,6 +200,7 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
     impl->table             = &table;
     impl->device            = device;
     impl->allocator         = &allocator;
+    impl->tokens            = &tokens;
     impl->uniform_alignment = uniform_alignment != 0U ? uniform_alignment : detail::kDefaultUniformAlignment;
 
     if (!impl->sets.create(table, device, content_set_layout, draw_set_layout, fullscreen_set_layout, max_cached_sets)) {
@@ -223,6 +228,7 @@ void FrameScratch::destroy() noexcept
     impl->table             = nullptr;
     impl->device            = VK_NULL_HANDLE;
     impl->allocator         = nullptr;
+    impl->tokens            = nullptr;
     impl->uniform_alignment = detail::kDefaultUniformAlignment;
     impl->ring_builds_      = 0;
 }
@@ -305,23 +311,27 @@ std::byte* FrameScratch::slicePointer(const VkDeviceSize slice) const noexcept
     return impl->ring.mapped != nullptr ? impl->ring.mapped + slice : nullptr;
 }
 
-VkDescriptorSet FrameScratch::contentSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                            const VkImageView                                        shadow_view,
-                                            const VkSampler                                          shadow_sampler)
+VkDescriptorSet FrameScratch::contentSetFor(const std::array<SampledBinding, detail::kTextureSlots>& slots,
+                                            const VkImageView        shadow_view,
+                                            const ResourceToken      shadow_view_token,
+                                            const VkSampler          shadow_sampler,
+                                            const ResourceToken      shadow_sampler_token)
 {
-    return impl->sets.contentSetFor(slots, shadow_view, shadow_sampler, impl->ring.buffer);
+    return impl->sets.contentSetFor(slots, shadow_view, shadow_view_token, shadow_sampler, shadow_sampler_token, impl->ring.buffer, impl->ring.token);
 }
 
-VkDescriptorSet FrameScratch::fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
-                                               const VkImageView                                                         shadow_view,
-                                               const VkSampler                                                           shadow_sampler)
+VkDescriptorSet FrameScratch::fullscreenSetFor(const std::array<SampledBinding, detail::kFullscreenSamplerBindings>& slots,
+                                               const VkImageView        shadow_view,
+                                               const ResourceToken      shadow_view_token,
+                                               const VkSampler          shadow_sampler,
+                                               const ResourceToken      shadow_sampler_token)
 {
-    return impl->sets.fullscreenSetFor(slots, shadow_view, shadow_sampler, impl->ring.buffer);
+    return impl->sets.fullscreenSetFor(slots, shadow_view, shadow_view_token, shadow_sampler, shadow_sampler_token, impl->ring.buffer, impl->ring.token);
 }
 
 VkDescriptorSet FrameScratch::drawSetFor()
 {
-    return impl->sets.drawSetFor(impl->ring.buffer);
+    return impl->sets.drawSetFor(impl->ring.buffer, impl->ring.token);
 }
 
 std::uint64_t FrameScratch::ringBuilds() const noexcept

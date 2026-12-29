@@ -22,6 +22,8 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
+struct DeviceFacts;
+
 /**
  * @brief THE DEVICE'S COMPILED CONTENT: every program revision it has compiled and every pipeline built from them,
  *        with the layouts and pipeline cache they are created against.
@@ -171,7 +173,11 @@ class VN_BACKEND_VK_API ContentPrograms final {
      * @param held                The content lock proof (the caller holds the caches' lock).
      * @return true when every layout, the pipeline cache and the full-screen vertex description exist.
      */
-    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, std::span<const std::byte> pipeline_cache_data, const ContentLock::Lock& held);
+    [[nodiscard]] bool create(const VolkDeviceTable& table,
+                              VkDevice device,
+                              const DeviceFacts& facts,
+                              std::span<const std::byte> pipeline_cache_data,
+                              const ContentLock::Lock& held);
 
     /** @brief Destroys every object these programs own (idempotent; teardown only, the device is idle). */
     void destroy() noexcept;
@@ -201,19 +207,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
      */
     const vn::sptr<const vn::graphics::ShaderProgramDescription>& fullscreenVertex() const noexcept;
 
-    /**
-     * @brief States whether this device answers `VK_EXT_pipeline_creation_feedback` (core in Vulkan 1.3).
-     *
-     * @details
-     * - THE ONE OBSERVABLE THAT SAYS A CACHE HELPED: with it enabled, every `vkCreateGraphicsPipelines` call reports
-     *   whether the driver served the pipeline from the cache; without it, "the cache is not helping" and "the cache
-     *   is not wired" are indistinguishable from outside. It is a SETTING because the extension is the device's to
-     *   offer.
-     *
-     * @param on   Whether creation feedback is enabled for this device.
-     * @param held The content lock proof (the caller holds the caches' lock).
-     */
-    void setCreationFeedback(bool on, const ContentLock::Lock& held) noexcept;
+
 
     /** @brief Gets set 0's layout of a content program (borrowed by the frame scratch, which allocates against it). */
     VkDescriptorSetLayout contentSetLayout() const noexcept;
@@ -248,23 +242,22 @@ class VN_BACKEND_VK_API ContentPrograms final {
                                               const ContentLock::Lock&                                      held);
 
     /**
-     * @brief Gets (or builds) the pipeline of a CONTENT draw.
+     * @brief Marks the vertex-input attributes the compiled program's vertex stage actually reads.
      *
-     * @details
-     * - The vertex layout is the geometry's channel list: one binding per channel, at the channel's location and with
-     *   its component count - the same arrangement the geometry upload built.
-     * - A HIT COSTS ONE LOOKUP: the key is rebuilt in place in this object's scratch key (reusing its vectors) and the
-     *   vertex-input arrays are only constructed on the creation path.
+     * @param program The compiled program whose vertex-stage input mask decides the effective inputs.
+     * @param layout  The recipe layout to annotate in place (attributes and bindings stay in the key).
+     */
+    static void filterVertexLayoutForProgram(const ProgramEntry& program, VertexLayoutKey& layout) noexcept;
+
+    /**
+     * @brief Gets (or builds) the pipeline of a CONTENT draw.
      *
      * @param program       The compiled program (both stages required).
      * @param identity      The program's identity (see `ProgramKey`; the pipeline key's program half).
-     * @param vertex_layout The recipe's vertex layout, as `fillVertexLayout` built it for the frame head's memo key:
-     *                      the geometry's non-empty channels in binding order, then the four instance columns when
-     *                      @p instanced.
+     * @param vertex_layout The complete recipe vertex layout produced by `fillVertexLayout`.
      * @param variant       The variant the program was compiled under (see ProgramVariant).
-     * @param instanced     Whether the command reads an instance stream (one more binding at 12-15).
      * @param compatibility The target's pipeline compatibility (the key's shape half).
-     * @param topology      The draw's effective topology (the SDK enum: the key carries it, the create-info maps it).
+     * @param topology      The draw's effective topology (the key carries it, the create-info maps it).
      * @param why           Receives the reason when the pipeline could not be built.
      * @param failure       Receives which failure it was (see PipelineFailure).
      * @param held          The content lock proof (the caller holds the caches' lock).
@@ -274,7 +267,6 @@ class VN_BACKEND_VK_API ContentPrograms final {
                                                                         const vn::graphics::ContentRef&       identity,
                                                                         const VertexLayoutKey&                vertex_layout,
                                                                         const vn::graphics::ProgramVariant&   variant,
-                                                                        bool                                  instanced,
                                                                         const RenderPassCompatibility&        compatibility,
                                                                         vn::graphics::Topology                topology,
                                                                         vn::String&                           why,

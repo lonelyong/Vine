@@ -970,10 +970,15 @@ TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
         return packet;
     };
 
+    const std::array<FrameHead::GeometryBinding, 3U> geometry_bindings{
+        FrameHead::GeometryBinding{ reinterpret_cast<const void*>(1U), VK_NULL_HANDLE, 0U, 3U },
+        FrameHead::GeometryBinding{ reinterpret_cast<const void*>(2U), VK_NULL_HANDLE, 0U, 3U },
+        FrameHead::GeometryBinding{ reinterpret_cast<const void*>(3U), VK_NULL_HANDLE, 0U, 3U },
+    };
     FrameHead::Packet& first = open_frame();
-    first.plans()[0].vertex_streams.reserve(3U);
+    (void)head.geometryPlanFor(geometry_bindings);
     const FrameHead::DrawPlan* const                 plan_data   = first.plans().data();
-    const FrameHead::DrawPlan::VertexBinding* const stream_data = first.plans()[0].vertex_streams.data();
+    const FrameHead::DrawPlan::VertexBinding* const stream_data = head.geometryPlan(0U).vertex_streams.data();
     const std::uint64_t                              grown       = head.storageGrows();
     ASSERT_GT(grown, 0U) << "the counter never saw the first frame grow anything, so this case would prove nothing";
 
@@ -981,9 +986,10 @@ TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
         head.clear();
         FrameHead::Packet& next = open_frame();
         ASSERT_EQ(next.plans().size(), 2U);
+        EXPECT_EQ(head.geometryPlanFor(geometry_bindings), 0U);
         EXPECT_EQ(next.plans().data(), plan_data) << "a steady frame rebuilt the plan slots instead of clearing them";
-        EXPECT_EQ(next.plans()[0].vertex_streams.data(), stream_data) << "a steady frame freed a plan's stream storage";
-        EXPECT_GE(next.plans()[0].vertex_streams.capacity(), 3U);
+        EXPECT_EQ(head.geometryPlan(0U).vertex_streams.data(), stream_data) << "a steady frame freed a plan's stream storage";
+        EXPECT_GE(head.geometryPlan(0U).vertex_streams.capacity(), 3U);
         EXPECT_EQ(head.storageGrows(), grown) << "the growth witness moved on a frame whose storage fits";
     }
 }

@@ -196,9 +196,12 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 2.7 Highlight is a per-placement product decision
 
-- **What**: BrepStudio's `BrepHighlight` applies its selection to the scene through per-placement material bindings
-  and view-owned overlays, preserving the base material's culling/alpha; an all-selected placement switches material
-  with no extra draw, and a partially selected placement gets one overlay sharing the leaf's vertex channels. A
+- **What**: BrepStudio's `BrepHighlight` applies its selection to the scene through view-owned `MaterialBinding`s
+  and overlays; an all-selected placement switches material with no extra draw, and a partially selected placement
+  gets one overlay sharing the leaf's vertex channels. One highlight binding is cached per complete base source
+  material binding (asset/instance identity, revisions and override state) in that view and shared by every
+  highlighted leaf of that base material; it clones the base shading, culling and alpha state before applying
+  highlight values, and the view brackets rebinding on both the face and split edge scenes in one edit batch. A
   selected occurrence covers its descendant placements, so selecting an assembly branch highlights the parts under
   it. The planner is driven by the selected bodies/owners/elements: it visits only affected placements, detects a
   complete body selection from the per-owner count (marking all its placements `All` without walking every element),
@@ -348,10 +351,12 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 ### 3.8 F7 Three-state highlight and recolour
 
 - **Behaviour**: BrepStudio's `BrepHighlight`/planner classifies each placement as `None`, `All` or `Partial`: an
-  all-selected placement gets a view-owned material binding (no extra draw), and a partially selected placement
-  gets one overlay sharing the leaf's vertex channels and a dedicated overlay layer; selected runs coalesce. The
-  planner visits selected owners/elements and affected placements only, with a complete-body count shortcut, a single
-  owner-context resolution per owner/kind and one cached visibility sample per affected placement.
+  all-selected placement gets a view-owned material binding shared per complete base source material in that view
+  (no extra draw), and a partially selected placement gets one overlay sharing the leaf's vertex channels and a
+  dedicated overlay layer; selected runs coalesce. The view preserves the base binding's shading/culling/alpha state
+  and brackets all face and split edge scene mutations in one edit batch. The planner visits selected
+  owners/elements and affected placements only, with a complete-body count shortcut, a single owner-context
+  resolution per owner/kind and one cached visibility sample per affected placement.
 - **Constraints**: `C6`, `N2`, `N6`.
 - **Requirements**: `R3`.
 - **Acceptance**: `T6`.
@@ -440,8 +445,9 @@ The complete signatures and contracts live in the headers; this page records own
   a product element domain over that map is unavailable until reload/rebuild.
 - **N5**: Without `options.edges`, edge element records exist without an `ElementSpan`; the same rule applies to a
   face the mesher could not triangulate or an edge that discretized to no segment.
-- **N6**: View-owned material bindings are per view/placement and preserve the base draw's culling/alpha; a shared
-  highlight material edited by one view must not recolour another view's copy.
+- **N6**: View-owned material bindings are per view, shared by the leaves of one complete base source material
+  binding in that view, and preserve the base draw's shading/culling/alpha; a shared highlight material edited by
+  one view must not recolour another view's copy.
 
 ## 6. Caveats and Traps
 
@@ -505,8 +511,10 @@ The complete signatures and contracts live in the headers; this page records own
   the other's picture; or replacing a source material loses culling/alpha.
 - **How to detect it**: two views with different selections show the same highlight; a highlighted transparent or
   culled part changes draw state.
-- **How to prevent it**: per-view/placement `MaterialBinding`/`MaterialInstance` over the base asset, preserving
-  culling/alpha; cache per leaf and drop with the scene.
+- **How to prevent it**: keep the highlight-binding cache in each view's `BrepHighlight`, keyed by the complete
+  base source material binding (asset/instance identity, revisions, override state); clone the base shading,
+  culling and alpha state before overriding highlight values; rebind both face and split edge scenes in one edit
+  batch and drop the cache with the scene.
 
 ### 6.8 P8 A per-face Mesh object costs five buffers before any data
 
@@ -602,12 +610,14 @@ mesh model.
   design is the node/scene gate.
 - Structural costs that wait for the large-assembly benchmark: the tessellation cache's per-body record copies on
   cache hits and its one-time `retain()` copy when a document adopts a prebuilt projection on open/reload
-  (`../backlog/brep.md` item 4); the per-placement derived caches (local bounds and lazy pick trees) of cloned
-  `Geometry` leaves (`../backlog/graphics.md` `T123`); and the bounded default cache capacity when an assembly has
-  more bodies than its 64-entry LRU holds. `BrepScene` now reconciles unchanged node structure and reuses unchanged
-  placement leaves across revisions, and `BrepDisplayMap` derives each body/kind range table lazily on the first
-  query, so a content change no longer scans or converts the whole display; `SceneBuild` converts a shared entry once
-  and clones its placements' streams, so it no longer re-validates a shared mesh per placement.
+  (`../backlog/brep.md` item 4); and the per-placement derived caches (local bounds and lazy pick trees) of cloned
+  `Geometry` leaves (shared per stream identity by `DerivedStreamCache`; `../design/graphics-scene.md`). `BrepDocument` sizes its `TessellationCache` to the installed
+  assembly's distinct body count within its internal record budget, and cache stores replace a body's superseded
+  revision and purge obsolete-options entries, so edits and options changes do not evict unchanged bodies.
+  `BrepScene` now reconciles unchanged node structure and reuses unchanged placement leaves across revisions, and
+  `BrepDisplayMap` derives each body/kind range table lazily on the first query, so a content change no longer scans
+  or converts the whole display; `SceneBuild` converts a shared entry once and clones its placements' streams, so it
+  no longer re-validates a shared mesh per placement.
 - B-rep vertex/shell display records remain future work (`../backlog/brep.md` item 2); source `Topology` already
   indexes them with stable ids.
 - GPU ID-buffer picking, bindless/indirect submission and backend stream-arena packing have no measured trigger yet;

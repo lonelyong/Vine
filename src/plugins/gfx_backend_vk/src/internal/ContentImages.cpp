@@ -16,6 +16,8 @@
 #include <vine/imaging/PixelFormat.hpp>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatches.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/ContentUploadBatch.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
 #include <vine/backend_vk/internal/ImageResource.hpp>
@@ -110,6 +112,7 @@ struct ContentImages::Impl {
         VkImage                          image{ VK_NULL_HANDLE };
         MemorySlice                      memory{}; // The pool range the image is bound into.
         VkImageView                      view{ VK_NULL_HANDLE };
+        ResourceToken                    view_token{};
     };
 
     /**
@@ -127,16 +130,14 @@ struct ContentImages::Impl {
 
     const VolkDeviceTable* table{ nullptr };
     VkDevice               device{ VK_NULL_HANDLE };
-    /// The physical device whose format features gate a texture's format (borrowed; outlives this cache).
-    VkPhysicalDevice       physical{ VK_NULL_HANDLE };
+    /// The immutable session device facts (borrowed; cleared before facts release).
+    const DeviceFacts* facts{ nullptr };
+    ResourceTokens*    tokens{ nullptr };
     /// The device's memory pool (borrowed: the device owns it and outlives this cache).
     MemoryAllocator* allocator{ nullptr };
 
     /// The device's park seam (see ContentRetirement). Empty destroys immediately (before initialize, during teardown).
     ContentRetirement retirement{};
-
-    /// The largest texture side the device creates (see setMaxTextureExtent); 0 = unstated, which refuses nothing.
-    std::uint32_t max_texture_extent{ 0 };
 
     std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> textures;
     /// Resident rows by texture id: the table holds one revision per texture, so the id maps to its current
@@ -353,15 +354,11 @@ struct ContentImages::Impl {
         // THE DEVICE'S ANSWER FOR THIS FORMAT BEFORE ANY OBJECT: the image is created with SAMPLED and TRANSFER_DST,
         // and a format without either feature would fail validation on the view or the upload copy. Refused here as
         // the content path's ordinary upload failure, so the slot stays absent and reports its own sentence.
-        if (physical != VK_NULL_HANDLE) {
-            VkFormatProperties properties{};
-            vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
-            if (!supportsTextureFormat(properties.optimalTilingFeatures)) {
-                if (why != nullptr) {
-                    *why = vn::String(u8"vk: ") + what + u8" uses a pixel format this device cannot sample and upload";
-                }
-                return false;
+        if (facts != nullptr && !supportsTextureFormat(facts->optimalTilingFeatures(format))) {
+            if (why != nullptr) {
+                *why = vn::String(u8"vk: ") + what + u8" uses a pixel format this device cannot sample and upload";
             }
+            return false;
         }
         detail::ImageSpec image_spec{};
         image_spec.width        = width;
@@ -402,6 +399,7 @@ struct ContentImages::Impl {
             }
             return false;
         }
+        entry.view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
         return true;
     }
 
@@ -429,6 +427,7 @@ struct ContentImages::Impl {
         // above it `vkCreateImage` is a spec-invalid call (`VUID-VkImageCreateInfo-extent-00944`, and `-00945` for a
         // cube), whose failure shape is the driver's and whose report would blame the memory. The ceiling is the
         // smaller of the 2-D and cube dimensions, so ONE comparison covers both shapes this backend builds.
+        const std::uint32_t max_texture_extent = facts != nullptr ? facts->max_texture_extent : 0U;
         if (max_texture_extent != 0U && (width > max_texture_extent || height > max_texture_extent)) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: a material texture is ") + vn::String::number(width) + u8"x" +
@@ -659,7 +658,7 @@ struct ContentImages::Impl {
         const std::size_t kind_index = static_cast<std::size_t>(kind);
         StandIn&          stand_in   = stand_ins[kind_index];
         if (stand_in.entry && stand_in.entry->view != VK_NULL_HANDLE) {
-            return TextureView{ stand_in.entry->view, stand_in.entry };
+            return TextureView{ stand_in.entry->view, stand_in.entry, stand_in.entry->view_token };
         }
         // A COPY THIS DRIVER ALREADY RECORDED IS ITS OWN even before it is proven: its commands sit earlier in THIS
         // driver's command buffer, so draws later in the same submission see it. Another driver's pending copy is
@@ -668,7 +667,7 @@ struct ContentImages::Impl {
         // exists to prevent (`Batch::stand_ins`).
         Batch& book = batchBook(batch);
         if (book.stand_ins[kind_index] && book.stand_ins[kind_index]->view != VK_NULL_HANDLE) {
-            return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index] };
+            return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index], book.stand_ins[kind_index]->view_token };
         }
         const bool     cube = kind == StandInKind::Cube;
         const char8_t* what = cube ? u8"the 1x1 cube stand-in" : u8"the 1x1 stand-in";
@@ -717,7 +716,7 @@ struct ContentImages::Impl {
         recordUpload(*entry, staged, commands, book, tally);
         addPending(entry->bytes);
         book.stand_ins[kind_index] = std::move(entry);
-        return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index] };
+        return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index], book.stand_ins[kind_index]->view_token };
     }
 
     /** @brief Gets one stand-in's view, or null before it exists (see StandIn). */
@@ -725,6 +724,12 @@ struct ContentImages::Impl {
     {
         const StandIn& stand_in = stand_ins[static_cast<std::size_t>(kind)];
         return stand_in.entry ? stand_in.entry->view : VK_NULL_HANDLE;
+    }
+
+    ResourceToken standInToken(const StandInKind kind) const noexcept
+    {
+        const StandIn& stand_in = stand_ins[static_cast<std::size_t>(kind)];
+        return stand_in.entry ? stand_in.entry->view_token : ResourceToken{};
     }
 };
 
@@ -750,8 +755,9 @@ bool supportsTextureFormat(const std::uint32_t optimal_tiling_features) noexcept
 
 bool ContentImages::create(const VolkDeviceTable& table,
                            const VkDevice          device,
-                           const VkPhysicalDevice  physical,
                            MemoryAllocator&        allocator,
+                           const DeviceFacts&      facts,
+                           ResourceTokens&         tokens,
                            const ContentLock::Lock& held)
 {
     destroy();
@@ -760,44 +766,27 @@ bool ContentImages::create(const VolkDeviceTable& table,
     }
     impl->table     = &table;
     impl->device    = device;
-    impl->physical  = physical;
+    impl->facts     = &facts;
+    impl->tokens    = &tokens;
     impl->allocator = &allocator;
     // The stand-in sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
-    if (!impl->sampler_cache.create(table, device)) {
+    if (!impl->sampler_cache.create(table, device, facts, tokens)) {
         destroy(); // a refused stand-in sampler leaves no half-built cache behind (see the header)
         return false;
     }
     return true;
 }
 
-void ContentImages::setMaxAnisotropy(const float max_anisotropy, const ContentLock::Lock& held) noexcept
+void ContentImages::overrideMaxSamplerCountForTest(const std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    impl->sampler_cache.setMaxAnisotropy(max_anisotropy);
+    impl->sampler_cache.overrideMaxSamplerCountForTest(max_samplers);
 }
 
-void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent, const ContentLock::Lock& held) noexcept
+void ContentImages::overrideSamplerMirrorClampToEdgeForTest(const bool enabled, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    impl->max_texture_extent = max_extent;
-}
-
-void ContentImages::setMaxSamplerLodBias(const float max_lod_bias, const ContentLock::Lock& held) noexcept
-{
-    (void)held;
-    impl->sampler_cache.setMaxSamplerLodBias(max_lod_bias);
-}
-
-void ContentImages::setMaxSamplerCount(const std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept
-{
-    (void)held;
-    impl->sampler_cache.setMaxSamplerCount(max_samplers);
-}
-
-void ContentImages::setSamplerMirrorClampToEdge(const bool enabled, const ContentLock::Lock& held) noexcept
-{
-    (void)held;
-    impl->sampler_cache.setSamplerMirrorClampToEdge(enabled);
+    impl->sampler_cache.overrideSamplerMirrorClampToEdgeForTest(enabled);
 }
 
 void ContentImages::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
@@ -846,7 +835,8 @@ void ContentImages::destroy() noexcept
     impl->failed_textures.clear();
     impl->table              = nullptr;
     impl->device             = VK_NULL_HANDLE;
-    impl->physical           = VK_NULL_HANDLE;
+    impl->facts              = nullptr;
+    impl->tokens             = nullptr;
     impl->allocator          = nullptr;
     impl->built              = 0;
     impl->uploaded_bytes     = 0;
@@ -855,7 +845,6 @@ void ContentImages::destroy() noexcept
     impl->pending_count_     = 0;
     impl->pending_bytes_     = 0;
     impl->stand_in_requests  = 0;
-    impl->max_texture_extent = 0U;
     impl->batch_books_       = 0;
 }
 
@@ -1135,6 +1124,83 @@ void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock&
     book.retired.clear();
 }
 
+void ContentImages::batchRefused(const BatchId batch, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    const auto found = impl->batches.find(batch);
+    if (found == impl->batches.end()) {
+        return;
+    }
+    Impl::Batch& book = found->second;
+    for (auto& [key, entry] : book.pending) {
+        (void)key;
+        if (entry != nullptr) {
+            impl->removePending(entry->bytes);
+        }
+        impl->parkEntry(std::move(entry));
+    }
+    book.pending.clear();
+    for (std::shared_ptr<Impl::Entry>& pending_stand_in : book.stand_ins) {
+        if (pending_stand_in != nullptr) {
+            impl->removePending(pending_stand_in->bytes);
+            impl->parkEntry(std::move(pending_stand_in));
+        }
+    }
+    book.stand_ins = {};
+    book.destroyStaging([target = impl.get()](VkBuffer& buffer, MemorySlice& memory) { target->destroyBuffer(buffer, memory); });
+    for (std::shared_ptr<Impl::Entry>& entry : book.retired) {
+        impl->parkEntry(std::move(entry));
+    }
+    book.retired.clear();
+}
+
+void ContentImages::batchUnproven(const BatchId batch, const ContentLock::Lock& held, ContentUploadBatches& coordinator) noexcept
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    const auto found = impl->batches.find(batch);
+    if (found == impl->batches.end()) {
+        return;
+    }
+    Impl::Batch& book = found->second;
+    for (auto& [key, entry] : book.pending) {
+        (void)key;
+        if (entry != nullptr) {
+            impl->removePending(entry->bytes);
+        }
+        impl->parkEntry(std::move(entry));
+    }
+    book.pending.clear();
+    for (std::shared_ptr<Impl::Entry>& pending_stand_in : book.stand_ins) {
+        if (pending_stand_in != nullptr) {
+            impl->removePending(pending_stand_in->bytes);
+            impl->parkEntry(std::move(pending_stand_in));
+        }
+    }
+    book.stand_ins = {};
+    if (!book.staging.empty()) {
+        auto staging = std::move(book.staging);
+        book.staging.clear();
+        const VolkDeviceTable* table = impl->table;
+        const VkDevice         device = impl->device;
+        MemoryAllocator* const allocator = impl->allocator;
+        coordinator.quarantine([table, device, allocator, staging = std::move(staging)]() mutable {
+            for (auto& [buffer, memory] : staging) {
+                detail::destroyBuffer(*table, device, *allocator, buffer, memory);
+            }
+        });
+    }
+    for (std::shared_ptr<Impl::Entry>& entry : book.retired) {
+        impl->parkEntry(std::move(entry));
+    }
+    book.retired.clear();
+}
+
 bool ContentImages::hasPendingUploads(const BatchId batch, const ContentLock::Lock& held) const noexcept
 {
     (void)held;
@@ -1170,7 +1236,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     const vn::graphics::ContentRef ref   = texture->ref();
     const auto                     found = impl->textures.find(ref);
     if (found != impl->textures.end()) {
-        return TextureView{ found->second->view, found->second };
+        return TextureView{ found->second->view, found->second, found->second->view_token };
     }
     // A REFUSED REVISION IS REMEMBERED (see FailedUpload): the next frame that samples it pays one map lookup and
     // answers the same sentence instead of rebuilding the image, memory, view and staging for another refusal.
@@ -1185,7 +1251,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     // batchCompleted).
     Impl::Batch& book = impl->batchBook(batch);
     if (const auto pending = book.pending.find(ref); pending != book.pending.end()) {
-        return TextureView{ pending->second->view, pending->second };
+        return TextureView{ pending->second->view, pending->second, pending->second->view_token };
     }
     // NOTHING SERVES IT YET, so its copy is recorded here - and a copy may not be recorded inside a rendering instance:
     // the frame head records every upload before the first pass begins (see ContentPlanner::resolveTextures).
@@ -1234,13 +1300,22 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     impl->addPending(entry->bytes);
     const std::shared_ptr<Impl::Entry> recorded = entry;
     book.pending.emplace(ref, std::move(entry));
-    return TextureView{ recorded->view, recorded };
+    return TextureView{ recorded->view, recorded, recorded->view_token };
 }
 
-VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why)
+VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler,
+                                    const ContentLock::Lock&     held,
+                                    vn::String*                  why,
+                                    ResourceToken*               token)
 {
     (void)held;
-    return impl->sampler_cache.samplerFor(sampler, why);
+    return impl->sampler_cache.samplerFor(sampler, why, token);
+}
+
+ResourceToken ContentImages::standInSamplerToken(const ContentLock::Lock& held) const noexcept
+{
+    (void)held;
+    return impl->sampler_cache.tokenOf(impl->sampler_cache.standIn());
 }
 
 ContentImages::StandInViews
@@ -1256,6 +1331,18 @@ ContentImages::ensureStandIns(const VkCommandBuffer commands, const BatchId batc
         views.cube = impl->ensureStandIn(Impl::StandInKind::Cube, commands, batch, nullptr, tally);
     }
     return views;
+}
+
+ResourceToken ContentImages::standInViewToken(const ContentLock::Lock& held) const noexcept
+{
+    (void)held;
+    return impl->standInToken(Impl::StandInKind::D2);
+}
+
+ResourceToken ContentImages::standInCubeViewToken(const ContentLock::Lock& held) const noexcept
+{
+    (void)held;
+    return impl->standInToken(Impl::StandInKind::Cube);
 }
 
 VkImageView ContentImages::standInView(const ContentLock::Lock& held) const noexcept

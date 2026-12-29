@@ -23,6 +23,7 @@
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 
 namespace
@@ -281,7 +282,7 @@ TEST(TargetTableTest, AReportSinkMayReadTheTableWithoutDeadlocking)
     vn::backend_vk::MemoryAllocator    allocator_placeholder;
     int                                device_placeholder = 0;
     table->open(TargetTable::Device{ reinterpret_cast<VkDevice>(&device_placeholder), &device_table_placeholder, &allocator_placeholder },
-                TargetTable::Limits{},
+                vn::backend_vk::DeviceFacts{},
                 [raw = table.get(), target, observation](const vn::graphics::RenderDiagnostic& diagnostic) {
                     observation->ran.store(true, std::memory_order_release);
                     observation->code_named = diagnostic.code == vn::String(u8"vk.target.size_unknown");

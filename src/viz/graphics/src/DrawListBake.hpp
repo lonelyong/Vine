@@ -33,6 +33,8 @@ using vn::math::Mat4d;
 namespace detail
 {
 
+class DerivedStreamCache;
+
 /**
  * @brief ONE DRAW a leaf row names, resolved: what the select needs to emit a command, and none of the arithmetic.
  *
@@ -310,8 +312,9 @@ struct SceneBake {
  * @param root    Subtree root to build (kept by the table so every row's content stays owned).
  * @param bake    Receives the rows (its previous contents are dropped).
  * @param opacity Opacity accumulated above @p root (the scene's own).
+ * @param cache   Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
  */
-void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity = 1.0F);
+void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity = 1.0F, DerivedStreamCache* cache = nullptr);
 
 /**
  * @brief Re-resolves ONE row's subtree: the one fold, run by the build once and by a producer on every edit.
@@ -346,10 +349,11 @@ std::uint32_t resolveSubtree(SceneBake& bake, std::uint32_t index);
  * - A SNAPSHOT has no nodes, so it does not refresh: its boxes are the publication's until a box
  *   delta exists (a known gap, not a silent read of content).
  *
- * @param bake The table to refresh.
+ * @param bake  The table to refresh.
+ * @param cache Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
  * @return How many rows' own box actually changed (0 when nothing moved, in which case nothing was folded).
  */
-std::uint32_t refreshBoxes(SceneBake& bake);
+std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache = nullptr);
 
 /**
  * @brief Re-takes every row's value halves (material values, program text), and answers how many rows actually moved.
@@ -402,9 +406,10 @@ enum class RowRefresh
  *
  * @param bake  The table to refresh.
  * @param index The row to refresh.
+ * @param cache Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
  * @return What the caller has to do (see RowRefresh).
  */
-RowRefresh refreshRow(SceneBake& bake, std::uint32_t index);
+RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache = nullptr);
 
 /**
  * @brief ONE command's place in the order a frame draws it: THE total order `sortCollected` sorts by.

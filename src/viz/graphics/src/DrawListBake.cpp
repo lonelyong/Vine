@@ -1,10 +1,13 @@
 #include "DrawListBake.hpp"
 
+#include "DerivedStreamCache.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cassert>
 #include <cmath>
 #include <limits>
+#include <typeinfo>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -38,8 +41,12 @@ struct LeafBox {
  * @param node The leaf to read.
  * @return The box and the frame it was stated in (see LeafBox).
  */
-LeafBox readLeafBox(const Node& node)
+LeafBox readLeafBox(const Node& node, DerivedStreamCache* cache)
 {
+    const ScopedDerivedStreamCache context(cache);
+    if (cache != nullptr && typeid(node) == typeid(Geometry)) {
+        return LeafBox{ derivedGeometrySubtreeBounds(static_cast<const Geometry&>(node), *cache), std::nullopt, false };
+    }
     if (const std::optional<Aabbd> local = node.subtreeBounds(); local.has_value()) {
         return LeafBox{ *local, std::nullopt, false }; // the engine's own leaf: already in its own frame
     }
@@ -246,7 +253,7 @@ void foldUp(SceneBake& bake, std::uint32_t index)
  * @param node The node to read.
  * @return The node's own facts (see RowOwn).
  */
-RowOwn readRowOwn(const sptr<Node>& node)
+RowOwn readRowOwn(const sptr<Node>& node, DerivedStreamCache* cache)
 {
     RowOwn own;
     own.fold.local      = node->localTransformMatrix();
@@ -299,17 +306,17 @@ RowOwn readRowOwn(const sptr<Node>& node)
             }
             own.body.draws.push_back(std::move(draw));
         }
-        (void)recordLeafBox(own.body, readLeafBox(*node));
+        (void)recordLeafBox(own.body, readLeafBox(*node, cache));
     }
     else if (obj_cast<Group>(node.get()) == nullptr) {
         // A leaf the engine does not own: the same rule (see readLeafBox).
-        (void)recordLeafBox(own.body, readLeafBox(*node));
+        (void)recordLeafBox(own.body, readLeafBox(*node, cache));
     }
 
     return own;
 }
 
-std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t parent = RowLinks::kNoParent)
+std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t parent, DerivedStreamCache* cache)
 {
     if (!node->isVisible()) {
         return static_cast<std::uint32_t>(bake.rows.size());
@@ -324,13 +331,13 @@ std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t
         Row& row         = bake.rows[index];
         row.identity     = node->id();
         row.links.parent = parent;
-        row.own          = readRowOwn(node);
+        row.own          = readRowOwn(node, cache);
     }
 
     std::uint32_t children = 0U;
     if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
-            (void)bakeSubtree(child, bake, index);
+            (void)bakeSubtree(child, bake, index, cache);
             ++children;
         }
     }
@@ -343,14 +350,14 @@ std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t
 
 } // namespace
 
-RowRefresh refreshRow(SceneBake& bake, std::uint32_t index)
+RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache)
 {
     if (index >= bake.rows.size() || index >= bake.nodes.size() || bake.nodes[index] == nullptr) {
         return RowRefresh::RebuildTable;
     }
 
     Row&         row  = bake.rows[index];
-    const RowOwn next = readRowOwn(bake.nodes[index]);
+    const RowOwn next = readRowOwn(bake.nodes[index], cache);
 
     // THE ONE QUESTION: with the row's BODY unchanged the fold can reach the new value by re-deriving this row's
     // subtree; a body change is what only a rebuilt table can carry (see RowRefresh). Asked of the two named groups,
@@ -363,13 +370,13 @@ RowRefresh refreshRow(SceneBake& bake, std::uint32_t index)
     return answer;
 }
 
-void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity)
+void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity, DerivedStreamCache* cache)
 {
     bake.rows.clear();
     bake.nodes.clear();
     bake.node_epochs.clear();
     bake.parent_opacity = opacity;
-    (void)bakeSubtree(root, bake);
+    (void)bakeSubtree(root, bake, RowLinks::kNoParent, cache);
     (void)resolveSubtree(bake, 0U);
 }
 
@@ -405,7 +412,7 @@ std::uint32_t resolveSubtree(SceneBake& bake, std::uint32_t index)
     return last_row - first_row;
 }
 
-std::uint32_t refreshBoxes(SceneBake& bake)
+std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache)
 {
     if (bake.rows.empty()) {
         return 0U;
@@ -422,7 +429,7 @@ std::uint32_t refreshBoxes(SceneBake& bake)
         if (node == nullptr || bake.rows[index].links.child_count != 0) {
             continue;
         }
-        if (recordLeafBox(bake.rows[index].own.body, readLeafBox(*node))) {
+        if (recordLeafBox(bake.rows[index].own.body, readLeafBox(*node, cache))) {
             changed.push_back(static_cast<std::uint32_t>(index));
         }
     }

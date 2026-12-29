@@ -44,11 +44,11 @@ vn::String surfaceRefusalSentence(SurfaceRefusal refusal);
  *
  * @details
  * - THE SURFACE IS THE AUTHORITY. `VkSurfaceCapabilitiesKHR` states the extent the presentation engine
- *   presents at, the image count it allows, the composite modes it supports and the usages its images permit, and the
- *   format list states the format pairs it offers. This value is those answers RESOLVED: every field is INSIDE what
- *   the surface allows, narrowed by the three choices `surfaceSwapchain` states (which pair out of the list, one image
- *   more than the minimum, which supported composite mode) - so `VkSwapchainCreateInfoKHR` is filled from it without a
- *   second check anywhere else.
+ *   presents at, the image count it allows, the composite modes it supports, its current transform and the usages its
+ *   images permit, and the format list states the format pairs it offers. This value is those answers RESOLVED:
+ *   `format`, `extent`, `image_count` and `composite_alpha` are chosen inside what the surface allows, and
+ *   `transform` is its stated current transform - so `VkSwapchainCreateInfoKHR` is filled from it without a second
+ *   surface query or check anywhere else.
  * - THE ONE ANSWER IT REFUSES TO RESOLVE is a surface that cannot be drawn into (see @ref refusal): every pass this
  *   backend records draws into the window's image, so a surface without colour-attachment usage has no window target,
  *   and that is a named refusal rather than a driver error whose sentence names nothing.
@@ -58,6 +58,7 @@ struct SurfaceSwapchain {
     VkExtent2D                  extent{};                                      ///< The image extent to request (the surface's own, or the announced size clamped into its range).
     std::uint32_t               image_count{ 0U };                             ///< At least the surface's minimum, at most its maximum (when it states one).
     VkCompositeAlphaFlagBitsKHR composite_alpha{ VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR }; ///< A mode `supportedCompositeAlpha` states.
+    VkSurfaceTransformFlagBitsKHR transform{ VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR }; ///< The surface's current pre-transform.
     SurfaceRefusal              refusal{ SurfaceRefusal::None };               ///< `None` when every field above may be requested.
 
     /** @brief Answers whether the surface allows a swapchain at all, i.e. whether the fields above are usable. */

@@ -286,47 +286,47 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
 
     // THE RECTANGLE IS A PASS FACT (it is computed from the pass' draw size), so a pass with N draws used to state it N
     // times. Now it is stated when it differs - which, inside one pass, is never after the first draw.
-    if (!recorded_.viewport_set || !sameViewport(recorded_.viewport, viewport)) {
+    if (!recorded_.wasSet(DynamicStateField::Viewport) || !sameViewport(recorded_.viewport, viewport)) {
         table.vkCmdSetViewport(commands, 0U, 1U, &viewport);
         recorded_.viewport     = viewport;
-        recorded_.viewport_set = true;
+        recorded_.markSet(DynamicStateField::Viewport);
         ++state_commands_;
     }
-    if (!recorded_.scissor_set || !sameScissor(recorded_.scissor, scissor)) {
+    if (!recorded_.wasSet(DynamicStateField::Scissor) || !sameScissor(recorded_.scissor, scissor)) {
         table.vkCmdSetScissor(commands, 0U, 1U, &scissor);
         recorded_.scissor     = scissor;
-        recorded_.scissor_set = true;
+        recorded_.markSet(DynamicStateField::Scissor);
         ++state_commands_;
     }
 
     // THE STATE SNAPSHOT IS `DynamicState`, resolved once by the caller; the device's range is this layer's clamp
     // (a width above it is an invalid command).
     const float line_width = std::clamp(dynamic.line_width, 1.0F, caches_.lineWidthLimit());
-    if (!recorded_.line_width_set || recorded_.line_width != line_width) {
+    if (!recorded_.wasSet(DynamicStateField::LineWidth) || recorded_.line_width != line_width) {
         table.vkCmdSetLineWidth(commands, line_width);
         recorded_.line_width     = line_width;
-        recorded_.line_width_set = true;
+        recorded_.markSet(DynamicStateField::LineWidth);
         ++state_commands_;
     }
-    if (!recorded_.depth_bias_set || recorded_.depth_bias_units != dynamic.polygon_offset.units ||
+    if (!recorded_.wasSet(DynamicStateField::DepthBias) || recorded_.depth_bias_units != dynamic.polygon_offset.units ||
         recorded_.depth_bias_factor != dynamic.polygon_offset.factor) {
         table.vkCmdSetDepthBias(commands, dynamic.polygon_offset.units, 0.0F, dynamic.polygon_offset.factor);
         recorded_.depth_bias_units  = dynamic.polygon_offset.units;
         recorded_.depth_bias_factor = dynamic.polygon_offset.factor;
-        recorded_.depth_bias_set    = true;
+        recorded_.markSet(DynamicStateField::DepthBias);
         ++state_commands_;
     }
 
     // THE RASTER HALF: cull, polygon mode, depth test/write/compare and blend - commands since `T54`, each stated only
     // when it differs from what the buffer already holds.
     const VkPolygonMode polygon = StateMapping::polygonMode(dynamic.polygon_mode, caches_.fillModeNonSolid());
-    if (!recorded_.raster_set || recorded_.polygon != polygon) {
+    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.polygon != polygon) {
         table.vkCmdSetPolygonModeEXT(commands, polygon);
         recorded_.polygon = polygon;
         ++state_commands_;
     }
     const VkCullModeFlags cull = StateMapping::cullMode(dynamic.cull_mode);
-    if (!recorded_.raster_set || recorded_.cull != cull) {
+    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.cull != cull) {
         table.vkCmdSetCullMode(commands, cull);
         recorded_.cull = cull;
         ++state_commands_;
@@ -336,30 +336,30 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
     // and then `CullMode` and `gl_FrontFacing` (two-sided shading) both mean the AUTHORED side. Unmirrored draws keep
     // the pipeline's constant, so the usual pass states nothing here.
     const VkFrontFace front_face = StateMapping::frontFace(reverses_winding);
-    if (!recorded_.raster_set || recorded_.front_face != front_face) {
+    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.front_face != front_face) {
         table.vkCmdSetFrontFace(commands, front_face);
         recorded_.front_face = front_face;
         ++state_commands_;
     }
     const VkBool32 depth_test = dynamic.depth.test ? VK_TRUE : VK_FALSE;
-    if (!recorded_.raster_set || recorded_.depth_test != depth_test) {
+    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.depth_test != depth_test) {
         table.vkCmdSetDepthTestEnable(commands, depth_test);
         recorded_.depth_test = depth_test;
         ++state_commands_;
     }
     const VkBool32 depth_write = dynamic.depth.write ? VK_TRUE : VK_FALSE;
-    if (!recorded_.raster_set || recorded_.depth_write != depth_write) {
+    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.depth_write != depth_write) {
         table.vkCmdSetDepthWriteEnable(commands, depth_write);
         recorded_.depth_write = depth_write;
         ++state_commands_;
     }
     const VkCompareOp depth_compare = StateMapping::compareOp(dynamic.depth.compare);
-    if (!recorded_.raster_set || recorded_.depth_compare != depth_compare) {
+    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.depth_compare != depth_compare) {
         table.vkCmdSetDepthCompareOp(commands, depth_compare);
         recorded_.depth_compare = depth_compare;
         ++state_commands_;
     }
-    recorded_.raster_set = true;
+    recorded_.markSet(DynamicStateField::Raster);
 
     // A DEPTH-ONLY PASS HAS NO ATTACHMENT TO BLEND INTO, so it states no blend at all - the content rule for an MRT
     // target too (its attachments hold data, not a surface), which is why "enabled" is decided here rather than sent.
@@ -369,7 +369,7 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
     const VkBool32      blend_enabled = color_attachments == 1U && dynamic.blend.enabled ? VK_TRUE : VK_FALSE;
     const VkBlendFactor blend_src     = StateMapping::blendFactor(dynamic.blend.src);
     const VkBlendFactor blend_dst     = StateMapping::blendFactor(dynamic.blend.dst);
-    if (recorded_.blend_set && recorded_.blend_enabled == blend_enabled && recorded_.blend_src == blend_src && recorded_.blend_dst == blend_dst &&
+    if (recorded_.wasSet(DynamicStateField::Blend) && recorded_.blend_enabled == blend_enabled && recorded_.blend_src == blend_src && recorded_.blend_dst == blend_dst &&
         recorded_.blend_attachments == color_attachments) {
         return;
     }
@@ -397,7 +397,7 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
     recorded_.blend_src         = blend_src;
     recorded_.blend_dst         = blend_dst;
     recorded_.blend_attachments = color_attachments;
-    recorded_.blend_set         = true;
+    recorded_.markSet(DynamicStateField::Blend);
 }
 
 void ContentDraw::writeMaterialSlice(const VkDeviceSize slice, const vn::graphics::VineMaterialBlock& material) const noexcept
@@ -435,11 +435,13 @@ void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
 ContentDraw::FullscreenSource ContentDraw::FullscreenSource::fromTarget(const TargetObjects& target) noexcept
 {
     FullscreenSource source;
-    source.views = target.color_views;
+    source.views       = target.color_views;
+    source.view_tokens = target.color_view_tokens;
     // THE DEPTH PICTURE IS PART OF THE PICTURE SET WHILE THE ABI HAS A SLOT LEFT FOR IT: a borrowed depth owns no
     // sampleable picture (`depthPictureView` is null), and an unread multisampled depth owns no resolve picture.
     if (target.desc.sampled_depth && target.color_views.size() < kFullscreenSamplerBindings) {
-        source.depth_view = target.depthPictureView();
+        source.depth_view  = target.depthPictureView();
+        source.depth_token = target.depthPictureViewToken();
     }
     return source;
 }
@@ -493,8 +495,12 @@ ContentDraw::CallSetup ContentDraw::setupCall(const DrawScope& scope, const vn::
     setup.viewport       = scope.viewport;
     setup.scissor        = scope.scissor;
     setup.sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
-    setup.shadow_view    = setup.shadow.view != VK_NULL_HANDLE ? setup.shadow.view : setup.head->stand_in_view;
-    setup.shadow_sampler = setup.head->shadow_sampler != VK_NULL_HANDLE ? setup.head->shadow_sampler : setup.head->stand_in_sampler;
+    const bool has_shadow_view = setup.shadow.view != VK_NULL_HANDLE;
+    setup.shadow_view         = has_shadow_view ? setup.shadow.view : setup.head->stand_in_view;
+    setup.shadow_view_token   = has_shadow_view ? setup.shadow.view_token : setup.head->stand_in_view_token;
+    const bool has_shadow_sampler = setup.head->shadow_sampler != VK_NULL_HANDLE;
+    setup.shadow_sampler        = has_shadow_sampler ? setup.head->shadow_sampler : setup.head->stand_in_sampler;
+    setup.shadow_sampler_token  = has_shadow_sampler ? setup.head->shadow_sampler_token : setup.head->stand_in_sampler_token;
     setup.packed_lights  = packLights(draw, setup.lights_block);
     setup.shadow_block   = buildShadowBlock(setup.shadow, draw);
     return setup;
@@ -646,7 +652,9 @@ void ContentDraw::record(const DrawScope&                         scope,
         // the same pass reuses the handle. The pass' shadow is constant across its draws, so the one cached set serves
         // the whole pass without a per-draw hash lookup.
         VkDescriptorSet content_set = VK_NULL_HANDLE;
-        if (material_state.set_attempted && material_state.set_shadow_view == shadow_view && material_state.set_shadow_sampler == shadow_sampler) {
+        if (material_state.set_attempted && material_state.set_shadow_view == shadow_view &&
+            material_state.set_shadow_sampler == shadow_sampler && material_state.set_shadow_view_token == setup.shadow_view_token &&
+            material_state.set_shadow_sampler_token == setup.shadow_sampler_token) {
             content_set = material_state.content_set;
             if (content_set != VK_NULL_HANDLE) {
                 ++content_set_reuses_;
@@ -656,18 +664,22 @@ void ContentDraw::record(const DrawScope&                         scope,
             // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are
             // the shading's own switch - a slot the cache could not serve stays absent rather than reading stale
             // bytes.
-            std::array<VkDescriptorImageInfo, kTextureSlots> slots{};
+            std::array<SampledBinding, kTextureSlots> slots{};
             for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
                 const FrameHead::SlotBinding& binding = material_plan.slots[slot_index];
-                slots[slot_index].sampler     = binding.sampler;
-                slots[slot_index].imageView   = binding.view;
-                slots[slot_index].imageLayout = sampled_layout;
+                slots[slot_index].view          = binding.view;
+                slots[slot_index].view_token    = binding.view_token;
+                slots[slot_index].sampler       = binding.sampler;
+                slots[slot_index].sampler_token = binding.sampler_token;
+                slots[slot_index].layout        = sampled_layout;
             }
-            content_set                         = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
-            material_state.content_set          = content_set;
-            material_state.set_shadow_view      = shadow_view;
-            material_state.set_shadow_sampler   = shadow_sampler;
-            material_state.set_attempted        = true;
+            content_set                               = scratch_.contentSetFor(slots, shadow_view, setup.shadow_view_token, shadow_sampler, setup.shadow_sampler_token);
+            material_state.content_set                = content_set;
+            material_state.set_shadow_view            = shadow_view;
+            material_state.set_shadow_sampler         = shadow_sampler;
+            material_state.set_shadow_view_token      = setup.shadow_view_token;
+            material_state.set_shadow_sampler_token   = setup.shadow_sampler_token;
+            material_state.set_attempted              = true;
         }
         const VkDescriptorSet draw_set = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
         if (content_set == VK_NULL_HANDLE || draw_set == VK_NULL_HANDLE) {
@@ -713,17 +725,17 @@ void ContentDraw::record(const DrawScope&                         scope,
         // their storage is allocated once - when the widest geometry this driver has seen binds for the first time.
         bind_buffers_.clear();
         bind_offsets_.clear();
-        for (const FrameHead::DrawPlan::VertexBinding& stream : plan.vertex_streams) {
+        const FrameHead::GeometryPlan& geometry_plan = head.geometryPlan(plan.geometry_plan);
+        for (const FrameHead::DrawPlan::VertexBinding& stream : geometry_plan.vertex_streams) {
             // THE OFFSET IS THE CHANNEL'S, not zero: a segment of an arena binds the shared upload where its own first
             // vertex is (`ContentGeometry` derived it as first_scalar * sizeof(float)).
             bind_buffers_.push_back(stream.buffer);
             bind_offsets_.push_back(stream.offset);
         }
         if (plan.instance_buffer != VK_NULL_HANDLE) {
-            // THE INSTANCE STREAM is the LAST binding, matching the layout `ensureContentPipeline` built for it
-            // (one binding, stride of a matrix, input rate INSTANCE).
+            // THE INSTANCE STREAM is the LAST binding; its arena slice offset is part of the bind offset.
             bind_buffers_.push_back(plan.instance_buffer);
-            bind_offsets_.push_back(0U);
+            bind_offsets_.push_back(plan.instance_offset);
         }
         if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
             if (!bind_buffers_.empty()) {
@@ -741,9 +753,10 @@ void ContentDraw::record(const DrawScope&                         scope,
             // ONE UPLOAD, N PRIMITIVES: the shared index stream starts at the buffer's own first element, so where this
             // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena. The binding is
             // shadowed like the vertex streams: it persists until another index buffer replaces it.
-            if (recorded_.index_buffer != plan.index_buffer) {
-                caches_.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, 0U, VK_INDEX_TYPE_UINT32);
+            if (recorded_.index_buffer != plan.index_buffer || recorded_.index_offset != plan.index_offset) {
+                caches_.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, plan.index_offset, VK_INDEX_TYPE_UINT32);
                 recorded_.index_buffer = plan.index_buffer;
+                recorded_.index_offset = plan.index_offset;
                 ++buffer_binds_;
             }
             if (lights != nullptr) {
@@ -851,30 +864,38 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
                    vn::String(u8"vk: a full-screen pass declared an imported texture its source's picture set leaves no "
                               u8"binding for; the binding samples the 1x1 stand-in"));
     }
-    std::array<VkDescriptorImageInfo, kFullscreenSamplerBindings> slots{};
+    std::array<SampledBinding, kFullscreenSamplerBindings> slots{};
     for (std::uint32_t slot_index = 0; slot_index < kFullscreenSamplerBindings; ++slot_index) {
         const FrameHead::SlotBinding* import = nullptr;
         if (slot_index >= first_import && slot_index - first_import < plan.import_count) {
             import = &plan.imports[slot_index - first_import];
         }
         if (slot_index < color_count) {
-            slots[slot_index].imageView = source.views[slot_index];
-            slots[slot_index].sampler   = head.stand_in_sampler;
+            slots[slot_index].view          = source.views[slot_index];
+            slots[slot_index].view_token    = slot_index < source.view_tokens.size() ? source.view_tokens[slot_index] : ResourceToken{};
+            slots[slot_index].sampler       = head.stand_in_sampler;
+            slots[slot_index].sampler_token = head.stand_in_sampler_token;
         }
         else if (slot_index == depth_slot && depth_bound) {
-            slots[slot_index].imageView = source.depth_view;
-            slots[slot_index].sampler   = head.stand_in_sampler;
+            slots[slot_index].view          = source.depth_view;
+            slots[slot_index].view_token    = source.depth_token;
+            slots[slot_index].sampler       = head.stand_in_sampler;
+            slots[slot_index].sampler_token = head.stand_in_sampler_token;
         }
         else if (import != nullptr && import->present) {
             // THE DECLARATION'S OWN SAMPLER when it named one (resolved where the view was), else the input sampler.
-            slots[slot_index].imageView = import->view;
-            slots[slot_index].sampler   = import->sampler;
+            slots[slot_index].view          = import->view;
+            slots[slot_index].view_token    = import->view_token;
+            slots[slot_index].sampler       = import->sampler;
+            slots[slot_index].sampler_token = import->sampler_token;
         }
         else {
-            slots[slot_index].imageView = head.stand_in_view;
-            slots[slot_index].sampler   = head.stand_in_sampler;
+            slots[slot_index].view          = head.stand_in_view;
+            slots[slot_index].view_token    = head.stand_in_view_token;
+            slots[slot_index].sampler       = head.stand_in_sampler;
+            slots[slot_index].sampler_token = head.stand_in_sampler_token;
         }
-        slots[slot_index].imageLayout = sampled_layout;
+        slots[slot_index].layout = sampled_layout;
     }
 
     // THE SHADOW THIS CALL SHADES WITH: the map the pass resolved (the same resolution a content draw uses - see
@@ -893,7 +914,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     }
     writePacketSlice(packet_slice, setup.lights_block, setup.shadow_block);
 
-    const VkDescriptorSet set = scratch_.fullscreenSetFor(slots, setup.shadow_view, setup.shadow_sampler);
+    const VkDescriptorSet set = scratch_.fullscreenSetFor(slots, setup.shadow_view, setup.shadow_view_token, setup.shadow_sampler, setup.shadow_sampler_token);
     if (set == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),

@@ -1,10 +1,13 @@
+#include <vine/backend_vk/internal/DynamicStateContract.hpp>
 #include <vine/backend_vk/internal/PipelineBuilder.hpp>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 #include <volk.h>
 
+#include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 
@@ -27,12 +30,46 @@ GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& b
     stages[1].module = build.fragment_module;
     stages[1].pName  = build.fragment_entry;
 
+    // The complete vertex input comes from the key alone: bindings (index, stride, rate) and attributes (location,
+    // component format, binding, offset). The grouped instance-matrix binding is one stride-64 instance-rate binding
+    // with four column attributes at offsets 0/16/32/48.
+    std::array<bool, 64U> used_bindings{};
+    std::vector<VkVertexInputAttributeDescription> vertex_attributes;
+    vertex_attributes.reserve(key.vertex_layout.attributes.size());
+    for (std::size_t index = 0; index < key.vertex_layout.attributes.size(); ++index) {
+        if (index >= 64U || (key.vertex_layout.active_attributes & (std::uint64_t{ 1U } << index)) == 0U) {
+            continue;
+        }
+        const VertexLayoutSlot& slot = key.vertex_layout.attributes[index];
+        VkVertexInputAttributeDescription description{};
+        description.location = slot.location;
+        description.binding  = slot.binding;
+        description.format   = detail::vertexFormatOf(slot.components);
+        description.offset   = slot.offset;
+        vertex_attributes.push_back(description);
+        if (slot.binding < used_bindings.size()) {
+            used_bindings[slot.binding] = true;
+        }
+    }
+    std::vector<VkVertexInputBindingDescription> vertex_bindings;
+    vertex_bindings.reserve(key.vertex_layout.bindings.size());
+    for (const VertexLayoutBinding& binding : key.vertex_layout.bindings) {
+        if (binding.binding >= used_bindings.size() || !used_bindings[binding.binding]) {
+            continue;
+        }
+        VkVertexInputBindingDescription description{};
+        description.binding   = binding.binding;
+        description.stride    = binding.stride;
+        description.inputRate = binding.input_rate == VertexInputRate::Instance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+        vertex_bindings.push_back(description);
+    }
+
     VkPipelineVertexInputStateCreateInfo vertex_input{};
     vertex_input.sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertex_input.vertexBindingDescriptionCount   = static_cast<std::uint32_t>(build.vertex_bindings.size());
-    vertex_input.pVertexBindingDescriptions      = build.vertex_bindings.empty() ? nullptr : build.vertex_bindings.data();
-    vertex_input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(build.vertex_attributes.size());
-    vertex_input.pVertexAttributeDescriptions    = build.vertex_attributes.empty() ? nullptr : build.vertex_attributes.data();
+    vertex_input.vertexBindingDescriptionCount   = static_cast<std::uint32_t>(vertex_bindings.size());
+    vertex_input.pVertexBindingDescriptions      = vertex_bindings.empty() ? nullptr : vertex_bindings.data();
+    vertex_input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(vertex_attributes.size());
+    vertex_input.pVertexAttributeDescriptions    = vertex_attributes.empty() ? nullptr : vertex_attributes.data();
 
     VkPipelineInputAssemblyStateCreateInfo assembly{};
     assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
@@ -99,22 +136,12 @@ GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& b
     // 1.3) plus polygon mode and blend enable/equation (`VK_EXT_extended_dynamic_state3`, the one extension this
     // floor requires). FRONT FACE IS HERE BECAUSE A DRAW'S PLACEMENT CAN MIRROR IT (DrawItem::reversesWinding): one
     // dynamic item serves every handedness, where a pipeline key would double the cache for one bit.
-    const VkDynamicState             dynamic_states[12]{ VK_DYNAMIC_STATE_VIEWPORT,
-                                                          VK_DYNAMIC_STATE_SCISSOR,
-                                                          VK_DYNAMIC_STATE_LINE_WIDTH,
-                                                          VK_DYNAMIC_STATE_DEPTH_BIAS,
-                                                          VK_DYNAMIC_STATE_CULL_MODE,
-                                                          VK_DYNAMIC_STATE_FRONT_FACE,
-                                                          VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
-                                                          VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                                                          VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
-                                                          VK_DYNAMIC_STATE_POLYGON_MODE_EXT,
-                                                          VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
-                                                          VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT };
+    const std::span<const VkDynamicState> dynamic_states = DynamicStateContract::states();
+
     VkPipelineDynamicStateCreateInfo dynamic{};
     dynamic.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamic.dynamicStateCount = 12U;
-    dynamic.pDynamicStates    = dynamic_states;
+    dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamic_states.size());
+    dynamic.pDynamicStates    = dynamic_states.data();
 
     VkGraphicsPipelineCreateInfo info{};
     info.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;

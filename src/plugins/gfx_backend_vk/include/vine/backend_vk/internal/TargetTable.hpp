@@ -13,6 +13,7 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
@@ -21,6 +22,8 @@
 #include <vine/graphics/ReportOnce.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+struct DeviceFacts;
 
 /**
  * @brief THE DEVICE'S OFF-SCREEN TARGETS, as one object: the map, the objects a host target became, the per-frame
@@ -71,30 +74,7 @@ class VN_BACKEND_VK_API TargetTable final {
         VkDevice                device{ VK_NULL_HANDLE };  ///< The logical device.
         const VolkDeviceTable*  table{ nullptr };          ///< Its entry points (volk's per-device table).
         MemoryAllocator*        allocator{ nullptr };      ///< The pool every attachment asks for a slice.
-    };
-
-    /**
-     * @brief The device facts a build compares a request against (read once at `open`).
-     *
-     * @details
-     * - `supported_sample_counts` is the BIT SET the colour and depth attachments both offer; a request is refused
-     *   against it rather than lowered (ADR-2026-11-14-sample-count-refused-not-lowered).
-     * - EVERY DEFAULT BELOW IS THE FLOOR VULKAN GUARANTEES, NEVER A CEILING THE API ALLOWS: a table that was never
-     *   handed a device's answer must under-promise (refuse what the device might serve) instead of accepting what it
-     *   may not (`G4`). The API ceiling is not a substitute for the device's own number.
-     */
-    struct Limits {
-        std::uint32_t supported_sample_counts{ VK_SAMPLE_COUNT_1_BIT }; ///< The counts both attachments offer.
-        bool          depth_resolve_supported{ false };                 ///< A multisampled depth can be resolved the way this backend states it (`sample0`).
-        /// Bit `1u << static_cast<std::uint32_t>(format)` for every colour format the device can build (see `buildableColorFormats`).
-        std::uint32_t buildable_color_formats{ 0U };
-        /// The DEVICE's `maxColorAttachments` (see `Capabilities::limits.max_color_attachments`): Vulkan guarantees
-        /// only 4, so the API's `kMaxColorAttachments` is a ceiling on this value, never a substitute for it - and the
-        /// default is that guaranteed 4, never the API's 8.
-        std::uint32_t max_color_attachments{ 4U };
-        /// The largest width or height a build accepts (see `Capabilities::limits.max_target_extent`): the smallest of
-        /// the device's image, framebuffer and viewport dimensions; the default is Vulkan's guaranteed 4096.
-        std::uint32_t max_target_extent{ 4096U };
+        ResourceTokens*         tokens{ nullptr };         ///< The device's token source every target view mints from.
     };
 
     /**
@@ -240,11 +220,11 @@ class VN_BACKEND_VK_API TargetTable final {
      * - Re-opening a table that still holds records is a wiring defect; `drain()` is how a session ends.
      *
      * @param device The Vulkan device, its entry points and the memory pool (borrowed).
-     * @param limits The device facts a build compares against.
+     * @param facts  The immutable session device facts a build compares against (borrowed; cleared before release).
      * @param report Where a refusal is spoken (empty means "say nothing" - the tests' claim-only use).
      * @param park   Where a released record goes (empty means "destroy at release", for a table with no submission timeline).
      */
-    void open(Device device, Limits limits, Report report, Park park);
+    void open(Device device, const DeviceFacts& facts, Report report, Park park);
 
     /** @brief Forgets the session: the device borrows and the claim books go (the records must be drained first). */
     void close() noexcept;
@@ -372,7 +352,7 @@ class VN_BACKEND_VK_API TargetTable final {
     Numbers                                                   numbers_{};
 
     Device device_{};
-    Limits limits_{};
+    const DeviceFacts* facts_{ nullptr };
     Report report_{};
     Park   park_{};
     /// The reusable wanted description `ensureLocked` fills (guarded by `map_mutex_`): its shape vectors keep their

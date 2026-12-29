@@ -78,6 +78,18 @@ TEST(VkWindowSurfaceTest, AWindowedSurfaceSuppliesItsOwnExtentAndAnImageCountIns
     EXPECT_EQ(shape.format.format, VK_FORMAT_B8G8R8A8_SRGB);
 }
 
+TEST(VkWindowSurfaceTest, TheSurfaceTransformTravelsInTheResolvedShape)
+{
+    VkSurfaceCapabilitiesKHR capabilities = allowedCapabilities();
+    capabilities.currentTransform        = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR;
+    const VkSurfaceFormatKHR formats[]   = { sRGBPair() };
+
+    const SurfaceSwapchain shape = surfaceSwapchain(capabilities, formats, 0U, 0U);
+
+    ASSERT_TRUE(shape.ok());
+    EXPECT_EQ(shape.transform, VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR);
+}
+
 TEST(VkWindowSurfaceTest, ThePreferredSrgbPairWinsOverTheFirstEntryAndAFirstEntryStillWins)
 {
     const VkSurfaceCapabilitiesKHR capabilities = allowedCapabilities();

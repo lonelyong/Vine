@@ -60,6 +60,9 @@ struct FrameRecording {
     /// Whether this frame OWES the surface a picture: set with the acquire (which is the promise a present keeps), and
     /// NOT cleared by the give-back - see `giveBackWindowImage` and `unrunOutcome`.
     bool picture_owed{ false };
+    /// Whether the requested window lost its surface during this frame's acquire; the frame answers
+    /// `PresentOutcome::Lost` even when no image was acquired.
+    bool window_lost{ false };
     /// A pass lost its target claim this frame (see TargetTable::Claims): the conflict episode stays open.
     bool claim_refused{ false };
     /// A pass was left out for a reason that has already been reported (the "nothing I can run" sentence would repeat it).
@@ -143,7 +146,7 @@ struct FrameRecording {
      */
     vn::graphics::PresentOutcome unrunOutcome() const noexcept
     {
-        return picture_owed ? vn::graphics::PresentOutcome::Lost : vn::graphics::PresentOutcome::Skipped;
+        return (picture_owed || window_lost) ? vn::graphics::PresentOutcome::Lost : vn::graphics::PresentOutcome::Skipped;
     }
 
     /** @brief Answers whether an earlier pass of THIS frame wrote the off-screen @p target. */
@@ -172,6 +175,7 @@ struct FrameRecording {
         window_acquired = false;
         window_refused  = false;
         picture_owed    = false;
+        window_lost     = false;
         claim_refused   = false;
         refused_pass    = false;
         window_written  = false;

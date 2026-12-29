@@ -2732,3 +2732,134 @@ TEST(BrepStudioTest, ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocu
 
     std::filesystem::remove(path, ignored);
 }
+
+namespace
+{
+
+vn::sptr<const vn::brep::Assembly> makeManyBodyBoxAssembly(const std::size_t body_count)
+{
+    vn::models::Box box(2.0f, 2.0f, 2.0f);
+    box.setName(vn::String::fromUtf8("shared box shape"));
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(box);
+    if (shape == nullptr) {
+        return {};
+    }
+    std::vector<vn::sptr<const vn::brep::Body>> bodies;
+    bodies.reserve(body_count);
+    for (std::size_t index = 0u; index < body_count; ++index) {
+        const vn::sptr<const vn::brep::Body> body =
+          vn::brep::makeBody(vn::brep::BodyId(static_cast<std::uint64_t>(index + 1u)), shape);
+        if (body == nullptr) {
+            return {};
+        }
+        bodies.push_back(body);
+    }
+    const auto part = vn::make_shared<vn::brep::Part>(vn::brep::PartId(1u), vn::String::fromUtf8("many bodies"),
+                                                      std::move(bodies));
+    vn::brep::Occurrence instance;
+    instance.id     = vn::brep::OccurrenceId(1u);
+    instance.name   = vn::String::fromUtf8("instance");
+    instance.target = part->id();
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("assembly"), std::vector<vn::brep::Occurrence>{ instance });
+    return vn::make_shared<vn::brep::Assembly>(
+      root->id(), std::vector<vn::sptr<const vn::brep::AssemblyDefinition>>{ root },
+      std::vector<vn::sptr<const vn::brep::Part>>{ part });
+}
+
+std::vector<const vn::models::Mesh*> bodyChunkMeshes(const vn::brep::TessellatedAssembly& display,
+                                                     const vn::brep::PartId part, const vn::brep::BodyId body)
+{
+    std::vector<const vn::models::Mesh*> meshes;
+    for (const vn::brep::AssemblyBodyRecord& record : display.topology->bodies()) {
+        if (record.part != part || record.body != body) {
+            continue;
+        }
+        for (const std::uint32_t entry : record.entries) {
+            if (entry < display.model->meshes().size()) {
+                meshes.push_back(display.model->meshes()[entry].mesh.get());
+            }
+        }
+        break;
+    }
+    return meshes;
+}
+
+} // namespace
+
+TEST(BrepStudioTest, DocumentSizesTessellationCacheToInstalledAssemblyBodiesBeyondDefaultCapacity)
+{
+    constexpr std::size_t kBodyCount = 66u;
+    const vn::sptr<const vn::brep::Assembly> assembly = makeManyBodyBoxAssembly(kBodyCount);
+    if (assembly == nullptr) {
+        GTEST_SKIP() << "a solid needs the backend";
+    }
+    vn::brep::TessellationOptions options;
+    options.edges = false;
+    const auto display = vn::brep::tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    BrepDocument document(vn::String::fromUtf8("cache document"), assembly, display, options);
+    ASSERT_EQ(document.bodyCount(), kBodyCount);
+
+    const vn::sptr<const vn::brep::TessellatedAssembly> before = document.sharedDisplay();
+    const vn::brep::BodyId edited_body(34u);
+    const vn::brep::ElementId face =
+      document.assembly()->parts()[0]->body(edited_body)->topology().element(vn::brep::ElementKind::Face, 0u);
+    const kit::AssemblyEditResult edited = document.deleteFaces(
+      vn::brep::PartId(1u), edited_body, std::span<const vn::brep::ElementId>(&face, 1u));
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    const vn::sptr<const vn::brep::TessellatedAssembly> after = document.sharedDisplay();
+    ASSERT_NE(after.get(), nullptr);
+
+    for (std::size_t index = 0u; index < kBodyCount; ++index) {
+        const vn::brep::BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+        const auto before_meshes = bodyChunkMeshes(*before, vn::brep::PartId(1u), body_id);
+        const auto after_meshes  = bodyChunkMeshes(*after, vn::brep::PartId(1u), body_id);
+        if (body_id == edited_body) {
+            EXPECT_NE(after_meshes, before_meshes) << "the edited body is the one cache miss";
+        }
+        else {
+            EXPECT_EQ(after_meshes, before_meshes)
+              << "a document sized to its installed assembly retains and reuses every unchanged body beyond 64";
+        }
+    }
+}
+
+TEST(BrepStudioTest, DocumentEditReusesUnchangedBodiesForFirstMiddleAndLastEdits)
+{
+    constexpr std::size_t kBodyCount = 3u;
+    const vn::sptr<const vn::brep::Assembly> assembly = makeManyBodyBoxAssembly(kBodyCount);
+    if (assembly == nullptr) {
+        GTEST_SKIP() << "a solid needs the backend";
+    }
+    vn::brep::TessellationOptions options;
+    options.edges = false;
+    const auto display = vn::brep::tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    BrepDocument document(vn::String::fromUtf8("edit cache"), assembly, display, options);
+    ASSERT_EQ(document.bodyCount(), kBodyCount);
+
+    for (const vn::brep::BodyId target : { vn::brep::BodyId(1u), vn::brep::BodyId(2u), vn::brep::BodyId(3u) }) {
+        const vn::sptr<const vn::brep::TessellatedAssembly> before = document.sharedDisplay();
+        const vn::rptr<const vn::brep::Body> target_body = document.assembly()->parts()[0]->body(target);
+        ASSERT_NE(target_body, nullptr);
+        const vn::brep::ElementId face = target_body->topology().element(vn::brep::ElementKind::Face, 0u);
+        const kit::AssemblyEditResult edited = document.deleteFaces(
+          vn::brep::PartId(1u), target, std::span<const vn::brep::ElementId>(&face, 1u));
+        ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+        const vn::sptr<const vn::brep::TessellatedAssembly> after = document.sharedDisplay();
+        ASSERT_NE(after.get(), nullptr);
+        for (std::size_t index = 0u; index < kBodyCount; ++index) {
+            const vn::brep::BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+            const auto before_meshes = bodyChunkMeshes(*before, vn::brep::PartId(1u), body_id);
+            const auto after_meshes  = bodyChunkMeshes(*after, vn::brep::PartId(1u), body_id);
+            if (body_id == target) {
+                EXPECT_NE(after_meshes, before_meshes);
+            }
+            else {
+                EXPECT_EQ(after_meshes, before_meshes)
+                  << "editing a first, middle or last body keeps every unchanged body cached";
+            }
+        }
+    }
+}

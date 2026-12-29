@@ -42,10 +42,8 @@ Device::copyImageToHost(ReadbackStaging& staging, VkImage image, VkImageAspectFl
 
     const StagingRunResult run = impl->runStaging(staging);
     if (!run.ran()) {
-        // The mechanism hands back the VkResults so the session-level fact is classified where every other queue call
-        // is (see noteDeviceLost); the read itself answers Failed like any other failed transfer.
-        (void)impl->noteDeviceLost(run.submit, "vkQueueSubmit");
-        (void)impl->noteDeviceLost(run.wait, "vkWaitForFences");
+        // The transient submission was classified by DeviceQueue's one loss recorder; the read itself answers Failed
+        // like any other failed transfer.
         return std::nullopt;
     }
     return staging.bytes();

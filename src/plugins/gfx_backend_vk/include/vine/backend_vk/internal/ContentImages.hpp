@@ -14,12 +14,16 @@
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/Texture.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
+class ContentUploadBatches;
+
 struct BarrierTally;
+struct DeviceFacts;
 
 /**
  * @brief Gets the format features a sampled texture image needs: sampling it and copying bytes into it.
@@ -112,6 +116,7 @@ class VN_BACKEND_VK_API ContentImages final {
     struct TextureView {
         VkImageView                 view{ VK_NULL_HANDLE }; ///< The image's view, or the 1x1 stand-in.
         std::shared_ptr<const void> owner{};                ///< The entry to keep; empty when no view was served.
+        ResourceToken               token{};                ///< Device-scoped generation token of that view.
     };
 
     /**
@@ -163,66 +168,19 @@ class VN_BACKEND_VK_API ContentImages final {
      */
     [[nodiscard]] bool create(const VolkDeviceTable& table,
                               VkDevice               device,
-                              VkPhysicalDevice       physical,
                               MemoryAllocator&       allocator,
+                              const DeviceFacts&     facts,
+                              ResourceTokens&        tokens,
                               const ContentLock::Lock& held);
 
     /** @brief Destroys every image, view, sampler and staging buffer this cache owns (idempotent). */
     void destroy() noexcept;
 
-    /**
-     * @brief Sets the largest anisotropy factor the device honours (1 = filtering is unavailable).
-     *
-     * @details
-     * - `Sampler::anisotropy` is a request and this is the limit it is clamped to, which is also what the
-     *   capabilities report as `max_anisotropy`: a sampler built above it is an invalid create, and answering a
-     *   quality setting with silence is worse than answering it with the device's best.
-     *
-     * @param max_anisotropy The device's `maxSamplerAnisotropy`, or 1 when the feature is not enabled.
-     * @param held            The content lock proof (the caller holds the caches' lock).
-     */
-    void setMaxAnisotropy(float max_anisotropy, const ContentLock::Lock& held) noexcept;
+    /** @brief Explicit owner-local test override for the sampler state count (see Device::limitSamplerCountForTest). */
+    void overrideMaxSamplerCountForTest(std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept;
 
-    /**
-     * @brief Sets the largest LOD bias the device honours (see `Capabilities::limits.max_sampler_lod_bias`).
-     *
-     * @details
-     * - `Sampler::lod_bias` is a request and this is the limit it is clamped to: Vulkan requires
-     *   `|mipLodBias| <= maxSamplerLodBias` (`VUID-VkSamplerCreateInfo-mipLodBias-01069`), so a legal host value
-     *   above the device's answer would be a spec-invalid create - the same clamp-not-refuse rule `anisotropy` follows.
-     *
-     * @param max_lod_bias The device's `maxSamplerLodBias` (never negative; 0 clamps every bias to 0).
-     * @param held         The content lock proof (the caller holds the caches' lock).
-     */
-    void setMaxSamplerLodBias(float max_lod_bias, const ContentLock::Lock& held) noexcept;
-
-    /**
-     * @brief Sets how many distinct sampler states the device can hold at once (0 = unstated, which refuses nothing).
-     *
-     * @details
-     * - ONE DEVICE SAMPLER PER DISTINCT VALUE is this cache's design, and the spec's own note on
-     *   `maxSamplerAllocationCount` says exceeding it is undefined behaviour - so the cache refuses the state that
-     *   would be the (N+1)th instead of handing the driver a create it is not obliged to answer. The slot keeps its
-     *   default sampler and the refusal names both numbers.
-     *
-     * @param max_samplers The device's `maxSamplerAllocationCount`, or 0 before the device answered.
-     * @param held         The content lock proof (the caller holds the caches' lock).
-     */
-    void setMaxSamplerCount(std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept;
-
-    /**
-     * @brief States whether the device enabled `samplerMirrorClampToEdge` (see @ref samplerFor).
-     *
-     * @details
-     * - `VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE` is optional in Vulkan 1.2/1.3: it is legal only when the
-     *   feature is enabled (`VUID-VkSamplerCreateInfo-addressModeU-01079`). `DeviceLifecycle` asks the chosen device
-     *   once, enables the feature when it offers it, and tells this cache; a sampler requesting the mode on a device
-     *   without it is refused by name rather than handed to `vkCreateSampler`.
-     *
-     * @param enabled Whether the feature is enabled for this device.
-     * @param held    The content lock proof (the caller holds the caches' lock).
-     */
-    void setSamplerMirrorClampToEdge(bool enabled, const ContentLock::Lock& held) noexcept;
+    /** @brief Explicit owner-local test override for the MirrorClampToEdge feature (device-free tests only). */
+    void overrideSamplerMirrorClampToEdgeForTest(bool enabled, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Sets the largest texture side the device creates (0 = unstated, which refuses nothing).
@@ -317,6 +275,12 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param held  The content lock proof (the caller holds the caches' lock).
      */
     void batchAbandoned(BatchId batch, const ContentLock::Lock& held) noexcept;
+
+    /** @brief Marks a batch REFUSED before the queue admitted it: staging is destroyed immediately. */
+    void batchRefused(BatchId batch, const ContentLock::Lock& held) noexcept;
+
+    /** @brief Marks a batch UNPROVEN (accepted submit, failed wait): staging is quarantined under the coordinator. */
+    void batchUnproven(BatchId batch, const ContentLock::Lock& held, ContentUploadBatches& coordinator) noexcept;
 
     /**
      * @brief Gets whether a copy has been recorded into a command buffer that has not been waited for yet.
@@ -472,7 +436,13 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param why     Receives the reason when no sampler can be served, or null to ignore.
      * @return The sampler, or `VK_NULL_HANDLE` when it could not be created or was refused (see @p why).
      */
-    [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why = nullptr);
+    [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler,
+                                       const ContentLock::Lock&     held,
+                                       vn::String*                  why   = nullptr,
+                                       ResourceToken*               token = nullptr);
+
+    /** @brief Gets the generation token of the stand-in sampler. */
+    [[nodiscard]] ResourceToken standInSamplerToken(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Creates and uploads the 1x1 white 2D and cube stand-in images on first use.
@@ -512,6 +482,9 @@ class VN_BACKEND_VK_API ContentImages final {
      */
     VkImageView standInView(const ContentLock::Lock& held) const noexcept;
 
+    /** @brief Gets the generation token of the 2D stand-in view. */
+    [[nodiscard]] ResourceToken standInViewToken(const ContentLock::Lock& held) const noexcept;
+
     /**
      * @brief Gets the 1x1x6 cube stand-in a cube-sampled BaseColor slot binds when its map is absent.
      *
@@ -519,6 +492,9 @@ class VN_BACKEND_VK_API ContentImages final {
      * @return The cube view, or `VK_NULL_HANDLE` before the stand-in was built.
      */
     VkImageView standInCubeView(const ContentLock::Lock& held) const noexcept;
+
+    /** @brief Gets the generation token of the cube stand-in view. */
+    [[nodiscard]] ResourceToken standInCubeViewToken(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Gets the sampler the stand-in and absent slots are read with.

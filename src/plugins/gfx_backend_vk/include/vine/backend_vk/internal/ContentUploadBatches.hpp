@@ -1,0 +1,139 @@
+#pragma once
+
+#include <vine/backend_vk/backend_vk_global.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <unordered_set>
+#include <vector>
+
+#include <vine/backend_vk/internal/ContentBatch.hpp>
+#include <vine/backend_vk/internal/ContentLock.hpp>
+
+VN_BACKEND_VK_NS_BEGIN
+
+/**
+ * @brief What one upload batch's submission proved (F8 / N10).
+ *
+ * @details
+ * - `Completed`: the queue accepted the submit and its fence proved completion; staging returns to reuse.
+ * - `Refused`: the queue admitted nothing; the command buffer never ran, so staging is safe to destroy/reuse.
+ * - `Unproven`: the queue accepted the submit but its fence wait did not prove completion; staging may still be read
+ *   by the GPU and is quarantined under the coordinator/device beyond driver teardown.
+ */
+enum class ContentBatchVerdict : std::uint8_t
+{
+    Completed,
+    Refused,
+    Unproven,
+};
+
+class ContentUploadBatches;
+
+/**
+ * @brief A move-only borrowing handle for one driver's upload batch (see `ContentUploadBatches`).
+ *
+ * @details
+ * - Destruction closes the batch and abandons any pending work that was never submitted; `close` is idempotent.
+ * - It borrows its coordinator and must be destroyed before the coordinator (`ContentCaches`) is destroyed.
+ */
+class ContentBatchHandle final {
+  public:
+    ContentBatchHandle() noexcept = default;
+    ContentBatchHandle(const ContentBatchHandle&)            = delete;
+    ContentBatchHandle& operator=(const ContentBatchHandle&) = delete;
+    ContentBatchHandle(ContentBatchHandle&& other) noexcept;
+    ContentBatchHandle& operator=(ContentBatchHandle&& other) noexcept;
+    ~ContentBatchHandle();
+
+  public:
+    /** @brief Gets the batch id, or 0 when this handle is empty/closed. */
+    ContentBatchId id() const noexcept
+    {
+        return owner_ != nullptr ? id_ : 0U;
+    }
+
+    /** @brief Answers whether this handle owns a live batch. */
+    bool valid() const noexcept
+    {
+        return owner_ != nullptr && id_ != 0U;
+    }
+
+  private:
+    friend class ContentUploadBatches;
+    ContentBatchHandle(ContentUploadBatches* owner, ContentBatchId id) noexcept
+      : owner_(owner)
+      , id_(id)
+    {
+    }
+
+    ContentUploadBatches* owner_{ nullptr };
+    ContentBatchId        id_{ 0 };
+};
+
+/**
+ * @brief The sole owner of `ContentBatchId` minting and each driver's upload-batch lifecycle (F8 / N10).
+ *
+ * @details
+ * - Participants (`ContentImages`, `ContentGeometry`/`StreamCache`) keep their own pending entries, staging books and
+ *   publication rules; this coordinator only mints ids, holds the open-batch table, fans one verdict out to every
+ *   participant exactly once, and owns `Unproven` staging quarantined beyond driver teardown.
+ * - `ContentCaches` owns this object and the one `ContentLock`; `finish`/`abandon`/`hasPending` receive the caller's
+ *   lock proof, while the handle's destructor reaches `closeFromHandle`, which takes that same lock once.
+ */
+class VN_BACKEND_VK_API ContentUploadBatches final {
+  public:
+    struct Participants {
+        using Finish = std::function<void(ContentBatchId, ContentBatchVerdict, const ContentLock::Lock&, ContentUploadBatches&)>;
+        using Abandon = std::function<void(ContentBatchId, const ContentLock::Lock&)>;
+        using Close = std::function<void(ContentBatchId, const ContentLock::Lock&)>;
+        using HasPending = std::function<bool(ContentBatchId, const ContentLock::Lock&)>;
+
+        Finish     finish{};
+        Abandon    abandon{};
+        Close      close{};
+        HasPending has_pending{};
+    };
+
+  public:
+    explicit ContentUploadBatches(ContentLock& lock) noexcept;
+    ~ContentUploadBatches();
+
+    ContentUploadBatches(const ContentUploadBatches&)            = delete;
+    ContentUploadBatches& operator=(const ContentUploadBatches&) = delete;
+
+  public:
+    /** @brief Registers the upload participants (call before opening batches). */
+    void setParticipants(Participants participants);
+
+    /** @brief Mints a new batch id and returns its borrowing RAII handle (called under the content lock). */
+    [[nodiscard]] ContentBatchHandle open() noexcept;
+
+    /** @brief Fans one verdict out to every participant and owns any `Unproven` cleanup handed to quarantine. */
+    void finish(ContentBatchId batch, ContentBatchVerdict verdict, const ContentLock::Lock& held) noexcept;
+
+    /** @brief Pre-submit abandon path for the batch (the command buffer was never submitted). */
+    void abandon(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
+
+    /** @brief Takes ownership of staging cleanup that must survive driver/scratch teardown until device teardown. */
+    void quarantine(std::function<void()> release);
+
+    /** @brief Answers whether any participant still has pending upload work for @p batch. */
+    bool hasPending(ContentBatchId batch, const ContentLock::Lock& held) const noexcept;
+
+    /** @brief Releases all quarantined staging cleanup and forgets open batches (device teardown). */
+    void destroy() noexcept;
+
+  private:
+    friend class ContentBatchHandle;
+
+    void closeFromHandle(ContentBatchId batch) noexcept;
+
+    ContentLock&                        lock_;
+    Participants                        participants_{};
+    ContentBatchId                      next_{ 1U };
+    std::unordered_set<ContentBatchId>  open_{};
+    std::vector<std::function<void()>>  quarantine_{};
+};
+
+VN_BACKEND_VK_NS_END

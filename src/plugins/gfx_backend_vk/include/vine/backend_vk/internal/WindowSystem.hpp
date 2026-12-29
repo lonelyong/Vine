@@ -8,6 +8,7 @@
 #include <volk.h>
 
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/WindowConnection.hpp>
 #include <vine/windowing/NativeWindowHandle.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -83,11 +84,11 @@ class VN_BACKEND_VK_API WindowSystem final {
      *
      * @param instance The instance the surface belongs to.
      * @param window   The window to create the surface for (must be valid).
-     * @param surface  Receives the surface (`VK_NULL_HANDLE` on failure).
+     * @param surface  Receives the surface and its connection lease on success (empty on failure).
      * @param why      Receives the reason when it cannot be created, or null.
      * @return true when @p surface exists.
      */
-    [[nodiscard]] bool createSurface(VkInstance instance, vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why);
+    [[nodiscard]] bool createSurface(VkInstance instance, vn::windowing::NativeWindowHandle window, WindowSurface& surface, vn::String* why);
 
   private:
     struct Impl;

@@ -16,6 +16,7 @@
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/PassTarget.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/MaterialDescription.hpp>
 #include <vine/graphics/ProgramVariant.hpp>
@@ -45,6 +46,7 @@ VN_BACKEND_VK_NS_BEGIN
  */
 struct ShadowSource {
     VkImageView     view{ VK_NULL_HANDLE };       ///< The map's depth view, bound at set 0 binding 7.
+    ResourceToken   view_token{};                 ///< Generation token of that view.
     bool            has_view_projection{ false }; ///< Whether the producer published how to read the map.
     vn::math::Mat4d view_projection{};            ///< Light clip <- world, in the SDK's clip convention.
     vn::graphics::LightId light{};                 ///< Whose map it is (a `LightId`; null = not a map).
@@ -145,9 +147,11 @@ class FrameHead final {
      * @brief One texture slot as the head resolved it: the view and the sampler it is read with.
      */
     struct SlotBinding {
-        VkImageView view{ VK_NULL_HANDLE }; ///< The uploaded image's view, or the 1x1 stand-in.
-        VkSampler   sampler{ VK_NULL_HANDLE };
-        bool        present{ false }; ///< Whether the material really names this slot (the shading's bit).
+        VkImageView   view{ VK_NULL_HANDLE }; ///< The uploaded image's view, or the 1x1 stand-in.
+        VkSampler     sampler{ VK_NULL_HANDLE };
+        ResourceToken view_token{};
+        ResourceToken sampler_token{};
+        bool          present{ false }; ///< Whether the material really names this slot (the shading's bit).
     };
 
     /// The sentinel of `DrawPlan::material_entry` for a full-screen plan (it names no material slots).
@@ -189,6 +193,21 @@ class FrameHead final {
      * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `VertexBinding`): two channels of one arena share ONE uploaded
      *   buffer and differ only where they start, so a `VkBuffer` alone cannot say what this draw reads.
      */
+    struct GeometryBinding {
+        const void*  upload{ nullptr };      ///< Shared stream entry identity (plan-sharing key).
+        VkBuffer     buffer{ VK_NULL_HANDLE };
+        VkDeviceSize offset{ 0 };
+        std::uint32_t vertex_count{ 0 };
+
+        bool keyEquals(const GeometryBinding& other) const noexcept
+        {
+            return upload == other.upload && offset == other.offset && vertex_count == other.vertex_count;
+        }
+    };
+
+    /// Sentinel geometry-plan index for a full-screen plan.
+    static constexpr std::uint32_t kNoGeometryPlan = std::numeric_limits<std::uint32_t>::max();
+
     struct DrawPlan {
         /**
          * @brief Where one vertex-input binding reads: the shared upload and the byte offset this channel starts at.
@@ -207,12 +226,15 @@ class FrameHead final {
         /// The content call's payload (empty for a full-screen packet).
         std::uint32_t                       material_entry{ kNoMaterial }; ///< Index into FrameHead::materials(); kNoMaterial for full-screen.
         vn::graphics::ProgramVariant         variant{};  ///< What the program was compiled under.
-        std::vector<VertexBinding>           vertex_streams{}; ///< The geometry's non-empty channels, in binding order.
+        /// Index into this head's shared GeometryPlan table (see geometryPlan()).
+        std::uint32_t                        geometry_plan{ kNoGeometryPlan };
         std::uint32_t                        vertex_count{ 0 };
         VkBuffer                             instance_buffer{ VK_NULL_HANDLE }; ///< The LAST binding, or null.
+        VkDeviceSize                         instance_offset{ 0 };              ///< Byte offset of the instance slice in its arena block.
         VkBuffer                             index_buffer{ VK_NULL_HANDLE };    ///< This command's primitive, or null.
+        VkDeviceSize                         index_offset{ 0 };                 ///< Byte offset of the index slice in its arena block.
         std::uint32_t                        index_count{ 0 };
-        std::uint32_t                        first_index{ 0 }; ///< Where this primitive starts in the shared index upload.
+        std::uint32_t                        first_index{ 0 }; ///< Where this primitive starts in the bound index slice.
 
         /// A full-screen packet's imported textures, in declaration order (see ContentPlanner::resolveImports): an
         /// absent entry is one the cache could not serve, and its binding samples the stand-in. The capacity is the
@@ -230,13 +252,27 @@ class FrameHead final {
             color_attachments = 0;
             material_entry    = kNoMaterial;
             variant           = {};
+            geometry_plan     = kNoGeometryPlan;
             vertex_count      = 0;
             instance_buffer   = VK_NULL_HANDLE;
+            instance_offset   = 0;
             index_buffer      = VK_NULL_HANDLE;
+            index_offset      = 0;
             index_count       = 0;
             first_index       = 0;
             imports           = {};
             import_count      = 0U;
+        }
+    };
+
+    /// One shared vertex-stream plan resolved once per geometry recipe per frame.
+    struct GeometryPlan {
+        std::vector<GeometryBinding>         bindings{};               ///< Key + source facts.
+        std::vector<DrawPlan::VertexBinding> vertex_streams{};         ///< Binding list consumed by the recorder.
+
+        void clear() noexcept
+        {
+            bindings.clear();
             vertex_streams.clear();
         }
     };
@@ -436,6 +472,65 @@ class FrameHead final {
     }
 
     /**
+     * @brief Resolves @p bindings to one shared geometry plan index for this frame.
+     *
+     * @details
+     * - Any two commands whose geometry channels resolve to the same live upload slices share one plan and one
+     *   vertex-stream vector; only a distinct recipe builds a new plan. Storage is retained across frames.
+     */
+    std::uint32_t geometryPlanFor(const std::span<const GeometryBinding> bindings) noexcept
+    {
+        for (std::uint32_t index = 0; index < geometry_plan_count_; ++index) {
+            const GeometryPlan& existing = geometry_plans_[index];
+            if (existing.bindings.size() != bindings.size()) {
+                continue;
+            }
+            bool same = true;
+            for (std::size_t i = 0; i < bindings.size(); ++i) {
+                if (!existing.bindings[i].keyEquals(bindings[i])) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                ++geometry_plan_reuses_;
+                return index;
+            }
+        }
+        if (geometry_plan_count_ == geometry_plans_.size()) {
+            geometry_plans_.resize(geometry_plans_.size() + 1U);
+            ++storage_grows_;
+        }
+        GeometryPlan& plan = geometry_plans_[geometry_plan_count_++];
+        plan.bindings.assign(bindings.begin(), bindings.end());
+        plan.vertex_streams.clear();
+        plan.vertex_streams.reserve(bindings.size());
+        for (const GeometryBinding& binding : bindings) {
+            plan.vertex_streams.push_back(DrawPlan::VertexBinding{ binding.buffer, binding.offset });
+        }
+        ++geometry_plan_builds_;
+        return static_cast<std::uint32_t>(geometry_plan_count_ - 1U);
+    }
+
+    /** @brief Gets one resolved geometry plan of this frame (valid until the next beginFrame). */
+    const GeometryPlan& geometryPlan(std::uint32_t index) const noexcept
+    {
+        return geometry_plans_[index];
+    }
+
+    /** @brief Gets geometry plans BUILT over this head's lifetime (a distinct recipe per frame). */
+    std::uint64_t geometryPlanBuilds() const noexcept
+    {
+        return geometry_plan_builds_;
+    }
+
+    /** @brief Gets geometry plan USES that reused an existing plan of the current frame. */
+    std::uint64_t geometryPlanReuses() const noexcept
+    {
+        return geometry_plan_reuses_;
+    }
+
+    /**
      * @brief Gets how many times the reusable storage had to GROW (a warm-up count, not a per-frame one).
      *
      * @details
@@ -518,11 +613,19 @@ class FrameHead final {
             slot.clear();
         }
         materials_.clear();
+        for (std::uint32_t index = 0; index < geometry_plan_count_; ++index) {
+            geometry_plans_[index].clear();
+        }
+        geometry_plan_count_ = 0;
         used_                  = 0;
         stand_in_view          = VK_NULL_HANDLE;
         stand_in_cube_view     = VK_NULL_HANDLE;
         stand_in_sampler       = VK_NULL_HANDLE;
         shadow_sampler         = VK_NULL_HANDLE;
+        stand_in_view_token    = {};
+        stand_in_cube_view_token = {};
+        stand_in_sampler_token = {};
+        shadow_sampler_token   = {};
         texture_facts_resolved = false;
         shadow_sampler_refusal.clear();
     }
@@ -536,9 +639,14 @@ class FrameHead final {
     VkImageView stand_in_cube_view{ VK_NULL_HANDLE };
     /// The sampler the stand-in is read with (it also serves a full-screen packet's source attachments).
     VkSampler stand_in_sampler{ VK_NULL_HANDLE };
+    /// Generation tokens of the resolved views/samplers above.
+    ResourceToken stand_in_view_token{};
+    ResourceToken stand_in_cube_view_token{};
+    ResourceToken stand_in_sampler_token{};
     /// The sampler a shadow map is read with; null when the image cache has none (the recorder falls back to the
     /// pair above).
     VkSampler shadow_sampler{ VK_NULL_HANDLE };
+    ResourceToken shadow_sampler_token{};
     /// Whether the frame-level texture facts above have been resolved for this head (see
     /// ContentPlanner::resolveTextures): the stand-ins, their sampler and the shadow sampler are the same for every
     /// packet of one frame, so they are asked of the cache once per head, not once per draw packet.
@@ -548,6 +656,10 @@ class FrameHead final {
     vn::String shadow_sampler_refusal{};
 
   private:
+    std::vector<GeometryPlan> geometry_plans_{}; ///< Shared per-frame vertex-stream plans, reused across frames.
+    std::uint32_t         geometry_plan_count_{ 0 };
+    std::uint64_t         geometry_plan_builds_{ 0 };
+    std::uint64_t         geometry_plan_reuses_{ 0 };
     std::vector<Pass>     passes_{};            ///< Slots, reused across frames (see beginPass).
     std::vector<Material> materials_{};         ///< Frame-resolved materials, reused across frames (see addMaterial).
     std::size_t           used_{ 0 };           ///< Passes resolved since beginFrame.

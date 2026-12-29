@@ -78,6 +78,9 @@ constexpr std::size_t kExtractionElementsPerTask = 128u;
 
 namespace {
 
+using detail::FaceChunkBuild;
+using detail::FacePlacement;
+
 /**
  * @brief Serializes OCCT tessellation across threads.
  *
@@ -129,211 +132,6 @@ class OcctProgress final : public Message_ProgressIndicator {
     vn::progress::ProgressScope& stage_;
     double                       reported_{ 0.0 };
 };
-
-/**
- * @brief Appends one normal per node of @p triangulation, in the solid's own space.
- *
- * @details
- * - Normals stored in the triangulation are used when present; otherwise the surface normal at the node's UV
- *   coordinate is estimated, and a face without UV nodes falls back to the average of its incident triangles.
- * - Each direction is oriented to the winding of the triangles that actually render around it, so a coarse triangle
- *   or an imported normal block cannot shade opposite to its own face.
- * - A reversed face flips the block it appended, because its triangulation carries the surface's own orientation.
- *
- * @param face          The face the triangulation belongs to.
- * @param triangulation The face's triangulation, one node per entry of the block.
- * @param location      Placement of the triangulation inside the solid.
- * @param normals       Output array; the face's block is appended at its end.
- * @param incident      Reusable per-node accumulation scratch; resized to the face's node count and overwritten.
- */
-void appendFaceNormals(const TopoDS_Face&                     face,
-                       const Handle(Poly_Triangulation) &      triangulation,
-                       const TopLoc_Location&                 location,
-                       vn::models::Vec3fArray&               normals,
-                       std::vector<gp_XYZ>&                  incident)
-{
-    const std::size_t block_begin = normals.size();
-    const int         node_count  = triangulation->NbNodes();
-    const gp_Trsf     transformation = location.Transformation();
-    const bool        mirrored       = transformation.VectorialPart().Determinant() < 0.0;
-
-    const auto append_direction = [&](const gp_Dir& direction) {
-        gp_Dir placed = direction;
-        placed.Transform(transformation);
-        if (mirrored) {
-            placed.Reverse(); // a reflection reverses the surface orientation as well as its vectors
-        }
-        normals.emplace_back(static_cast<float>(placed.X()), static_cast<float>(placed.Y()), static_cast<float>(placed.Z()));
-    };
-
-    // Sum the unit normals of the triangles around each node in one pass, so a large triangle does not outweigh a
-    // small one; the sums also give the winding direction each node normal must agree with.
-    incident.assign(static_cast<std::size_t>(node_count), gp_XYZ(0.0, 0.0, 0.0));
-    for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
-        int first  = 0;
-        int second = 0;
-        int third  = 0;
-        triangulation->Triangle(triangle_index).Get(first, second, third);
-
-        const gp_XYZ edge_a = triangulation->Node(second).Coord() - triangulation->Node(first).Coord();
-        const gp_XYZ edge_b = triangulation->Node(third).Coord() - triangulation->Node(second).Coord();
-        const gp_XYZ cross  = edge_a ^ edge_b;
-
-        const double length = cross.Modulus();
-        if (length <= Precision::Confusion()) {
-            continue;
-        }
-        const gp_XYZ unit = cross / length;
-        incident[static_cast<std::size_t>(first - 1)] += unit;
-        incident[static_cast<std::size_t>(second - 1)] += unit;
-        incident[static_cast<std::size_t>(third - 1)] += unit;
-    }
-
-    if (triangulation->HasNormals()) {
-        for (int node = 1; node <= node_count; ++node) {
-            gp_Dir       direction = triangulation->Normal(node);
-            const gp_XYZ& sum      = incident[static_cast<std::size_t>(node - 1)];
-            if (sum.Modulus() > Precision::Confusion() && direction.XYZ().Dot(sum) < 0.0) {
-                direction.Reverse();
-            }
-            append_direction(direction);
-        }
-    }
-    else {
-        // The face's location is cleared first: BRep_Tool::Surface wants the surface the face lies on, and the
-        // placement is applied to the normal through @p location afterwards.
-        const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(face.Located(TopLoc_Location{})));
-
-        for (int node = 1; node <= node_count; ++node) {
-            gp_Dir estimated;
-
-            // NormEstim answers 0 (D1), 1 (quasi-singular D2 estimate) or >= 2 (undefined): only the first two carry a
-            // usable direction, and a failed status leaves `estimated` untouched.
-            const bool has_estimate =
-              !surface.IsNull() && triangulation->HasUVNodes() &&
-              GeomLib::NormEstim(surface, triangulation->UVNode(node), Precision::Confusion(), estimated) <= 1;
-            const gp_XYZ& sum = incident[static_cast<std::size_t>(node - 1)];
-
-            if (has_estimate) {
-                if (sum.Modulus() > Precision::Confusion() && estimated.XYZ().Dot(sum) < 0.0) {
-                    estimated.Reverse();
-                }
-                append_direction(estimated);
-                continue;
-            }
-
-            if (sum.Modulus() > Precision::Confusion()) {
-                estimated.SetCoord(sum.X(), sum.Y(), sum.Z());
-                append_direction(estimated);
-            }
-            else {
-                // A degenerate corner still needs a unit normal: +Z is as good as any and keeps the array in step
-                // with the positions.
-                append_direction(gp_Dir(0.0, 0.0, 1.0));
-            }
-        }
-    }
-
-    if (face.Orientation() == TopAbs_REVERSED) {
-        for (std::size_t index = block_begin; index < normals.size(); ++index) {
-            normals[index] = -normals[index];
-        }
-    }
-}
-
-/**
- * @brief One extraction task's reusable buffers: avoids a heap allocation per face across a chunk.
- *
- * @details
- * - `block` is cleared and refilled for every face (its vector capacities are kept), and `incident` is the normal
- *   accumulation scratch `appendFaceNormals` overwrites. A large model has hundreds of thousands of faces, so
- *   allocating four vectors per face was a visible part of the extraction cost.
- */
-struct FaceExtractionScratch {
-    detail::FaceTriangulation block;
-    std::vector<gp_XYZ>       incident;
-};
-
-/**
- * @brief Refills @p block with one meshed face's triangulation, in the solid's own space.
- *
- * @details
- * - A read-only walk over the meshed shape: the triangulation is already attached to the face, so several faces
- *   are extracted concurrently; `scratch` is this task's own reusable storage.
- *
- * @param face            Face whose triangulation the mesher produced.
- * @param compute_normals Whether one normal per vertex is produced.
- * @param deflection      Linear deflection the mesh was produced with, in model units.
- * @param scratch         Reusable buffers; @ref FaceExtractionScratch::block holds the answer on true.
- * @return true when the face holds triangles and the block was filled.
- */
-[[nodiscard]] bool extractFaceInto(const TopoDS_Face& face, bool compute_normals, const double deflection, FaceExtractionScratch& scratch)
-{
-    detail::FaceTriangulation& block = scratch.block;
-    block.positions.clear();
-    block.indices.clear();
-    block.normals.clear();
-
-    TopLoc_Location location;
-    const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(face, location);
-    if (triangulation.IsNull()) {
-        return false; // a face the mesher could not triangulate contributes nothing
-    }
-    if (triangulation->NbTriangles() == 0) {
-        return false; // no triangle means no drawable face: an empty block would make an invalid mesh
-    }
-    (void)detail::sanitizeFaceTriangulation(face, triangulation, deflection);
-
-    block.positions.reserve(static_cast<std::size_t>(triangulation->NbNodes()));
-    block.indices.reserve(static_cast<std::size_t>(triangulation->NbTriangles()) * 3u);
-
-    for (int node = 1; node <= triangulation->NbNodes(); ++node) {
-        gp_Pnt vertex = triangulation->Node(node);
-        vertex.Transform(location.Transformation());
-        block.positions.emplace_back(static_cast<float>(vertex.X()), static_cast<float>(vertex.Y()), static_cast<float>(vertex.Z()));
-    }
-
-    for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
-        int first  = 0;
-        int second = 0;
-        int third  = 0;
-        triangulation->Triangle(triangle_index).Get(first, second, third);
-
-        if (face.Orientation() == TopAbs_REVERSED) {
-            std::swap(first, second); // the winding follows the face, not the surface
-        }
-
-        block.indices.push_back(static_cast<std::uint32_t>(first - 1));
-        block.indices.push_back(static_cast<std::uint32_t>(second - 1));
-        block.indices.push_back(static_cast<std::uint32_t>(third - 1));
-    }
-
-    if (compute_normals) {
-        appendFaceNormals(face, triangulation, location, block.normals, scratch.incident);
-    }
-    return true;
-}
-
-/**
- * @brief Copies one meshed face's triangulation into a block, in the solid's own space.
- *
- * @details
- * - The per-face owning form for callers that keep every block; the chunk path uses `extractFaceInto` with one
- *   reusable scratch so a large body does not allocate per face.
- *
- * @param face            Face whose triangulation the mesher produced.
- * @param compute_normals Whether one normal per vertex is produced.
- * @param deflection      Linear deflection the mesh was produced with, in model units.
- * @return The face's positions, zero-based indices and, when requested, normals; empty when the face holds no triangle.
- */
-[[nodiscard]] std::optional<detail::FaceTriangulation> extractFace(const TopoDS_Face& face, bool compute_normals, const double deflection)
-{
-    FaceExtractionScratch scratch;
-    if (!extractFaceInto(face, compute_normals, deflection, scratch)) {
-        return std::nullopt;
-    }
-    return std::move(scratch.block);
-}
 
 /**
  * @brief Runs OCCT's incremental mesher over the solid with the options' tolerances.
@@ -442,6 +240,7 @@ void runExtractionTasks(std::size_t task_count, Task&& task,
  * - OCCT meshes the faces in parallel (`IMeshTools_Parameters::InParallel`), but the extraction that follows is ours.
  *   After `Perform()` the triangulations are attached to the read-only shape, so face ranges are independent tasks.
  * - Results land in per-face slots and are compacted in face order, so the blocks and their order match a serial walk.
+ * - One extraction scratch is reused across the faces of a task; only the face's own block moves into its slot.
  *
  * @param faces           Faces of the meshed shape, in face order.
  * @param compute_normals Whether one normal per vertex is produced.
@@ -454,16 +253,22 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
 {
     std::vector<std::optional<detail::FaceTriangulation>> slots(faces.size());
     const std::size_t task_count = (faces.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
-    runExtractionTasks(task_count, [&](const std::size_t task_index) {
-        const std::size_t begin = task_index * kExtractionElementsPerTask;
-        const std::size_t end   = std::min(begin + kExtractionElementsPerTask, faces.size());
-        for (std::size_t face_index = begin; face_index < end; ++face_index) {
-            if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
-                return;
+    runExtractionTasks(
+        task_count,
+        [&](const std::size_t task_index) {
+            const std::size_t             begin = task_index * kExtractionElementsPerTask;
+            const std::size_t             end   = std::min(begin + kExtractionElementsPerTask, faces.size());
+            detail::FaceExtractionScratch scratch;
+            for (std::size_t face_index = begin; face_index < end; ++face_index) {
+                if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
+                    return;
+                }
+                if (detail::extractFaceInto(faces[face_index], compute_normals, deflection, scratch)) {
+                    slots[face_index] = std::move(scratch.block);
+                }
             }
-            slots[face_index] = extractFace(faces[face_index], compute_normals, deflection);
-        }
-    }, cancel_scope);
+        },
+        cancel_scope);
 
     std::vector<detail::FaceTriangulation> blocks;
     blocks.reserve(faces.size());
@@ -774,80 +579,52 @@ std::vector<std::uint32_t> spatialElementOrder(const std::vector<std::uint32_t>&
 }
 
 /**
- * @brief A face chunk under construction: bounded contiguous buffers plus each face's output slot.
- */
-struct FaceChunkBuild {
-    std::vector<std::uint32_t> face_indices;  ///< Faces in this chunk in face order.
-    vn::models::Vec3fArray     positions;     ///< Chunk-so-far positions, pre-sized to the exact count.
-    vn::models::UInt32Array    indices;       ///< Chunk-so-far triangle indices.
-    vn::models::Vec3fArray     normals;       ///< Chunk-so-far normals; empty when normals were not requested.
-    std::vector<std::optional<ElementSpan>> spans; ///< One output slot per face in this chunk.
-};
-
-/**
- * @brief Where one tessellated face lands in its chunk's buffers.
- */
-struct FacePlacement {
-    std::uint32_t chunk_index{ 0xFFFFFFFFu };
-    std::uint32_t position_base{ 0 };
-    std::uint32_t index_base{ 0 };
-    std::uint32_t normal_base{ 0 };
-    std::uint32_t first_triangle{ 0 };
-};
-
-/**
  * @brief Runs one chunked-extraction task over positions [@p begin, @p end) of @p chunk.
+ *
+ * @details
+ * - The face was sanitized once in the sizing pass under the same body lock; this fill trusts it and writes directly
+ *   into the pre-sized chunk buffers at each face's placement offsets. Only the per-task normal-accumulation scratch
+ *   remains. A planned/actual node or triangle count mismatch sets @p fill_failed so the body extraction fails
+ *   instead of leaving zero-filled triangles in a chunk.
  *
  * @param faces          Solid faces in face order.
  * @param chunk          Chunk being filled; its vectors are pre-sized.
  * @param placements     Per-face landing coordinates.
  * @param face_bounds    Per-face bounds measured while planning the chunks; span bounds reuse them.
  * @param compute_normals Whether normals are produced.
- * @param deflection      Linear deflection the mesh was produced with, in model units.
  * @param begin          First face-slot position in the chunk.
  * @param end            One past the last face-slot position.
+ * @param fill_failed    Shared failure flag set when a face no longer matches its plan.
  * @param cancel_scope   Optional cancellation scope polled between faces.
  */
-void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
-                        FaceChunkBuild&                 chunk,
-                        const std::vector<FacePlacement>& placements,
+void fillFaceChunkRange(const std::vector<TopoDS_Face>&              faces,
+                        FaceChunkBuild&                              chunk,
+                        const std::vector<FacePlacement>&            placements,
                         const std::vector<vn::geom::spatial::Aabbf>& face_bounds,
-                        bool                            compute_normals,
-                        const double                    deflection,
-                        std::size_t                     begin,
-                        std::size_t                     end,
-                        const vn::progress::ProgressScope* cancel_scope = nullptr)
+                        bool                                         compute_normals,
+                        std::size_t                                  begin,
+                        std::size_t                                  end,
+                        std::atomic<bool>&                           fill_failed,
+                        const vn::progress::ProgressScope*           cancel_scope = nullptr)
 {
-    FaceExtractionScratch scratch;
+    std::vector<gp_XYZ> incident;
     for (std::size_t slot = begin; slot < end; ++slot) {
-        if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
+        if (fill_failed.load(std::memory_order_acquire) || (cancel_scope != nullptr && cancel_scope->isCancelled())) {
             return;
         }
         const std::uint32_t face_index = chunk.face_indices[slot];
         const FacePlacement& placement = placements[face_index];
-        if (!extractFaceInto(faces[face_index], compute_normals, deflection, scratch)) {
-            continue;
-        }
-        const detail::FaceTriangulation& block = scratch.block;
-        if (block.positions.empty() || block.indices.empty()) {
-            continue;
-        }
-
-        std::copy(block.positions.begin(), block.positions.end(), chunk.positions.begin() + placement.position_base);
-        for (std::size_t corner = 0u; corner < block.indices.size(); ++corner) {
-            chunk.indices[placement.index_base + corner] =
-              placement.position_base + block.indices[corner];
-        }
-        if (compute_normals && block.normals.size() == block.positions.size()) {
-            std::copy(block.normals.begin(), block.normals.end(), chunk.normals.begin() + placement.normal_base);
+        if (!detail::fillFaceChunkSlot(faces[face_index], compute_normals, chunk, placement, incident)) {
+            fill_failed.store(true, std::memory_order_release);
+            return;
         }
 
         ElementSpan span;
-        span.entry          = placement.chunk_index;
-        span.first_ordinal  = placement.first_triangle;
-        span.count          = static_cast<std::uint32_t>(block.indices.size() / 3u);
-        span.bounds         = face_bounds[face_index];
-        chunk.spans[slot]   = span;
+        span.entry         = placement.chunk_index;
+        span.first_ordinal = placement.first_triangle;
+        span.count         = placement.triangle_count;
+        span.bounds        = face_bounds[face_index];
+        chunk.spans[slot]  = span;
     }
 }
 
@@ -921,36 +698,30 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 vn::progress::ProgressScope sizes_stage(faces_stage.next(0.10), {}, 1.0);
                 const std::size_t sizes_task_count =
                   (faces.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
-                runExtractionTasks(sizes_task_count, [&](const std::size_t task_index) {
-                    const std::size_t begin = task_index * kExtractionElementsPerTask;
-                    const std::size_t end   = std::min(begin + kExtractionElementsPerTask, faces.size());
-                    for (std::size_t face_index = begin; face_index < end; ++face_index) {
-                        if (sizes_stage.isCancelled()) {
-                            return;
+                runExtractionTasks(
+                    sizes_task_count,
+                    [&](const std::size_t task_index) {
+                        const std::size_t           begin = task_index * kExtractionElementsPerTask;
+                        const std::size_t           end   = std::min(begin + kExtractionElementsPerTask, faces.size());
+                        detail::FaceSanitizeScratch sanitize_scratch;
+                        for (std::size_t face_index = begin; face_index < end; ++face_index) {
+                            if (sizes_stage.isCancelled()) {
+                                return;
+                            }
+                            std::uint32_t            node_count     = 0u;
+                            std::uint32_t            triangle_count = 0u;
+                            vn::geom::spatial::Aabbf bounds         = vn::geom::spatial::Aabbf::empty();
+                            // Repair any uninitialized OCCT mesher slot BEFORE the bounds and chunk plan read the nodes:
+                            // the repaired coordinates keep both the per-face span bounds and the chunked vertex data sane.
+                            if (!detail::measureFaceForChunk(faces[face_index], options.deflection, sanitize_scratch, node_count, triangle_count, bounds)) {
+                                continue;
+                            }
+                            sizes[face_index].nodes     = node_count;
+                            sizes[face_index].triangles = triangle_count;
+                            face_bounds[face_index]     = bounds;
                         }
-                        TopLoc_Location location;
-                        const Handle(Poly_Triangulation) triangulation =
-                          BRep_Tool::Triangulation(faces[face_index], location);
-                        if (triangulation.IsNull() || triangulation->NbTriangles() <= 0) {
-                            continue;
-                        }
-                        // Repair any uninitialized OCCT mesher slot BEFORE the bounds and chunk plan read the nodes:
-                        // the repaired coordinates keep both the per-face span bounds and the chunked vertex data sane.
-                        (void)detail::sanitizeFaceTriangulation(faces[face_index], triangulation, options.deflection);
-                        sizes[face_index].nodes     = static_cast<std::uint32_t>(triangulation->NbNodes());
-                        sizes[face_index].triangles = static_cast<std::uint32_t>(triangulation->NbTriangles());
-                        vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
-                        const gp_Trsf transformation    = location.Transformation();
-                        for (int node = 1; node <= triangulation->NbNodes(); ++node) {
-                            gp_Pnt point = triangulation->Node(node);
-                            point.Transform(transformation);
-                            bounds.expandBy(vn::math::Vec3f(static_cast<float>(point.X()),
-                                                            static_cast<float>(point.Y()),
-                                                            static_cast<float>(point.Z())));
-                        }
-                        face_bounds[face_index] = bounds;
-                    }
-                }, &sizes_stage);
+                    },
+                    &sizes_stage);
                 if (sizes_stage.isCancelled() || faces_stage.isCancelled()) {
                     return false;
                 }
@@ -1014,6 +785,8 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 placement.index_base     = chunk_triangles * 3u;
                 placement.normal_base    = chunk_positions;
                 placement.first_triangle = chunk_first_triangle;
+                placement.node_count     = size.nodes;
+                placement.triangle_count = size.triangles;
                 placements[face_index]   = placement;
 
                 FaceChunkBuild& chunk = chunks.back();
@@ -1042,12 +815,20 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                     }
                 }
                 vn::progress::ProgressScope extract_stage(faces_stage.next(0.35), {}, 1.0);
+                std::atomic<bool>           fill_failed{ false };
                 runExtractionTasks(chunk_tasks.size(), [&](const std::size_t task_index) {
                     const FaceChunkTask& task = chunk_tasks[task_index];
-                    fillFaceChunkRange(faces, chunks[task.chunk_index], placements, face_bounds, options.compute_normals,
-                                       options.deflection, task.begin, task.end, &extract_stage);
+                    fillFaceChunkRange(faces,
+                                       chunks[task.chunk_index],
+                                       placements,
+                                       face_bounds,
+                                       options.compute_normals,
+                                       task.begin,
+                                       task.end,
+                                       fill_failed,
+                                       &extract_stage);
                 }, &extract_stage);
-                if (extract_stage.isCancelled() || faces_stage.isCancelled()) {
+                if (fill_failed.load(std::memory_order_acquire) || extract_stage.isCancelled() || faces_stage.isCancelled()) {
                     return false;
                 }
                 extract_stage.complete();
@@ -1285,13 +1066,29 @@ struct TessellationCache::Impl {
         BodyTessellation          data;
     };
 
-    struct StoredEntry {
-        Entry                             entry;
-        std::list<const Body*>::iterator order_it;
+    struct Key {
+        vn::brep::PartId part{};
+        vn::brep::BodyId body{};
+
+        friend bool operator==(const Key&, const Key&) noexcept = default;
     };
 
-    std::unordered_map<const Body*, StoredEntry> entries;
-    std::list<const Body*>                       lru; ///< Front is most recently used; back is evicted first.
+    struct KeyHash {
+        std::size_t operator()(const Key& key) const noexcept
+        {
+            return std::hash<std::uint64_t>{}(key.part.value()) ^
+                   (std::hash<std::uint64_t>{}(key.body.value()) * 0x9e3779b97f4a7c15ULL);
+        }
+    };
+
+    struct StoredEntry {
+        Entry                        entry;
+        std::list<Key>::iterator     order_it;
+    };
+
+    /// Keyed by (stable PartId, BodyId) so a new revision replaces the old entry without cross-part collisions.
+    std::unordered_map<Key, StoredEntry, KeyHash> entries;
+    std::list<Key>                                lru; ///< Front is most recently used; back is evicted first.
 #endif
 
     /// Drops least-recently-used entries until the capacity bound holds.
@@ -1299,7 +1096,7 @@ struct TessellationCache::Impl {
     {
 #if defined(VN_BREP_HAS_OCCT)
         while (entries.size() > capacity && !lru.empty()) {
-            const Body* victim = lru.back();
+            const Key victim = lru.back();
             lru.pop_back();
             entries.erase(victim);
         }
@@ -1381,6 +1178,7 @@ bool sameOptions(const TessellationOptions& left, const TessellationOptions& rig
 
 /// One validated body projection ready to be stored in the cache.
 struct RetainedBody {
+    vn::brep::PartId     part{};
     vn::sptr<const Body> body;
     BodyTessellation     data;
 };
@@ -1511,7 +1309,7 @@ std::optional<RetainedBody> retainedBodyData(const Assembly& assembly, const Ass
     if (!rebase(data.edge_records) || !elementSpansFit(data.edge_records, data.entries, false)) {
         return std::nullopt;
     }
-    return RetainedBody{ source_body, std::move(data) };
+    return RetainedBody{ record.part, source_body, std::move(data) };
 }
 
 } // namespace
@@ -1528,6 +1326,7 @@ class TessellationCacheAccess {
      * @return true on a cache hit.
      */
     static bool lookup(TessellationCache& cache,
+                       const vn::brep::PartId part,
                        const Body&    body,
                        const TessellationOptions& options,
                        BodyTessellation&  out)
@@ -1537,8 +1336,9 @@ class TessellationCacheAccess {
         }
         auto&                              impl = *cache.impl_;
         const std::lock_guard<std::mutex>  lock(impl.mutex);
-        const auto                         found = impl.entries.find(&body);
-        if (found == impl.entries.end() || !sameOptions(found->second.entry.options, options)) {
+        const auto                         found = impl.entries.find(TessellationCache::Impl::Key{ part, body.id() });
+        if (found == impl.entries.end() || found->second.entry.body.get() != &body ||
+            !sameOptions(found->second.entry.options, options)) {
             return false;
         }
         impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
@@ -1559,6 +1359,7 @@ class TessellationCacheAccess {
      * @param data    Body projection data; copied by an lvalue caller, moved by an rvalue caller.
      */
     static void store(TessellationCache& cache,
+                      const vn::brep::PartId part,
                       const vn::sptr<const Body>& body,
                       const TessellationOptions& options,
                       BodyTessellation data)
@@ -1571,9 +1372,10 @@ class TessellationCacheAccess {
         if (impl.capacity == 0u) {
             return;
         }
-        const Body* const key   = body.get();
-        const auto        found = impl.entries.find(key);
+        const TessellationCache::Impl::Key key{ part, body->id() };
+        const auto                         found = impl.entries.find(key);
         if (found != impl.entries.end()) {
+            // Same stable id: a new revision (or new options) replaces the superseded entry in place.
             found->second.entry = TessellationCache::Impl::Entry{ body, options, std::move(data) };
             impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
             return;
@@ -1616,7 +1418,7 @@ void TessellationCache::retain(const Assembly& assembly, const TessellatedAssemb
     }
     std::reverse(pending.begin(), pending.end());
     for (RetainedBody& item : pending) {
-        TessellationCacheAccess::store(*this, item.body, options, std::move(item.data));
+        TessellationCacheAccess::store(*this, item.part, item.body, options, std::move(item.data));
     }
 #else
     (void)assembly;
@@ -1728,6 +1530,10 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
 
     const std::span<const vn::models::Model::Entry> entries = model.meshes();
     std::vector<bool>                               owned_entry(entries.size(), false);
+    // Membership stamps let each body's face/edge records check their absolute ElementSpan::entry in O(1);
+    // 0 means "not in the current body", and each body gets a fresh non-zero stamp.
+    std::vector<std::uint32_t> entry_member(entries.size(), 0u);
+    std::uint32_t              body_marker = 0u;
     // Body records are stored by ascending part/body id. Precompute each part's flattened entry list once so the
     // per-node check below is a lookup instead of an O(nodes x bodies) scan with a temporary allocation per node.
     std::vector<std::pair<PartId, std::vector<std::uint32_t>>> entries_by_part;
@@ -1746,22 +1552,24 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
             !body.topology_map->matchesModel(model)) {
             return false;
         }
+        ++body_marker;
         for (const std::uint32_t entry : body.entries) {
             if (entry >= entries.size() || entries[entry].mesh == nullptr || owned_entry[entry]) {
                 return false;
             }
-            owned_entry[entry] = true;
+            owned_entry[entry]  = true;
+            entry_member[entry] = body_marker;
         }
-        const auto owns_entry = [&body](const std::uint32_t entry) {
-            return std::find(body.entries.begin(), body.entries.end(), entry) != body.entries.end();
+        const auto belongs_to_body = [&entry_member, body_marker](const std::uint32_t entry) {
+            return entry < entry_member.size() && entry_member[entry] == body_marker;
         };
         for (const ElementRecord& record : body.topology_map->faces()) {
-            if (record.span.has_value() && !owns_entry(record.span->entry)) {
+            if (record.span.has_value() && !belongs_to_body(record.span->entry)) {
                 return false;
             }
         }
         for (const ElementRecord& record : body.topology_map->edges()) {
-            if (record.span.has_value() && !owns_entry(record.span->entry)) {
+            if (record.span.has_value() && !belongs_to_body(record.span->entry)) {
                 return false;
             }
         }
@@ -1968,7 +1776,7 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                 BodyTessellation body_tessellation;
                 bool             cached = false;
                 if (cache != nullptr) {
-                    cached = TessellationCacheAccess::lookup(*cache, body, options, body_tessellation);
+                    cached = TessellationCacheAccess::lookup(*cache, part.id(), body, options, body_tessellation);
                 }
                 if (cached) {
                     body_progress.complete();
@@ -1987,7 +1795,7 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                         return {}; // the source topology table does not describe this shape revision
                     }
                     if (cache != nullptr) {
-                        TessellationCacheAccess::store(*cache, body_pointer, options, body_tessellation);
+                        TessellationCacheAccess::store(*cache, part.id(), body_pointer, options, body_tessellation);
                     }
                 }
 

@@ -16,6 +16,7 @@ namespace detail
 {
 
 class DrawListMemo;
+class DerivedStreamCache;
 
 /**
  * @brief Returns the process-wide empty command list (one allocation for "nothing to draw").
@@ -59,7 +60,7 @@ class ScenePublisher final
      *
      * @param scene The scene whose authored side this reads; it owns this object and outlives it.
      */
-    explicit ScenePublisher(vn::graphics::Scene& scene) noexcept;
+    explicit ScenePublisher(vn::graphics::Scene& scene);
     ~ScenePublisher();
 
     ScenePublisher(const ScenePublisher&)            = delete;
@@ -143,6 +144,17 @@ class ScenePublisher final
     /** @brief Gets how many times the graph was baked (the graph half of a collection). */
     std::uint64_t bakeCount() const noexcept;
 
+    /** @brief Gets the scene-owned shared derived-geometry cache (bounds, lazy triangle/segment BVHs). */
+    DerivedStreamCache& derivedCache() const noexcept;
+
+    /**
+     * @brief Gets the derived cache behind @p scene, or null when @p scene has none.
+     *
+     * @param scene Scene to inspect.
+     * @return Borrowed cache pointer; valid while @p scene lives.
+     */
+    static DerivedStreamCache* cacheOf(const vn::graphics::Scene& scene) noexcept;
+
   private:
     /**
      * @brief Builds (once per epoch) and box-refreshes the rows a collection reads, and returns them.
@@ -198,6 +210,9 @@ class ScenePublisher final
 
     // Token of the content frame currently open, 0 = none (no memoising).
     std::uint64_t content_frame_ = 0;
+    // The scene-owned shared derived-geometry cache: local bounds and lazy triangle/segment BVHs keyed by exact
+    // validated stream identity. It is derived state, so it lives with the publisher and dies with the scene.
+    std::unique_ptr<DerivedStreamCache> derived_cache_;
     // The collected lists of the views in use (one per view), reused while the publication's revision does not change
     // and dropped when nothing asked for them in the previous frame. Keyed by the publication, not by a second epoch:
     // the snapshot's own versions are what say a list is stale (see snapshot()).

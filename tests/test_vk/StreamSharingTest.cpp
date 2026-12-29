@@ -37,6 +37,7 @@
 #include <vine/graphics/ShaderProgram.hpp>
 
 #include <vine/backend_vk/internal/ContentGeometry.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
@@ -704,7 +705,7 @@ TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
     vn::backend_vk::ContentLock content_lock;
     vn::backend_vk::ContentGeometry geometry;
     const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, held));
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, vn::backend_vk::DeviceFacts{}, held));
 
     const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(
         std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
@@ -784,7 +785,7 @@ TEST(VkResidencyTest, ReleasingABufferCancelsItsPendingStreamCopy)
     vn::backend_vk::ContentLock content_lock;
     vn::backend_vk::ContentGeometry geometry;
     const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, held));
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, vn::backend_vk::DeviceFacts{}, held));
 
     const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(
         std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
@@ -846,7 +847,7 @@ TEST(VkResidencyTest, AStreamBatchBookIsReusedAcrossFramesAndDroppedByCloseBatch
     vn::backend_vk::ContentLock             content_lock;
     vn::backend_vk::ContentGeometry         geometry;
     const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, held));
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, vn::backend_vk::DeviceFacts{}, held));
 
     const auto make_shape = [] {
         auto shape = vn::make_shared<Geometry>();

@@ -3,14 +3,17 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
-#include <limits>
-#include <vector>
+#include <utility>
 
 #include <volk.h>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/DeviceQueue.hpp>
 #include <vine/backend_vk/internal/ImageResource.hpp>
+#include <vine/backend_vk/internal/PresentationDevice.hpp>
+#include <vine/backend_vk/internal/Swapchain.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
+#include <vine/backend_vk/internal/WindowConnection.hpp>
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 
@@ -19,393 +22,113 @@ VN_BACKEND_VK_NS_BEGIN
 namespace
 {
 
-/// @brief The depth format every window target uses (the same D24 the off-screen targets use).
 constexpr VkFormat kDepthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
-
-/// @brief How long an acquire waits for the presentation engine before the frame is skipped (see WindowTarget::acquire).
 constexpr std::uint64_t kAcquireTimeoutNanoseconds = 1'000'000'000ULL;
 
 } // namespace
 
 struct WindowTarget::Impl {
-    WindowDevice device{};
-    bool         attached{ false };
-    bool         detached{ false };
-    /// The window this target presents through, with the API that may interpret it (see NativeWindowHandle).
+    WindowSystem*       window_system{ nullptr };
+    PresentationDevice* presentation{ nullptr };
     vn::windowing::NativeWindowHandle handle{};
 
-    /// The device's window-system services: the connection a surface is created on (borrowed, never closed here).
-    WindowSystem* window_system{ nullptr };
-    VkInstance    instance{ VK_NULL_HANDLE };
-    VkSurfaceKHR  surface{ VK_NULL_HANDLE };
+    // Declared before swapchain so reverse member destruction destroys swapchain first (through the destructor body).
+    WindowSurface surface{};
+    Swapchain     swapchain{};
+    VkInstance    instance_{ VK_NULL_HANDLE };
 
-    VkSwapchainKHR swapchain{ VK_NULL_HANDLE };
-    VkFormat       format{ VK_FORMAT_UNDEFINED };
-    VkColorSpaceKHR color_space{ VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
-    VkExtent2D     extent{ 64U, 64U };
-    /// The pipeline compatibility cached with the chain's format: `compatibility()` answers a borrowed value, and
-    /// PassTarget reads it per claimed pass, so a rebuild refreshes this value instead of rebuilding vectors per pass.
-    RenderPassCompatibility compatibility{};
-    int            requested_width{ 0 };
-    int            requested_height{ 0 };
-    bool           needs_recreate{ false };
-    /// True once an acquire or present answered `VK_ERROR_DEVICE_LOST`: the session is over, and no swapchain can
-    /// fix it (see WindowTarget::deviceLost).
-    bool           device_lost{ false };
-
-    std::vector<VkImage>     images;
-    std::vector<VkImageView> views;
-
-    VkImage       depth{ VK_NULL_HANDLE };
-    MemorySlice   depth_memory{};
-    VkImageView   depth_view{ VK_NULL_HANDLE };
-
-    /// The layout each swapchain image is in, indexed like @ref images (see WindowTarget::beginPass): `Undefined` on its
-    /// first use, `Present` once it has been presented, the colour attachment layout in between. PER IMAGE because the
-    /// presentation engine hands out a different one each frame, and "never used yet" is not a fact about the target.
-    std::vector<ImageLayout> image_layouts;
-    /// The layout the shared depth image is in: `Undefined` on its first use, a depth attachment afterwards.
-    ImageLayout depth_layout{ ImageLayout::Undefined };
-
-    VkSemaphore image_available{ VK_NULL_HANDLE };
-    /// ONE PRESENT-WAIT SEMAPHORE PER SWAPCHAIN IMAGE, indexed by the acquired image (see renderFinishedOfAcquiredImage).
-    ///
-    /// @note
-    /// - WHY NOT ONE: `vkQueuePresentKHR` keeps the semaphore until the presentation engine is done with the image, and
-    ///   an image may be presented and NOT re-acquired for several frames. Signalling one semaphore again before that
-    ///   is a reuse the spec forbids (VUID-vkQueueSubmit-pSignalSemaphores-00067), which the validation layer reports
-    ///   as "may still be in use by VkSwapchainKHR" - measured in the app. One per image makes each signal happen only
-    ///   after that image's previous present has been consumed by the next acquire.
-    std::vector<VkSemaphore> render_finished;
+    bool              attached{ false };
+    bool              detached{ true };
+    PresentationState state{ PresentationState::Detached };
+    int               requested_width{ 0 };
+    int               requested_height{ 0 };
+    bool              pending_rebuild_after_present{ false };
 
     std::uint32_t image_index{ 0U };
     bool          image_acquired{ false };
-    /// True between @ref beginPass and @ref endPass in the file's own terms: it records whether a rendering instance is
-    /// open, so the pair cannot close one that was never opened (see WindowTarget::beginPass' guard).
     bool          pass_open{ false };
 
-    /** @brief Gets the present-wait semaphore of the image acquired NOW (`VK_NULL_HANDLE` when none is). */
-    VkSemaphore renderFinishedOfAcquiredImage() const noexcept
+    /** @brief Releases the swapchain and the surface binding; false when a refused wait-idle leaves them owned. */
+    [[nodiscard]] bool releaseBinding() noexcept
     {
-        return image_acquired && image_index < render_finished.size() ? render_finished[image_index] : VK_NULL_HANDLE;
-    }
-
-    /** @brief Refreshes the cached compatibility from the current swapchain format (see @ref compatibility). */
-    void refreshCompatibility()
-    {
-        using vn::graphics::RenderTarget;
-        compatibility.color_formats.assign(1U, RenderTarget::ColorFormat::RGBA8);
-        compatibility.device_color_formats.assign(1U, DeviceFormat{ static_cast<std::uint32_t>(format) });
-        compatibility.depth_format        = RenderTarget::DepthFormat::D24;
-        compatibility.device_depth_format = DeviceFormat{ static_cast<std::uint32_t>(kDepthFormat) };
-        compatibility.samples             = 1U;
-    }
-
-    /** @brief Creates the swapchain's views, depth image and layout bookkeeping for the current images. */
-    [[nodiscard]] bool createSwapchainObjects(vn::String* why)
-    {
-        // EVERY IMAGE STARTS UNDEFINED: a swapchain image nobody has presented is in `UNDEFINED` on its first use, and
-        // which one the presentation engine hands out next is its choice - so the record is per image (see beginPass).
-        image_layouts.assign(images.size(), ImageLayout::Undefined);
-        depth_layout = ImageLayout::Undefined;
-        views.resize(images.size(), VK_NULL_HANDLE);
-
-        // THE ACQUIRE SEMAPHORE IS REBUILT WITH THE CHAIN, AND THAT IS THE REPAIR FOR AN ABANDONED FRAME: `abandonFrame`
-        // gives the acquired image back without presenting it, so the signal `vkAcquireNextImageKHR` left on this
-        // semaphore is never consumed - and the next acquire requires an UNSIGNALLED one
-        // (VUID-vkAcquireNextImageKHR-semaphore-01286). Every path here ran after `destroySwapchainWhenIdle`, so nothing
-        // waits on the old object and destroying it is legal.
-        if (image_available != VK_NULL_HANDLE) {
-            device.table->vkDestroySemaphore(device.device, image_available, nullptr);
-            image_available = VK_NULL_HANDLE;
-        }
-        {
-            VkSemaphoreCreateInfo acquire_info{};
-            acquire_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-            if (device.table->vkCreateSemaphore(device.device, &acquire_info, nullptr, &image_available) != VK_SUCCESS) {
-                image_available = VK_NULL_HANDLE;
-                if (why != nullptr) {
-                    *why = vn::String(u8"vk: the window's acquire semaphore could not be created");
-                }
+        if (swapchain.exists() || swapchain.imageCount() > 0U) {
+            if (presentation == nullptr || !presentation->destroySwapchain(swapchain)) {
                 return false;
             }
         }
-        for (std::size_t index = 0; index < images.size(); ++index) {
-            detail::ImageViewSpec view_spec{};
-            view_spec.image  = images[index];
-            view_spec.format = format;
-            if (!detail::createImageView(*device.table, device.device, view_spec, views[index])) {
-                if (why != nullptr) {
-                    *why = vn::String(u8"vk: a swapchain image view could not be created");
-                }
-                return false;
-            }
-        }
-
-        // ONE PRESENT-WAIT SEMAPHORE PER IMAGE (see render_finished): created with the images they belong to, so a
-        // rebuilt swapchain (a resize) gets a fresh set and nothing names a semaphore the presentation engine holds.
-        VkSemaphoreCreateInfo semaphore_info{};
-        semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-        render_finished.assign(images.size(), VK_NULL_HANDLE);
-        for (std::size_t index = 0; index < images.size(); ++index) {
-            if (device.table->vkCreateSemaphore(device.device, &semaphore_info, nullptr, &render_finished[index]) != VK_SUCCESS) {
-                render_finished[index] = VK_NULL_HANDLE;
-                if (why != nullptr) {
-                    *why = vn::String(u8"vk: the window's present semaphores could not be created");
-                }
-                return false;
-            }
-        }
-
-        // THE DEPTH IMAGE: one image shared by every swapchain image (the first pass of every frame clears it).
-        detail::ImageSpec depth_spec{};
-        depth_spec.width   = extent.width;
-        depth_spec.height  = extent.height;
-        depth_spec.format  = kDepthFormat;
-        depth_spec.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        const detail::ImageCreateError depth_creation =
-            detail::createImage(*device.table, device.device, *device.allocator, depth_spec, depth, depth_memory);
-        if (depth_creation != detail::ImageCreateError::None) {
-            if (why != nullptr) {
-                if (depth_creation == detail::ImageCreateError::CreateFailed) {
-                    *why = vn::String(u8"vk: the window's depth image could not be created");
-                }
-                else if (depth_creation == detail::ImageCreateError::MemoryRefused) {
-                    *why = vn::String(u8"vk: the pool could not serve the window's depth image");
-                }
-                else {
-                    *why = vn::String(u8"vk: the window's depth image memory could not be bound");
-                }
-            }
-            return false;
-        }
-
-        detail::ImageViewSpec depth_view_spec{};
-        depth_view_spec.image  = depth;
-        depth_view_spec.format = kDepthFormat;
-        depth_view_spec.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-        if (!detail::createImageView(*device.table, device.device, depth_view_spec, depth_view)) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the window's depth view could not be created");
-            }
-            return false;
-        }
-
-        // NO RENDER PASS AND NO FRAMEBUFFER: a window pass states these attachments on the command buffer (see
-        // beginPass). The formats a pipeline is built for come from `compatibility()`, not from a structure.
-        return true;
-    }
-
-    /**
-     * @brief Ends the queue's use of the swapchain, then destroys it (idempotent).
-     *
-     * @details
-     * - THE WAIT IS THE POINT: a submitted batch still refers to the swapchain and to its per-image present
-     *   semaphores, so destroying either while the queue holds them is undefined behaviour - validation says so by
-     *   name (`VUID-vkDestroySemaphore-semaphore-05149`, found by moving a window onto a new handle).
-     * - Every teardown goes through this, never through destroySwapchain(): a host verb and a session teardown are
-     *   both moments when frames may be in flight, and `createSwapchain` needs the same idle before it replaces the
-     *   chain. The wait costs one stall per window move / resize / shutdown - never a steady frame.
-     */
-    void destroySwapchainWhenIdle() noexcept
-    {
-        // NOTHING THE QUEUE CAN STILL NAME, SO NOTHING TO STAND IT DOWN FOR: a target that lost its chain outright (a
-        // rebuild that failed) is in that state every frame until the pool serves it again, and waiting for a device
-        // that is already idle would put a stall on each retry (see WindowTarget::acquire).
-        const bool holds_nothing = swapchain == VK_NULL_HANDLE && depth == VK_NULL_HANDLE && depth_view == VK_NULL_HANDLE &&
-                                   views.empty() && render_finished.empty();
-        if (!holds_nothing && device.device != VK_NULL_HANDLE && device.table != nullptr) {
-            (void)device.table->vkDeviceWaitIdle(device.device);
-        }
-        destroySwapchain();
-    }
-
-    /** @brief Destroys the swapchain and everything hanging off it (idempotent).
-     *
-     * @warning The caller has proved the queue names none of it (see destroySwapchainWhenIdle).
-     */
-    void destroySwapchain() noexcept
-    {
-        // THE CHAIN IS OWED FROM HERE ON (`G4`): this is the ONE function that removes a chain, so the
-        // flag that says "a build is due" is raised HERE rather than by each caller - `acquire` reads it to decide
-        // whether to rebuild, and a caller that raised it by hand could forget, leaving a target with no chain and
-        // nothing asking for one. Only a complete build (see createSwapchain) clears it.
-        needs_recreate = true;
-        if (device.device != VK_NULL_HANDLE && device.table != nullptr) {
-            detail::destroyImageView(*device.table, device.device, depth_view);
-            detail::destroyImage(*device.table, device.device, *device.allocator, depth, depth_memory);
-            for (VkImageView& view : views) {
-                detail::destroyImageView(*device.table, device.device, view);
-            }
-            views.clear();
-            for (const VkSemaphore semaphore : render_finished) {
-                if (semaphore != VK_NULL_HANDLE) {
-                    device.table->vkDestroySemaphore(device.device, semaphore, nullptr);
-                }
-            }
-            render_finished.clear();
-            if (swapchain != VK_NULL_HANDLE) {
-                device.table->vkDestroySwapchainKHR(device.device, swapchain, nullptr);
-                swapchain = VK_NULL_HANDLE;
-            }
-            images.clear();
-            image_layouts.clear();
-            depth_layout = ImageLayout::Undefined;
-        }
+        surface = WindowSurface{};
         image_acquired = false;
+        pass_open = false;
+        pending_rebuild_after_present = false;
+        return true;
     }
 
-    /** @brief Creates (or recreates) the swapchain from the surface's current capabilities. */
-    [[nodiscard]] bool createSwapchain(vn::String* why)
+    /** @brief Builds the swapchain the target owes, destroying any previous chain after wait-idle first. */
+    [[nodiscard]] bool buildSwapchain(vn::String* why)
     {
-        if (!attached || detached || surface == VK_NULL_HANDLE || device.device == VK_NULL_HANDLE) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the window target has no surface or device to build a swapchain on");
+        image_acquired = false;
+        pass_open = false;
+        if (swapchain.exists() || swapchain.imageCount() > 0U) {
+            if (!presentation->destroySwapchain(swapchain)) {
+                if (why != nullptr) {
+                    *why = vn::String(u8"vk: the window's previous swapchain could not be retired before rebuilding it");
+                }
+                state = PresentationState::NeedsSwapchain;
+                return false;
             }
-            return false;
         }
-
-        destroySwapchainWhenIdle();
-
-        VkSurfaceCapabilitiesKHR capabilities{};
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical, surface, &capabilities) != VK_SUCCESS) {
+        if (!surface.valid()) {
             if (why != nullptr) {
-                *why = vn::String(u8"vk: the window surface reported no capabilities");
+                *why = vn::String(u8"vk: the window has no live surface to build a swapchain on");
             }
+            state = attached && !detached ? PresentationState::NeedsSwapchain : (detached ? PresentationState::Detached : PresentationState::NotAttached);
             return false;
         }
-
-        // THE LISTING CALL IS THE AUTHORITY ON ITS OWN COUNT (`G4`): the vector is sized by the count the
-        // SECOND call writes, so the resolver sees exactly the pairs the driver listed - a list that shrank between the
-        // two calls is not padded with entries nobody named, and a surface that now lists none reaches the
-        // `SurfaceRefusal::NoFormats` answer below instead of a second sentence spoken here.
-        std::uint32_t format_count = 0;
-        if (vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &format_count, nullptr) != VK_SUCCESS) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the window surface's format list could not be read");
+        const SwapchainCreateStatus status = presentation->buildSwapchain(surface, swapchain, requested_width, requested_height, why);
+        switch (status) {
+        case SwapchainCreateStatus::Ok:
+            state = PresentationState::Ready;
+            pending_rebuild_after_present = false;
+            return true;
+        case SwapchainCreateStatus::SurfaceLost:
+            if (!releaseBinding()) {
+                state = PresentationState::SurfaceLost;
+                return false;
             }
+            state = PresentationState::SurfaceLost;
+            return false;
+        case SwapchainCreateStatus::DeviceLost:
+            state = PresentationState::NeedsSwapchain;
+            return false;
+        case SwapchainCreateStatus::Refused:
+            state = PresentationState::NeedsSwapchain;
             return false;
         }
-        std::vector<VkSurfaceFormatKHR> formats(format_count);
-        if (format_count > 0U &&
-            vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, surface, &format_count, formats.data()) != VK_SUCCESS) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the window surface's format list could not be read");
-            }
-            return false;
-        }
-        formats.resize(format_count);
-        // WHAT THIS SURFACE MAY BE, AS ONE VALUE (see `surfaceSwapchain`): the format pair, the extent, the
-        // image count and a composite mode - every field inside what the surface allows, and each chosen by the one
-        // rule the function states - so the request below restates nothing it has not read, and refuses before
-        // `vkCreateSwapchainKHR` what the surface already said no to.
-        const SurfaceSwapchain shape =
-            surfaceSwapchain(capabilities,
-                             formats,
-                             requested_width > 0 ? static_cast<std::uint32_t>(requested_width) : 0U,
-                             requested_height > 0 ? static_cast<std::uint32_t>(requested_height) : 0U);
-        if (!shape.ok()) {
-            // THE CAUSE'S OWN SENTENCE (`surfaceRefusalSentence`): one place spells each refusal, and none of them is
-            // repeated in this function.
-            if (why != nullptr) {
-                *why = surfaceRefusalSentence(shape.refusal);
-            }
-            return false;
-        }
-        format      = shape.format.format;
-        color_space = shape.format.colorSpace;
-        extent      = shape.extent;
-        refreshCompatibility();
-
-        VkSwapchainCreateInfoKHR info{};
-        info.sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
-        info.surface          = surface;
-        info.minImageCount    = shape.image_count;
-        info.imageFormat      = format;
-        info.imageColorSpace  = color_space;
-        info.imageExtent      = extent;
-        info.imageArrayLayers = 1U;
-        // THE ONE USAGE THE SHAPE CHECKED (see `surfaceSwapchain`): colour attachment is what every window pass draws
-        // into, and the window's pixels are read through the platform's capture, never a transfer - so one bit is the
-        // whole request and `supportedUsageFlags` was asked before it was made.
-        info.imageUsage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        // THE SURFACE'S OWN CURRENT TRANSFORM: it is the transform the presentation engine applies, so it is one the
-        // surface supports, and stating it is what lets the engine present without a second rotation.
-        info.preTransform     = capabilities.currentTransform;
-        info.compositeAlpha   = shape.composite_alpha;
-        info.presentMode      = VK_PRESENT_MODE_FIFO_KHR;
-        info.clipped          = VK_TRUE;
-        info.oldSwapchain     = VK_NULL_HANDLE;
-        if (device.table->vkCreateSwapchainKHR(device.device, &info, nullptr, &swapchain) != VK_SUCCESS) {
-            swapchain = VK_NULL_HANDLE;
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: vkCreateSwapchainKHR refused the window's surface");
-            }
-            return false;
-        }
-
-        std::uint32_t created = 0;
-        if (device.table->vkGetSwapchainImagesKHR(device.device, swapchain, &created, nullptr) != VK_SUCCESS || created == 0U) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the swapchain reported no images");
-            }
-            destroySwapchain(); // no half-built chain outlives a failed build (see the header)
-            return false;
-        }
-        images.resize(created);
-        if (device.table->vkGetSwapchainImagesKHR(device.device, swapchain, &created, images.data()) != VK_SUCCESS || created == 0U) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the swapchain's images could not be read");
-            }
-            destroySwapchain();
-            return false;
-        }
-        // THE LISTING CALL IS THE AUTHORITY ON ITS OWN COUNT, on this call too: a driver that wrote fewer images than
-        // the first call reported leaves no default null entries for the views loop to trip over.
-        images.resize(created);
-        if (!createSwapchainObjects(why)) {
-            destroySwapchain();
-            return false;
-        }
-        needs_recreate = false;
-        return true;
+        state = PresentationState::NeedsSwapchain;
+        return false;
     }
 };
 
-WindowTarget::WindowTarget(WindowSystem& window_system, const vn::windowing::NativeWindowHandle native_handle)
+WindowTarget::WindowTarget(WindowSystem& window_system, PresentationDevice& presentation, const vn::windowing::NativeWindowHandle native_handle)
   : impl(std::make_unique<Impl>())
 {
     impl->window_system = &window_system;
+    impl->presentation  = &presentation;
     impl->handle        = native_handle;
     impl->detached      = !native_handle.isValid();
-    impl->refreshCompatibility();
+    impl->state         = impl->detached ? PresentationState::Detached : PresentationState::NotAttached;
 }
 
 WindowTarget::~WindowTarget()
 {
-    if (impl == nullptr) {
-        return;
-    }
-    // THE SESSION'S OWN TEARDOWN ALREADY STOOD THE QUEUE DOWN (Device::shutdown), so this wait answers "already idle"
-    // - it is here so the destructor does not depend on that order being remembered (an object that is dropped while
-    // a frame is in flight must still not hand a live semaphore to vkDestroySemaphore).
-    impl->destroySwapchainWhenIdle();
-    if (impl->device.device != VK_NULL_HANDLE && impl->device.table != nullptr) {
-        if (impl->image_available != VK_NULL_HANDLE) {
-            impl->device.table->vkDestroySemaphore(impl->device.device, impl->image_available, nullptr);
-            impl->image_available = VK_NULL_HANDLE;
-        }
-    }
-    if (impl->surface != VK_NULL_HANDLE && impl->instance != VK_NULL_HANDLE) {
-        vkDestroySurfaceKHR(impl->instance, impl->surface, nullptr);
-        impl->surface = VK_NULL_HANDLE;
+    if (impl != nullptr && impl->presentation != nullptr) {
+        impl->presentation->releaseSwapchainTeardown(impl->swapchain);
     }
 }
 
-bool WindowTarget::createSurface(const VkInstance instance, vn::String* why)
+bool WindowTarget::createSurface(const VkInstance instance, vn::String* const why)
 {
-    if (impl->surface != VK_NULL_HANDLE) {
+    if (impl->surface.valid()) {
         return true;
     }
     if (!impl->handle.isValid()) {
@@ -414,254 +137,254 @@ bool WindowTarget::createSurface(const VkInstance instance, vn::String* why)
         }
         return false;
     }
-    impl->instance = instance;
     if (impl->window_system == nullptr) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: the window target has no window system to create its surface on");
         }
         return false;
     }
-    if (!impl->window_system->createSurface(instance, impl->handle, impl->surface, why)) {
-        return false;
-    }
-    return true;
+    impl->instance_ = instance;
+    return impl->window_system->createSurface(instance, impl->handle, impl->surface, why);
 }
 
-bool WindowTarget::attach(const WindowDevice& device, vn::String* why)
+bool WindowTarget::attach(vn::String* const why)
 {
-    impl->device      = device;
-    impl->attached    = true;
-    impl->device_lost = false; // a fresh device: the previous session's loss says nothing about this one
-    if (!createSurface(device.instance, why)) {
-        impl->attached = false;
-        return false;
-    }
-
-    // THE QUEUE MUST BE ABLE TO PRESENT TO THIS SURFACE. The family was chosen from the FIRST surface the session had
-    // (`Device::initialize`), and a session's SECOND window may sit on a surface that family cannot serve - a swapchain
-    // built there would be refused by every present, forever. Asked here, once per surface, before anything is made;
-    // the caller forwards the sentence through `vk.window.attach_failed`.
-    VkBool32 presents = VK_FALSE;
-    if (vkGetPhysicalDeviceSurfaceSupportKHR(device.physical, device.queue_family, impl->surface, &presents) != VK_SUCCESS || presents == VK_FALSE) {
+    impl->attached = false;
+    if (impl->presentation == nullptr) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: the device's queue family cannot present to this window's surface (the family is "
-                              "the one the session chose for its first surface, and a second window may need another)");
+            *why = vn::String(u8"vk: the window target has no device to attach to");
         }
-        impl->attached = false;
+        impl->state = PresentationState::NotAttached;
         return false;
     }
-
-    // THE FIRST CHAIN IS OWED, NOT A CREATION GATE (`G3`, `G6`). `acquire` is the one verb that builds a chain - the
-    // rule every later rebuild already follows - so binding a target and obtaining an image are two facts: a window
-    // that is temporarily unpresentable (a minimised surface whose extent is zero) attaches here and is retried by the
-    // next frame, instead of ending the session's presentation for a condition the next resize repairs. What this call
-    // refuses is a window the DEVICE cannot serve at all: no surface, or a queue family that cannot present to it.
-    impl->needs_recreate = true;
-    return true;
+    if (!impl->handle.isValid()) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: the window target has no valid window handle to attach");
+        }
+        impl->state = PresentationState::Detached;
+        return false;
+    }
+    if (!createSurface(impl->presentation->instance(), why)) {
+        impl->state = PresentationState::NotAttached;
+        return false;
+    }
+    const QueueSupportOutcome support = impl->presentation->queryQueueSupport(impl->surface, impl->presentation->queueFamily());
+    switch (support.status) {
+    case SurfaceQueryStatus::Ok:
+        if (!support.supported) {
+            if (why != nullptr) {
+                *why = vn::String(u8"vk: the device's queue family cannot present to this window's surface (the family is "
+                                  "the one the session chose for its first surface, and a second window may need another)");
+            }
+            impl->state = PresentationState::NotAttached;
+            return false;
+        }
+        impl->attached = true;
+        impl->state    = PresentationState::NeedsSwapchain;
+        return true;
+    case SurfaceQueryStatus::SurfaceLost:
+        impl->surface = WindowSurface{};
+        impl->state   = PresentationState::SurfaceLost;
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: the window surface was lost while its queue support was queried");
+        }
+        return false;
+    case SurfaceQueryStatus::DeviceLost:
+        impl->state = PresentationState::NotAttached;
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: the device was lost while the window surface's queue support was queried");
+        }
+        return false;
+    case SurfaceQueryStatus::Failed:
+        impl->state = PresentationState::NotAttached;
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: the window surface's queue support could not be queried");
+        }
+        return false;
+    }
+    impl->state = PresentationState::NotAttached;
+    return false;
 }
 
 bool WindowTarget::ready() const noexcept
 {
-    return impl != nullptr && impl->attached && !impl->detached && impl->swapchain != VK_NULL_HANDLE && impl->depth_view != VK_NULL_HANDLE;
+    return impl != nullptr && impl->attached && !impl->detached && impl->state == PresentationState::Ready && impl->swapchain.ready();
 }
 
 WindowTarget::PresentationState WindowTarget::presentationState() const noexcept
 {
-    // THE FACTS IN THE ORDER THAT DECIDES THE SENTENCE (see the header): no window at all, a window this target was
-    // never attached to, then the swapchain the (re)build leaves behind. `detached` always means "no binding": a move
-    // whose surface could not be created drops the handle with the surface (see setWindowHandle), so the first
-    // condition covers both "the window is gone" and "the move could not be served".
     if (impl == nullptr || !impl->handle.isValid() || impl->detached) {
         return PresentationState::Detached;
+    }
+    if (impl->state == PresentationState::SurfaceLost) {
+        return PresentationState::SurfaceLost;
     }
     if (!impl->attached) {
         return PresentationState::NotAttached;
     }
-    return ready() ? PresentationState::Ready : PresentationState::NoSwapchain;
+    if (impl->state == PresentationState::Ready && impl->swapchain.ready()) {
+        return PresentationState::Ready;
+    }
+    return PresentationState::NeedsSwapchain;
 }
 
 bool WindowTarget::deviceLost() const noexcept
 {
-    return impl != nullptr && impl->device_lost;
+    return impl != nullptr && impl->presentation != nullptr && !impl->presentation->deviceUp();
 }
 
 VkSurfaceKHR WindowTarget::surfaceHandle() const noexcept
 {
-    return impl != nullptr ? impl->surface : VK_NULL_HANDLE;
+    return impl != nullptr ? impl->surface.handle() : VK_NULL_HANDLE;
 }
 
-bool WindowTarget::acquire(vn::String* why)
+bool WindowTarget::acquire(vn::String* const why)
 {
-    if (impl->device_lost) {
+    const auto fail = [&](const char8_t* const sentence) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: the device was lost; the window's next image cannot be acquired");
+            *why = vn::String(sentence);
         }
         return false;
+    };
+    if (impl->state == PresentationState::SurfaceLost) {
+        return fail(u8"vk: the window surface was lost; announce the window handle again");
     }
-    // THE GUARD ASKS THE WINDOW, NOT THE CHAIN (`G1` / `G4`). `ready()` answers "a chain exists right
-    // now", and `createSwapchain` destroys the old chain BEFORE it builds the new one - so every way a rebuild can fail
-    // (a zero extent, a refused `vkCreateSwapchainKHR`, a refused depth-image allocation) left an attached target with
-    // no chain, and a guard on `ready()` refused it forever: the only call that could repair it was the call the guard
-    // stopped. An attached, undetached target OWES a chain, and `needs_recreate` is what says so (see destroySwapchain),
-    // so "there is none" is a state to repair here, never a reason to refuse.
     if (!impl->attached || impl->detached) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: the window target has no window to present on (its host window is gone, or it was "
-                              "never attached to this device)");
-        }
-        return false;
+        return fail(u8"vk: the window target has no window to present on (its host window is gone, or it was never attached to this device)");
     }
-    if (impl->needs_recreate) {
-        if (!impl->createSwapchain(why)) {
+    if (impl->state == PresentationState::NeedsSwapchain || !impl->swapchain.ready()) {
+        if (!impl->buildSwapchain(why)) {
             return false;
         }
     }
 
     for (int attempt = 0; attempt < 2; ++attempt) {
-        std::uint32_t index  = 0U;
-        // A FINITE TIMEOUT. `UINT64_MAX` turns a surface the presentation engine never hands an image for (a stuck
-        // window, a broken driver) into a hang with no diagnostic; a second is far longer than any healthy frame, so
-        // a working surface never sees it, and the timeout is answered like any other failed acquire: the frame is
-        // skipped and the episode is reported once (see the caller).
-        const VkResult result = impl->device.table->vkAcquireNextImageKHR(impl->device.device,
-                                                                          impl->swapchain,
-                                                                          kAcquireTimeoutNanoseconds,
-                                                                          impl->image_available,
-                                                                          VK_NULL_HANDLE,
-                                                                          &index);
-        // `VK_SUBOPTIMAL_KHR` IS A SUCCESS (the same meaning `present()` gives it): the image index and the semaphore
-        // signal are valid, and what the code states is that the chain no longer matches the surface - so this frame
-        // draws and presents from it, and the NEXT acquire builds the replacement. Answering it as a failure dropped a
-        // usable image, paid a device idle plus a full rebuild inside the frame, and made a second rebuild (with its own
-        // ways to fail) part of a healthy resize.
-        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
-            impl->image_index    = index;
-            impl->image_acquired = true;
-            if (result == VK_SUBOPTIMAL_KHR) {
-                impl->needs_recreate = true; // the chain is owed a replacement; the next acquire builds it
-            }
-            return true;
-        }
-        if (result == VK_ERROR_DEVICE_LOST) {
-            // NOT out of date: recreating the swapchain cannot fix a lost device (see deviceLost()). The device makes
-            // the session-level report - this target only remembers the fact.
-            impl->device_lost    = true;
-            impl->image_acquired = false;
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: vkAcquireNextImageKHR answered VK_ERROR_DEVICE_LOST");
-            }
-            return false;
-        }
-        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-            impl->needs_recreate = true;
-            if (attempt == 0) {
-                // THE REBUILD REPORTS ITS OWN CAUSE (`createSwapchain` fills `why`): an out-of-date answer whose
-                // replacement failed must reach the frame's report as the pool / surface refusal, not be overwritten
-                // below by the generic "did not hand out an image" sentence.
-                if (impl->createSwapchain(why)) {
-                    continue;
-                }
+        const AcquireOutcome outcome = impl->presentation->acquire(impl->swapchain.handle(), impl->swapchain.imageAvailable(), kAcquireTimeoutNanoseconds);
+        switch (outcome.action) {
+        case AcquireAction::Image:
+        case AcquireAction::SuboptimalImage:
+            if (outcome.image_index >= impl->swapchain.imageCount()) {
                 impl->image_acquired = false;
-                return false;
+                impl->state = PresentationState::NeedsSwapchain;
+                return fail(u8"vk: the acquire returned an image index outside the swapchain");
             }
+            impl->image_index    = outcome.image_index;
+            impl->image_acquired = true;
+            impl->pass_open      = false;
+            impl->pending_rebuild_after_present = outcome.action == AcquireAction::SuboptimalImage;
+            return true;
+        case AcquireAction::Timeout:
+            impl->image_acquired = false;
+            return fail(u8"vk: the window's next image did not arrive within the acquire timeout");
+        case AcquireAction::Rebuild:
+            impl->image_acquired = false;
+            if (attempt == 0) {
+                if (!impl->buildSwapchain(why)) {
+                    return false;
+                }
+                continue;
+            }
+            impl->state = PresentationState::NeedsSwapchain;
+            return fail(u8"vk: the swapchain remained out of date after one rebuild");
+        case AcquireAction::SurfaceLost:
+            impl->image_acquired = false;
+            if (!impl->releaseBinding()) {
+                impl->state = PresentationState::SurfaceLost;
+                return fail(u8"vk: the window surface was lost and the old swapchain could not be retired");
+            }
+            impl->state = PresentationState::SurfaceLost;
+            return fail(u8"vk: the window surface was lost");
+        case AcquireAction::DeviceLost:
+            impl->image_acquired = false;
+            return fail(u8"vk: the device was lost while the window's next image was acquired");
+        case AcquireAction::Failed:
+            impl->image_acquired = false;
+            impl->state = PresentationState::NeedsSwapchain;
+            return fail(u8"vk: the window's next image could not be acquired");
         }
-        impl->image_acquired = false;
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: vkAcquireNextImageKHR did not hand out the window's next image");
-        }
-        return false;
+        break;
     }
     return false;
 }
 
 void WindowTarget::beginPass(const VkCommandBuffer commands, const PassAttachmentOps& ops, BarrierTally* const tally)
 {
-    if (impl == nullptr || !impl->image_acquired || impl->image_index >= impl->images.size()) {
-        return; // nothing acquired: the caller never reaches here (see acquire), and a pass with no image is nothing
+    if (impl == nullptr || !impl->image_acquired || impl->image_index >= impl->swapchain.imageCount()) {
+        return;
     }
-    const std::size_t index = impl->image_index;
-
-    // THE IMAGE RENDERING WRITES is the acquired one; its colour FROM is what this image's own record says (Undefined on
-    // first use, Present after it was presented, the colour layout between two passes of one frame). ONE IMAGE, ONE
-    // RECORD, which is why the attachment's colour starting layouts are a one-entry span (see `PassAttachmentSet`).
-    const VkImage     colour_image = impl->images[index];
-    const VkImageView colour_view  = impl->views[index];
-    const ImageLayout colour_from  = impl->image_layouts[index];
+    const std::size_t        index = impl->image_index;
+    SwapchainImage&          acquired = impl->swapchain.image(index);
+    const VkImage            colour_image = acquired.image;
+    const VkImageView        colour_view  = acquired.view;
+    const ImageLayout        colour_from  = acquired.layout;
 
     PassAttachmentSet attachments{};
-    attachments.extent   = VkExtent2D{ impl->extent.width, impl->extent.height };
-    attachments.color    = PassRole{ std::span<const VkImage>(&colour_image, 1U),
-                                     std::span<const VkImageView>(&colour_view, 1U),
-                                     std::span<const ImageLayout>(&colour_from, 1U) };
-    attachments.depth        = PassImage{ impl->depth, impl->depth_view, impl->depth_layout };
+    attachments.extent = impl->swapchain.extent();
+    attachments.color  = PassRole{ std::span<const VkImage>(&colour_image, 1U),
+                                   std::span<const VkImageView>(&colour_view, 1U),
+                                   std::span<const ImageLayout>(&colour_from, 1U) };
+    attachments.depth        = PassImage{ impl->swapchain.depthImage(), impl->swapchain.depthView(), impl->swapchain.depthLayout() };
     attachments.depth_aspect = depthAspectMask(kDepthFormat);
 
-    // A PRESENTED IMAGE IS ALWAYS STORED. `storeOp = DontCare` would discard the very picture the presentation engine
-    // is about to hand to the compositor, so the window's one colour attachment takes `Store` whatever the pass
-    // stated. The DEPTH is not forced: it is not presented, and a pass may discard it (a later pass that loads it is
-    // the author's to order - the same rule every off-screen attachment follows).
     ResolvedAttachment window_colour = ops.color.empty() ? ResolvedAttachment{} : ops.color.front();
     window_colour.store              = vn::graphics::StoreOp::Store;
     const std::array<ResolvedAttachment, 1U> window_colour_ops{ window_colour };
-    PassAttachmentOps                    effective = ops;
-    effective.color                                    = std::span<const ResolvedAttachment>(window_colour_ops);
+    PassAttachmentOps effective = ops;
+    effective.color = std::span<const ResolvedAttachment>(window_colour_ops);
 
-    // `beginRendering` records the barriers before the instance: every window pass announces its own, because the
-    // instance may start in a layout the presentation engine left (Present) or one an earlier pass left (colour).
-    beginRendering(*impl->device.table, commands, attachments, effective, tally);
-    impl->image_layouts[index] = ImageLayout::ColorAttachment;
-    impl->depth_layout         = ImageLayout::DepthAttachment;
-    impl->pass_open            = true;
+    beginRendering(impl->presentation->deviceTable(), commands, attachments, effective, tally);
+    acquired.layout = ImageLayout::ColorAttachment;
+    impl->swapchain.setDepthLayout(ImageLayout::DepthAttachment);
+    impl->pass_open = true;
 }
 
 void WindowTarget::endPass(const VkCommandBuffer commands) const noexcept
 {
     if (impl == nullptr || !impl->pass_open) {
-        return; // nothing was opened (see beginPass): the pair closes only what it opened
+        return;
     }
     impl->pass_open = false;
-    endRendering(*impl->device.table, commands);
+    endRendering(impl->presentation->deviceTable(), commands);
 }
 
 std::uint32_t WindowTarget::width() const noexcept
 {
-    return impl->extent.width;
+    return impl != nullptr ? impl->swapchain.extent().width : 0U;
 }
 
 std::uint32_t WindowTarget::height() const noexcept
 {
-    return impl->extent.height;
+    return impl != nullptr ? impl->swapchain.extent().height : 0U;
 }
 
 const RenderPassCompatibility& WindowTarget::compatibility() const noexcept
 {
-    return impl->compatibility;
+    return impl->swapchain.compatibility();
 }
 
 VkSemaphore WindowTarget::imageAvailableSemaphore() const noexcept
 {
-    return impl->image_available;
+    return impl != nullptr ? impl->swapchain.imageAvailable() : VK_NULL_HANDLE;
 }
 
 VkSemaphore WindowTarget::renderFinishedSemaphore() const noexcept
 {
-    return impl->renderFinishedOfAcquiredImage();
+    if (impl == nullptr || !impl->image_acquired || impl->image_index >= impl->swapchain.imageCount()) {
+        return VK_NULL_HANDLE;
+    }
+    return impl->swapchain.image(impl->image_index).present_semaphore;
 }
 
 void WindowTarget::recordPresentTransition(const VkCommandBuffer commands, BarrierTally* const tally)
 {
-    if (commands == VK_NULL_HANDLE || impl == nullptr || !impl->image_acquired || impl->image_index >= impl->images.size()) {
+    if (commands == VK_NULL_HANDLE || impl == nullptr || !impl->image_acquired || impl->image_index >= impl->swapchain.imageCount()) {
         return;
     }
-    // THE TRANSITION IS TWO ROWS OF THE BARRIER TABLE: colour attachment -> present, with the record written by the same
-    // call (see BarrierPlan::transitionImage). The table owns the layouts, the stage masks and the access masks, so this
-    // function names none of them and cannot pair a layout with the wrong mask. The next acquire of this image then
-    // starts from Present (see beginPass). The tally counts this dependency with the frame's other recorded barriers
-    // (the present transition used to be invisible to `Device::recordingNumbers`).
-    (void)transitionImage(*impl->device.table,
+    SwapchainImage& acquired = impl->swapchain.image(impl->image_index);
+    (void)transitionImage(impl->presentation->deviceTable(),
                           commands,
-                          impl->images[impl->image_index],
-                          impl->image_layouts[impl->image_index],
+                          acquired.image,
+                          acquired.layout,
                           ImageLayout::Present,
                           VK_IMAGE_ASPECT_COLOR_BIT,
                           tally);
@@ -669,67 +392,53 @@ void WindowTarget::recordPresentTransition(const VkCommandBuffer commands, Barri
 
 vn::graphics::PresentOutcome WindowTarget::present()
 {
-    if (impl == nullptr || !impl->image_acquired || impl->swapchain == VK_NULL_HANDLE ||
-        impl->image_index >= impl->render_finished.size()) {
+    if (impl == nullptr || !impl->image_acquired || !impl->swapchain.exists() || impl->image_index >= impl->swapchain.imageCount()) {
         return vn::graphics::PresentOutcome::Skipped;
     }
+    const VkSemaphore wait_semaphore = impl->swapchain.image(impl->image_index).present_semaphore;
+    const PresentAttempt attempt = impl->presentation->present(impl->swapchain.handle(), impl->image_index, wait_semaphore);
+    impl->image_acquired = false;
+    impl->pass_open      = false;
+    const bool rebuild_after = std::exchange(impl->pending_rebuild_after_present, false);
 
-    VkPresentInfoKHR info{};
-    info.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-    info.waitSemaphoreCount = 1U;
-    info.pWaitSemaphores    = &impl->render_finished[impl->image_index];
-    info.swapchainCount     = 1U;
-    info.pSwapchains        = &impl->swapchain;
-    info.pImageIndices      = &impl->image_index;
-    const VkResult result   = impl->device.table->vkQueuePresentKHR(impl->device.queue, &info);
-    impl->image_acquired    = false;
-
-    if (result == VK_SUCCESS) {
+    switch (attempt.action) {
+    case PresentAction::Presented:
+        impl->state = rebuild_after ? PresentationState::NeedsSwapchain : PresentationState::Ready;
         return vn::graphics::PresentOutcome::Presented;
-    }
-    if (result == VK_ERROR_DEVICE_LOST) {
-        // NOT a window problem: a recreate cannot fix a lost device, so needs_recreate stays where it is and the
-        // device ends the session once (see deviceLost(), and DeviceCore::noteDeviceLost for the report).
-        impl->device_lost = true;
-        return vn::graphics::PresentOutcome::Lost;
-    }
-    if (result == VK_SUBOPTIMAL_KHR) {
-        impl->needs_recreate = true;
+    case PresentAction::PresentedSuboptimal:
+        impl->state = PresentationState::NeedsSwapchain;
         return vn::graphics::PresentOutcome::Presented;
-    }
-    if (result == VK_ERROR_OUT_OF_DATE_KHR) {
-        // THE CHAIN NO LONGER MATCHES THE SURFACE - a rebuild, not a loss (Vulkan: "the swapchain is no longer
-        // compatible with the surface and must be recreated"). The surface stated a new extent between this frame's
-        // acquire and its present, which is what a layout landing mid-frame looks like. The replacement is built from
-        // the extent the surface states NOW (see swapchainShape), and the NEXT frame draws the same content into it:
-        // the engine forgets the announced size so the rebuild hangs off that announcement (RenderEngine::runEngineHalf).
-        // There is no retry inside this frame - a host that reads this answer owes no move.
-        impl->needs_recreate = true;
+    case PresentAction::Outdated:
+        impl->state = PresentationState::NeedsSwapchain;
         return vn::graphics::PresentOutcome::Outdated;
-    }
-    if (result == VK_ERROR_SURFACE_LOST_KHR) {
-        // THE SURFACE ITSELF IS GONE (the window was destroyed under it): a swapchain rebuild has nothing to hang off,
-        // so this is the answer a host acts on by re-attaching. `needs_recreate` still goes up, so the next acquire
-        // reports the same fact instead of drawing into an image that no longer belongs to a window.
-        impl->needs_recreate = true;
+    case PresentAction::SurfaceLost:
+        if (!impl->releaseBinding()) {
+            impl->state = PresentationState::SurfaceLost;
+        }
+        else {
+            impl->state = PresentationState::SurfaceLost;
+        }
+        return vn::graphics::PresentOutcome::Lost;
+    case PresentAction::DeviceLost:
+        // A lost device never asks for a swapchain rebuild; DeviceCore owns the session end.
+        return vn::graphics::PresentOutcome::Lost;
+    case PresentAction::Failed:
+        impl->state = PresentationState::NeedsSwapchain;
         return vn::graphics::PresentOutcome::Lost;
     }
-    impl->needs_recreate = true;
+    impl->state = PresentationState::NeedsSwapchain;
     return vn::graphics::PresentOutcome::Lost;
 }
 
 void WindowTarget::abandonFrame() noexcept
 {
     if (impl == nullptr || !impl->image_acquired) {
-        return; // nothing was taken from the presentation engine, so there is nothing to give back
+        return;
     }
-    // THE IMAGE AND THE SEMAPHORE BOTH GO BACK: `needs_recreate` makes the next acquire rebuild the chain, which
-    // returns the acquired image, retires the signalled `image_available` and starts every layout record at Undefined
-    // (see the header's note and `createSwapchainObjects`). Setting `image_acquired` false first keeps `present()` and
-    // `endPass()` from touching an image this target no longer holds.
     impl->image_acquired = false;
     impl->pass_open      = false;
-    impl->needs_recreate = true;
+    impl->pending_rebuild_after_present = false;
+    impl->state = PresentationState::NeedsSwapchain;
 }
 
 void WindowTarget::resize(const int width, const int height)
@@ -737,44 +446,68 @@ void WindowTarget::resize(const int width, const int height)
     if (impl == nullptr || width <= 0 || height <= 0) {
         return;
     }
+    const FrameGate::Exclusive host = impl->presentation->enterHostVerb(u8"resize()");
+    if (!host) {
+        return;
+    }
     if (impl->requested_width != width || impl->requested_height != height) {
         impl->requested_width  = width;
         impl->requested_height = height;
-        impl->needs_recreate   = true;
+        if (impl->attached && !impl->detached && impl->state != PresentationState::SurfaceLost) {
+            impl->state = PresentationState::NeedsSwapchain;
+            impl->pending_rebuild_after_present = false;
+        }
     }
+}
+
+void WindowTarget::setWindowHandleWithProof(const vn::windowing::NativeWindowHandle native_handle, const FrameGate::Exclusive& proof)
+{
+    (void)proof; // The caller already holds the device body gate, so wait-idle proof exists.
+    if (impl == nullptr) {
+        return;
+    }
+    if (impl->handle == native_handle && impl->state != PresentationState::SurfaceLost) {
+        return;
+    }
+    if (impl->swapchain.exists() || impl->swapchain.imageCount() > 0U) {
+        if (!impl->presentation->destroySwapchain(impl->swapchain)) {
+            return; // A refused wait-idle leaves the old binding owned; the move is refused.
+        }
+    }
+    impl->surface = WindowSurface{};
+    impl->image_acquired = false;
+    impl->pass_open = false;
+    impl->pending_rebuild_after_present = false;
+    impl->handle   = native_handle;
+    impl->detached = !native_handle.isValid();
+    if (impl->detached) {
+        impl->state = PresentationState::Detached;
+        return;
+    }
+    if (!impl->attached) {
+        impl->state = PresentationState::NotAttached;
+        return;
+    }
+    vn::String why;
+    if (createSurface(impl->presentation->instance(), &why)) {
+        impl->state = PresentationState::NeedsSwapchain;
+        return;
+    }
+    impl->handle   = {};
+    impl->detached = true;
+    impl->state    = PresentationState::Detached;
 }
 
 void WindowTarget::setWindowHandle(const vn::windowing::NativeWindowHandle native_handle)
 {
-    if (impl == nullptr || impl->handle == native_handle) {
+    if (impl == nullptr || impl->presentation == nullptr) {
         return;
     }
-    impl->destroySwapchainWhenIdle();
-    if (impl->surface != VK_NULL_HANDLE && impl->instance != VK_NULL_HANDLE) {
-        vkDestroySurfaceKHR(impl->instance, impl->surface, nullptr);
-        impl->surface = VK_NULL_HANDLE;
-    }
-    // The CONNECTION is the device's (one per session), so a moved handle re-creates its surface on it: closing it
-    // here would take every other window target's surface with it.
-    impl->handle   = native_handle;
-    impl->detached = !native_handle.isValid();
-    if (impl->detached || !impl->attached) {
+    const FrameGate::Exclusive host = impl->presentation->enterHostVerb(u8"setWindowHandle()");
+    if (!host) {
         return;
     }
-    // THE MOVE RE-CREATES THE SURFACE AND OWES A CHAIN (`G3`, `G4`). The chain is the NEXT ACQUIRE's verb - that is
-    // the rule a failed rebuild already follows (see WindowTarget::acquire) - so a surface that was created here is
-    // not built on eagerly, and the acquire reports whatever the surface refuses with its own sentence.
-    vn::String why;
-    if (createSurface(impl->instance, &why)) {
-        impl->needs_recreate = true;
-        return;
-    }
-    // A SURFACE THAT CANNOT BE CREATED IS DIFFERENT: no later call can present on it, so the target detaches AND
-    // DROPS THE BINDING it could not serve. Clearing the handle is what makes the host's next announcement - the SAME
-    // window included - a fresh attempt; keeping it would trip the `handle == native_handle` early return above and
-    // leave the target permanently detached (the defect this guard exists for).
-    impl->handle   = {};
-    impl->detached = true;
+    setWindowHandleWithProof(native_handle, host);
 }
 
 vn::windowing::NativeWindowHandle WindowTarget::nativeHandle() const

@@ -20,8 +20,9 @@ VN_BACKEND_VK_NS_BEGIN
  * - THE KEY IS THE WHOLE IDENTITY: every fixed-state field the pipeline bakes comes from `PipelineKey`, and the
  *   dynamic state items are declared here once (`VK_EXT_extended_dynamic_state3` plus the core 1.3 list) so the recorder
  *   and the pipeline cannot disagree about what is declared vs set.
- * - THE VERTEX INPUT IS A SPAN OF THE CALLER'S ARRAYS: the cache layer only builds them on a miss, and this unit reads
- *   them for the one creation call without copying them.
+ * - THE VERTEX INPUT IS DERIVED FROM THE KEY ALONE: the complete `VertexLayoutKey` carries binding indices,
+ *   strides, input rates, attribute locations/formats and byte offsets, so there is no out-of-key `instanced` flag
+ *   or caller-built binding array that could disagree with the key.
  */
 struct GraphicsPipelineBuild {
     const PipelineKey&                                key;
@@ -33,8 +34,6 @@ struct GraphicsPipelineBuild {
     const char*                                       vertex_entry{ nullptr };   ///< Vertex entry point (non-null).
     VkShaderModule                                    fragment_module{ VK_NULL_HANDLE };
     const char*                                       fragment_entry{ nullptr }; ///< Fragment entry point (non-null).
-    std::span<const VkVertexInputBindingDescription>   vertex_bindings{};          ///< Vertex input bindings (empty for full screen).
-    std::span<const VkVertexInputAttributeDescription> vertex_attributes{};       ///< Vertex input attributes.
     VkPipelineLayout                                  layout{ VK_NULL_HANDLE };   ///< Pipeline layout the programs agree with.
 };
 

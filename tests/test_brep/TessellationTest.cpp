@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,19 +28,24 @@
 
 #if defined(VN_BREP_TEST_HAS_OCCT)
 #    include <BRepBuilderAPI_MakeFace.hxx>
+#    include <BRepPrimAPI_MakeSphere.hxx>
 #    include <BRep_Builder.hxx>
 #    include <BRep_Tool.hxx>
 #    include <Geom_Surface.hxx>
 #    include <Poly_Triangle.hxx>
 #    include <Poly_Triangulation.hxx>
 #    include <TopLoc_Location.hxx>
+#    include <TopoDS_Compound.hxx>
 #    include <TopoDS_Face.hxx>
 #    include <gp_Dir.hxx>
 #    include <gp_Pln.hxx>
 #    include <gp_Pnt.hxx>
 #    include <gp_Pnt2d.hxx>
+#    include <gp_Trsf.hxx>
+#    include <gp_Vec.hxx>
 
 #    include "FaceSanitizer.hpp"
+#    include "FaceTessellation.hpp"
 #endif
 
 using vn::brep::hasBackend;
@@ -672,6 +679,81 @@ TEST(Tessellation, AssemblyTopologyMatchesEntriesPerPartAndResolvesEachBody)
     EXPECT_FALSE(topology.matchesModel(wrong)) << "a part node must list its bodies' entries in record order";
 }
 
+TEST(Tessellation, AssemblyTopologyAcceptsOnlyEachBodysOwnAbsoluteEntries)
+{
+    auto triangle = vn::make_shared<vn::models::TriangleMesh>();
+    triangle->setPositions({
+      { 0.0f, 0.0f, 0.0f },
+      { 1.0f, 0.0f, 0.0f },
+      { 0.0f, 1.0f, 0.0f }
+    });
+    triangle->setIndices({ 0u, 1u, 2u });
+
+    vn::models::Model                     model;
+    std::vector<vn::models::Model::Entry> entries(4u);
+    for (vn::models::Model::Entry& entry : entries) {
+        entry.mesh = triangle;
+    }
+    model.setMeshes(std::move(entries));
+    model.setRoot(0u);
+
+    vn::models::Model::Node root;
+    root.children = { 1u, 2u };
+    vn::models::Model::Node first_part;
+    first_part.meshes = { 0u, 1u };
+    vn::models::Model::Node second_part;
+    second_part.meshes = { 2u, 3u };
+    model.setNodes({ root, first_part, second_part });
+
+    const auto map_with_faces = [](std::initializer_list<std::uint32_t> face_entries) {
+        std::vector<vn::brep::ElementRecord> faces;
+        faces.reserve(face_entries.size());
+        for (const std::uint32_t entry : face_entries) {
+            vn::brep::ElementRecord record;
+            record.span = vn::brep::ElementSpan{ entry, 0u, 1u, vn::geom::spatial::Aabbf(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f) };
+            faces.push_back(record);
+        }
+        return vn::make_shared<vn::brep::TopologyMap>(std::move(faces), std::vector<vn::brep::ElementRecord>{});
+    };
+
+    std::vector<vn::brep::AssemblyBodyRecord> bodies(3u);
+    bodies[0].part         = vn::brep::PartId(1u);
+    bodies[0].body         = vn::brep::BodyId(1u);
+    bodies[0].topology_map = map_with_faces({ 0u });
+    bodies[0].entries      = { 0u };
+    bodies[1].part         = vn::brep::PartId(1u);
+    bodies[1].body         = vn::brep::BodyId(2u);
+    bodies[1].topology_map = map_with_faces({ 1u });
+    bodies[1].entries      = { 1u };
+    bodies[2].part         = vn::brep::PartId(2u);
+    bodies[2].body         = vn::brep::BodyId(1u);
+    bodies[2].topology_map = map_with_faces({ 2u, 3u });
+    bodies[2].entries      = { 2u, 3u };
+
+    std::vector<vn::brep::AssemblyNodeRecord> nodes(3u);
+    nodes[0].path = vn::brep::OccurrencePath{};
+    nodes[1].path = vn::brep::OccurrencePath{ { vn::brep::OccurrenceId(1u) } };
+    nodes[1].part = vn::brep::PartId(1u);
+    nodes[2].path = vn::brep::OccurrencePath{ { vn::brep::OccurrenceId(2u) } };
+    nodes[2].part = vn::brep::PartId(2u);
+
+    EXPECT_TRUE(vn::brep::AssemblyTopology(bodies, nodes).matchesModel(model));
+
+    std::vector<vn::brep::AssemblyBodyRecord> wrong_same_part = bodies;
+    wrong_same_part[0].topology_map                           = map_with_faces({ 1u });
+    EXPECT_FALSE(vn::brep::AssemblyTopology(std::move(wrong_same_part), nodes).matchesModel(model))
+        << "a body record cannot address another body's entry inside the same part";
+
+    std::vector<vn::brep::AssemblyBodyRecord> wrong_other_part = bodies;
+    wrong_other_part[0].topology_map                           = map_with_faces({ 2u });
+    EXPECT_FALSE(vn::brep::AssemblyTopology(std::move(wrong_other_part), nodes).matchesModel(model)) << "a body record cannot address another part's entry";
+
+    std::vector<vn::brep::AssemblyBodyRecord> mixed_ownership = bodies;
+    mixed_ownership[1].topology_map                           = map_with_faces({ 0u, 1u });
+    EXPECT_FALSE(vn::brep::AssemblyTopology(std::move(mixed_ownership), nodes).matchesModel(model))
+        << "every face record must name an entry owned by its own body";
+}
+
 TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
 {
     if (!hasBackend()) {
@@ -766,6 +848,40 @@ std::pair<TopoDS_Face, Handle(Poly_Triangulation)> planarFaceWithTriangulation()
     return { face, attached };
 }
 
+/**
+ * @brief Runs the production chunk measure + direct-fill helpers on one test face.
+ *
+ * @param face      Face to measure and fill; borrowed and sanitized in place.
+ * @param deflection Linear deflection used by the sizing sanitizer.
+ * @param ok        Receives whether both the measure and the direct fill succeeded.
+ * @return The filled positions, zero-based indices and normals.
+ */
+vn::brep::detail::FaceTriangulation fillTestChunk(const TopoDS_Face& face, const double deflection, bool& ok)
+{
+    vn::brep::detail::FaceTriangulation   result;
+    vn::brep::detail::FaceSanitizeScratch sanitize_scratch;
+    std::uint32_t                         nodes     = 0u;
+    std::uint32_t                         triangles = 0u;
+    vn::geom::spatial::Aabbf              bounds    = vn::geom::spatial::Aabbf::empty();
+    if (!vn::brep::detail::measureFaceForChunk(face, deflection, sanitize_scratch, nodes, triangles, bounds)) {
+        ok = false;
+        return result;
+    }
+    vn::brep::detail::FaceChunkBuild chunk;
+    chunk.positions.resize(nodes);
+    chunk.indices.resize(static_cast<std::size_t>(triangles) * 3u);
+    chunk.normals.resize(nodes);
+    vn::brep::detail::FacePlacement placement;
+    placement.node_count     = nodes;
+    placement.triangle_count = triangles;
+    std::vector<gp_XYZ> incident;
+    ok               = vn::brep::detail::fillFaceChunkSlot(face, true, chunk, placement, incident);
+    result.positions = std::move(chunk.positions);
+    result.indices   = std::move(chunk.indices);
+    result.normals   = std::move(chunk.normals);
+    return result;
+}
+
 } // namespace
 
 TEST(Tessellation, anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts)
@@ -836,6 +952,231 @@ TEST(Tessellation, aTriangulationNamingANodeOutsideItsListIsRepaired)
     EXPECT_EQ(second, 3);
     EXPECT_EQ(third, 1);
     EXPECT_FALSE(vn::brep::detail::sanitizeFaceTriangulation(face, triangulation, 0.1));
+}
+
+TEST(Tessellation, DirectFillWritesAtPlacementOffsetsAndRejectsCountMismatch)
+{
+    const auto [face, triangulation] = planarFaceWithTriangulation();
+    ASSERT_FALSE(triangulation.IsNull());
+
+    const vn::math::Vec3f sentinel(-99.0f, -98.0f, -97.0f);
+    const auto            make_chunk = [&sentinel]() {
+        vn::brep::detail::FaceChunkBuild chunk;
+        chunk.positions.assign(8u, sentinel);
+        chunk.indices.assign(10u, 0xFFFFFFFFu);
+        chunk.normals.assign(8u, sentinel);
+        return chunk;
+    };
+    const auto is_sentinel      = [&sentinel](const vn::math::Vec3f& value) { return value.x == sentinel.x && value.y == sentinel.y && value.z == sentinel.z; };
+    const auto expect_untouched = [&is_sentinel](const vn::brep::detail::FaceChunkBuild& chunk) {
+        for (const std::size_t index : { 0u, 1u, 6u, 7u }) {
+            EXPECT_TRUE(is_sentinel(chunk.positions[index]));
+            EXPECT_TRUE(is_sentinel(chunk.normals[index]));
+        }
+        for (const std::size_t index : { 0u, 1u, 2u, 9u }) {
+            EXPECT_EQ(chunk.indices[index], 0xFFFFFFFFu);
+        }
+    };
+
+    vn::brep::detail::FacePlacement placement;
+    placement.chunk_index    = 0u;
+    placement.position_base  = 2u;
+    placement.index_base     = 3u;
+    placement.normal_base    = 1u;
+    placement.first_triangle = 0u;
+    placement.node_count     = 4u;
+    placement.triangle_count = 2u;
+
+    vn::brep::detail::FaceChunkBuild chunk = make_chunk();
+    std::vector<gp_XYZ>              incident;
+    ASSERT_TRUE(vn::brep::detail::fillFaceChunkSlot(face, true, chunk, placement, incident));
+
+    for (int node = 1; node <= 4; ++node) {
+        const gp_Pnt           point = triangulation->Node(node);
+        const vn::math::Vec3f& got   = chunk.positions[2u + static_cast<std::size_t>(node - 1)];
+        EXPECT_FLOAT_EQ(got.x, static_cast<float>(point.X()));
+        EXPECT_FLOAT_EQ(got.y, static_cast<float>(point.Y()));
+        EXPECT_FLOAT_EQ(got.z, static_cast<float>(point.Z()));
+    }
+    const std::uint32_t expected_indices[] = { 2u, 3u, 4u, 2u, 4u, 5u };
+    for (std::size_t corner = 0u; corner < 6u; ++corner) {
+        EXPECT_EQ(chunk.indices[3u + corner], expected_indices[corner]);
+    }
+    for (int node = 1; node <= 4; ++node) {
+        const vn::math::Vec3f& normal = chunk.normals[1u + static_cast<std::size_t>(node - 1)];
+        EXPECT_NEAR(normal.x, 0.0f, 1.0e-5f);
+        EXPECT_NEAR(normal.y, 0.0f, 1.0e-5f);
+        EXPECT_NEAR(normal.z, 1.0f, 1.0e-5f);
+    }
+    EXPECT_TRUE(is_sentinel(chunk.positions[0u]));
+    EXPECT_TRUE(is_sentinel(chunk.positions[6u]));
+    EXPECT_TRUE(is_sentinel(chunk.normals[0u]));
+    EXPECT_TRUE(is_sentinel(chunk.normals[5u]));
+    EXPECT_EQ(chunk.indices[0u], 0xFFFFFFFFu);
+    EXPECT_EQ(chunk.indices[9u], 0xFFFFFFFFu);
+
+    // A planned/actual count mismatch is refused before any chunk byte is written, so no zero-filled triangles remain.
+    vn::brep::detail::FacePlacement bad_nodes       = placement;
+    bad_nodes.node_count                            = 5u;
+    vn::brep::detail::FaceChunkBuild bad_node_chunk = make_chunk();
+    EXPECT_FALSE(vn::brep::detail::fillFaceChunkSlot(face, true, bad_node_chunk, bad_nodes, incident));
+    expect_untouched(bad_node_chunk);
+
+    vn::brep::detail::FacePlacement bad_triangles       = placement;
+    bad_triangles.triangle_count                        = 1u;
+    vn::brep::detail::FaceChunkBuild bad_triangle_chunk = make_chunk();
+    EXPECT_FALSE(vn::brep::detail::fillFaceChunkSlot(face, true, bad_triangle_chunk, bad_triangles, incident));
+    expect_untouched(bad_triangle_chunk);
+}
+
+TEST(Tessellation, MeshedFacesSanitizeOnceWithReusedTaskScratch)
+{
+    auto [normal_face, normal_triangulation] = planarFaceWithTriangulation();
+    auto [bad_face, bad_triangulation]       = planarFaceWithTriangulation();
+    bad_triangulation->SetNode(4, gp_Pnt(1.0e18, -1.0e18, 0.0));
+    bad_triangulation->SetUVNode(4, gp_Pnt2d(-123.0, 456.0));
+
+    vn::brep::detail::FaceSanitizeScratch scratch;
+    std::uint32_t                         nodes     = 0u;
+    std::uint32_t                         triangles = 0u;
+    vn::geom::spatial::Aabbf              bounds    = vn::geom::spatial::Aabbf::empty();
+    ASSERT_TRUE(vn::brep::detail::measureFaceForChunk(normal_face, 0.1, scratch, nodes, triangles, bounds));
+    EXPECT_EQ(scratch.calls, 1u);
+    EXPECT_EQ(nodes, 4u);
+    EXPECT_EQ(triangles, 2u);
+    const std::uint8_t* const validity          = scratch.valid.data();
+    const std::size_t         validity_capacity = scratch.valid.capacity();
+
+    ASSERT_TRUE(vn::brep::detail::measureFaceForChunk(bad_face, 0.1, scratch, nodes, triangles, bounds));
+    EXPECT_EQ(scratch.calls, 2u);
+    EXPECT_EQ(scratch.valid.data(), validity);
+    EXPECT_EQ(scratch.valid.capacity(), validity_capacity);
+    const gp_Pnt repaired = bad_triangulation->Node(4);
+    EXPECT_TRUE(std::isfinite(repaired.X()) && std::isfinite(repaired.Y()) && std::isfinite(repaired.Z()));
+    EXPECT_LE(std::abs(repaired.X()), 5.5);
+    EXPECT_LE(std::abs(repaired.Y()), 5.5);
+
+    // The fill pass trusts the already sanitized face and does not invoke the sanitizer again.
+    vn::brep::detail::FaceChunkBuild chunk;
+    chunk.positions.resize(4u);
+    chunk.indices.resize(6u);
+    chunk.normals.resize(4u);
+    vn::brep::detail::FacePlacement placement;
+    placement.node_count     = 4u;
+    placement.triangle_count = 2u;
+    std::vector<gp_XYZ> incident;
+    ASSERT_TRUE(vn::brep::detail::fillFaceChunkSlot(bad_face, true, chunk, placement, incident));
+    EXPECT_EQ(scratch.calls, 2u);
+
+    // The direct mesh path sanitizes each face once through its task-local scratch.
+    vn::brep::detail::FaceExtractionScratch direct_scratch;
+    ASSERT_TRUE(vn::brep::detail::extractFaceInto(normal_face, true, 0.1, direct_scratch));
+    EXPECT_EQ(direct_scratch.sanitize.calls, 1u);
+    const std::uint8_t* const direct_validity      = direct_scratch.sanitize.valid.data();
+    auto [other_bad_face, other_bad_triangulation] = planarFaceWithTriangulation();
+    other_bad_triangulation->SetNode(4, gp_Pnt(1.0e18, -1.0e18, 0.0));
+    ASSERT_TRUE(vn::brep::detail::extractFaceInto(other_bad_face, true, 0.1, direct_scratch));
+    EXPECT_EQ(direct_scratch.sanitize.calls, 2u);
+    EXPECT_EQ(direct_scratch.sanitize.valid.data(), direct_validity);
+}
+
+TEST(Tessellation, MalformedAndNormalTriangulationsMatchAcrossDirectAndChunkPaths)
+{
+    constexpr double kDeflection = 0.1;
+    for (const bool malformed : { false, true }) {
+        auto [chunk_face, chunk_triangulation] = planarFaceWithTriangulation();
+        if (malformed) {
+            chunk_triangulation->SetNode(4, gp_Pnt(1.0e18, -1.0e18, 0.0));
+            chunk_triangulation->SetUVNode(4, gp_Pnt2d(-123.0, 456.0));
+        }
+        bool                                      ok    = false;
+        const vn::brep::detail::FaceTriangulation chunk = fillTestChunk(chunk_face, kDeflection, ok);
+        ASSERT_TRUE(ok);
+
+        auto [direct_face, direct_triangulation] = planarFaceWithTriangulation();
+        if (malformed) {
+            direct_triangulation->SetNode(4, gp_Pnt(1.0e18, -1.0e18, 0.0));
+            direct_triangulation->SetUVNode(4, gp_Pnt2d(-123.0, 456.0));
+        }
+        vn::brep::detail::FaceExtractionScratch direct_scratch;
+        ASSERT_TRUE(vn::brep::detail::extractFaceInto(direct_face, true, kDeflection, direct_scratch));
+        const vn::brep::detail::FaceTriangulation& direct = direct_scratch.block;
+
+        ASSERT_EQ(chunk.positions.size(), direct.positions.size());
+        for (std::size_t index = 0u; index < chunk.positions.size(); ++index) {
+            EXPECT_FLOAT_EQ(chunk.positions[index].x, direct.positions[index].x);
+            EXPECT_FLOAT_EQ(chunk.positions[index].y, direct.positions[index].y);
+            EXPECT_FLOAT_EQ(chunk.positions[index].z, direct.positions[index].z);
+        }
+        ASSERT_EQ(chunk.indices.size(), direct.indices.size());
+        for (std::size_t index = 0u; index < chunk.indices.size(); ++index) {
+            EXPECT_EQ(chunk.indices[index], direct.indices[index]);
+        }
+        ASSERT_EQ(chunk.normals.size(), direct.normals.size());
+        for (std::size_t index = 0u; index < chunk.normals.size(); ++index) {
+            EXPECT_FLOAT_EQ(chunk.normals[index].x, direct.normals[index].x);
+            EXPECT_FLOAT_EQ(chunk.normals[index].y, direct.normals[index].y);
+            EXPECT_FLOAT_EQ(chunk.normals[index].z, direct.normals[index].z);
+        }
+        if (malformed) {
+            EXPECT_NEAR(chunk.positions[3u].x, -4.0f, 1.0e-5f);
+            EXPECT_NEAR(chunk.positions[3u].y, -4.0f, 1.0e-5f);
+        }
+    }
+}
+
+TEST(Tessellation, DistantClustersLandInSeparateLocalFaceChunks)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a compound needs the backend to exist";
+    }
+
+    TopoDS_Compound compound;
+    BRep_Builder    builder;
+    builder.MakeCompound(compound);
+    constexpr int kSphereCount = 36;
+    for (int index = 0; index < kSphereCount; ++index) {
+        const double x = (index % 2 == 0) ? -20.0 : 20.0;
+        gp_Trsf      translation;
+        translation.SetTranslation(gp_Vec(x, 0.0, 0.0));
+        const TopoDS_Shape sphere = BRepPrimAPI_MakeSphere(0.25).Shape().Located(TopLoc_Location(translation));
+        builder.Add(compound, sphere);
+    }
+    auto shape = vn::make_shared<vn::models::BrepShape>();
+    shape->setShape(std::make_shared<const TopoDS_Shape>(compound));
+
+    vn::brep::TessellationOptions options;
+    options.angle           = 0.08;
+    options.compute_normals = false;
+    const auto result       = projectOneBody(shape, options);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+
+    std::size_t left_chunks  = 0u;
+    std::size_t right_chunks = 0u;
+    std::size_t face_entries = 0u;
+    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
+        if (entry.mesh == nullptr || entry.mesh->shapeType() != vn::models::ShapeType::TriangleMesh) {
+            continue;
+        }
+        ++face_entries;
+        const vn::models::TriangleMesh& mesh = triangleMeshOf(entry);
+        float                           xmin = std::numeric_limits<float>::infinity();
+        float                           xmax = -std::numeric_limits<float>::infinity();
+        for (const vn::math::Vec3f& position : mesh.positions()) {
+            xmin = std::min(xmin, position.x);
+            xmax = std::max(xmax, position.x);
+        }
+        if (xmax < 0.0f) {
+            ++left_chunks;
+        }
+        if (xmin > 0.0f) {
+            ++right_chunks;
+        }
+    }
+    EXPECT_GT(face_entries, 2u) << "the fixture must span more than one face chunk";
+    EXPECT_GT(left_chunks, 0u) << "a chunk entirely inside the left cluster proves spatial grouping";
+    EXPECT_GT(right_chunks, 0u) << "a chunk entirely inside the right cluster proves spatial grouping";
 }
 
 #endif // defined(VN_BREP_TEST_HAS_OCCT)

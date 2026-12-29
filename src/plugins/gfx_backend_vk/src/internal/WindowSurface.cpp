@@ -34,6 +34,7 @@ SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
                                   const std::uint32_t wanted_height) noexcept
 {
     SurfaceSwapchain shape{};
+    shape.transform = capabilities.currentTransform;
     if (formats.empty()) {
         shape.refusal = SurfaceRefusal::NoFormats;
         return shape;

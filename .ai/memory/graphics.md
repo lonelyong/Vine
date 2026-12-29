@@ -149,6 +149,17 @@
 - **Triangle pick bounds gate the lazy tree (2026-12-28)**: `RayIntersection` checks `Geometry::localBounds()` transformed
   by each placement before `prepareBvh()`, so a pick builds only the draw trees its ray can reach, and the non-tree walk
   reuses the cached box instead of rescanning positions. Witness: `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`.
+- **Scene-derived geometry is shared per validated stream (2026-12-29, F11)**: `detail::DerivedStreamCache` (owned behind
+  `ScenePublisher`) keys local bounds and lazy triangle/segment BVHs by a live `wptr` source lease + buffer revision +
+  slice/offset/count/components + primitive topology/index slice + geometry revision; recycled buffer addresses with
+  restarted revisions miss and drop the stale entry. Scene bounds bake (`buildRows`/`refreshBoxes`), `Scene::boundingBox`,
+  container pick bounds and scene picks consult it, while direct `Geometry::localBounds()` / `prepareBvh()` / `bvh()`
+  stay per-object and the public Geometry/Scene headers are unchanged. Line primitives at or above 512 segments use a
+  lazy segment BVH: the conformal node test converts the world tolerance at the node's farthest ray distance into
+  local units, non-conformal placements use the conservative world-space transformed-node test, candidates are visited
+  in ordinal order and the exact segment test decides (invalid corners and odd strip corners keep their ordinals).
+  Witnesses: `PickerTest.cpp` `GraphicsDerivedCacheTest.*` (bounds scan once across model placements, lazy builds,
+  linear-vs-tree placement parity, recycled-buffer miss, segment-test count drop).
 - **BrepStudio part/body picking sees both scenes (2026-12-28)**: `BrepRenderView::pickVisiblePlacement` picks the nearest
   visible face or edge placement; Edge mode and edge silhouettes stay selectable for occurrence/body domains. A selected
   assembly occurrence's highlight walks the descendant model nodes (the old model-node skip was only meaningful for a
@@ -6104,7 +6115,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance`, `APickAccumulatesNestedTransforms`.
 - **SceneBuild**: converts each model entry once per `sceneFromModel()` call and clones the configured leaf's streams
   (`addBuffer` + primitive copy, metadata included) for additional placements; an invalid shared entry is remembered
-  and counted per placement. Leaves still own fresh bounds/pick caches (`backlog/graphics.md` T123). Witnesses:
+  and counted per placement. Leaves now share validated derived bounds/tree caches through `DerivedStreamCache` (2026-12-29). Witnesses:
   `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`, `ASharedRefusedEntryIsCountedForEveryPlacement`.
 - **BrepStudio display map**: placements are indexed per node in placement order and in entry order (binary search
   per element); one `resolveOwnerContext()` serves body placement visits, element lookup and element counts, bulk
@@ -6420,7 +6431,39 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   attachment and no chain reaches a new source. Witnesses:
   `VkContentTargetTest.ALenderWithALiveBorrowerCannotBecomeABorrower` and
   `ALiveBorrowerKeepsItsLendersOwnedDepthPicture`.
-- **Backlog left trigger-gated**: `T125` (`WindowTarget::setWindowHandle` waits outside the device gate; acquire
-  mishandles `VK_ERROR_SURFACE_LOST_KHR`) and `T126` (XCB reconnect closes a connection live surfaces still name).
-- **Tests**: `test_vk` **402 cases / 56 suites** (400 passed, 2 environment skips in the last run), all gates green; no
-  public SDK API or backend ABI change (internal headers only).
+- **Window/queue T125/T126 landed 2026-12-29**: `DeviceQueue` owns all queue/fence/swapchain calls, `PresentationDevice`
+  maps typed outcomes, `WindowConnection` leases keep old XCB connections alive until their last surface drops, and
+  `WindowTarget` uses typed presentation state; backlogs T125/T126 are closed and removed.
+- **Tests**: `test_vk` **406 cases / 58 suites** (403 without `HostWindowReadTest.*`, the two X11 environment
+  failures; 401 passed, 2 skips), all gates green; no public SDK API or backend ABI change (internal headers only).
+
+## 2026-12-29 — vk backend structure refactor and large-scene companion wave
+
+- **Connection/queue/presentation (F1/F2)**: `WindowConnection` keeps platform connections alive through leased
+  `shared_ptr<Impl>` until the last `WindowSurface` drops; `Swapchain` owns its images/views/semaphores/depth;
+  `PresentationDevice` maps acquire/present/surface/chain outcomes and destroys chains only after `DeviceQueue` proves
+  wait-idle; `DeviceQueue` owns every raw queue/fence/swapchain call and the numbered submission protocol; `FrameClock`
+  owns timestamp pool/cadence/readback and routes `VK_ERROR_DEVICE_LOST` from query reads to `noteDeviceLost`.
+- **Facts/batches/arenas (F7/F8/F9)**: `DeviceFacts` is published whole under the facts guard and borrowed by allocator,
+  caches, target table and frame driver; `ContentUploadBatches` owns batch IDs and `Completed`/`Refused`/`Unproven`
+  verdicts behind `ContentBatchHandle` with staging quarantine; `StreamArena` suballocates stream slices and
+  `StagingArena` serves one batch arena with one barrier over all touched blocks, preserving direct writes when stream
+  memory is host-visible.
+- **Keys/targets/plans (F5/F10/F11/F12)**: `ResourceTokens` mints device-scoped tokens for texture views, target views,
+  samplers and ring buffers; `TargetObjects` carries colour/depth view tokens and borrowed-depth token revalidation;
+  `VertexLayoutKey` carries complete bindings/attributes/active mask; `FrameHead` shares per-frame `GeometryPlan`s;
+  `DynamicStateContract.hpp` is the single dynamic-state table; `DerivedStreamCache` shares validated bounds/triangle and
+  segment BVHs across placements; brep tessellation sanitizes faces once, fills chunks directly with reusable task
+  scratch and validates topology membership in linear time; `TessellationCache` keys by stable `BodyId` and replaces
+  superseded revisions/options in place; BrepStudio shares highlight bindings and sizes its cache to the assembly.
+- **Review hardening**: `SurfaceSwapchain` now carries the surface's `currentTransform`, so `Swapchain::create` fills
+  `VkSwapchainCreateInfoKHR` without re-querying capabilities (no unclassified device-loss path); `DeviceQueue` routes a
+  `vkResetFences` device-loss result to `noteDeviceLost` even after a proved wait; B-rep chunk/direct extraction rejects
+  a non-positive node count before writing.
+- **Witnesses/gates**: `CoreFrameClockTest`, `CoreDynamicStateContractTest`,
+  `VkWindowSurfaceTest.TheSurfaceTransformTravelsInTheResolvedShape`,
+  `VkContentDrawTest.TargetViewsMintFreshTokensForEveryBuildAndResize`, `GraphicsDerivedCacheTest.*`,
+  `BrepStudioKitTest.TessellationCache*`, `Tessellation.*`; `test_vk` 406 cases / 58 suites (403 cases, 401 pass,
+  2 skips without `HostWindowReadTest.*`, which holds the two X11 environment failures), `test_graphics` 913 / 93,
+  `test_brep` 53, `test_brepstudio` 32. Residual structural extraction (target value wrappers/TargetPolicy, program/
+  pipeline store split, frame episode set) is backlog `T127`–`T129`.

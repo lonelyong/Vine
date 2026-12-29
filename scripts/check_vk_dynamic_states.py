@@ -34,7 +34,8 @@ from pathlib import Path
 from check_vk_exposure import DEFAULT_ROOT, display, files_under, resolve_root
 
 PLUGIN = "src/plugins/gfx_backend_vk"
-DECLARATION_FILE = f"{PLUGIN}/src/internal/PipelineBuilder.cpp"
+DECLARATION_FILE = f"{PLUGIN}/include/vine/backend_vk/internal/DynamicStateContract.hpp"
+BUILDER_FILE = f"{PLUGIN}/src/internal/PipelineBuilder.cpp"
 
 # The command → dynamic state map. The inverse of the one array `PipelineBuilder.cpp` declares; a `vkCmdSet*` this
 # table does not name is a finding, so a new state cannot enter the recorder without being classified here too.
@@ -59,11 +60,11 @@ EXPECTED_DECLARED = frozenset(COMMAND_STATES.values())
 
 COMMAND_RE = re.compile(r"\b(vkCmdSet[A-Za-z0-9_]+)\s*\(")
 DECLARATION_RE = re.compile(
-    r"const\s+VkDynamicState\s+dynamic_states\s*\[\s*(\d+)\s*\]\s*\{(.*?)\}\s*;",
+    r"#define\s+VN_DYNAMIC_STATE_CONTRACT\(X\)(.*?)(?=\n\s*class\s+VN_BACKEND_VK_API\s+DynamicStateContract)",
     re.DOTALL,
 )
 STATE_RE = re.compile(r"\bVK_DYNAMIC_STATE_[A-Z0-9_]+\b")
-COUNT_RE = re.compile(r"\bdynamic\.dynamicStateCount\s*=\s*(\d+)U\s*;")
+BUILDER_USE_RE = re.compile(r"DynamicStateContract::states\(\)")
 
 
 def main() -> int:
@@ -114,24 +115,20 @@ def main() -> int:
         text = declaration_path.read_text(encoding="utf-8", errors="replace")
         declaration = DECLARATION_RE.search(text)
         if declaration is None:
-            print(f"{DECLARATION_FILE}: no `const VkDynamicState dynamic_states[...]{ ... };` declaration found")
-            print("  a pipeline that declares its dynamic list another way needs a gate that reads that way")
+            print(f"{DECLARATION_FILE}: no `VN_DYNAMIC_STATE_CONTRACT(X)` X-list found")
+            print("  the gate reads the single dynamic-state contract; a different declaration needs a gate that reads it")
             total += 1
         else:
-            bound = int(declaration.group(1))
-            declared = set(STATE_RE.findall(declaration.group(2)))
-            if len(declared) != bound:
-                print(f"{DECLARATION_FILE}: `dynamic_states[{bound}]` lists {len(declared)} distinct state(s)")
-                print("  the array bound and its entries must state the same count")
+            declared = set(STATE_RE.findall(declaration.group(1)))
+            if len(declared) != len(re.findall(r"\bX\(", declaration.group(1))):
+                print(f"{DECLARATION_FILE}: the X-list repeats a dynamic state")
+                print("  each declared state must be one distinct VkDynamicState")
                 total += 1
-            count = COUNT_RE.search(text)
-            if count is None:
-                print(f"{DECLARATION_FILE}: no `dynamic.dynamicStateCount = <n>U;` assignment found")
-                print("  a pipeline whose count comes from elsewhere needs a gate that reads that too")
-                total += 1
-            elif int(count.group(1)) != len(declared):
-                print(f"{DECLARATION_FILE}: `dynamicStateCount = {count.group(1)}U` but the array lists {len(declared)} state(s)")
-                print("  the count the driver reads must equal the list it reads it from")
+            builder_path = root / BUILDER_FILE
+            builder_text = builder_path.read_text(encoding="utf-8", errors="replace") if builder_path.is_file() else ""
+            if not BUILDER_USE_RE.search(builder_text) or "dynamic.pDynamicStates    = dynamic_states.data()" not in builder_text:
+                print(f"{BUILDER_FILE}: the pipeline builder does not consume DynamicStateContract::states()")
+                print("  the pipeline's declared list must come from the one contract, not a second array")
                 total += 1
 
     missing_declared = sorted(written - declared)

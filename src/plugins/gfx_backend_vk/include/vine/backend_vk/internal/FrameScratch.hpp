@@ -12,6 +12,7 @@
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/DescriptorSetCache.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -94,6 +95,7 @@ class VN_BACKEND_VK_API FrameScratch final {
     [[nodiscard]] bool create(const VolkDeviceTable& table,
                               VkDevice               device,
                               MemoryAllocator&       allocator,
+                              ResourceTokens&        tokens,
                               std::uint32_t          uniform_alignment,
                               VkDescriptorSetLayout  content_set_layout,
                               VkDescriptorSetLayout  draw_set_layout,
@@ -200,14 +202,18 @@ class VN_BACKEND_VK_API FrameScratch final {
      * @param shadow_sampler The map's sampler.
      * @return The set, or `VK_NULL_HANDLE` when the pool is exhausted.
      */
-    [[nodiscard]] VkDescriptorSet contentSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                                VkImageView                                               shadow_view,
-                                                VkSampler                                                 shadow_sampler);
+    [[nodiscard]] VkDescriptorSet contentSetFor(const std::array<SampledBinding, detail::kTextureSlots>& slots,
+                                                VkImageView        shadow_view,
+                                                ResourceToken      shadow_view_token,
+                                                VkSampler          shadow_sampler,
+                                                ResourceToken      shadow_sampler_token);
 
     /** @brief Answers the full-screen set for one call's source and map (see @ref contentSetFor). */
-    [[nodiscard]] VkDescriptorSet fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
-                                                   VkImageView                                                   shadow_view,
-                                                   VkSampler                                                     shadow_sampler);
+    [[nodiscard]] VkDescriptorSet fullscreenSetFor(const std::array<SampledBinding, detail::kFullscreenSamplerBindings>& slots,
+                                                   VkImageView        shadow_view,
+                                                   ResourceToken      shadow_view_token,
+                                                   VkSampler          shadow_sampler,
+                                                   ResourceToken      shadow_sampler_token);
 
     /** @brief The per-draw set: one handle per ring generation (its only binding is the ring's draw block). */
     [[nodiscard]] VkDescriptorSet drawSetFor();

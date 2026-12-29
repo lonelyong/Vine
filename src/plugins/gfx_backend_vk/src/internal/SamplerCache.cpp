@@ -8,6 +8,8 @@
 
 #include <volk.h>
 
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+
 VN_BACKEND_VK_NS_BEGIN
 
 namespace
@@ -84,7 +86,7 @@ SamplerCache::~SamplerCache()
     destroy();
 }
 
-bool SamplerCache::create(const VolkDeviceTable& table, const VkDevice device)
+bool SamplerCache::create(const VolkDeviceTable& table, const VkDevice device, const DeviceFacts& facts, ResourceTokens& tokens)
 {
     destroy();
     if (device == VK_NULL_HANDLE) {
@@ -92,6 +94,8 @@ bool SamplerCache::create(const VolkDeviceTable& table, const VkDevice device)
     }
     table_  = &table;
     device_ = device;
+    facts_  = &facts;
+    tokens_ = &tokens;
     // The default sampler reads every absent slot; it is also the state a refused sampler leaves the slot on.
     stand_in_sampler_ = samplerFor(vn::graphics::Sampler{}, nullptr);
     if (stand_in_sampler_ == VK_NULL_HANDLE) {
@@ -112,48 +116,40 @@ void SamplerCache::destroy() noexcept
         }
     }
     samplers_.clear();
+    tokens_by_handle_.clear();
     // The stand-in sampler is one of `samplers_` (created through samplerFor), so it was destroyed with them.
     stand_in_sampler_     = VK_NULL_HANDLE;
     table_                = nullptr;
     device_               = VK_NULL_HANDLE;
-    max_anisotropy_       = 1.0F;
-    max_sampler_lod_bias_ = 2.0F;
-    max_sampler_count_    = 0U;
-    mirror_clamp_to_edge_ = false;
+    facts_                = nullptr;
+    tokens_               = nullptr;
+    max_sampler_count_override_.reset();
+    mirror_clamp_to_edge_override_.reset();
     lookups_              = 0U;
 }
 
-void SamplerCache::setMaxAnisotropy(const float max_anisotropy) noexcept
+void SamplerCache::overrideMaxSamplerCountForTest(const std::optional<std::uint32_t> max_samplers) noexcept
 {
-    // BELOW 2 THERE IS NOTHING TO FILTER ANISOTROPICALLY: the value is clamped up to 1 so a caller cannot build a
-    // sampler with a meaningless factor.
-    max_anisotropy_ = max_anisotropy >= 1.0F ? max_anisotropy : 1.0F;
+    max_sampler_count_override_ = max_samplers;
 }
 
-void SamplerCache::setMaxSamplerLodBias(const float max_lod_bias) noexcept
+void SamplerCache::overrideSamplerMirrorClampToEdgeForTest(const std::optional<bool> enabled) noexcept
 {
-    // THE SPEC COMPARES THE ABSOLUTE VALUE, so the clamp is symmetric: a device answer below zero is not a smaller
-    // range, it is no range at all, and 0 keeps every bias at 0 rather than inverting the sign.
-    max_sampler_lod_bias_ = max_lod_bias >= 0.0F ? max_lod_bias : 0.0F;
+    mirror_clamp_to_edge_override_ = enabled;
 }
 
-void SamplerCache::setMaxSamplerCount(const std::uint32_t max_samplers) noexcept
-{
-    max_sampler_count_ = max_samplers;
-}
-
-void SamplerCache::setSamplerMirrorClampToEdge(const bool enabled) noexcept
-{
-    mirror_clamp_to_edge_ = enabled;
-}
-
-VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::String* why)
+VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::String* why, ResourceToken* token)
 {
     ++lookups_;
     if (device_ == VK_NULL_HANDLE || table_ == nullptr) {
         return VK_NULL_HANDLE;
     }
     if (const auto cached = samplers_.find(sampler); cached != samplers_.end()) {
+        if (token != nullptr) {
+            if (const auto found = tokens_by_handle_.find(cached->second); found != tokens_by_handle_.end()) {
+                *token = found->second;
+            }
+        }
         return cached->second;
     }
 
@@ -178,7 +174,8 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     const bool mirror_clamp = sampler.address_u == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
                               sampler.address_v == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
                               sampler.address_w == vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
-    if (mirror_clamp && !mirror_clamp_to_edge_) {
+    const bool mirror_enabled = mirror_clamp_to_edge_override_.value_or(facts_ != nullptr && facts_->sampler_mirror_clamp_to_edge);
+    if (mirror_clamp && !mirror_enabled) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: a sampler asks for address mode MirrorClampToEdge, which this device does not "
                               u8"offer (the samplerMirrorClampToEdge feature is not enabled); the slot reads with the "
@@ -190,9 +187,10 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     // says exceeding it is undefined behaviour, so the state that would be the (N+1)th is refused rather than created.
     // Samplers are never evicted: a cached descriptor set (and an in-flight frame) may still name one, and proving
     // otherwise would need a lifetime protocol with no consumer today (see `vk-backend.md` 2.27).
-    if (max_sampler_count_ != 0U && samplers_.size() >= static_cast<std::size_t>(max_sampler_count_)) {
+    const std::uint32_t max_sampler_count = max_sampler_count_override_.value_or(facts_ != nullptr ? facts_->max_sampler_count : 0U);
+    if (max_sampler_count != 0U && samplers_.size() >= static_cast<std::size_t>(max_sampler_count)) {
         if (why != nullptr) {
-            *why = vn::String(u8"vk: this device holds at most ") + vn::String::number(static_cast<unsigned long long>(max_sampler_count_)) +
+            *why = vn::String(u8"vk: this device holds at most ") + vn::String::number(static_cast<unsigned long long>(max_sampler_count)) +
                    u8" sampler states and every one is in use; the slot reads with the default sampler "
                    u8"(see Capabilities::limits.max_sampler_count)";
         }
@@ -219,8 +217,10 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     // magnitude is past `maxSamplerLodBias`, is an invalid sampler (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`,
     // `VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the answer is the device's best - and 1 (feature off) keeps
     // `anisotropyEnable` false, which is what the spec requires beside a maximum of 1.
-    const float anisotropy       = std::clamp(sampler.anisotropy, 1.0F, max_anisotropy_);
-    const float lod_bias         = std::clamp(sampler.lod_bias, -max_sampler_lod_bias_, max_sampler_lod_bias_);
+    const float max_anisotropy       = facts_ != nullptr ? facts_->max_anisotropy : 1.0F;
+    const float max_sampler_lod_bias = facts_ != nullptr ? facts_->max_sampler_lod_bias : 0.0F;
+    const float anisotropy           = std::clamp(sampler.anisotropy, 1.0F, max_anisotropy);
+    const float lod_bias             = std::clamp(sampler.lod_bias, -max_sampler_lod_bias, max_sampler_lod_bias);
     info.anisotropyEnable        = anisotropy > 1.0F ? VK_TRUE : VK_FALSE;
     info.maxAnisotropy           = anisotropy;
     info.compareEnable           = VK_FALSE;
@@ -238,12 +238,23 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
         return VK_NULL_HANDLE;
     }
     samplers_.emplace(sampler, handle);
+    const ResourceToken minted = tokens_ != nullptr ? tokens_->mint() : ResourceToken{};
+    tokens_by_handle_.emplace(handle, minted);
+    if (token != nullptr) {
+        *token = minted;
+    }
     return handle;
 }
 
 VkSampler SamplerCache::standIn() const noexcept
 {
     return stand_in_sampler_;
+}
+
+ResourceToken SamplerCache::tokenOf(const VkSampler sampler) const noexcept
+{
+    const auto found = tokens_by_handle_.find(sampler);
+    return found != tokens_by_handle_.end() ? found->second : ResourceToken{};
 }
 
 std::uint64_t SamplerCache::lookups() const noexcept

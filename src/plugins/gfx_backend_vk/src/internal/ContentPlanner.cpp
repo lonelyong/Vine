@@ -107,8 +107,9 @@ constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noex
     if (image.view == VK_NULL_HANDLE) {
         return false;
     }
-    binding.view    = image.view;
-    binding.present = true;
+    binding.view       = image.view;
+    binding.view_token = image.token;
+    binding.present    = true;
     admissions.borrow(image.owner);
     return true;
 }
@@ -133,9 +134,11 @@ void applySlotSampler(ContentImages&               images,
                       ContentRefusal&              refusal)
 {
     vn::String      sampler_why;
-    const VkSampler authored = images.samplerFor(sampler, held, &sampler_why);
+    ResourceToken   token{};
+    const VkSampler authored = images.samplerFor(sampler, held, &sampler_why, &token);
     if (authored != VK_NULL_HANDLE) {
-        binding.sampler = authored;
+        binding.sampler       = authored;
+        binding.sampler_token = token;
     }
     else if (!sampler_why.empty()) {
         refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(sampler_why));
@@ -181,7 +184,6 @@ std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupK
     std::uint64_t recipe = static_cast<std::uint64_t>(key.kind);
     recipe               = detail::mixHash(recipe ^ key.variant);
     recipe               = detail::mixHash(recipe ^ static_cast<std::uint64_t>(key.topology));
-    recipe               = detail::mixHash(recipe ^ (key.instanced ? 1U : 0U));
     // THE COMPATIBILITY IS HASHED BY VALUE, like every other field `operator==` reads: two target records with one
     // attachment shape are one recipe, while a target rebuilt into another shape is another recipe.
     std::uint64_t compatibility = 0U;
@@ -198,9 +200,15 @@ std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupK
     compatibility = detail::mixHash(compatibility ^ key.compatibility.samples);
     std::uint64_t hash = detail::mixHash(mixContentRef(key.program) ^ recipe ^ compatibility);
     std::uint64_t layout = 0x9E3779B97F4A7C15ULL ^ static_cast<std::uint64_t>(key.vertex_layout.attributes.size());
-    for (const VertexLayoutSlot& slot : key.vertex_layout.attributes) {
-        layout = detail::mixHash(layout ^ (static_cast<std::uint64_t>(slot.location) << 32U) ^ slot.components);
+    for (const VertexLayoutBinding& binding : key.vertex_layout.bindings) {
+        layout = detail::mixHash(layout ^ (static_cast<std::uint64_t>(binding.binding) << 32U) ^ binding.stride ^
+                                 (static_cast<std::uint64_t>(binding.input_rate) << 48U));
     }
+    for (const VertexLayoutSlot& slot : key.vertex_layout.attributes) {
+        layout = detail::mixHash(layout ^ (static_cast<std::uint64_t>(slot.location) << 32U) ^ slot.components ^
+                                 (static_cast<std::uint64_t>(slot.binding) << 8U) ^ (static_cast<std::uint64_t>(slot.offset) << 20U));
+    }
+    layout = detail::mixHash(layout ^ key.vertex_layout.active_attributes);
     return detail::mixHash(hash ^ layout);
 }
 
@@ -312,15 +320,15 @@ bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&
     key.compatibility      = compatibility;
     key.variant            = variant.bits();
     key.topology           = topology;
-    key.instanced          = instanced;
     fillVertexLayout(*geometry, instanced, key.vertex_layout);
+    ContentPrograms::filterVertexLayoutForProgram(program, key.vertex_layout);
     if (tryPipelineMemo(key, context, pipeline, why, failure)) {
         return pipeline != VK_NULL_HANDLE;
     }
 
     ++pipeline_resolutions_;
     const std::shared_ptr<ContentPrograms::PipelineHandle> handle = programs_.ensureContentPipeline(
-      program, identity, key.vertex_layout, variant, instanced, compatibility, topology, why, failure, context.held);
+      program, identity, key.vertex_layout, variant, compatibility, topology, why, failure, context.held);
     if (handle == nullptr) {
         storePipelineFailure(key, failure, why);
         return false;
@@ -345,8 +353,9 @@ bool ContentPlanner::resolveFullscreenPipeline(const ContentPrograms::ProgramEnt
     key.compatibility      = compatibility;
     key.variant            = 0U;
     key.topology           = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
-    key.instanced          = false;
+    key.vertex_layout.bindings.clear();
     key.vertex_layout.attributes.clear();
+    key.vertex_layout.active_attributes = 0U;
     if (tryPipelineMemo(key, context, pipeline, why, failure)) {
         return pipeline != VK_NULL_HANDLE;
     }
@@ -489,21 +498,25 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     }
     plan.variant      = variant;
     plan.vertex_count = streams->vertex_count;
-    plan.vertex_streams.reserve(streams->streams.size());
+    geometry_bindings_scratch_.clear();
+    geometry_bindings_scratch_.reserve(streams->streams.size());
     for (const ContentGeometry::ChannelBinding& binding : streams->streams) {
-        // ONE BINDING PER CHANNEL SLOT, IN CHANNEL ORDER, because the pipeline states binding N as the N-th non-empty
-        // channel (see `ContentPrograms::ensureContentPipeline`). The bytes are shared, so what distinguishes two
-        // readers of one upload is the OFFSET the binding carries - a hole stays a null handle with offset 0, exactly
-        // as before.
-        plan.vertex_streams.push_back(FrameHead::DrawPlan::VertexBinding{
-          binding.upload != nullptr ? binding.upload->buffer : VK_NULL_HANDLE,
+        // ONE BINDING PER CHANNEL SLOT, IN CHANNEL ORDER. The key is the live stream entry plus slice offset/count, so
+        // repeated placements of one stream shape share one FrameHead::GeometryPlan and copy no stream vector per plan.
+        geometry_bindings_scratch_.push_back(FrameHead::GeometryBinding{
+          binding.upload.get(),
+          binding.upload != nullptr ? binding.upload->slice.buffer : VK_NULL_HANDLE,
           static_cast<VkDeviceSize>(binding.offset),
+          binding.vertex_count,
         });
     }
-    plan.instance_buffer = instances != nullptr ? instances->buffer : VK_NULL_HANDLE;
+    plan.geometry_plan = head.geometryPlanFor(geometry_bindings_scratch_);
+    plan.instance_buffer = instances != nullptr ? instances->slice.buffer : VK_NULL_HANDLE;
+    plan.instance_offset = instances != nullptr ? instances->slice.offset : 0U;
     if (command.primitive_index < streams->indices.size()) {
         const ContentGeometry::IndexBinding& index = streams->indices[command.primitive_index];
-        plan.index_buffer                          = index.upload != nullptr ? index.upload->buffer : VK_NULL_HANDLE;
+        plan.index_buffer                          = index.upload != nullptr ? index.upload->slice.buffer : VK_NULL_HANDLE;
+        plan.index_offset                          = index.offset;
         plan.index_count                           = index.count;
         plan.first_index                           = index.first_index;
     }
@@ -597,9 +610,12 @@ void ContentPlanner::resolveFrameTextures(FrameHead& head, ContentRefusal& refus
         }
         head.stand_in_view      = stand_ins.two_d.view != VK_NULL_HANDLE ? stand_ins.two_d.view : images_.standInView(context.held);
         head.stand_in_cube_view = stand_ins.cube.view != VK_NULL_HANDLE ? stand_ins.cube.view : images_.standInCubeView(context.held);
+        head.stand_in_view_token = stand_ins.two_d.view != VK_NULL_HANDLE ? stand_ins.two_d.token : images_.standInViewToken(context.held);
+        head.stand_in_cube_view_token = stand_ins.cube.view != VK_NULL_HANDLE ? stand_ins.cube.token : images_.standInCubeViewToken(context.held);
         head.stand_in_sampler   = images_.standInSampler(context.held);
+        head.stand_in_sampler_token = images_.standInSamplerToken(context.held);
         vn::String shadow_why;
-        head.shadow_sampler = images_.samplerFor(kShadowSampler, context.held, &shadow_why);
+        head.shadow_sampler = images_.samplerFor(kShadowSampler, context.held, &shadow_why, &head.shadow_sampler_token);
         if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
             head.shadow_sampler_refusal = std::move(shadow_why);
         }
@@ -637,9 +653,13 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
         // THE FALLBACK IS THE STAND-IN for every slot the material does not name (or whose texture cannot be served);
         // the BaseColor slot uses the cube stand-in when the variant samples directions.
         const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
+        const ResourceToken base_stand_in_token = plan.variant.cube_texcoord ? head.stand_in_cube_view_token : head.stand_in_view_token;
         for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-            entry.slots[slot].view    = slot == kBaseColorSlot ? base_stand_in : head.stand_in_view;
-            entry.slots[slot].sampler = head.stand_in_sampler;
+            const bool base = slot == kBaseColorSlot;
+            entry.slots[slot].view        = base ? base_stand_in : head.stand_in_view;
+            entry.slots[slot].view_token  = base ? base_stand_in_token : head.stand_in_view_token;
+            entry.slots[slot].sampler     = head.stand_in_sampler;
+            entry.slots[slot].sampler_token = head.stand_in_sampler_token;
         }
         if (material != nullptr) {
             const vn::graphics::MaterialParameters& values      = material->values();
@@ -733,7 +753,9 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
         FrameHead::SlotBinding& binding = plan.imports[plan.import_count];
         binding                         = FrameHead::SlotBinding{};
         binding.view                    = head.stand_in_view;
+        binding.view_token              = head.stand_in_view_token;
         binding.sampler                 = head.stand_in_sampler;
+        binding.sampler_token           = head.stand_in_sampler_token;
         // AN INCOMPLETE TEXTURE IS AN ABSENT SLOT (the material path's rule): not ready yet is not an error, and a
         // texture with no pixels has nothing to upload.
         if (input.texture->isComplete() && context.commands != VK_NULL_HANDLE) {

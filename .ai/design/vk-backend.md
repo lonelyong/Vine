@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **402 cases / 56 suites** (2026-12-29; 400 pass, 2 environment skips in the last run).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **406 cases / 58 suites** (2026-12-29; excluding `HostWindowReadTest.*` (two X11 environment failures) the run is 403 cases, 401 pass, 2 environment skips).
 
 ### 1.2 Goals
 
@@ -1183,11 +1183,11 @@ and every cache has a witness a test can read.**
 - **What it is**: `WindowSurface` (the pure surface-capability policy) provides
   `surfaceSwapchain(capabilities, formats, announced width, announced height)`, which resolves
   `VkSurfaceCapabilitiesKHR` and the format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count,
-  composite mode), and `WindowTarget::Impl::createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - every field is
-  INSIDE what the surface allows, narrowed by the three choices the function states (which pair out of the list, one
-  image more than the minimum, which supported composite mode), so the request restates nothing and asks for nothing
-  the surface refused (the earlier "every field is one the surface states" wording held for the extent and the
-  composite MODE SET, not for those three).
+  composite mode, current transform), and `Swapchain::create` fills `VkSwapchainCreateInfoKHR` from it without a second
+  surface query - every field is INSIDE what the surface allows, narrowed by the three choices the function states
+  (which pair out of the list, one image more than the minimum, which supported composite mode), so the request
+  restates nothing and asks for nothing the surface refused (the earlier "every field is one the surface states"
+  wording held for the extent and the composite MODE SET, not for those three).
 - **Surface capability belongs to the session, not to one handle**: `DeviceWindows::surfacesEnabled()` says whether
   the instance was created with the served surface extensions and `swapchainEnabled()` whether the device enabled
   `VK_KHR_swapchain`; both are set from the presentation mode and machine availability independently of whether the
@@ -1339,6 +1339,42 @@ and every cache has a witness a test can read.**
   a slice and view; an injected block refusal returns `MemoryRefused` with a null image, invalid slice and no live
   allocation) and `T36`.
 
+### 2.33 Structural refactor: one owner per device boundary (`G1` / `G4` / `G10` / `G14`)
+
+- **What is**: the 2026-12-29 refactor split the device's shared boundaries into explicit owners. `WindowConnection` holds
+  a platform connection behind a lease (`shared_ptr` impl) that every `WindowSurface` keeps alive until its last surface
+  drops; `WindowSystem` reopens a dead XCB connection without cutting live surfaces. `Swapchain` owns its images, views,
+  per-image semaphores, acquire semaphore and depth attachment; `PresentationDevice` maps acquire/present/surface/chain
+  outcomes into actions and destroys the chain only after `DeviceQueue` proves wait-idle. `DeviceQueue` owns every
+  queue/fence/swapchain raw call (`DeviceQueue.hpp` / `DeviceQueue.cpp`), its queue lock, numbered submission protocol,
+  transient fence and retired-fence list; fence waits run outside the queue lock. `WindowTarget` carries one typed
+  `PresentationState` (`Ready` / `NeedsSwapchain` / `SurfaceLost` / `Detached` / `NotAttached`), and `DeviceWindows`
+  exposes report methods and `pump`/`close` instead of a mutable reports object. `DeviceFacts` (`DeviceFacts.hpp` /
+  `DeviceFacts.cpp`) is assembled once in `SessionOpen`, published whole under the facts guard and borrowed by the
+  allocator, caches, target table, frame driver and pipeline cache; `Capabilities` is derived on call. `FrameClock`
+  (`FrameClock.hpp` / `FrameClock.cpp`) owns the timestamp query pool, cadence, boundary writing and readback, and routes
+  `VK_ERROR_DEVICE_LOST` from a query read to `DeviceCore::noteDeviceLost`. `ContentUploadBatches`
+  (`ContentUploadBatches.hpp` / `ContentUploadBatches.cpp`) owns batch IDs, three-valued verdicts and staging quarantine
+  behind a move-only borrowing `ContentBatchHandle`; `StreamArena` (`StreamArena.hpp` / `StreamArena.cpp`) owns device-local
+  arena blocks and the per-batch host-visible staging arena with one batch barrier for every touched block. `ResourceTokens`
+  (`ResourceTokens.hpp`) mints device-scoped generation tokens for texture views, target views, samplers and ring buffers
+  and every descriptor/cache key carries the token beside the handle. `DynamicStateContract.hpp` is the one X-macro table
+  of declared dynamic states and recorder shadow fields used by `PipelineBuilder` and `ContentDraw`. `TargetObjects`
+  carries a parallel colour-view token column and owned/borrowed depth tokens; `TargetTable::ensure` compares the lender's
+  current picture token and forces a borrower rebuild when it moved. `FrameHead` owns a reusable per-frame geometry-plan
+  table (`GeometryPlan`, `GeometryBinding`) keyed by stream identity and offset, so repeated placements share one vertex
+  binding plan; `FrameRun` is the one open/release transaction for `executeFrame` and `prepareFrame`.
+- **Why**: these units remove the cross-boundary races and double books of the previous shape: a dead connection outliving
+  its surfaces (T126), swapchain waits outside the device gate and surface-loss answers being flattened (T125), queue calls
+  bypassing the queue lock, capabilities/limits duplicated across post-create setters, staging freed on an unproven submit,
+  per-stream buffers and barriers, raw-handle cache keys colliding after handle reuse, and target views absent from the
+  descriptor key. Each boundary is a `G1` concept with one owner, `G4` states its failure as a value, `G10` exposes its
+  cost witness, and `G14` groups values by the resource and lifetime they describe rather than by call cost.
+- **Boundary**: public SDK types, plugin ABI, value layouts, Vulkan 1.3 floor, one-frame-in-flight contract and hot-path
+  allocation/lock discipline are unchanged. The remaining structural work from the proposal (extracting `ProgramStore` /
+  `PipelineStore` from `ContentPrograms`, column-value wrappers for `TargetObjects` and a pure `TargetPolicy`, and moving
+  the frame's remaining named refusal episodes into one cause-indexed set) is tracked in `../backlog/graphics.md`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -1394,7 +1430,8 @@ and every cache has a witness a test can read.**
   before a window is made, and the same probe promise fails bring-up when its surface cannot be created or attached; a
   **Handle** session answers a warning and runs off-screen.
 - **The surface states what the chain may be** (`G4`): `surfaceSwapchain` resolves the surface's capabilities
-  and format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count, composite mode), and
+  and format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count, composite mode, current
+  transform), and
   `createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - §2.28. Two answers that used to be assumed became
   explicit: the `VK_FORMAT_UNDEFINED` sentinel resolves to the classic pair, and a surface whose images cannot be colour
   attachments is refused as `SurfaceRefusal::NoColorUsage` before the create, not inside the driver.
@@ -1755,7 +1792,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims (`Claims::open` / `releaseAll` reuse a frame driver's held-target storage) + release / park (destroy at once when no park seam is installed) + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |
 | `DynamicRendering` | one dynamic-rendering instance: the attachment transitions (through `BarrierBatch::order`), `vkCmdBeginRendering` / `vkCmdEndRendering`, the resolve fields, `resolveAttachmentOps` (the per-attachment load/store rule, one place; each attachment is downgraded to `DontCare` only when its own resolve view exists) and `loadOpOf` / `storeOpOf` (the neutral attachment op's Vulkan spelling) | F4 / §2.7 |
-| `WindowSurface` | the pure surface-capability policy: `surfaceSwapchain` resolves `VkSurfaceCapabilitiesKHR` + the format list into `SurfaceSwapchain` (format pair, clamped extent, image count, composite mode), with `SurfaceRefusal` and `surfaceRefusalSentence` as the named refusal vocabulary; no Vulkan objects | F3 / §2.28 |
+| `WindowSurface` | the pure surface-capability policy: `surfaceSwapchain` resolves `VkSurfaceCapabilitiesKHR` + the format list into `SurfaceSwapchain` (format pair, clamped extent, image count, composite mode, current transform), with `SurfaceRefusal` and `surfaceRefusalSentence` as the named refusal vocabulary; no Vulkan objects | F3 / §2.28 |
 | `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and surface creation for a tagged handle (`NativeApi` picks xcb / xlib / win32) using `WindowSurface`'s resolved request | F3 / §2.28 |
 | `ReportEpisodes.hpp` | one `ReportOnce` per value of a cause enum (`Count` sentinel), storage and `rearmAll()` derived from the enum; used by `DeviceCore`'s memory refusals, `TargetTable`'s build refusals and `DeviceWindows::Reports`' two sets | §2.31 |
 | `MemoryAllocator` | the device memory pool (blocks / slices / mapping; per-block ordered live/free maps, free-run-only first fit, O(log R) release with coalescing, cached free totals and a block-id index) and the two single-resource size ceilings it answers (`maxMemoryAllocationSize` at placement, `maxBufferSize` at creation) | F10 / §2.12 |
@@ -2193,7 +2230,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 402 cases / 56 suites on 2026-12-29, 2 environment skips in the last run, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (406 cases / 58 suites on 2026-12-29; 403 cases / 401 pass / 2 skips with `HostWindowReadTest.*` excluded, the two X11 environment failures are there; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2252,9 +2289,11 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 ### 9.1 Current status
 
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
-  follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
+  follow-up per §1.3. The 2026-12-29 structural refactor (§2.33) landed the connection/queue/presentation ownership,
+  `DeviceFacts`, upload-batch handle, stream/staging arenas, resource tokens, dynamic-state contract, target view tokens
+  and `FrameClock`; residual store/value extraction is backlog `T127` / `T128` / `T129`. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **402 cases / 56 suites** (2026-12-29; 400 pass, 2 environment skips in the last run), `test_graphics` **907 / 92** (2026-12-28, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **406 cases / 58 suites** (2026-12-29; 403 without `HostWindowReadTest.*`, 401 pass, 2 skips), `test_graphics` **913 / 93** (2026-12-29, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

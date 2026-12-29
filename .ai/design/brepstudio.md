@@ -166,10 +166,11 @@ flowchart LR
   ```
 
   The display projection mirrors the assembly nodes, uses shared chunk entries for shared part definitions, and
-  carries one `TopologyMap` per body (`brep-source.md` 2.5). The document seeds its `TessellationCache` from the
-  installed projection at construction and reload adoption through `TessellationCache::retain()` (`brep-source.md`
-  2.5), so the first edit after an open already hits every unchanged body; subsequent edits populate the same cache
-  from the kit projection. The document is either empty or holds one valid pair
+  carries one `TopologyMap` per body (`brep-source.md` 2.5). The document sizes its `TessellationCache` to the
+  installed assembly's distinct body count within its internal record budget and seeds it from the installed
+  projection at construction and reload adoption through `TessellationCache::retain()` (`brep-source.md` 2.5), so
+  the first edit after an open already hits every unchanged body; subsequent edits populate the same cache from the
+  kit projection. The document is either empty or holds one valid pair
   (`TessellatedAssembly::matches(*assembly)`); a mismatched pair is discarded at construction/opening and refused by
   every install, so source and projection are never observable independently. Its information-panel counts
   (`partCount()`/`bodyCount()`/`faceCount()`/`edgeCount()`/`triangleCount()`) are all placed totals over expanded
@@ -1174,8 +1175,9 @@ and view without a dependency between the two product plugins. BrepStudio's sele
 `BrepSelection::selection()` and one `selectionChanged` signal; element
 storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`, and BrepStudio imports
 `brep::PlacedBody`/`ElementAddress` (`brep-source.md` 9.3) instead of defining product-local owner/address types. The
-bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions and is
-now internally synchronized. The `brep` source/tessellation/cache/progress additions are additive
+bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions for
+callers that do not size it (BrepDocument sizes its own cache to the installed assembly's body count within its
+record budget) and is internally synchronized. The `brep` source/tessellation/cache/progress additions are additive
 (`brep-source.md` 9.3); the kit commits source edits through `brep::AssemblyEdit`, and kit ABI 3u adds the
 `BrepDocumentPayload::tessellation_options` field (`2.11` / `F9`), while `AssemblyEditResult` / `deleteFacesInAssembly()`
 keep their signatures and layouts and `offsetFaceInAssembly()` / progress overloads add functions/symbols; the

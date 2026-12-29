@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <span>
 
 #include <vine/backend_vk/backend_vk_global.hpp>
@@ -30,8 +29,8 @@ enum class StagingRefusal : std::uint8_t
  * @details
  * - THREE RESULTS, kept apart because the device classifies them: `VK_ERROR_DEVICE_LOST` on the submit or the wait
  *   is the session-level fact `DeviceCore::noteDeviceLost` reports, while `end` failing never reached the queue at all.
- *   Handing the values back keeps that classification where every other queue call is classified - this unit decides
- *   nothing and reports nothing.
+ *   The staging unit owns no fence or queue entry; `DeviceCore::runStaging` drives the transient submission through
+ *   `DeviceQueue`.
  */
 struct StagingRunResult {
     VkResult end{ VK_SUCCESS };    // The one-time command buffer closed.
@@ -50,12 +49,10 @@ struct StagingRunResult {
  *        and the mapped bytes.
  *
  * @details
- * - WHAT IT OWNS: one command pool, one fence, one buffer, its memory, one primary command buffer (one-time submit)
- *   and the mapping. Nothing is borrowed from a FRAME DRIVER: a copy brings the command machinery it runs on, so a
- *   readback works whatever sessions exist and can never record into, or wait on, a frame's own command buffer and
- *   fence (`C7` of `.ai/design/graphics-sessions.md`, landed as S7). The IMAGE and its layouts stay with the caller,
- *   because only the caller knows what the image is - a colour attachment a pass cleared, a depth picture a shader
- *   sampled - and therefore which barriers surround the copy.
+ * - WHAT IT OWNS: one command pool, one buffer, its memory, one primary command buffer (one-time submit) and the
+ *   mapping. It owns no fence and no queue/submit lock: the transient submission and its fence belong to `DeviceQueue`
+ *   (N2). Nothing is borrowed from a FRAME DRIVER, so a readback works whatever sessions exist and can never record
+ *   into, or wait on, a frame's own command buffer and fence. The IMAGE and its layouts stay with the caller.
  * - WHY A TYPE, NOT A FUNCTION: a copy is a SEQUENCE - create the transfer target, record the transitions and the
  *   copy, submit, wait, map, read, release - and the sequence is what must not be re-spelled by every readback entry
  *   point. "How" is the same for colour and depth; "what" is the caller's. The order cannot be skipped: `commands()`
@@ -66,13 +63,10 @@ struct StagingRunResult {
  * - MEMORY: the buffer is a SLICE of the device pool (see MemoryAllocator), bound at that offset and reached through
  *   the pool's persistent mapping - the same arrangement every other buffer here uses, so a copy does not allocate a
  *   whole `VkDeviceMemory` of its own.
- * - THE POOL AND THE FENCE ARE PER COPY, not per device: a readback is the slowest host verb (`P7`), so two more
- *   create/destroy calls beside a GPU round trip are noise - and a copy that owns both cannot race or outlive one
- *   that does not.
+ * - THE POOL IS PER COPY, not per device: a readback is the slowest host verb (`P7`), and the command machinery
+ *   cannot race or outlive a copy that does not own it.
  *
- * @warning Not thread-safe as an object: one copy is used from one thread, and copies do not share machinery. Every
- *          submit in this backend still passes through the device's queue-submit lock (Vulkan requires host access to
- *          a `VkQueue` to be externally synchronized), which @ref run takes for the submit call only.
+ * @warning Not thread-safe as an object: one copy is used from one thread, and copies do not share machinery.
  */
 class VN_BACKEND_VK_API ReadbackStaging final
 {
@@ -89,7 +83,7 @@ class VN_BACKEND_VK_API ReadbackStaging final
 
   public:
     /**
-     * @brief Creates the copy's command pool, fence, staging buffer and memory, and begins the one-time command buffer.
+     * @brief Creates the copy's command pool, staging buffer and memory, and begins the one-time command buffer.
      *
      * @param table        The device's entry points (borrowed; must outlive this copy).
      * @param device       The logical device.
@@ -127,28 +121,23 @@ class VN_BACKEND_VK_API ReadbackStaging final
     void recordCopy(VkImage image, VkImageAspectFlags aspect, VkExtent3D extent, VkImageLayout layout) noexcept;
 
     /**
-     * @brief Ends the command buffer, submits it on @p queue under @p submit_lock, waits for the copy's OWN fence and
-     *        maps the bytes.
+     * @brief Ends the one-time command buffer; returns the end result.
      *
-     * @details
-     * - The submit is the one call Vulkan requires to be externally synchronized on the queue, so it is taken under the
-     *   device's lock; the fence wait is where the time goes and it stays OUTSIDE the lock.
-     * - The fence is RESET before this returns, so the next submit on this copy starts from a signalled state whatever
-     *   this copy did - the same rule the frame path follows.
-     *
-     * @param queue       The queue the copy runs on (the device's one).
-     * @param submit_lock The device's queue-submit lock (see the class warning; never held during the wait).
-     * @return What the end/submit/wait answered; @ref bytes is readable exactly when @ref StagingRunResult::ran is true
-     *         and the buffer mapping succeeded.
+     * @return `VK_SUCCESS` when the command buffer closed and may be submitted through `DeviceQueue`.
      */
-    [[nodiscard]] StagingRunResult run(VkQueue queue, std::mutex& submit_lock) noexcept;
+    [[nodiscard]] VkResult end() noexcept;
+
+    /**
+     * @brief Maps the staging bytes after the transient submission proved completion.
+     */
+    void completed() noexcept;
 
     /** @brief Gets the copied bytes (empty unless @ref run answered `ran` and the mapping succeeded). */
     std::span<const std::byte> bytes() const noexcept;
 
   private:
     /**
-     * @brief Releases the pool (with its command buffer), the fence, the buffer's slice and the buffer (each null-checked; idempotent).
+     * @brief Releases the pool (with its command buffer), the buffer's slice and the buffer (each null-checked; idempotent).
      */
     void release() noexcept;
 
@@ -156,9 +145,8 @@ class VN_BACKEND_VK_API ReadbackStaging final
     /// The pool the buffer's slice belongs to (borrowed; outlives this copy).
     MemoryAllocator*       allocator_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };
-    /// This copy's OWN command pool and fence (never a frame driver's - see the class note).
+    /// This copy's OWN command pool (never a frame driver's - see the class note).
     VkCommandPool          pool_{ VK_NULL_HANDLE };
-    VkFence                fence_{ VK_NULL_HANDLE };
     VkBuffer               buffer_{ VK_NULL_HANDLE };
     MemorySlice            memory_{};
     VkCommandBuffer        commands_{ VK_NULL_HANDLE };

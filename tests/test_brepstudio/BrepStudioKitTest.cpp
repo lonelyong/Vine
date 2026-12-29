@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -8,6 +9,8 @@
 #include <sstream>
 #include <stop_token>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <vine/Ptr.hpp>
@@ -151,6 +154,68 @@ vn::sptr<const Assembly> twoInstanceAssembly(const vn::sptr<const Body>& body)
     std::vector<vn::sptr<const Part>> parts{ part };
     std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
     return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+}
+
+/// One part definition under one root assembly occurrence, carrying @p bodies in id order.
+vn::sptr<const Assembly> onePartAssembly(const PartId part_id, std::vector<vn::sptr<const Body>> bodies)
+{
+    if (bodies.empty()) {
+        return {};
+    }
+    const auto part = vn::make_shared<Part>(part_id, vn::String::fromUtf8("part"), std::move(bodies));
+    Occurrence instance;
+    instance.id     = OccurrenceId(1u);
+    instance.name   = vn::String::fromUtf8("instance");
+    instance.target = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("assembly"), std::vector<Occurrence>{ instance });
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+}
+
+/// Collects the chunk mesh pointers of one body record in the projected display model.
+std::vector<const vn::models::Mesh*> bodyMeshes(const TessellatedAssembly& display, const PartId part,
+                                                const BodyId body)
+{
+    std::vector<const vn::models::Mesh*> meshes;
+    for (const vn::brep::AssemblyBodyRecord& record : display.topology->bodies()) {
+        if (record.part != part || record.body != body) {
+            continue;
+        }
+        for (const std::uint32_t entry : record.entries) {
+            if (entry < display.model->meshes().size()) {
+                meshes.push_back(display.model->meshes()[entry].mesh.get());
+            }
+        }
+        break;
+    }
+    return meshes;
+}
+
+/// Checks that every span of one body's topology map addresses one of its own model entries.
+bool bodySpansAddressOwnEntries(const TessellatedAssembly& display, const PartId part, const BodyId body)
+{
+    for (const vn::brep::AssemblyBodyRecord& record : display.topology->bodies()) {
+        if (record.part != part || record.body != body || record.topology_map == nullptr) {
+            continue;
+        }
+        const auto owns_entry = [&record](const std::uint32_t entry) {
+            return std::find(record.entries.begin(), record.entries.end(), entry) != record.entries.end();
+        };
+        for (const vn::brep::ElementRecord& face : record.topology_map->faces()) {
+            if (face.span.has_value() && !owns_entry(face.span->entry)) {
+                return false;
+            }
+        }
+        for (const vn::brep::ElementRecord& edge : record.topology_map->edges()) {
+            if (edge.span.has_value() && !owns_entry(edge.span->entry)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
 }
 
 /// Counts triangles in triangle-bearing entries of a projected display model.
@@ -568,11 +633,11 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedPr
               result.display->model->meshes()[new_first.entries[0]].mesh.get())
       << "the edited body revision is a cache miss";
 
-    // The cache stores the new body revision; projecting the new snapshot again hits it.
-    EXPECT_EQ(cache.size(), 3u);
+    // The cache replaces the edited body's superseded revision; projecting the new snapshot again hits it.
+    EXPECT_EQ(cache.size(), 2u);
     const auto projected_again = tessellateToAssembly(*result.assembly, options, &cache);
     ASSERT_NE(projected_again.get(), nullptr);
-    EXPECT_EQ(cache.size(), 3u);
+    EXPECT_EQ(cache.size(), 2u);
     const vn::brep::AssemblyBodyRecord& again_first = projected_again->topology->bodies()[0];
     ASSERT_EQ(again_first.entries.size(), new_first.entries.size());
     EXPECT_EQ(projected_again->model->meshes()[again_first.entries[0]].mesh.get(),
@@ -678,7 +743,235 @@ TEST(BrepStudioKitTest, OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedPro
                   result.display->model->meshes()[new_second.entries[index]].mesh.get())
           << "the untouched body reuses its cached projection";
     }
-    EXPECT_EQ(cache.size(), 3u);
+    EXPECT_EQ(cache.size(), 2u);
+}
+
+TEST(BrepStudioKitTest, TessellationCacheReplacesSupersededRevisionForFirstMiddleAndLastEdits)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid edit needs the backend";
+    }
+    constexpr std::size_t kBodyCount = 3u;
+    std::vector<vn::sptr<const Body>> bodies;
+    for (std::size_t index = 0u; index < kBodyCount; ++index) {
+        const auto id      = BodyId(static_cast<std::uint64_t>(index + 1u));
+        const auto size    = 2.0f + static_cast<float>(index);
+        const auto width   = 3.0f + static_cast<float>(index);
+        const auto depth   = 4.0f + static_cast<float>(index);
+        const char8_t* name = index == 0u ? u8"first body" : (index == 1u ? u8"middle body" : u8"last body");
+        bodies.push_back(boxBody(id, size, width, depth, name));
+    }
+    const vn::sptr<const Assembly> assembly = onePartAssembly(PartId(1u), bodies);
+    ASSERT_NE(assembly.get(), nullptr);
+    for (const vn::sptr<const Body>& body : bodies) {
+        ASSERT_NE(body.get(), nullptr);
+    }
+
+    TessellationOptions options;
+    options.edges = true;
+    TessellationCache cache(kBodyCount);
+    vn::sptr<const Assembly> current_assembly = assembly;
+    vn::sptr<const TessellatedAssembly> current_display = tessellateToAssembly(*current_assembly, options, &cache);
+    ASSERT_NE(current_display.get(), nullptr);
+
+    for (const std::size_t target_index : { 0u, 1u, 2u }) {
+        const PartId part_id(1u);
+        const BodyId target_id(static_cast<std::uint64_t>(target_index + 1u));
+        vn::sptr<const Body> target_body;
+        for (const vn::sptr<const Body>& candidate : current_assembly->parts()[0]->bodies()) {
+            if (candidate != nullptr && candidate->id() == target_id) {
+                target_body = candidate;
+                break;
+            }
+        }
+        ASSERT_NE(target_body.get(), nullptr);
+
+        // Mirror LRU history: make the edited body's old revision the most recently used entry before the edit, so
+        // an implementation that adds the new revision beside the old one evicts an unrelated body.
+        const auto probe_assembly = onePartAssembly(part_id, std::vector<vn::sptr<const Body>>{ target_body });
+        ASSERT_NE(probe_assembly.get(), nullptr);
+        const auto probe = tessellateToAssembly(*probe_assembly, options, &cache);
+        ASSERT_NE(probe.get(), nullptr);
+        ASSERT_EQ(cache.size(), kBodyCount);
+
+        std::vector<std::vector<const vn::models::Mesh*>> before_meshes;
+        before_meshes.reserve(kBodyCount);
+        for (std::size_t index = 0u; index < kBodyCount; ++index) {
+            before_meshes.push_back(bodyMeshes(*current_display, part_id, BodyId(static_cast<std::uint64_t>(index + 1u))));
+        }
+
+        const vn::brep::ElementId face = target_body->topology().element(vn::brep::ElementKind::Face, 0u);
+        const AssemblyEditResult result = deleteFacesInAssembly(
+          *current_assembly, part_id, target_id, std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
+        ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+        ASSERT_NE(result.assembly.get(), nullptr);
+        ASSERT_NE(result.display.get(), nullptr);
+        EXPECT_EQ(cache.size(), kBodyCount)
+          << "the edited body's superseded revision is replaced, not kept beside the capacity bound";
+        EXPECT_TRUE(result.display->matches(*result.assembly));
+
+        for (std::size_t index = 0u; index < kBodyCount; ++index) {
+            const BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+            const std::vector<const vn::models::Mesh*> after =
+              bodyMeshes(*result.display, part_id, body_id);
+            if (body_id == target_id) {
+                EXPECT_NE(after, before_meshes[index]) << "the edited body is the one cache miss";
+            }
+            else {
+                EXPECT_EQ(after, before_meshes[index])
+                  << "an unchanged body reuses its cached meshes across the edit";
+            }
+        }
+
+        const auto again = tessellateToAssembly(*result.assembly, options, &cache);
+        ASSERT_NE(again.get(), nullptr);
+        EXPECT_EQ(cache.size(), kBodyCount);
+        for (std::size_t index = 0u; index < kBodyCount; ++index) {
+            const BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+            EXPECT_EQ(bodyMeshes(*again, part_id, body_id), bodyMeshes(*result.display, part_id, body_id))
+              << "projecting the edited snapshot again hits every body";
+        }
+        current_assembly = result.assembly;
+        current_display  = result.display;
+    }
+}
+
+TEST(BrepStudioKitTest, TessellationCachePurgesObsoleteOptionsEntriesOnStore)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    constexpr std::size_t kBodyCount = 3u;
+    std::vector<vn::sptr<const Body>> bodies;
+    for (std::size_t index = 0u; index < kBodyCount; ++index) {
+        bodies.push_back(boxBody(BodyId(static_cast<std::uint64_t>(index + 1u)), 2.0f + static_cast<float>(index),
+                                 2.5f, 3.0f, u8"body"));
+    }
+    const vn::sptr<const Assembly> assembly = onePartAssembly(PartId(1u), bodies);
+    ASSERT_NE(assembly.get(), nullptr);
+
+    TessellationOptions face_only;
+    face_only.edges = false;
+    TessellationOptions edge_and_face;
+    edge_and_face.edges = true;
+
+    TessellationCache cache(kBodyCount * 2u);
+    const auto face_display = tessellateToAssembly(*assembly, face_only, &cache);
+    ASSERT_NE(face_display.get(), nullptr);
+    EXPECT_EQ(cache.size(), kBodyCount);
+
+    const auto face_hit = tessellateToAssembly(*assembly, face_only, &cache);
+    ASSERT_NE(face_hit.get(), nullptr);
+    EXPECT_EQ(cache.size(), kBodyCount);
+    for (std::size_t index = 0u; index < kBodyCount; ++index) {
+        const BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+        EXPECT_EQ(bodyMeshes(*face_hit, PartId(1u), body_id), bodyMeshes(*face_display, PartId(1u), body_id));
+    }
+
+    const auto edge_display = tessellateToAssembly(*assembly, edge_and_face, &cache);
+    ASSERT_NE(edge_display.get(), nullptr);
+    EXPECT_EQ(cache.size(), kBodyCount)
+      << "storing new options purges the obsolete options entries instead of keeping one set per body and options";
+
+    const auto edge_hit = tessellateToAssembly(*assembly, edge_and_face, &cache);
+    ASSERT_NE(edge_hit.get(), nullptr);
+    EXPECT_EQ(cache.size(), kBodyCount);
+    for (std::size_t index = 0u; index < kBodyCount; ++index) {
+        const BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+        EXPECT_EQ(bodyMeshes(*edge_hit, PartId(1u), body_id), bodyMeshes(*edge_display, PartId(1u), body_id))
+          << "the active options set hits every body after the obsolete options set is purged";
+    }
+}
+
+TEST(BrepStudioKitTest, TessellationCacheCapacityNHasNoThrashAcrossRepeatedProjections)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    constexpr std::size_t kBodyCount = 4u;
+    std::vector<vn::sptr<const Body>> bodies;
+    for (std::size_t index = 0u; index < kBodyCount; ++index) {
+        bodies.push_back(boxBody(BodyId(static_cast<std::uint64_t>(index + 1u)), 2.0f + static_cast<float>(index),
+                                 2.0f, 2.0f, u8"body"));
+    }
+    const vn::sptr<const Assembly> assembly = onePartAssembly(PartId(1u), bodies);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    TessellationCache cache(kBodyCount);
+    const auto first = tessellateToAssembly(*assembly, options, &cache);
+    ASSERT_NE(first.get(), nullptr);
+    ASSERT_EQ(cache.size(), kBodyCount);
+    for (int repeat = 0; repeat < 5; ++repeat) {
+        const auto projected = tessellateToAssembly(*assembly, options, &cache);
+        ASSERT_NE(projected.get(), nullptr);
+        EXPECT_EQ(cache.size(), kBodyCount) << "the cache sized to N bodies never thrashes on a repeat projection";
+        for (std::size_t index = 0u; index < kBodyCount; ++index) {
+            const BodyId body_id(static_cast<std::uint64_t>(index + 1u));
+            EXPECT_EQ(bodyMeshes(*projected, PartId(1u), body_id), bodyMeshes(*first, PartId(1u), body_id));
+        }
+    }
+}
+
+TEST(BrepStudioKitTest, TessellationCacheHitsShareImmutableRecordsAcrossSnapshotsAndThreads)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 3.0f, 3.0f, 3.0f, u8"second body");
+    ASSERT_NE(first.get(), nullptr);
+    ASSERT_NE(second.get(), nullptr);
+    const auto full_assembly    = onePartAssembly(PartId(1u), std::vector<vn::sptr<const Body>>{ first, second });
+    const auto reduced_assembly = onePartAssembly(PartId(1u), std::vector<vn::sptr<const Body>>{ second });
+    ASSERT_NE(full_assembly.get(), nullptr);
+    ASSERT_NE(reduced_assembly.get(), nullptr);
+
+    TessellationOptions options;
+    options.edges = false;
+    TessellationCache cache(2u);
+    const auto full_first = tessellateToAssembly(*full_assembly, options, &cache);
+    ASSERT_NE(full_first.get(), nullptr);
+    ASSERT_EQ(cache.size(), 2u);
+    EXPECT_TRUE(bodySpansAddressOwnEntries(*full_first, PartId(1u), BodyId(2u)));
+    EXPECT_GT(bodyMeshes(*full_first, PartId(1u), BodyId(2u)).size(), 0u);
+
+    // The reduced snapshot places the shared body at entry zero while the full snapshot places it after the first
+    // body; a cache hit must rebase only the projection-local copy, never mutate the shared cached records.
+    const auto reduced = tessellateToAssembly(*reduced_assembly, options, &cache);
+    ASSERT_NE(reduced.get(), nullptr);
+    ASSERT_TRUE(reduced->matches(*reduced_assembly));
+    EXPECT_TRUE(bodySpansAddressOwnEntries(*reduced, PartId(1u), BodyId(2u)));
+    EXPECT_EQ(bodyMeshes(*reduced, PartId(1u), BodyId(2u)), bodyMeshes(*full_first, PartId(1u), BodyId(2u)))
+      << "a cache hit shares the immutable cached chunk meshes across snapshots";
+
+    const auto full_again = tessellateToAssembly(*full_assembly, options, &cache);
+    ASSERT_NE(full_again.get(), nullptr);
+    ASSERT_TRUE(full_again->matches(*full_assembly));
+    EXPECT_TRUE(bodySpansAddressOwnEntries(*full_again, PartId(1u), BodyId(2u)));
+
+    std::atomic<bool> failed{ false };
+    constexpr int     kWorkers = 4;
+    std::vector<std::thread> threads;
+    threads.reserve(kWorkers);
+    for (int worker = 0; worker < kWorkers; ++worker) {
+        threads.emplace_back([&, worker] {
+            for (int iteration = 0; iteration < 4; ++iteration) {
+                const Assembly& source = ((worker + iteration) % 2 == 0) ? *full_assembly : *reduced_assembly;
+                const auto projected = tessellateToAssembly(source, options, &cache);
+                if (projected == nullptr || !projected->matches(source) ||
+                    !bodySpansAddressOwnEntries(*projected, PartId(1u), BodyId(2u))) {
+                    failed = true;
+                    return;
+                }
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    EXPECT_FALSE(failed.load()) << "concurrent cache hits keep every projection's own span rebasing valid";
+    EXPECT_LE(cache.size(), cache.capacity());
 }
 
 TEST(BrepStudioKitTest, OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests)

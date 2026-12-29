@@ -18,9 +18,14 @@
 #include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/StreamArena.hpp>
 #include <vine/backend_vk/internal/StreamKey.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+struct DeviceFacts;
+
+class ContentUploadBatches;
 
 struct BarrierTally;
 
@@ -94,8 +99,7 @@ class VN_BACKEND_VK_API StreamCache final {
         std::variant<vn::wptr<const vn::Buffer<float>>, vn::wptr<const vn::Buffer<std::uint32_t>>> source;
         /// The address the bytes came from, captured live at creation (kept for key/drop lookups after death).
         const void*   source_address{ nullptr };
-        VkBuffer      buffer{ VK_NULL_HANDLE };
-        MemorySlice   memory{};
+        StreamSlice   slice{};
         std::uint64_t revision{ 0 }; ///< The `source` revision these bytes are (see `StreamKey`).
         std::uint64_t bytes{ 0 };    ///< Bytes copied in (the entry's residency weight).
         bool          failed{ false };
@@ -147,6 +151,12 @@ class VN_BACKEND_VK_API StreamCache final {
         std::uint64_t stream_bytes_live{ 0 };
         /// Driver batch books created, cumulative: one per driver until @ref closeBatch, reused across its frames.
         std::uint64_t batch_books{ 0 };
+        /// Stream arena blocks/slices and batch staging blocks/copies.
+        std::uint64_t arena_blocks{ 0 };
+        std::uint64_t arena_slices{ 0 };
+        std::uint64_t staging_blocks{ 0 };
+        std::uint64_t staged_copies{ 0 };
+        std::uint64_t copy_barriers{ 0 };
     };
 
     /**
@@ -178,7 +188,7 @@ class VN_BACKEND_VK_API StreamCache final {
      * @param allocator The device's memory pool (every stream and staging buffer is a slice of it).
      * @return true when the device and entry points exist; false resets the cache.
      */
-    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator);
+    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, const DeviceFacts& facts);
 
     /** @brief Destroys every stream and staging buffer and blanks the books (idempotent; teardown only). */
     void destroy() noexcept;
@@ -285,6 +295,12 @@ class VN_BACKEND_VK_API StreamCache final {
      */
     void batchAbandoned(ContentBatchId batch) noexcept;
 
+    /** @brief Marks a batch REFUSED before the queue admitted it: staging is safe to destroy immediately. */
+    void batchRefused(ContentBatchId batch) noexcept;
+
+    /** @brief Marks a batch UNPROVEN (accepted submit, failed wait): staging is quarantined past driver teardown. */
+    void batchUnproven(ContentBatchId batch, ContentUploadBatches& coordinator) noexcept;
+
     /**
      * @brief Drops @p batch's own book when its driver goes away.
      *
@@ -304,6 +320,9 @@ class VN_BACKEND_VK_API StreamCache final {
      * @return true when a pending copy or its staging buffer is alive in this batch.
      */
     bool hasPendingUploads(ContentBatchId batch) const noexcept;
+
+    /** @brief Records one batch-level barrier making every staged copy in @p batch visible to vertex/index input. */
+    void finishFrameHeadUploads(VkCommandBuffer commands, ContentBatchId batch, BarrierTally* tally = nullptr) noexcept;
 
     /**
      * @brief Drops every upload of @p buffer: the entries leave now and the owner is told which bindings to clear.

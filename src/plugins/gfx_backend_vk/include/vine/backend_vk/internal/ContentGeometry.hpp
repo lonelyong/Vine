@@ -23,6 +23,10 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
+struct DeviceFacts;
+
+class ContentUploadBatches;
+
 class FrameAdmissions;
 struct BarrierTally;
 
@@ -102,6 +106,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
      */
     struct IndexBinding {
         std::shared_ptr<const StreamEntry> upload{}; ///< The shared upload this primitive reads, or null (a hole).
+        VkDeviceSize                       offset{ 0 }; ///< Bind offset of the upload slice inside its arena block.
         std::uint32_t                      first_index{ 0 };
         std::uint32_t                      count{ 0 };
     };
@@ -152,7 +157,11 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * @param held      The content lock proof (the caller holds the caches' lock).
      * @return true when the entry points and device exist; on failure nothing is left behind.
      */
-    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held);
+    [[nodiscard]] bool create(const VolkDeviceTable& table,
+                              VkDevice device,
+                              MemoryAllocator& allocator,
+                              const DeviceFacts& facts,
+                              const ContentLock::Lock& held);
 
     /** @brief Destroys every buffer and entry this unit owns (idempotent; teardown only, the device is idle). */
     void destroy() noexcept;
@@ -263,6 +272,12 @@ class VN_BACKEND_VK_API ContentGeometry final {
      */
     void batchAbandoned(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
 
+    /** @brief Marks a batch REFUSED before queue admission: staging is destroyed immediately. */
+    void batchRefused(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
+
+    /** @brief Marks a batch UNPROVEN: staging is quarantined under the device coordinator. */
+    void batchUnproven(ContentBatchId batch, const ContentLock::Lock& held, ContentUploadBatches& coordinator) noexcept;
+
     /**
      * @brief Drops @p batch's stream-upload book when its driver goes away (see `StreamCache::closeBatch`).
      *
@@ -283,6 +298,9 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * @return true when a recorded stream copy has not been published yet.
      */
     bool hasPendingUploads(ContentBatchId batch, const ContentLock::Lock& held) const noexcept;
+
+    /** @brief Records one batch barrier covering every touched stream arena block (both frame and warm-up paths). */
+    void finishFrameHeadUploads(VkCommandBuffer commands, ContentBatchId batch, const ContentLock::Lock& held, BarrierTally* tally = nullptr) noexcept;
 
     /**
      * @brief Drops @p description's entry, and every upload nothing else names, so a later frame resolves them again.

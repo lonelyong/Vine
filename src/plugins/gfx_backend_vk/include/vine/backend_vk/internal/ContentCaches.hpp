@@ -17,6 +17,7 @@
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatches.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -24,6 +25,9 @@
 #include <vine/graphics/Texture.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+struct DeviceFacts;
+class ResourceTokens;
 
 /**
  * @brief THE DEVICE'S CONTENT CACHES: the one lock, the three units they are made of, and the two settings that
@@ -110,7 +114,8 @@ class VN_BACKEND_VK_API ContentCaches final {
                               VkDevice                   device,
                               VkPhysicalDevice           physical,
                               MemoryAllocator&           allocator,
-                              std::uint32_t              uniform_alignment,
+                              const DeviceFacts&         facts,
+                              ResourceTokens&            tokens,
                               std::span<const std::byte> pipeline_cache_data = {});
 
     /** @brief Destroys every object these caches own (idempotent; safe before @ref create). */
@@ -142,34 +147,14 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     void setRetirement(ContentParkFn park);
 
-    /**
-     * @brief States whether this device answers `VK_EXT_pipeline_creation_feedback` (core in Vulkan 1.3).
-     *
-     * @param on Whether creation feedback is enabled for this device.
-     */
-    void setCreationFeedback(bool on) noexcept;
 
-    /**
-     * @brief Sets how wide a rasterised line may be (the device's `lineWidthRange[1]`).
-     *
-     * @param max_line_width The widest line the device accepts, in pixels (1 when it only accepts 1).
-     */
-    void setLineWidthLimit(float max_line_width) noexcept;
+
+
 
     /** @brief Gets the widest line the device accepts, in pixels (see @ref setLineWidthLimit). */
     float lineWidthLimit() const noexcept;
 
-    /**
-     * @brief States whether the device enabled `fillModeNonSolid` (see ContentDraw's polygon-mode clamp).
-     *
-     * @details
-     * - `VK_POLYGON_MODE_LINE` / `_POINT` are legal dynamic polygon modes only with `fillModeNonSolid`
-     *   (`VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`); without it the recorder states `FILL` and the
-     *   capability bit is the host's notice that wireframe/point rasterisation is unavailable.
-     *
-     * @param enabled Whether the feature is enabled for this device.
-     */
-    void setFillModeNonSolid(bool enabled) noexcept;
+
 
     /** @brief Answers whether non-solid polygon modes are legal on this device (see @ref setFillModeNonSolid). */
     bool fillModeNonSolid() const noexcept;
@@ -214,41 +199,18 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     Numbers numbers() const;
 
-    /**
-     * @brief Sets the largest anisotropy factor the device honours (see ContentImages::setMaxAnisotropy).
-     *
-     * @param max_anisotropy The device's `maxSamplerAnisotropy`, or 1 when the feature is not enabled.
-     */
-    void setMaxAnisotropy(float max_anisotropy) noexcept;
 
-    /**
-     * @brief Sets the largest texture side the device creates, so a bigger texture is refused by name (see
-     *        ContentImages::setMaxTextureExtent).
-     *
-     * @param max_extent The device's smallest 2-D / cube image dimension, or 0 when nothing was answered.
-     */
-    void setMaxTextureExtent(std::uint32_t max_extent) noexcept;
 
-    /**
-     * @brief Sets the largest LOD bias the device honours (see ContentImages::setMaxSamplerLodBias).
-     *
-     * @param max_lod_bias The device's `maxSamplerLodBias`.
-     */
-    void setMaxSamplerLodBias(float max_lod_bias) noexcept;
 
-    /**
-     * @brief Sets how many distinct sampler states the device can hold at once (see ContentImages::setMaxSamplerCount).
-     *
-     * @param max_samplers The device's `maxSamplerAllocationCount`, or 0 when nothing was answered.
-     */
-    void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
 
-    /**
-     * @brief States whether the device enabled `samplerMirrorClampToEdge` (see ContentImages::setSamplerMirrorClampToEdge).
-     *
-     * @param enabled Whether the feature is enabled for this device.
-     */
-    void setSamplerMirrorClampToEdge(bool enabled) noexcept;
+
+
+
+
+
+
+    /** @brief Explicit owner-local test override for the sampler state count (see Device::limitSamplerCountForTest). */
+    void overrideMaxSamplerCountForTest(std::uint32_t max_samplers) noexcept;
 
     /** @brief Gets how many times the content lock was acquired over this device's lifetime (see `ContentLock`). */
     std::uint64_t lockAcquisitions() const noexcept;
@@ -325,27 +287,11 @@ class VN_BACKEND_VK_API ContentCaches final {
     std::size_t releaseStreams(const void* buffer);
 
     /**
-     * @brief Mints a fresh texture-upload batch for one driver (see `ContentImages::openBatch`).
+     * @brief Opens one driver's upload batch and returns its borrowing RAII handle.
      *
-     * @details
-     * - THE DRIVER HOLDS THE TOKEN from `openUploadBatch()` to `closeUploadBatch()`; `endFrame` and
-     *   `hasPendingUploads` are keyed by it, and its frames settle their copies without dropping the reusable books
-     *   (see `ContentImages::batchCompleted` / `batchAbandoned`).
-     *
-     * @return The batch id (never 0).
+     * @return A move-only handle; its destruction closes the batch and abandons pending work.
      */
-    ContentBatchId openUploadBatch();
-
-    /**
-     * @brief Drops @p batch's books when its driver goes away (see `ContentImages::closeBatch` / `ContentGeometry::closeBatch`).
-     *
-     * @details
-     * - BOTH UNITS DROP IT: the image cache and the stream cache each keep the driver's book across its frames, and
-     *   both release their map entries here (abandoning any unproven work first).
-     *
-     * @param batch The batch id @ref openUploadBatch minted for that driver.
-     */
-    void closeUploadBatch(ContentBatchId batch) noexcept;
+    [[nodiscard]] ContentBatchHandle openUploadBatch();
 
     /** @brief Gets whether @p batch recorded a texture OR stream copy into a command buffer not yet waited for. */
     bool hasPendingUploads(ContentBatchId batch) const;
@@ -359,26 +305,15 @@ class VN_BACKEND_VK_API ContentCaches final {
     std::size_t releaseTexture(const vn::graphics::Texture& texture);
 
     /**
-     * @brief Closes one driver's upload batch (textures and streams), then runs the frame-end ownership sweeps.
+     * @brief Settles one driver's upload batch with its three-valued verdict, then runs the ownership sweeps.
      *
-     * @details
-     * - THE ONE PLACE THE TWO OUTCOMES MEET (see `ContentImages::batchCompleted` / `batchAbandoned` and
-     *   `ContentGeometry::batchCompleted` / `batchAbandoned`, delegating to `StreamCache`): a batch whose submission completed publishes what it
-     *   copied (textures and device-local streams alike); a batch that never reached the queue publishes nothing and
-     *   its pending entries are parked. Both units keep their reusable batch books across frames; the books are
-     *   dropped by @ref closeUploadBatch when the driver's scratch is destroyed. Both take the cache's lock, because
-     *   both tables are part of it.
-     * - A FRAME'S END IS ALSO WHERE OWNERSHIP IS SETTLED, in order: the geometry sweep (which ends geometry entries,
-     *   then the streams their bindings named), the program sweep (which ends program revisions with their pipelines),
-     *   and the image sweep (textures nobody names any more). Geometries go before streams because withdrawing a
-     *   geometry entry drops the bindings that keep its uploads alive, so a stream whose only reader left can be
-     *   collected in the same frame end. The batch's outcome does not enter it: holdings are a host fact, not a
-     *   submission's.
-     *
-     * @param batch     The driver whose command buffer was recorded (see ContentBatchId).
-     * @param completed Whether that command buffer ran to completion.
+     * @param batch   The driver whose command buffer was recorded.
+     * @param verdict `Completed`, `Refused` or `Unproven` (see ContentBatchVerdict).
      */
-    void endFrame(ContentBatchId batch, bool completed) noexcept;
+    void endFrame(ContentBatchId batch, ContentBatchVerdict verdict) noexcept;
+
+    /** @brief Pre-submit abandon path for @p batch (the command buffer was never submitted). */
+    void abandonFrame(ContentBatchId batch) noexcept;
 
   private:
     /** @brief Tears the three units down without taking the lock (the body shared by `create` and `destroy`). */
@@ -386,12 +321,11 @@ class VN_BACKEND_VK_API ContentCaches final {
 
   private:
     mutable ContentLock lock_{};
+    ContentUploadBatches batches_{ lock_ };
     ContentPrograms     programs_{};
     ContentGeometry     geometry_{};
     ContentImages       images_{};
-    float               max_line_width_{ 1.0F };
-    std::uint32_t       uniform_alignment_{ detail::kDefaultUniformAlignment };
-    bool                fill_mode_non_solid_{ false };
+    const DeviceFacts*         facts_{ nullptr };
 };
 
 VN_BACKEND_VK_NS_END

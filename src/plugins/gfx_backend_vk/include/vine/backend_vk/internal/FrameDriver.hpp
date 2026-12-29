@@ -8,16 +8,18 @@
 #include <mutex>
 #include <optional>
 #include <unordered_set>
+#include <vector>
 
 #include <volk.h>
 
 #include <vine/Ptr.hpp>
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
-#include <vine/backend_vk/internal/ContentBatch.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatches.hpp>
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
 #include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
+#include <vine/backend_vk/internal/FrameClock.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/FrameRecording.hpp>
@@ -165,6 +167,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      */
     void reportReentry(const char8_t* sentence);
 
+    /** @brief Creates the driver's completion fence when it is absent (after a failed reset retired the old one). */
+    [[nodiscard]] bool ensureCompletionFence() noexcept;
+
     /**
      * @brief Records the whole frame into `commands_` - the first half of `executeFrame` after its claims are taken.
      *
@@ -267,7 +272,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @param run The warm-up's open run, whose `submitted` the submit outcome sets.
      * @return true when the warm-up's fill is provably complete (or no work had to be submitted).
      */
-    bool submitWarmupBatch(FrameRun& run);
+    std::optional<ContentBatchVerdict> submitWarmupBatch(FrameRun& run);
 
     /**
      * @brief Claims one window pass: the presenter rules, the acquire and the window report episodes.
@@ -422,7 +427,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      */
     ContentBatchId uploadBatch() const noexcept
     {
-        return upload_batch_;
+        return upload_batch_.id();
     }
 
     /**
@@ -447,24 +452,6 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
 
     /** @brief Gets the frame scratch's witnesses (see ScratchNumbers). */
     ScratchNumbers scratchNumbers() const noexcept;
-
-    /**
-     * @brief Makes the timestamp query pool hold at least @p needed queries, recreating it when it does not.
-     *
-     * @details
-     * - GROWING IS A BETWEEN-FRAMES ACT: this driver submits and waits inside `executeFrame`, so when this runs no
-     *   command buffer names the old pool. The pool is therefore sized by the LARGEST frame seen so far, not by a
-     *   guessed maximum - a frame with more passes pays one recreate, once.
-     * - A device that cannot create the pool keeps `timestamps_ == false`, and the report answers timing DISENGAGED
-     *   rather than a fabricated zero (see FrameTiming).
-     * - A SUCCESSFUL CALL ENGAGES THE FRAME CLOCK (`timestamps_`): the device's timestamp probe calls this once at
-     *   bring-up and does not write the flag itself; a later grow that fails leaves the flag as it was, so the next
-     *   sampled frame tries again.
-     *
-     * @param needed Queries the next frame needs (2 + passes + 1).
-     * @return true when the pool holds at least @p needed queries.
-     */
-    [[nodiscard]] bool ensureTimestampQueries(std::uint32_t needed) noexcept;
 
   private:
     /**
@@ -572,11 +559,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// failure branch a host could do nothing about.
     VkCommandBuffer commands_{ VK_NULL_HANDLE };
     VkFence         completion_{ VK_NULL_HANDLE };
-    /// The GPU timestamp query pool for THIS driver's frames (see ensureTimestampQueries).
-    VkQueryPool   timestamp_pool_{ VK_NULL_HANDLE };
-    bool          timestamps_{ false };
-    std::uint64_t clock_frames_{ 0 }; ///< Frames this driver has begun (the sampling counter).
-    std::uint32_t timestamp_queries_{ 0 };
+    /// Fences whose wait/reset failed and which must not be reused; destroyed with the driver after the device is idle.
+    std::vector<VkFence> retired_fences_{};
+    /// This driver's GPU timestamp clock (pool ownership, cadence, boundary writing and loss-routing readback).
+    FrameClock    clock_{};
     ///
     /// THE BOOKS THIS FRAME IS WRITING, owned by the thread that runs the frame (see FrameBooks): the frame body
     /// increments them as it goes - a submit, a fence, a present, a timestamp read - and `closeFrameBooks` publishes the
@@ -607,6 +593,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     vn::graphics::ReportOnce lights_report_{};
     /// This driver ran a frame with no pass it could serve.
     vn::graphics::ReportOnce no_targets_report_{};
+    /// Build-refusal episode for a prepare naming a foreign target (owned by the driver, not the device).
+    vn::graphics::ReportOnce prepare_target_report_{};
     /// The ONE-FRAME-AT-A-TIME gate: one per driver, which is what will make two of them concurrent (see FrameGate).
     FrameGate frames_{};
     /// The episode of "a frame was started from the thread that already drives one".
@@ -620,8 +608,8 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// This driver's id in the submission timeline (see SubmissionTimeline).
     FrameDriverId driver_id_{ 0 };
     bool          driver_id_live_{ false };
-    /// This driver's texture-upload batch (see `uploadBatch()`): minted by `createScratch()`, 0 when no scratch exists.
-    ContentBatchId              upload_batch_{ 0 };
+    /// This driver's upload batch handle (see `uploadBatch()`): opened by `createScratch()`, closed by its destructor.
+    ContentBatchHandle          upload_batch_{};
 
     /**
      * @brief THIS DRIVER'S frame scratch: the uniform ring its draws write constants into, and the descriptor pool

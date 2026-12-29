@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -45,11 +46,11 @@ namespace brepstudio
  *   body related to the previous one so the view can remap selection through `ElementMap` instead of guessing
  *   ordinals. It is cleared by undo/redo/reload where no linear edit map applies; selection reconciliation then
  *   keeps only ids present in the restored source.
- * - The document owns a derived `TessellationCache` for edit re-projections: unchanged body revisions reuse their
- *   tessellated entries and maps, while an edited body misses because its revision object is new. The cache is seeded
- *   from the installed projection at construction and reload adoption through `TessellationCache::retain()`, so the
- *   first edit after an open hits unchanged bodies. Selection and visibility stay in the view; the document holds
- *   neither.
+ * - The document owns a derived `TessellationCache` for edit re-projections: its capacity is sized to the installed
+ *   assembly's distinct body count within the internal record budget, and unchanged body revisions reuse their
+ *   tessellated entries and maps while an edited body misses because its revision changed. The cache is seeded from
+ *   the installed projection at construction and reload adoption through `TessellationCache::retain()`, so the first
+ *   edit after an open hits unchanged bodies. Selection and visibility stay in the view; the document holds neither.
  */
 class BrepDocument : public vn::appfw::ContentDocument {
   public:
@@ -111,10 +112,8 @@ class BrepDocument : public vn::appfw::ContentDocument {
             assembly.reset();
             display.reset();
         }
-        assembly_ = std::move(assembly);
-        display_  = std::move(display);
+        installSnapshot(std::move(assembly), std::move(display));
         retainProjection();
-        recount();
         baseline_ = currentSnapshot();
     }
 
@@ -517,11 +516,35 @@ class BrepDocument : public vn::appfw::ContentDocument {
         return snapshot.assembly.get() == baseline_.assembly.get() && snapshot.display.get() == baseline_.display.get();
     }
 
+    /// Upper bound on cached body records for one document; sizes the edit cache to the installed assembly's bodies.
+    static constexpr std::size_t kMaxTessellationCacheBodyRecords = 4096u;
+
+    /// Counts distinct source body definitions of @p assembly within the cache record budget.
+    [[nodiscard]] static std::size_t tessellationCacheCapacity(const vn::brep::Assembly* assembly) noexcept
+    {
+        if (assembly == nullptr) {
+            return 0u;
+        }
+        std::size_t count = 0u;
+        for (const vn::sptr<const vn::brep::Part>& part : assembly->parts()) {
+            if (part == nullptr) {
+                continue;
+            }
+            const std::size_t bodies = part->bodies().size();
+            if (count >= kMaxTessellationCacheBodyRecords - std::min(bodies, kMaxTessellationCacheBodyRecords)) {
+                return kMaxTessellationCacheBodyRecords;
+            }
+            count += bodies;
+        }
+        return std::min(count, kMaxTessellationCacheBodyRecords);
+    }
+
     void installSnapshot(vn::sptr<const vn::brep::Assembly> assembly,
                          vn::sptr<const vn::brep::TessellatedAssembly> display)
     {
         assembly_ = std::move(assembly);
         display_  = std::move(display);
+        tessellation_cache_.setCapacity(tessellationCacheCapacity(assembly_.get()));
         recount();
     }
 

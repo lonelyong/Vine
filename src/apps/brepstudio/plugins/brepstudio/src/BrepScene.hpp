@@ -283,7 +283,7 @@ inline bool BrepScene::structureMatches(const vn::models::Model& model, const vn
         }
         const vn::brep::AssemblyNodeRecord& record = node_records[index];
         if (record.path != signature.path || record.part != signature.part) {
-            return false;
+                return false;
         }
     }
     return true;

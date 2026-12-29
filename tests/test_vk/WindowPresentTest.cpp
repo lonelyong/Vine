@@ -704,7 +704,7 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
     }
     EXPECT_TRUE(rebuild_cause_reported)
         << "the failed rebuild's own sentence (the pool refused the depth image) was replaced by a generic acquire sentence";
-    EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::NoSwapchain)
+    EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::NeedsSwapchain)
         << "the refused rebuild was supposed to leave the target attached with no chain (the old one is destroyed "
            "before the new one is built) - that is the state this case is about";
 

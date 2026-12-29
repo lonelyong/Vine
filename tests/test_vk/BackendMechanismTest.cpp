@@ -21,6 +21,8 @@
 
 #include <vine/backend_vk/internal/DeviceWindows.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
+#include <vine/backend_vk/internal/DynamicStateContract.hpp>
+#include <vine/backend_vk/internal/FrameClock.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameTimeline.hpp>
 #include <vine/backend_vk/internal/ReportEpisodes.hpp>
@@ -721,4 +723,35 @@ TEST(CoreReportEpisodesTest, WindowCreationAndWindowEpisodesRearmApart)
     for (std::size_t index = 0; index < kWindow; ++index) {
         EXPECT_TRUE(reports.window[static_cast<Reports::Window>(index)].shouldReport()) << "rearmAll missed a window cause";
     }
+}
+
+TEST(CoreFrameClockTest, CadenceSamplesFirstAndEveryThirtiethFrameAndNoOther)
+{
+    using vn::backend_vk::FrameClock;
+    EXPECT_TRUE(FrameClock::samplesOn(1U));
+    EXPECT_FALSE(FrameClock::samplesOn(0U));
+    for (std::uint64_t frame = 2U; frame < 31U; ++frame) {
+        EXPECT_FALSE(FrameClock::samplesOn(frame)) << frame;
+    }
+    EXPECT_TRUE(FrameClock::samplesOn(31U));
+    EXPECT_FALSE(FrameClock::samplesOn(32U));
+    EXPECT_TRUE(FrameClock::samplesOn(61U));
+}
+
+TEST(CoreDynamicStateContractTest, OneTableCoversEveryDeclaredStateAndRecorderField)
+{
+    using vn::backend_vk::DynamicStateContract;
+    using vn::backend_vk::DynamicStateField;
+    EXPECT_EQ(DynamicStateContract::states().size(), DynamicStateContract::entries().size());
+    EXPECT_EQ(DynamicStateContract::states().size(), 12U);
+    for (std::size_t index = 0; index < DynamicStateContract::entries().size(); ++index) {
+        EXPECT_EQ(DynamicStateContract::entries()[index].state, DynamicStateContract::states()[index]);
+        EXPECT_TRUE(DynamicStateContract::covers(DynamicStateContract::entries()[index].field));
+    }
+    for (std::size_t field = 0; field < DynamicStateContract::kFieldCount; ++field) {
+        EXPECT_TRUE(DynamicStateContract::covers(static_cast<DynamicStateField>(field)))
+          << "recorder field " << field << " has no declared dynamic state";
+    }
+    EXPECT_TRUE(DynamicStateContract::covers(DynamicStateField::Raster));
+    EXPECT_TRUE(DynamicStateContract::covers(DynamicStateField::Blend));
 }

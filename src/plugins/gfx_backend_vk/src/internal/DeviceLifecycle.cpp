@@ -1,5 +1,7 @@
 #include <vine/backend_vk/internal/DeviceCore.hpp>
 
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -308,13 +310,13 @@ class DeviceCore::SessionOpen
         if (!createSessionDriver()) {
             return false;
         }
+        assembleFacts();
         if (!openMemoryPool()) {
             return false;
         }
         if (!attachWindows()) {
             return false;
         }
-        probeCapabilities();
         loadPipelineCache();
         if (!openContentCaches()) {
             return false;
@@ -340,7 +342,7 @@ class DeviceCore::SessionOpen
     [[nodiscard]] bool createSessionDriver();
     [[nodiscard]] bool openMemoryPool();
     [[nodiscard]] bool attachWindows();
-    void               probeCapabilities();
+    void               assembleFacts();
     void               loadPipelineCache();
     [[nodiscard]] bool openContentCaches();
     [[nodiscard]] bool createDriverScratch();
@@ -357,6 +359,11 @@ class DeviceCore::SessionOpen
     bool                     has_surface_extension_{ false };
     bool                     want_debug_{ false };
     std::vector<const char*> served_platform_extensions_{};
+
+    /// Pre-device probe values stay local to SessionOpen until the finished facts are published.
+    bool surface_extensions_enabled_{ false };
+    bool swapchain_enabled_{ false };
+    std::uint32_t timestamp_valid_bits_{ 0 };
 
     /// The chosen candidate's facts a later step still needs (see choosePhysicalDevice / createDevice).
     bool has_swapchain_{ false };
@@ -429,11 +436,12 @@ bool DeviceCore::SessionOpen::openPresentation()
     // AT LEAST ONE SURFACE API HAS TO EXIST: with none, no window can present and the session runs off-screen. A
     // missing half is not fatal - the handle that needs it is refused where it is named (see `createSurface`).
     const bool has_platform_extensions = !served_platform_extensions_.empty();
+    surface_extensions_enabled_ = has_surface_extension_ && has_platform_extensions;
 
     // THE WINDOW HALF: its early refusals, the Probe own window and the creation-input Handle target live in
     // DeviceWindows::prepare (see DeviceWindows). A Probe session that cannot present fails here; a Handle session
     // was warned there and runs its off-screen frames.
-    return core_.windows.prepare(core_.desc.native_handle, has_surface_extension_ && has_platform_extensions);
+    return core_.windows.prepare(core_.desc.native_handle, surface_extensions_enabled_);
 }
 
 bool DeviceCore::SessionOpen::createInstance()
@@ -461,7 +469,7 @@ bool DeviceCore::SessionOpen::createInstance()
     if (want_debug) {
         extension_names.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
-    if (core_.windows.surfacesEnabled()) {
+    if (surface_extensions_enabled_) {
         extension_names.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         extension_names.insert(extension_names.end(), served_platform_extensions_.begin(), served_platform_extensions_.end());
     }
@@ -606,7 +614,7 @@ bool DeviceCore::SessionOpen::choosePhysicalDevice()
     }
     core_.physical             = chosen.device;
     core_.queue_family         = chosen.queue_family;
-    core_.timestamp_valid_bits = chosen.timestamp_valid_bits; // the family's answer, carried with the family
+    timestamp_valid_bits_      = chosen.timestamp_valid_bits; // local until facts are published
 
     // THE CHOSEN DEVICE'S PROPERTIES, ONCE: the pipeline cache's key and the capabilities all describe the SAME device,
     // so they read one value (see PipelineCacheKey). The probe already read this exact struct for @ref chosen.
@@ -654,11 +662,11 @@ bool DeviceCore::SessionOpen::createDevice()
     // Creation feedback needs no extension: it is core 1.3, and the floor is 1.3 - `core_.creation_feedback` carries
     // what the session can rely on, and a 1.3 device always can.
     std::vector<const char*> device_extension_names;
-    core_.windows.setSwapchainEnabled(false);
-    if (core_.windows.surfacesEnabled()) {
+    swapchain_enabled_ = false;
+    if (surface_extensions_enabled_) {
         if (has_swapchain_) {
             device_extension_names.push_back("VK_KHR_swapchain");
-            core_.windows.setSwapchainEnabled(true);
+            swapchain_enabled_ = true;
         }
         else {
             const bool probe = core_.windows.ownsWindow();
@@ -676,8 +684,6 @@ bool DeviceCore::SessionOpen::createDevice()
             core_.windows.stopPresenting();
         }
     }
-    core_.creation_feedback = has_creation_feedback_;
-
     // WHAT THE FILTER PROVED IS WHAT GETS ENABLED (`G4`, see DeviceChoice.hpp): the 1.3 features the recording path uses
     // (`vkCmdPipelineBarrier2`, dynamic rendering) and the EDS3 switches the raster state commands. "Accepted" and
     // "enabled" are therefore one statement - a device cannot pass the filter and then be created without them, which
@@ -745,14 +751,86 @@ bool DeviceCore::SessionOpen::createSessionDriver()
 
 bool DeviceCore::SessionOpen::openMemoryPool()
 {
-    vkGetPhysicalDeviceMemoryProperties(core_.physical, &core_.memory);
+    const DeviceFacts* facts = core_.facts();
+    if (facts == nullptr) {
+        core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                      DiagnosticCategory::InitFailed,
+                                      u8"vk.init.memory_pool_failed",
+                                      u8"vk: the device's questions were not published before the memory pool opened"));
+        return false;
+    }
+    if (!core_.allocator.open(core_.device_table, core_.device, *facts)) {
+        core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                      DiagnosticCategory::InitFailed,
+                                      u8"vk.init.memory_pool_failed",
+                                      u8"vk: the device's memory pool could not be opened"));
+        return false;
+    }
 
-    // THE DEVICE'S LARGEST SINGLE ALLOCATION IS ASKED WHERE THE POOL IS OPENED (see MemoryAllocator): the heap is the
-    // other ceiling a block has, and `maxMemoryAllocationSize` can sit far below it (the spec's floor is 1 GiB), so a
-    // resource above either can never exist here - and the pool refuses it BEFORE handing `vkAllocateMemory` a size that
-    // breaks VUID-vkAllocateMemory-pAllocateInfo-01713. THE SAME CALL ANSWERS THE SINGLE-BUFFER CEILING
-    // (`maxBufferSize`, the spec's floor is also 1 GiB): a buffer above it is an invalid `vkCreateBuffer`
-    // (VUID-VkBufferCreateInfo-size-06409), so it is read here, once, beside the allocation ceiling.
+    // THE ONE PLACE AN ALLOCATION'S OUTCOME BECOMES AN ANSWER (see DeviceCore::noteMemoryRefusal): the pool reports
+    // every allocation here, so no allocation site can drop the reason.
+    core_.allocator.setFailureSink([core = &core_](const MemoryRefusalReport& report) { core->noteMemoryRefusal(report); });
+    return true;
+}
+
+bool DeviceCore::SessionOpen::attachWindows()
+{
+    // THE TIMESLICE WHERE EACH TARGET IS BOUND: the device (and therefore its tables) exist, so each window's surface
+    // can be created and checked against the queue (see DeviceWindows::attachSurfaces).
+    return core_.windows.attachSurfaces();
+}
+
+void DeviceCore::SessionOpen::assembleFacts()
+{
+    const VkPhysicalDeviceProperties& properties = properties_;
+    DeviceFacts facts;
+    facts.surface_extensions_enabled = surface_extensions_enabled_;
+    facts.swapchain_enabled          = swapchain_enabled_;
+    facts.debug_utils_enabled        = want_debug_;
+    facts.fill_mode_non_solid        = wanted_features_.fillModeNonSolid == VK_TRUE;
+    facts.large_points               = wanted_features_.largePoints == VK_TRUE;
+    facts.wide_lines                 = wanted_features_.wideLines == VK_TRUE;
+    facts.sampler_anisotropy         = wanted_features_.samplerAnisotropy == VK_TRUE;
+    facts.independent_blend          = wanted_features_.independentBlend == VK_TRUE;
+    facts.sampler_mirror_clamp_to_edge = has_mirror_clamp_to_edge_;
+    facts.creation_feedback          = has_creation_feedback_;
+
+    // Depth resolve is core 1.3 in shape, but SAMPLE_ZERO is the mode this backend's passes use.
+    {
+        VkPhysicalDeviceDepthStencilResolveProperties depth_resolve{};
+        depth_resolve.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES;
+        VkPhysicalDeviceProperties2 properties2{};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        properties2.pNext = &depth_resolve;
+        vkGetPhysicalDeviceProperties2(core_.physical, &properties2);
+        facts.depth_resolve_supported = (depth_resolve.supportedDepthResolveModes & VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) != 0U;
+    }
+
+    facts.timestamp_valid_bits = timestamp_valid_bits_;
+    facts.timestamp_period     = properties.limits.timestampPeriod;
+    facts.timestamps_supported = queueWritesTimestamps(facts.timestamp_valid_bits, facts.timestamp_period);
+
+    facts.supported_sample_counts =
+        static_cast<std::uint32_t>(properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts);
+    facts.max_color_attachments = properties.limits.maxColorAttachments;
+    facts.max_target_extent = std::min({ properties.limits.maxImageDimension2D,
+                                         properties.limits.maxFramebufferWidth,
+                                         properties.limits.maxFramebufferHeight,
+                                         properties.limits.maxViewportDimensions[0],
+                                         properties.limits.maxViewportDimensions[1] });
+    facts.max_texture_extent = std::min(properties.limits.maxImageDimension2D, properties.limits.maxImageDimensionCube);
+    facts.max_anisotropy = (facts.sampler_anisotropy && properties.limits.maxSamplerAnisotropy > 1.0F)
+                               ? properties.limits.maxSamplerAnisotropy
+                               : 1.0F;
+    facts.max_sampler_lod_bias = properties.limits.maxSamplerLodBias;
+    facts.max_line_width = (facts.wide_lines && properties.limits.lineWidthRange[1] > 0.0F) ? properties.limits.lineWidthRange[1] : 1.0F;
+    facts.max_sampler_count = properties.limits.maxSamplerAllocationCount;
+    facts.uniform_alignment = properties.limits.minUniformBufferOffsetAlignment != 0U
+                                  ? static_cast<std::uint32_t>(properties.limits.minUniformBufferOffsetAlignment)
+                                  : detail::kDefaultUniformAlignment;
+
+    // Memory facts and ceilings, read once beside the device's properties.
+    vkGetPhysicalDeviceMemoryProperties(core_.physical, &facts.memory);
     VkPhysicalDeviceMaintenance3Properties allocation_limits{};
     allocation_limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES;
     VkPhysicalDeviceMaintenance4Properties buffer_limits{};
@@ -762,140 +840,19 @@ bool DeviceCore::SessionOpen::openMemoryPool()
     allocation_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
     allocation_properties.pNext = &allocation_limits;
     vkGetPhysicalDeviceProperties2(core_.physical, &allocation_properties);
+    facts.max_memory_allocation_size = allocation_limits.maxMemoryAllocationSize;
+    facts.max_buffer_size            = buffer_limits.maxBufferSize;
+    facts.buffer_image_granularity   = properties.limits.bufferImageGranularity > 1U ? properties.limits.bufferImageGranularity : 1U;
+    facts.optimal_buffer_copy_offset_alignment = properties.limits.optimalBufferCopyOffsetAlignment > 0U ? properties.limits.optimalBufferCopyOffsetAlignment : 1U;
+    facts.optimal_buffer_copy_row_pitch_alignment = properties.limits.optimalBufferCopyRowPitchAlignment > 0U ? properties.limits.optimalBufferCopyRowPitchAlignment : 1U;
+    // Vulkan's vertex-input binding offsets are 4-byte aligned; index binding offsets are aligned to the index size
+    // (4 for the uint32 index type this backend uploads).
+    facts.vertex_binding_offset_alignment = 4U;
+    facts.index_binding_offset_alignment  = 4U;
 
-    // THE MEMORY POOL COMES FIRST OF EVERYTHING THAT OWNS MEMORY: every resource below - the window's depth image, the
-    // attachments, the textures, the streams and the ring - asks it for a slice, and it is the one place that answers
-    // which memory type serves a purpose (see MemoryAllocator). `bufferImageGranularity` is the device's rule about
-    // which slices may share a page, so it is a device fact, read here and nowhere else.
-    const VkPhysicalDeviceProperties& properties = properties_;
-    if (!core_.allocator.open(core_.device_table,
-                              core_.device,
-                              core_.memory,
-                              allocation_limits.maxMemoryAllocationSize,
-                              buffer_limits.maxBufferSize,
-                              properties.limits.bufferImageGranularity))
-    {
-        core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
-                                      DiagnosticCategory::InitFailed,
-                                      u8"vk.init.memory_pool_failed",
-                                      u8"vk: the device's memory pool could not be opened"));
-        return false;
-    }
-
-    // THE ONE PLACE AN ALLOCATION'S OUTCOME BECOMES AN ANSWER (see DeviceCore::noteMemoryRefusal): the pool reports
-    // every allocation here, so no allocation site can drop the reason. That is the defect this wiring removes - five
-    // of the six sites used to throw the reason away, so a lost device read as "out of memory" all the way to the host.
-    core_.allocator.setFailureSink([core = &core_](const MemoryRefusalReport& report) { core->noteMemoryRefusal(report); });
-    return true;
-}
-
-bool DeviceCore::SessionOpen::attachWindows()
-{
-    // THE TIMESLICE WHERE EACH TARGET IS BOUND: the device (and therefore its tables) exist, so each window's surface
-    // can be created and checked against the queue (see DeviceWindows::attachSurfaces).
-    return core_.windows.attachSurfaces(core_.windowDevice());
-}
-
-void DeviceCore::SessionOpen::probeCapabilities()
-{
-    const VkPhysicalDeviceProperties& properties = properties_;
-
-    // CAPABILITIES ARE WHAT THIS BACKEND CAN SERVE, not what the device can do: off-screen colour targets and their
-    // readback are always served, and the presentation bit answers from `DeviceWindows::presenting()` (merged in
-    // `Device::capabilities()`).
-
-    // DEPTH RESOLVE IS ASKED OF THE DEVICE, NOT ASSUMED FROM THE FLOOR: the SHAPE is core in Vulkan 1.3 (one
-    // `resolveMode` field on the depth attachment), but the MODE this backend states is `SAMPLE_ZERO` - the only one no
-    // multisampled draw can change - and which modes a device supports is its own answer
-    // (`VkPhysicalDeviceDepthStencilResolveProperties::supportedDepthResolveModes`). A device without that mode refuses
-    // the one shape, once, instead of being handed a resolve the spec does not allow.
-    {
-        VkPhysicalDeviceDepthStencilResolveProperties depth_resolve{};
-        depth_resolve.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_STENCIL_RESOLVE_PROPERTIES;
-        VkPhysicalDeviceProperties2 properties2{};
-        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-        properties2.pNext = &depth_resolve;
-        vkGetPhysicalDeviceProperties2(core_.physical, &properties2);
-        core_.depth_resolve_supported = (depth_resolve.supportedDepthResolveModes & VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) != 0U;
-    }
-
-    // THE DEVICE CLOCK (see FrameTiming): the frame's own pair to start; the per-pass boundaries are added by the first
-    // frame that needs them, between frames (see ensureTimestampQueries). THE QUESTION IS THE CHOSEN FAMILY'S:
-    // `timestampComputeAndGraphics` is a device-wide floor, and `queueWritesTimestamps` reads the family's own
-    // `timestampValidBits` beside the period - one rule, the same one `GpuTimings` below advertises.
-    core_.timestamp_period = properties.limits.timestampPeriod;
-    if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
-        // A pool that came up engages the driver's timestamp clock (see FrameDriver::ensureTimestampQueries).
-        (void)core_.session->ensureTimestampQueries(2U);
-    }
-
-    Capabilities caps{};
-    caps.render_targets = true;
-    caps.features.bits  = 0U;
-    // THE FEATURE BITS ARE WHAT WAS ENABLED, not what the device might do: each one is set from the SAME value
-    // `pEnabledFeatures` carried, so a switch a host sees advertised is a switch the driver will accept.
-    // Anisotropy additionally requires a limit above 1: a bit saying "anisotropy is available" beside a factor of 1
-    // would advertise a quality setting that cannot do anything.
-    if (wanted_features_.fillModeNonSolid == VK_TRUE) {
-        caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::Wireframe);
-    }
-    if (wanted_features_.samplerAnisotropy == VK_TRUE && properties.limits.maxSamplerAnisotropy > 1.0F) {
-        caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::AnisotropicFiltering);
-    }
-    // GPU TIMINGS ANSWERS FOR THE QUEUE THIS BACKEND RUNS ON: the same `queueWritesTimestamps` the frame timing
-    // above engages, so the advertised feature and the report that carries the timings can never disagree.
-    if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
-        caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::GpuTimings);
-    }
-    // THE POOL ACCOUNTS FOR ITSELF (see Feature::MemoryUsage): every block it reserves and every slice it hands out is
-    // this backend's own bookkeeping, so "how much memory does this device hold for me" is a measurement rather than
-    // an estimate, and the numbers reach the host through `FrameReport::memory`.
-    caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::MemoryUsage);
-    // ONE target has ONE sample count, and its colour and depth attachments must both support it, so the set this
-    // device offers is the INTERSECTION of the two (a device whose depth tops out lower is the binding side). That
-    // intersection is a `VkSampleCountFlags` BIT SET, while `Capabilities::limits.max_samples` states the largest COUNT a
-    // target may ask for - the number a host hands to `RenderTarget::setSamples` - so the limit is read OUT of the
-    // set rather than being the set. The same set is what `TargetTable::ensure` clamps a request against.
-    core_.supported_sample_counts = static_cast<std::uint32_t>(properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts);
-    caps.limits.max_samples       = largestSampleCount(core_.supported_sample_counts);
-    // THE LIMITS TRAVEL BESIDE THE BITS, and each is the device's own answer: "anisotropy exists" and "how much of
-    // it" are different facts, and so are "wide lines are allowed" and "how wide".
-    caps.limits.max_anisotropy = caps.features.supports(vn::graphics::Features::Feature::AnisotropicFiltering) ? properties.limits.maxSamplerAnisotropy : 1.0F;
-    // THE BIAS HAS THE SAME SHAPE ONE FIELD OVER: `|mipLodBias|` above `maxSamplerLodBias` is a spec-invalid sampler
-    // (`VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the device answers the number, the host can bound a slider
-    // with it, and the image cache clamps the request to it (see 2.27).
-    caps.limits.max_sampler_lod_bias = properties.limits.maxSamplerLodBias;
-    // THE RANGE IS ONLY USABLE WITH THE FEATURE THAT LEGALISES IT (`wideLines`): a device without it draws 1-pixel
-    // lines whatever `lineWidthRange` says, so the limit is the same gate `max_anisotropy` states above - a limit
-    // earns its number only when the switch beside it is on.
-    caps.limits.max_line_width =
-        (wanted_features_.wideLines == VK_TRUE && properties.limits.lineWidthRange[1] > 0.0F) ? properties.limits.lineWidthRange[1] : 1.0F;
-    // THE DEVICE'S OWN COUNT: an off-full-screen pass here can reference as many colour attachments as the device
-    // takes, and capping that below what the device offers would be an amputation nothing in this backend needs.
-    caps.limits.max_color_attachments = properties.limits.maxColorAttachments;
-    // ONE DEVICE SAMPLER PER DISTINCT `Sampler` is what the image cache creates, and the spec's note on
-    // `maxSamplerAllocationCount` says exceeding the count is undefined behaviour - so the number is stated to the host
-    // and the cache refuses the state that would be the (N+1)th instead of creating it (see 2.27).
-    caps.limits.max_sampler_count     = properties.limits.maxSamplerAllocationCount;
-    // THE EXTENT A TARGET MAY DECLARE IS THE SMALLEST OF FIVE ANSWERS: an attachment is an image
-    // (`maxImageDimension2D`), the rendering instance covers an extent (`maxFramebufferWidth` / `maxFramebufferHeight`)
-    // and a viewport (`maxViewportDimensions`), and one target must fit all of them - so the ceiling is their minimum,
-    // read once here and refused by the table that builds the target, never handed to `vkCreateImage` as an extent
-    // whose failure shape is the driver's. Vulkan guarantees 4096 for each, so a conformant device answers at least
-    // that.
-    caps.limits.max_target_extent     = std::min({ properties.limits.maxImageDimension2D,
-                                                   properties.limits.maxFramebufferWidth,
-                                                   properties.limits.maxFramebufferHeight,
-                                                   properties.limits.maxViewportDimensions[0],
-                                                   properties.limits.maxViewportDimensions[1] });
-
-    // THE TEXTURE CEILING (see Capabilities::limits.max_texture_extent): a texture is the OTHER image this backend
-    // creates, and it creates either a 2-D image or a cube - so the answer is the smaller of the two shapes'
-    // dimensions, one number that has to hold for both.
-    caps.limits.max_texture_extent = std::min(properties.limits.maxImageDimension2D, properties.limits.maxImageDimensionCube);
-    // ONE PUBLICATION: until this store every reader sees the previous whole value, never the half-filled struct
-    // assembled above (`Device::capabilities()` is askable from any thread, N6).
-    core_.publishCapabilities(caps);
+    fillDeviceFormatFacts(core_.physical, facts);
+    facts.cache_key = PipelineCacheKey::of(properties);
+    core_.publishFacts(facts);
 }
 
 void DeviceCore::SessionOpen::loadPipelineCache()
@@ -905,11 +862,12 @@ void DeviceCore::SessionOpen::loadPipelineCache()
     // THE PIPELINE CACHE FILE (see PipelineCacheFile): a cache is valid for ONE device and driver identity, so the key
     // is read here and the file is refused unless it states the same one. A refused file is a slower start, never a
     // failed session - the next shutdown overwrites it with this session's.
+    (void)properties;
     core_.cache_books = {};
-    core_.cache_key   = PipelineCacheKey::of(properties);
-    if (!core_.cache_directory.empty()) {
+    const DeviceFacts* facts = core_.facts();
+    if (facts != nullptr && !core_.cache_directory.empty()) {
         PipelineCacheRefusal refusal = PipelineCacheRefusal::Missing;
-        initial_pipeline_cache_      = PipelineCacheFile::read(core_.cache_directory, core_.cache_key, refusal);
+        initial_pipeline_cache_      = PipelineCacheFile::read(core_.cache_directory, facts->cache_key, refusal);
         core_.cache_books.persisted  = true;
         core_.cache_books.discarded  = refusal != PipelineCacheRefusal::Ok && refusal != PipelineCacheRefusal::Missing;
     }
@@ -917,37 +875,17 @@ void DeviceCore::SessionOpen::loadPipelineCache()
 
 bool DeviceCore::SessionOpen::openContentCaches()
 {
-    const VkPhysicalDeviceProperties& properties = properties_;
-
-    // THE CONTENT PATH: the layouts, the descriptor pool and the caches every draw uses. A device that cannot build
-    // them is not a device that can draw, so it refuses to come up rather than answering frames with nothing.
-    if (!core_.caches.create(core_.device_table,
-                             core_.device,
-                             core_.physical,
-                             core_.allocator,
-                             properties.limits.minUniformBufferOffsetAlignment,
-                             initial_pipeline_cache_)) {
+    const DeviceFacts* facts = core_.facts();
+    if (facts == nullptr) {
+        return false;
+    }
+    if (!core_.caches.create(core_.device_table, core_.device, core_.physical, core_.allocator, *facts, core_.resourceTokens(), initial_pipeline_cache_)) {
         core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                       DiagnosticCategory::InitFailed,
                                       u8"vk.init.content_pool_failed",
                                       u8"vk: the content layout / descriptor pool could not be created"));
         return false;
     }
-    // THE TWO RASTERISATION LIMITS THE RECORDERS HAVE TO KNOW: a line wider than the device's range is an invalid
-    // command, and an anisotropy factor past the device's maximum is an invalid sampler - both are clamped to the
-    // numbers the capabilities just reported, so a host asking for more gets the device's best answer instead of a
-    // validation error.
-    const Capabilities caps = core_.capabilities();
-    core_.caches.setLineWidthLimit(caps.limits.max_line_width);
-    core_.caches.setMaxAnisotropy(caps.limits.max_anisotropy);
-    core_.caches.setMaxSamplerLodBias(caps.limits.max_sampler_lod_bias);
-    core_.caches.setMaxSamplerCount(caps.limits.max_sampler_count);
-    // AND THE TEXTURE CEILING: the image cache refuses a texture above it by name, before vkCreateImage could
-    // receive a spec-invalid extent (see ContentImages::setMaxTextureExtent).
-    core_.caches.setMaxTextureExtent(caps.limits.max_texture_extent);
-    core_.caches.setCreationFeedback(core_.creation_feedback);
-    core_.caches.setSamplerMirrorClampToEdge(has_mirror_clamp_to_edge_);
-    core_.caches.setFillModeNonSolid(caps.features.supports(vn::graphics::Features::Feature::Wireframe));
     return true;
 }
 
@@ -1005,14 +943,10 @@ void DeviceCore::SessionOpen::openTargetTable()
     // so a build's check is an AND against the mask rather than a driver call on the frame path. A release parks
     // THROUGH the table, so "the entry left the map" and "the images wait for the watermark" are one call and no
     // caller can do half of it.
-    const Capabilities caps = core_.capabilities();
+    const DeviceFacts* facts = core_.facts();
     core_.target_table.open(
-        TargetTable::Device{ core_.device, &core_.device_table, &core_.allocator },
-        TargetTable::Limits{ core_.supported_sample_counts,
-                             core_.depth_resolve_supported,
-                             buildableColorFormats(core_.physical),
-                             caps.limits.max_color_attachments,
-                             caps.limits.max_target_extent },
+        TargetTable::Device{ core_.device, &core_.device_table, &core_.allocator, &core_.resourceTokens() },
+        *facts,
         [core = &core_](const vn::graphics::RenderDiagnostic& diagnostic) { core->report(diagnostic); },
         [core = &core_](std::shared_ptr<TargetObjects> doomed) {
             // THE RECORD IS THE SUBJECT OF THE RELEASE (see DeviceCore::releaseLater): a pass handle or a
@@ -1031,7 +965,7 @@ void DeviceCore::SessionOpen::finishBooks()
 {
     // WHAT THE RECORDER DID WITH THE FILE, recorded where it will outlive the session (see pipelineCacheReport): the
     // hand-over and any refusal happen ONCE, at creation, and `content.destroy()` is what would erase them.
-    core_.cache_books.hits_measured   = core_.creation_feedback;
+    core_.cache_books.hits_measured   = core_.facts() != nullptr && core_.facts()->creation_feedback;
     core_.cache_books.preload_handed  = core_.caches.pipelineCachePreloadHanded();
     core_.cache_books.preload_refused = core_.caches.pipelineCachePreloadRefused();
     // ONLY A HANDED-OVER BLOB COUNTS AS LOADED: reading the file is not a hand-over, and a session that failed before
@@ -1054,8 +988,10 @@ void DeviceCore::close()
         return;
     }
     if (device != VK_NULL_HANDLE) {
-        // A counted stop: every queue is idle before the objects it recorded against go.
-        (void)device_table.vkDeviceWaitIdle(device);
+        // A counted stop through the queue service: every queue is idle before the objects it recorded against go.
+        if (const std::optional<WaitIdleProof> idle_proof = waitIdleProof(); idle_proof.has_value()) {
+            (void)queue_service.waitIdle(*idle_proof);
+        }
 
         // WHAT THE RELEASES PARKED NOW GOES: the idle above IS the evidence every parked release was waiting for, so
         // the queue runs out of turn and the objects die while their device is still alive. A device that skipped this
@@ -1068,7 +1004,8 @@ void DeviceCore::close()
         cache_books.cache_hits = caches.pipelineCacheHits();
         if (!cache_directory.empty()) {
             const std::vector<std::byte> pipeline_cache = caches.pipelineCacheBytes();
-            if (PipelineCacheFile::write(cache_directory, cache_key, pipeline_cache)) {
+            const DeviceFacts* facts = this->facts();
+            if (facts != nullptr && PipelineCacheFile::write(cache_directory, facts->cache_key, pipeline_cache)) {
                 cache_books.saved_bytes = pipeline_cache.size();
             }
         }
@@ -1109,11 +1046,13 @@ void DeviceCore::close()
         // released by now, so this unmaps and frees the blocks while the entry points still exist.
         allocator.close();
 
+        // Queue-owned fences (transient and retired) die while the device is still valid.
+        queue_service.close();
+
         device_table.vkDestroyDevice(device, nullptr);
         device       = VK_NULL_HANDLE;
         queue        = VK_NULL_HANDLE;
         device_table = VolkDeviceTable{};
-        memory       = VkPhysicalDeviceMemoryProperties{};
     }
     // A SESSION THAT NEVER GOT A DEVICE STILL CREATED SURFACES ON THE INSTANCE: `initialize()` creates the device's
     // surfaces right after the instance (the physical device is judged against them), so a failure in the selection
@@ -1121,7 +1060,8 @@ void DeviceCore::close()
     // instance it was created on (`VUID-vkDestroyInstance-instance-00629`), so the no-device path clears them HERE,
     // while the instance is valid - the device path above already did, before the device went, because their
     // destructors wait for its queue.
-    windows.close();
+    windows.close(device_lock);
+    clearFacts();
     if (messenger != VK_NULL_HANDLE) {
         vkDestroyDebugUtilsMessengerEXT(instance, messenger, nullptr);
         messenger = VK_NULL_HANDLE;
@@ -1139,12 +1079,9 @@ void DeviceCore::close()
     physical          = VK_NULL_HANDLE;
     queue_family      = 0U;
     validation        = false;
-    publishCapabilities(Capabilities{});
     // THE NEXT SESSION STARTS WITH NOTHING REPORTED: these episodes are about one session's wiring and one session's
     // answers, so the rebuild a lost device needs must be able to tell its own story (see ReportOnce). The target
     // table's build-refusal episodes are re-armed by its own `open()`.
-    prepare_target_report.rearm();
-    depth_resolve_supported = false;
     device_lost             = false;
     device_lost_report.rearm();
     // The frame's books went with the driver (see FrameDriver::destroy): the next initialize() starts a device that

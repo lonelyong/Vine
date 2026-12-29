@@ -234,7 +234,7 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
     // facts, so a temporarily unpresentable window would be retried instead of failing the session.
     auto* const bound_target = dynamic_cast<vn::backend_vk::WindowTarget*>(target);
     ASSERT_NE(bound_target, nullptr);
-    EXPECT_EQ(bound_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::NoSwapchain)
+    EXPECT_EQ(bound_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::NeedsSwapchain)
         << "initialize() bound the window; the first frame owes it the chain";
 
     // THE FRAME REACHES THE PRESENT CALL: the picture is the display server's from here, and the OUTCOME is what

@@ -39,8 +39,12 @@
   partitions and view/document/Tessellation helpers
   (`../research/graphics-2026-12-29-review-67-brepstudio-structure.md`), and the vk backend's indexed
   frame admissions plus shared packet-constant ring slices
-  (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`). The fixed-fixture 200,000-face/edge
-  benchmark, chunk-budget tuning and the measured decision on a lazy generic line tree remain open.
+  (`../research/graphics-2026-12-28-review-64-vk-backend-large-brep.md`), and the 2026-12-29 scaling wave
+  landed once-per-face chunk sanitize/direct fill, reusable task scratch, linear topology membership validation,
+  document-sized `TessellationCache` with stable-body replacement, shared derived bounds/lazy triangle and segment
+  BVHs, and base-material highlight binding sharing (`../design/brep-display.md`, `../design/graphics-scene.md`).
+  The fixed-fixture 200,000-face/edge benchmark and chunk-budget tuning remain open (chunk budgets were left at
+  65,536).
 
 ## 4. Tessellation-cache record copies on cache hits
 
@@ -52,8 +56,10 @@
   document opens or reloads (the newest valid records that fit `capacity()`; the data is moved into the cache, not
   copied twice). The copy is structural while a `brep::TopologyMap` stores absolute projection entry indices;
   removing it needs either relative spans (a public `TopologyMap` contract change) or an immutable shared per-body
-  projection (a cache API change). The default cache capacity (64 body revisions) also bounds reuse in an assembly
-  with more bodies than that. It is recorded rather than changed because no measured cost exists yet
+  projection (a cache API change). The 2026-12-29 wave made the cache keyed by stable `BodyId`, replacing a
+  superseded revision/options entry in place and sharing immutable mesh pointers on hits, while piecewise `ElementRecord`
+  copies remain; the document now sizes the cache to its assembly body count (capped at 4096). The measured cost of
+  those copies on the fixed-machine benchmark remains open
   (`../research/graphics-2026-12-28-review-63-brep-display-and-pick-path.md` §5,
   `../research/graphics-2026-12-28-review-65-brepstudio-display-reconciliation.md` §5,
   `../research/graphics-2026-12-28-review-66-brepstudio-reconciliation-hardening.md` §5).

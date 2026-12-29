@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -14,6 +17,8 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector2.hpp>
 
+#include "DerivedStreamCache.hpp"
+#include "LineStream.hpp"
 #include "TriangleStream.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -128,7 +133,8 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
  * @param visit     Called for every hit (receives it by value, already tagged).
  */
 template <typename Visit>
-void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial::Rayd& ray, const Mat4d& world, HitPolicy policy, Visit&& visit)
+void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial::Rayd& ray, const Mat4d& world, HitPolicy policy,
+                        Visit&& visit, detail::DerivedStreamCache* cache = nullptr)
 {
     if (geometry == nullptr) {
         return;
@@ -137,7 +143,7 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
     bool        bounds_ready = false;
     const auto  may_hit = [&](const Mat4d& placement) {
         if (!bounds_ready) {
-            local_bounds = geometry->localBounds();
+            local_bounds = cache != nullptr ? detail::derivedLocalBounds(*geometry, *cache) : geometry->localBounds();
             bounds_ready = true;
         }
         if (!local_bounds.isValid()) {
@@ -160,12 +166,28 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
             continue;
         }
         const TriangleStream& stream = view.stream();
-        const vn::geom::spatial::Bvh<double>* tree = geometry->bvh(index);
+        const vn::geom::spatial::Bvh<double>* tree = cache == nullptr ? geometry->bvh(index) : nullptr;
+        std::shared_ptr<const Geometry::Bvh>   shared_tree;
         bool tree_checked = false;
         const auto active_tree = [&]() -> const vn::geom::spatial::Bvh<double>* {
             if (!tree_checked) {
                 tree_checked = true;
-                if (tree == nullptr && geometry->triangleCount(index) >= kLazyPickTreeTriangleCount) {
+                if (cache != nullptr) {
+                    if (geometry->triangleCount(index) >= kLazyPickTreeTriangleCount) {
+                        // SCENE PICKS CONSULT THE SCENE CACHE: a large draw's tree is built lazily on the first ray
+                        // that reaches its bounds and shared by every placement of the same immutable stream. The
+                        // leaf's own slot adopts the shared handle without building a second tree (direct callers
+                        // still keep per-object prepareBvh() behaviour).
+                        shared_tree = cache->triangleTree(*geometry, index);
+                        if (shared_tree != nullptr) {
+                            tree = shared_tree.get();
+                            if (geometry->bvh(index) != tree) {
+                                (void)geometry->adoptBvh(index, shared_tree);
+                            }
+                        }
+                    }
+                }
+                else if (tree == nullptr && geometry->triangleCount(index) >= kLazyPickTreeTriangleCount) {
                     // LAZY DRAW TREE: opening a model builds no picking tree; the first pick whose ray reaches the
                     // draw pays its build once, and later picks share the cached tree through Geometry::bvh().
                     if (geometry->prepareBvh(index)) {
@@ -302,6 +324,106 @@ bool nodeMayHitLineRay(const Node& node, const Mat4d& world, const vn::geom::spa
 {
     const std::optional<Aabbd> local_bounds = node.subtreeBounds();
     return !local_bounds.has_value() || lineBoxMayHit(*local_bounds, world, ray, tolerance);
+}
+
+/**
+ * @brief Conservative half-line intersection with an axis-aligned box in the ray's own space.
+ *
+ * @details
+ * - The direction need not be unit length: `t` is the parameter along `origin + t * direction` (the conformal local
+ *   ray uses the inverse placement's linear part, whose parameter equals the world ray distance).
+ * - A box that contains the ray origin intersects at `t = 0`; a direction that is zero on one axis only constrains
+ *   that axis by containment.
+ *
+ * @param origin Ray origin.
+ * @param direction Ray direction (non-zero).
+ * @param box Box in the same space.
+ * @return true when the half-line `t >= 0` touches @p box.
+ */
+bool rayIntersectsBox(const Vec3d& origin, const Vec3d& direction, const Aabbd& box)
+{
+    if (!box.isValid()) {
+        return true;
+    }
+    const vn::math::Point3d minimum = box.min();
+    const vn::math::Point3d maximum = box.max();
+    const std::array<double, 3> o{ origin.x, origin.y, origin.z };
+    const std::array<double, 3> d{ direction.x, direction.y, direction.z };
+    const std::array<double, 3> lo{ minimum.x, minimum.y, minimum.z };
+    const std::array<double, 3> hi{ maximum.x, maximum.y, maximum.z };
+    double                      t_min = 0.0;
+    double                      t_max = std::numeric_limits<double>::infinity();
+    for (std::size_t axis = 0u; axis < 3u; ++axis) {
+        if (std::abs(d[axis]) <= 1.0e-30) {
+            if (o[axis] < lo[axis] || o[axis] > hi[axis]) {
+                return false;
+            }
+            continue;
+        }
+        const double inv = 1.0 / d[axis];
+        double       first = (lo[axis] - o[axis]) * inv;
+        double       second = (hi[axis] - o[axis]) * inv;
+        if (first > second) {
+            std::swap(first, second);
+        }
+        t_min = std::max(t_min, first);
+        t_max = std::min(t_max, second);
+        if (t_min > t_max) {
+            return false;
+        }
+    }
+    return t_max >= t_min;
+}
+
+/**
+ * @brief Conservative tolerant node test for a conformal placement's local-space segment tree.
+ *
+ * @details
+ * - A node box lives in the geometry's local frame. For a conformal placement (`world = scale * orthogonal`), a
+ *   local distance of `d` is a world distance of `d * scale`, and the local ray parameter along `origin + t *
+ *   local_direction` equals the WORLD ray distance `t` (the inverse linear map scales direction and origin together).
+ * - The largest world ray distance over the node box is therefore computed in local space as the projection of the
+ *   box's farthest corner; the world tolerance at that distance is converted to LOCAL units by dividing by the
+ *   scale before the slab test. This cannot reject a true hit: every segment in the box lies within that inflated box
+ *   whenever its exact world distance is within the tolerance.
+ * - Non-conformal placements never use this test (they use the conservative world-space transformed-box test or the
+ *   exact linear world walk).
+ *
+ * @param node_bounds Local-space node box.
+ * @param origin Local ray origin.
+ * @param direction Local ray direction (un-normalized; parameter equals world ray distance).
+ * @param dir_len_sq Squared length of @p direction (> 0).
+ * @param scale Uniform conformal scale (> 0).
+ * @param tolerance World tolerance attached to the ray.
+ * @return true when the node may contain a segment within tolerance.
+ */
+bool conformalSegmentNodeMayHit(const Aabbd& node_bounds, const Vec3d& origin, const Vec3d& direction,
+                                double dir_len_sq, double scale, const LinePickTolerance& tolerance)
+{
+    if (!node_bounds.isValid()) {
+        return true;
+    }
+    if (!(dir_len_sq > 0.0) || !(scale > 0.0)) {
+        return true;
+    }
+    const vn::math::Point3d minimum = node_bounds.min();
+    const vn::math::Point3d maximum = node_bounds.max();
+    const Vec3d center(0.5 * (minimum.x + maximum.x), 0.5 * (minimum.y + maximum.y),
+                       0.5 * (minimum.z + maximum.z));
+    const Vec3d half(0.5 * (maximum.x - minimum.x), 0.5 * (maximum.y - minimum.y),
+                     0.5 * (maximum.z - minimum.z));
+    const double projected_center = (center - origin).dot(direction);
+    const double reach            = std::abs(direction.x) * half.x + std::abs(direction.y) * half.y +
+                                    std::abs(direction.z) * half.z;
+    const double t_far            = (projected_center + reach) / dir_len_sq;
+    const double world_radius     = std::max(0.0, tolerance.constant) +
+                                    std::max(0.0, tolerance.per_distance) * std::max(0.0, t_far);
+    const double local_radius     = world_radius / scale;
+    const Aabbd  inflated(vn::math::Point3d(minimum.x - local_radius, minimum.y - local_radius,
+                                            minimum.z - local_radius),
+                          vn::math::Point3d(maximum.x + local_radius, maximum.y + local_radius,
+                                            maximum.z + local_radius));
+    return rayIntersectsBox(origin, direction, inflated);
 }
 
 /**
@@ -698,21 +820,30 @@ double closestLocalRaySegment(const Vec3d& origin,
  *   endpoints of every segment. A conformal placement preserves closest-point pairs and scales distances by one
  *   factor, so its local distance is multiplied back by that factor before the world tolerance test; non-conformal
  *   placements take the exact world-space walk.
- * - The geometry's cached local bounds give a conservative tolerance-aware slab rejection before any segment is
- *   read, which keeps chunks far from the pointer out of the walk (spatial chunking makes those boxes tight).
+ * - A line primitive at or above @ref detail::kLazyPickTreeSegmentCount uses the scene cache's lazy segment BVH
+ *   when a scene context is present. The node test is conservative in the placement's metric: conformal placements
+ *   convert the world tolerance at the node's farthest ray distance into local units; non-conformal placements use
+ *   the equally conservative world-space transformed-node test. The exact distance test and the original segment
+ *   ordinal still decide the hit (candidates are visited in ordinal order so ties match the linear walk). A small
+ *   primitive, a direct (scene-less) query, or an unindexable stream walks linearly with the exact same test.
+ * - The geometry's cached local bounds (shared through the scene cache when present) give a conservative
+ *   tolerance-aware slab rejection before any segment or tree is read, so a ray that misses the bounds builds
+ *   nothing.
  *
  * @param geometry  Geometry to intersect.
  * @param ray       World-space ray.
  * @param world     World matrix of the geometry.
  * @param tolerance Screen-derived world tolerance.
  * @param visit     Called for every hit (receives it by value, already tagged).
+ * @param cache     Scene-owned derived cache, or null for a direct per-geometry query.
  */
 template <typename Visit>
-void forEachLineHit(const sptr<Geometry>&       geometry,
+void forEachLineHit(const sptr<Geometry>&          geometry,
                     const vn::geom::spatial::Rayd& ray,
-                    const Mat4d&                world,
-                    const LinePickTolerance&    tolerance,
-                    Visit&&                     visit)
+                    const Mat4d&                   world,
+                    const LinePickTolerance&       tolerance,
+                    Visit&&                        visit,
+                    detail::DerivedStreamCache*    cache = nullptr)
 {
     if (geometry == nullptr) {
         return;
@@ -721,16 +852,8 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
     if (positions == nullptr || positions->components < 3u || positions->empty()) {
         return;
     }
-    const Aabbd local_bounds = geometry->localBounds();
-
-    const auto read_position = [&](std::size_t vertex) -> Vec3d {
-        if (positions->components == 3u) {
-            const vn::math::Vec3f p = positions->vec3View()[vertex];
-            return Vec3d(p.x, p.y, p.z);
-        }
-        const std::array<float, 3> p = positions->xyz(vertex);
-        return Vec3d(p[0], p[1], p[2]);
-    };
+    const Aabbd local_bounds =
+      cache != nullptr ? detail::derivedLocalBounds(*geometry, *cache) : geometry->localBounds();
 
     for (std::size_t primitive_index = 0u; primitive_index < geometry->primitiveCount(); ++primitive_index) {
         const Primitive* primitive = geometry->primitive(primitive_index);
@@ -738,22 +861,10 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
             (primitive->topology != Topology::Lines && primitive->topology != Topology::LineStrip)) {
             continue;
         }
-        const std::span<const std::uint32_t> indices = primitive->indices.span();
-        const std::size_t                    corners = indices.empty() ? positions->vertexCount() : indices.size();
-        const std::size_t segment_count = primitive->topology == Topology::Lines
-                                            ? corners / 2u
-                                            : (corners >= 2u ? corners - 1u : 0u);
-        if (segment_count == 0u) {
+        const LineSegmentView segments(*geometry, primitive_index);
+        if (!segments.valid() || segments.segmentCount() == 0u) {
             continue;
         }
-        const auto resolve = [&](std::size_t slot, std::uint32_t& out) -> bool {
-            const std::size_t index = indices.empty() ? slot : static_cast<std::size_t>(indices[slot]);
-            if (index >= positions->vertexCount()) {
-                return false;
-            }
-            out = static_cast<std::uint32_t>(index);
-            return true;
-        };
         const auto emit = [&](const std::uint32_t instance, const std::size_t segment, const Vec3d& point,
                               const double ray_distance) {
             LineIntersectionResult hit;
@@ -782,20 +893,19 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
                 return;
             }
             const LinePlacementMetric metric = placementMetric(placement);
-
-            for (std::size_t segment = 0u; segment < segment_count; ++segment) {
-                std::uint32_t first  = 0;
-                std::uint32_t second = 0;
-                if (primitive->topology == Topology::Lines) {
-                    if (!resolve(segment * 2u, first) || !resolve(segment * 2u + 1u, second)) {
-                        continue;
-                    }
+            std::shared_ptr<const detail::SegmentBvh> tree;
+            if (cache != nullptr && segments.segmentCount() >= detail::kLazyPickTreeSegmentCount) {
+                tree = cache->segmentTree(*geometry, primitive_index);
+            }
+            const auto test_segment = [&](const std::size_t segment) {
+                Vec3d local_a;
+                Vec3d local_b;
+                if (!segments.segmentAt(segment, local_a, local_b)) {
+                    return;
                 }
-                else if (!resolve(segment, first) || !resolve(segment + 1u, second)) {
-                    continue;
+                if (cache != nullptr) {
+                    cache->recordSegmentTest();
                 }
-                const Vec3d local_a = read_position(first);
-                const Vec3d local_b = read_position(second);
                 if (metric.conformal) {
                     double ray_distance = 0.0;
                     Vec3d  local_point;
@@ -803,11 +913,11 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
                       closestLocalRaySegment(local_origin, local_dir, dir_len_sq, local_a, local_b, ray_distance,
                                              local_point);
                     if (local_distance * metric.scale > tolerance.radiusAt(ray_distance)) {
-                        continue;
+                        return;
                     }
                     const Vec3d point = toWorld(placement, local_point.x, local_point.y, local_point.z);
                     emit(instance, segment, point, ray_distance);
-                    continue;
+                    return;
                 }
                 const Vec3d a = toWorld(placement, local_a.x, local_a.y, local_a.z);
                 const Vec3d b = toWorld(placement, local_b.x, local_b.y, local_b.z);
@@ -815,9 +925,60 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
                 Vec3d       point;
                 const double distance = closestRaySegment(ray, a, b, ray_distance, point);
                 if (distance > tolerance.radiusAt(ray_distance)) {
-                    continue;
+                    return;
                 }
                 emit(instance, segment, point, ray_distance);
+            };
+
+            if (tree == nullptr) {
+                if (cache != nullptr) {
+                    cache->recordLinearSegmentWalk();
+                }
+                for (std::size_t segment = 0u; segment < segments.segmentCount(); ++segment) {
+                    test_segment(segment);
+                }
+                return;
+            }
+            if (cache != nullptr) {
+                cache->recordSegmentTreeQuery();
+            }
+            std::vector<std::uint32_t> candidates;
+            std::array<std::uint32_t, 128> stack{};
+            std::size_t                    top = 0u;
+            stack[top++] = 0u;
+            while (top > 0u) {
+                const std::uint32_t node_index = stack[--top];
+                if (node_index >= tree->nodes.size()) {
+                    continue;
+                }
+                const detail::SegmentBvhNode& node = tree->nodes[node_index];
+                const bool may_hit =
+                  metric.conformal
+                    ? conformalSegmentNodeMayHit(node.bounds, local_origin, local_dir, dir_len_sq, metric.scale,
+                                                 tolerance)
+                    : lineBoxMayHit(node.bounds, placement, ray, tolerance);
+                if (!may_hit) {
+                    continue;
+                }
+                if (node.count != 0u) {
+                    for (std::uint32_t slot = 0u; slot < node.count; ++slot) {
+                        const std::uint32_t ordinal_slot = node.first + slot;
+                        if (ordinal_slot < tree->order.size()) {
+                            candidates.push_back(tree->order[ordinal_slot]);
+                        }
+                    }
+                    continue;
+                }
+                if (node.left < tree->nodes.size() && top < stack.size()) {
+                    stack[top++] = node.left;
+                }
+                if (node.right < tree->nodes.size() && top < stack.size()) {
+                    stack[top++] = node.right;
+                }
+            }
+            std::sort(candidates.begin(), candidates.end());
+            for (const std::uint32_t segment : candidates) {
+                test_segment(segment);
             }
         };
 
@@ -890,15 +1051,20 @@ RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::R
         return best;
     }
     if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
+        detail::DerivedStreamCache*          cache = detail::sceneDerivedCache(*scene);
+        const detail::ScopedDerivedStreamCache context(cache);
         walkPickableGeometry(
           root, Mat4d(), kDefaultLayer, layer_mask, scene->opacity(),
           [&](const Node& node, const Mat4d& world) { return nodeMayHitTriangleRay(node, world, ray); },
           [&](const sptr<Geometry>& geometry, const Mat4d& world) {
-              forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
-                  if (hit.distance < best.distance) {
-                      best = std::move(hit);
-                  }
-              });
+              forEachTriangleHit(
+                geometry, ray, world, HitPolicy::kNearest,
+                [&](RayIntersectionResult hit) {
+                    if (hit.distance < best.distance) {
+                        best = std::move(hit);
+                    }
+                },
+                cache);
           });
     }
     return best;
@@ -918,25 +1084,31 @@ std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::
         return results;
     }
     if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
+        detail::DerivedStreamCache*          cache = detail::sceneDerivedCache(*scene);
+        const detail::ScopedDerivedStreamCache context(cache);
         walkPickableGeometry(
           root, Mat4d(), kDefaultLayer, layer_mask, scene->opacity(),
           [&](const Node& node, const Mat4d& world) { return nodeMayHitTriangleRay(node, world, ray); },
           [&](const sptr<Geometry>& geometry, const Mat4d& world) {
               if (mode == Mode::Nearest) {
                   RayIntersectionResult best;
-                  forEachTriangleHit(geometry, ray, world, HitPolicy::kNearest, [&](RayIntersectionResult hit) {
-                      if (hit.distance < best.distance) {
-                          best = std::move(hit);
-                      }
-                  });
+                  forEachTriangleHit(
+                    geometry, ray, world, HitPolicy::kNearest,
+                    [&](RayIntersectionResult hit) {
+                        if (hit.distance < best.distance) {
+                            best = std::move(hit);
+                        }
+                    },
+                    cache);
                   if (best.hit) {
                       results.push_back(std::move(best));
                   }
                   return;
               }
-              forEachTriangleHit(geometry, ray, world, HitPolicy::kAll, [&](RayIntersectionResult hit) {
-                  results.push_back(std::move(hit));
-              });
+              forEachTriangleHit(
+                geometry, ray, world, HitPolicy::kAll,
+                [&](RayIntersectionResult hit) { results.push_back(std::move(hit)); },
+                cache);
           });
     }
     std::sort(results.begin(), results.end(),
@@ -971,15 +1143,20 @@ LineIntersectionResult RayIntersection::intersectSceneLine(const vn::geom::spati
         return best;
     }
     if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
+        detail::DerivedStreamCache*          cache = detail::sceneDerivedCache(*scene);
+        const detail::ScopedDerivedStreamCache context(cache);
         walkPickableGeometry(
           root, Mat4d(), kDefaultLayer, layer_mask, scene->opacity(),
           [&](const Node& node, const Mat4d& world) { return nodeMayHitLineRay(node, world, ray, tolerance); },
           [&](const sptr<Geometry>& geometry, const Mat4d& world) {
-              forEachLineHit(geometry, ray, world, tolerance, [&](LineIntersectionResult hit) {
-                  if (hit.distance < best.distance) {
-                      best = std::move(hit);
-                  }
-              });
+              forEachLineHit(
+                geometry, ray, world, tolerance,
+                [&](LineIntersectionResult hit) {
+                    if (hit.distance < best.distance) {
+                        best = std::move(hit);
+                    }
+                },
+                cache);
           });
     }
     return best;

@@ -23,6 +23,8 @@
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/RenderBackendRegistry.hpp>
@@ -50,6 +52,8 @@ struct ImagesDevice {
     Handles             handles{};
     VolkDeviceTable     table{};
     MemoryAllocator     allocator;
+    vn::backend_vk::DeviceFacts facts{};
+    vn::backend_vk::ResourceTokens tokens;
     VkCommandPool       pool{ VK_NULL_HANDLE };
     bool                ready{ false };
 
@@ -73,6 +77,8 @@ struct ImagesDevice {
         if (!allocator.open(table, handles.device, memory, 0U, 0U, 1U)) {
             return;
         }
+        facts.max_texture_extent = 16384U;
+        vn::backend_vk::fillDeviceFormatFacts(handles.physical, facts);
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         pool_info.queueFamilyIndex = handles.graphics_family;
@@ -144,7 +150,7 @@ TEST(VkStandInTest, ADriverGetsItsOwnPendingStandInUntilTheFirstCopyCompletes)
 
     {
         const ContentLock::Lock held = content_lock.lock();
-        ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+        ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
         const ContentImages::BatchId batch_a = images.openBatch(held);
         const ContentImages::BatchId batch_b = images.openBatch(held);

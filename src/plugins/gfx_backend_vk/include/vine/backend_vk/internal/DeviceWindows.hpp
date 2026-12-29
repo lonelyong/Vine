@@ -15,6 +15,7 @@
 #include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 #include <vine/backend_vk/internal/WindowTarget.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/RenderDevice.hpp>
 #include <vine/graphics/ReportOnce.hpp>
 #include <vine/windowing/Window.hpp>
@@ -175,31 +176,6 @@ class VN_BACKEND_VK_API DeviceWindows final {
     }
 
     /**
-     * @brief Answers whether the instance was created with the surface extensions this build serves.
-     *
-     * @details
-     * - Distinct from @ref presenting: a Handle device brought up with an invalid creation handle still creates its
-     *   instance (and device) with surface capability, so a valid handle supplied later can attach to the live
-     *   session instead of naming extensions the instance/device never enabled.
-     */
-    bool surfacesEnabled() const noexcept
-    {
-        return surfaces_enabled_;
-    }
-
-    /** @brief Answers whether the live device enabled `VK_KHR_swapchain` (see @ref surfacesEnabled). */
-    bool swapchainEnabled() const noexcept
-    {
-        return swapchain_enabled_;
-    }
-
-    /** @brief Records whether the device was created with `VK_KHR_swapchain` (see @ref surfacesEnabled). */
-    void setSwapchainEnabled(const bool enabled) noexcept
-    {
-        swapchain_enabled_ = enabled;
-    }
-
-    /**
      * @brief Records that the session cannot present (see @ref presenting): no surface extension, no valid handle, a
      *        surface / attach failure, or a close request on the own window.
      */
@@ -234,17 +210,16 @@ class VN_BACKEND_VK_API DeviceWindows final {
     /**
      * @brief Pumps the own window and acts on a close request (called at a presenting frame's start).
      *
-     * @details
-     * - The module never pumps itself (window contract N5): this dispatches what the platform queued, on the thread
-     *   that owns the window. A close request drops the window and its targets and ends the presentation
-     *   (`presenting_` false), until a host asks again.
+     * @param proof The presenting frame's already-held exclusive body gate.
      */
-    void pump() noexcept;
+    void pump(const FrameGate::Exclusive& proof) noexcept;
 
     /**
      * @brief Drops the own window: every target on it detaches first, then the window itself goes (idempotent).
+     *
+     * @param proof The caller's already-held exclusive body gate.
      */
-    void releaseOwnWindow() noexcept;
+    void releaseOwnWindow(const FrameGate::Exclusive& proof) noexcept;
 
     /**
      * @brief Runs the presentation block of the session bring-up: the early refusals, the Probe own window and the
@@ -285,10 +260,9 @@ class VN_BACKEND_VK_API DeviceWindows final {
      *   split as @ref createSurfaces: a Probe failure answers false, a Handle failure calls `stopPresenting()` and
      *   continues off-screen.
      *
-     * @param device The Vulkan handles the targets borrow.
      * @return true when the session may continue; false when a Probe session could not attach its target.
      */
-    [[nodiscard]] bool attachSurfaces(const WindowDevice& device);
+    [[nodiscard]] bool attachSurfaces();
 
     /**
      * @brief Hands out a target for one window (the policy of `Device::createSurfaceTarget()`).
@@ -300,11 +274,11 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * - THE CREATION INTENT IS THIS UNIT'S (`mode_`, set by @ref setMode): the ask names a handle, not a presentation
      *   mode.
      *
-     * @param handle The window the host asks for (invalid names the own window on a Probe device).
-     * @param device The live device's handles to attach the target to, or null before the session is up.
+     * @param handle     The window the host asks for (invalid names the own window on a Probe device).
+     * @param session_up Whether the logical device is live so the target attaches immediately.
      * @return The target and its classification.
      */
-    vn::graphics::SurfaceTargetResult createTarget(vn::windowing::NativeWindowHandle handle, const WindowDevice* device);
+    vn::graphics::SurfaceTargetResult createTarget(vn::windowing::NativeWindowHandle handle, bool session_up);
 
     /**
      * @brief Resolves @p present_to to a window THIS device handed out, or null.
@@ -338,24 +312,23 @@ class VN_BACKEND_VK_API DeviceWindows final {
     /**
      * @brief Ends the session's window half: targets, own window, window system and the report episodes; the
      *        creation intent survives and @ref presenting returns to it (idempotent).
-     */
-    void close() noexcept;
-
-    /**
-     * @brief Gets the window refusals (see Reports): the frame path and this unit read the same episodes.
      *
-     * @return The episodes (borrowed; this object owns them).
+     * @param proof The closing host verb's already-held exclusive body gate.
      */
-    Reports& reports() noexcept
-    {
-        return reports_;
-    }
+    void close(const FrameGate::Exclusive& proof) noexcept;
 
-    /** @brief Gets the window refusals for a const reader. */
-    const Reports& reports() const noexcept
-    {
-        return reports_;
-    }
+    /** @brief Reports the "no presenter handed out" condition through this unit's episode. */
+    void reportPresenterMissing() noexcept;
+    /** @brief Reports that one of this device's presenters cannot present right now. */
+    void reportWindowNotReady(const WindowTarget& target) noexcept;
+    /** @brief Reports an acquire refusal, choosing the not-ready or acquire episode from the target's state. */
+    void reportAcquireFailure(const WindowTarget& target, const vn::String& why) noexcept;
+    /** @brief Ends the presenter episode (a pass found a presenter). */
+    void rearmPresenter() noexcept;
+    /** @brief Ends the not-ready episode (a pass found a ready presenter). */
+    void rearmNotReady() noexcept;
+    /** @brief Ends the acquire episode (an image arrived). */
+    void rearmAcquire() noexcept;
 
   private:
     /// The device whose sink this half reports through (it owns this object, so it outlives it).
@@ -368,10 +341,6 @@ class VN_BACKEND_VK_API DeviceWindows final {
     /// because `capabilities()` is askable from any thread while a frame or host verb writes it (an observation,
     /// not a synchronization point).
     std::atomic<bool> presenting_{ false };
-    /// Whether the instance was created with surface capability (see @ref surfacesEnabled), and whether the live
-    /// device enabled `VK_KHR_swapchain` (see @ref swapchainEnabled); both reset at @ref close.
-    bool surfaces_enabled_{ false };
-    bool swapchain_enabled_{ false };
     /// The window system this device's surfaces are created through (one per session, created on first use).
     ///
     /// DECLARED FIRST OF THE WINDOW STATE so it is destroyed LAST (reverse member order): a target's surface names

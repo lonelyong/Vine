@@ -53,9 +53,11 @@
 #include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/ShaderCompiler.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
@@ -595,6 +597,8 @@ struct RecorderDevice {
     VolkDeviceTable                   table{};
     vn::backend_vk::MemoryAllocator   allocator;
     vn::backend_vk::ContentCaches     caches;
+    vn::backend_vk::DeviceFacts       facts{};
+    vn::backend_vk::ResourceTokens    tokens;
     vn::backend_vk::FrameScratch      scratch;
     bool                              ready{ false };
 
@@ -618,12 +622,15 @@ struct RecorderDevice {
         if (!allocator.open(table, handles.device, memory, 0U, 0U, 1U)) {
             return;
         }
-        if (!caches.create(table, handles.device, handles.physical, allocator, 0U)) {
+        facts.max_texture_extent = 16384U;
+        vn::backend_vk::fillDeviceFormatFacts(handles.physical, facts);
+        if (!caches.create(table, handles.device, handles.physical, allocator, facts, tokens)) {
             return;
         }
         if (!scratch.create(table,
                             handles.device,
                             allocator,
+                            tokens,
                             0U,
                             caches.contentSetLayout(),
                             caches.drawSetLayout(),
@@ -1950,12 +1957,12 @@ TEST(VkContentDrawTest, AnUnparkedTargetTableDestroysAReleasedRecordAtOnce)
     }
 
     vn::backend_vk::TargetTable targets;
-    vn::backend_vk::TargetTable::Limits limits;
-    limits.supported_sample_counts = static_cast<std::uint32_t>(VK_SAMPLE_COUNT_1_BIT);
-    limits.buildable_color_formats = vn::backend_vk::buildableColorFormats(fixture.handles.physical);
-    limits.max_color_attachments   = 4U;
-    limits.max_target_extent       = 4096U;
-    targets.open(vn::backend_vk::TargetTable::Device{ fixture.handles.device, &fixture.table, &fixture.allocator }, limits, {}, {});
+    vn::backend_vk::DeviceFacts facts;
+    facts.supported_sample_counts = static_cast<std::uint32_t>(VK_SAMPLE_COUNT_1_BIT);
+    facts.max_color_attachments   = 4U;
+    facts.max_target_extent       = 4096U;
+    vn::backend_vk::fillDeviceFormatFacts(fixture.handles.physical, facts);
+    targets.open(vn::backend_vk::TargetTable::Device{ fixture.handles.device, &fixture.table, &fixture.allocator }, facts, {}, {});
 
     auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -1969,6 +1976,40 @@ TEST(VkContentDrawTest, AnUnparkedTargetTableDestroysAReleasedRecordAtOnce)
     EXPECT_EQ(targets.lookup(target.get()), nullptr);
     EXPECT_EQ(fixture.allocator.stats().used_bytes, used_before)
         << "an unparked release leaked the record's images and pool slices";
+    targets.close();
+}
+
+TEST(VkContentDrawTest, TargetViewsMintFreshTokensForEveryBuildAndResize)
+{
+    RecorderDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    vn::backend_vk::TargetTable     targets;
+    vn::backend_vk::DeviceFacts     facts;
+    vn::backend_vk::ResourceTokens  tokens;
+    facts.supported_sample_counts = static_cast<std::uint32_t>(VK_SAMPLE_COUNT_1_BIT);
+    facts.max_color_attachments   = 4U;
+    facts.max_target_extent       = 4096U;
+    vn::backend_vk::fillDeviceFormatFacts(fixture.handles.physical, facts);
+    targets.open(vn::backend_vk::TargetTable::Device{ fixture.handles.device, &fixture.table, &fixture.allocator, &tokens }, facts, {}, {});
+
+    auto target = vn::make_shared<RenderTarget>();
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->setSize(16, 16);
+    const std::shared_ptr<vn::backend_vk::TargetObjects> record = targets.ensure(*target);
+    ASSERT_NE(record, nullptr);
+    const vn::backend_vk::ResourceToken first_color = record->colorViewToken(0U);
+    ASSERT_TRUE(first_color.valid());
+
+    target->setSize(32, 32);
+    const std::shared_ptr<vn::backend_vk::TargetObjects> resized = targets.ensure(*target);
+    ASSERT_EQ(resized, record);
+    const vn::backend_vk::ResourceToken second_color = record->colorViewToken(0U);
+    ASSERT_TRUE(second_color.valid());
+    EXPECT_NE(first_color, second_color) << "a resized target view must not reuse the old descriptor token";
+
+    EXPECT_TRUE(targets.release(target.get()));
     targets.close();
 }
 

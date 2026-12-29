@@ -27,6 +27,7 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
 
+#include "DerivedStreamCache.hpp"
 #include "TriangleStream.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -591,6 +592,12 @@ std::optional<Aabbd> Geometry::subtreeBounds() const
     // boundingBox()): only the engine's exact leaf can hand out the data box in its own frame.
     if (typeid(*this) != typeid(Geometry)) {
         return std::nullopt;
+    }
+    // SCENE CONTEXT HOOK: during a scene traversal/bake/pick the scene-owned DerivedStreamCache is installed on this
+    // thread, so the shared stream identity (not this leaf object) keys the bounds. Outside such a walk this is null
+    // and the direct public call keeps its per-object localBounds() cache behavior.
+    if (detail::DerivedStreamCache* cache = detail::activeDerivedStreamCache(); cache != nullptr) {
+        return detail::derivedGeometrySubtreeBounds(*this, *cache);
     }
     const Aabbd data_box = localBounds();
     if (primitives_.empty()) {

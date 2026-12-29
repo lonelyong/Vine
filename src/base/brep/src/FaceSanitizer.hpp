@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -31,6 +32,21 @@ VN_BREP_NS_BEGIN
 namespace detail {
 
 /**
+ * @brief Reusable per-task storage for face triangulation sanitization.
+ *
+ * @details
+ * - `valid` is indexed by 1-based node id and overwritten for every face; reusing it keeps one allocation per
+ *   extraction task instead of one per face on a large model.
+ * - One scratch must stay task-local: the extraction tasks run concurrently and a shared scratch would race.
+ * - `calls` records sanitize invocations made through this scratch; it is a diagnostic witness for the
+ *   once-per-face contract, not read by the sanitizer.
+ */
+struct FaceSanitizeScratch {
+    std::vector<std::uint8_t> valid;
+    std::size_t               calls{ 0u };
+};
+
+/**
  * @brief Repairs uninitialized triangulation slots an OCCT mesher defect leaves on one face.
  *
  * @details
@@ -51,12 +67,13 @@ namespace detail {
  * @param face          Face whose triangulation is checked; borrowed.
  * @param triangulation Triangulation to validate; repaired in place when it has an invalid slot.
  * @param deflection    Linear deflection the mesh was produced with, in model units.
+ * @param scratch       Reusable node-validity storage and invocation counter; overwritten for this face.
  * @return true when the triangulation was repaired.
  */
-inline bool sanitizeFaceTriangulation(const TopoDS_Face&                  face,
-                                      const Handle(Poly_Triangulation)& triangulation,
-                                      const double                        deflection)
+inline bool
+sanitizeFaceTriangulation(const TopoDS_Face& face, const Handle(Poly_Triangulation) & triangulation, const double deflection, FaceSanitizeScratch& scratch)
 {
+    ++scratch.calls;
     if (triangulation.IsNull()) {
         return false;
     }
@@ -83,8 +100,9 @@ inline bool sanitizeFaceTriangulation(const TopoDS_Face&                  face,
     const Handle(Geom_Surface) surface = BRep_Tool::Surface(local_face);
     const bool                      has_uv  = triangulation->HasUVNodes();
 
-    std::vector<std::uint8_t> valid(static_cast<std::size_t>(node_count) + 1u, 1u);
-    bool                      any_invalid = false;
+    std::vector<std::uint8_t>& valid = scratch.valid;
+    valid.assign(static_cast<std::size_t>(node_count) + 1u, 1u);
+    bool any_invalid = false;
     for (int node = 1; node <= node_count; ++node) {
         const gp_Pnt point = triangulation->Node(node);
         bool         ok    = std::isfinite(point.X()) && std::isfinite(point.Y()) && std::isfinite(point.Z());
@@ -200,6 +218,20 @@ inline bool sanitizeFaceTriangulation(const TopoDS_Face&                  face,
         triangulation->SetCachedMinMax(Bnd_Box());
     }
     return true;
+}
+
+/**
+ * @brief Sanitizes one face with a one-shot scratch for callers that sanitize a single triangulation.
+ *
+ * @param face          Face whose triangulation is checked; borrowed.
+ * @param triangulation Triangulation to validate; repaired in place when it has an invalid slot.
+ * @param deflection    Linear deflection the mesh was produced with, in model units.
+ * @return true when the triangulation was repaired.
+ */
+inline bool sanitizeFaceTriangulation(const TopoDS_Face& face, const Handle(Poly_Triangulation) & triangulation, const double deflection)
+{
+    FaceSanitizeScratch scratch;
+    return sanitizeFaceTriangulation(face, triangulation, deflection, scratch);
 }
 
 } // namespace detail

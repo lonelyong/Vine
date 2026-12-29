@@ -22,6 +22,7 @@
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Primitive.hpp>
@@ -242,7 +243,7 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
     ContentLock                      content_lock;
     const ContentLock::Lock          held = content_lock.lock();
     ContentPrograms                  programs;
-    ASSERT_TRUE(programs.create(table, device, {}, held));
+    ASSERT_TRUE(programs.create(table, device, vn::backend_vk::DeviceFacts{}, {}, held));
 
     String                               why;
     const ContentPrograms::ProgramEntry* entry = programs.ensureProgram(description, ProgramVariant{}, why, held);
@@ -257,7 +258,6 @@ TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
                                               description->ref(),
                                               layout,
                                               ProgramVariant{},
-                                              false,
                                               shape,
                                               Topology::Triangles,
                                               sentence,
@@ -326,7 +326,7 @@ TEST(VkContentProgramsTest, AFailedCompileAndAMissingStageKeepTheirReason)
     ContentLock             content_lock;
     const ContentLock::Lock held = content_lock.lock();
     ContentPrograms         programs;
-    ASSERT_TRUE(programs.create(table, device, {}, held));
+    ASSERT_TRUE(programs.create(table, device, vn::backend_vk::DeviceFacts{}, {}, held));
 
     auto compute_only = vn::make_shared<ShaderProgram>();
     compute_only->setName(String(u8"vk_compute_only_program"));
@@ -368,7 +368,6 @@ void main() { out_color = vec4(1.0); }
                                              fragment_description->ref(),
                                              layout,
                                              ProgramVariant{},
-                                             false,
                                              compatibility(),
                                              Topology::Triangles,
                                              first_pipeline_why,
@@ -384,7 +383,6 @@ void main() { out_color = vec4(1.0); }
                                              fragment_description->ref(),
                                              layout,
                                              ProgramVariant{},
-                                             false,
                                              compatibility(),
                                              Topology::Triangles,
                                              second_pipeline_why,

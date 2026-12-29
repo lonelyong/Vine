@@ -14,6 +14,8 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatches.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/backend_vk/internal/StreamKey.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -408,7 +410,7 @@ struct ContentGeometry::Impl {
             }
             binding = ChannelBinding{
                 .upload       = upload,
-                .offset       = static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
+                .offset       = upload->slice.offset + static_cast<std::uint64_t>(std::min(source.offset, length)) * sizeof(float),
                 .vertex_count = static_cast<std::uint32_t>(std::min<std::size_t>(scalars / source.components, std::numeric_limits<std::uint32_t>::max())),
             };
             smallest = std::min(smallest, binding.vertex_count);
@@ -430,6 +432,7 @@ struct ContentGeometry::Impl {
             }
             binding = IndexBinding{
                 .upload      = upload,
+                .offset      = upload->slice.offset,
                 .first_index = static_cast<std::uint32_t>(std::min<std::size_t>(slice.begin(), std::numeric_limits<std::uint32_t>::max())),
                 .count       = static_cast<std::uint32_t>(std::min<std::size_t>(slice.size(), std::numeric_limits<std::uint32_t>::max())),
             };
@@ -561,7 +564,11 @@ ContentGeometry::~ContentGeometry()
     destroy();
 }
 
-bool ContentGeometry::create(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held)
+bool ContentGeometry::create(const VolkDeviceTable& table,
+                             const VkDevice device,
+                             MemoryAllocator& allocator,
+                             const DeviceFacts& facts,
+                             const ContentLock::Lock& held)
 {
     (void)held; // the type is the proof; an unheld lock cannot be built outside ContentLock (see `ContentLock`)
     impl->destroyAll();
@@ -571,7 +578,7 @@ bool ContentGeometry::create(const VolkDeviceTable& table, const VkDevice device
     impl->table     = &table;
     impl->device    = device;
     impl->allocator = &allocator;
-    if (!impl->streams.create(table, device, allocator)) {
+    if (!impl->streams.create(table, device, allocator, facts)) {
         impl->destroyAll();
         return false;
     }
@@ -630,6 +637,18 @@ void ContentGeometry::batchAbandoned(const ContentBatchId batch, const ContentLo
     impl->streams.batchAbandoned(batch);
 }
 
+void ContentGeometry::batchRefused(const ContentBatchId batch, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    impl->streams.batchRefused(batch);
+}
+
+void ContentGeometry::batchUnproven(const ContentBatchId batch, const ContentLock::Lock& held, ContentUploadBatches& coordinator) noexcept
+{
+    (void)held;
+    impl->streams.batchUnproven(batch, coordinator);
+}
+
 void ContentGeometry::closeBatch(const ContentBatchId batch, const ContentLock::Lock& held) noexcept
 {
     (void)held;
@@ -640,6 +659,18 @@ bool ContentGeometry::hasPendingUploads(const ContentBatchId batch, const Conten
 {
     (void)held;
     return impl->streams.hasPendingUploads(batch);
+}
+
+void ContentGeometry::finishFrameHeadUploads(const VkCommandBuffer commands,
+                                              const ContentBatchId batch,
+                                              const ContentLock::Lock& held,
+                                              BarrierTally* const tally) noexcept
+{
+    (void)held;
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    impl->streams.finishFrameHeadUploads(commands, batch, tally);
 }
 
 std::size_t ContentGeometry::releaseGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description, const ContentLock::Lock& held)

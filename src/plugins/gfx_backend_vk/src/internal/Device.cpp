@@ -119,7 +119,7 @@ void Device::limitSamplerCountForTest(const std::uint32_t max_samplers) noexcept
     if (!device_lock) {
         return;
     }
-    impl->caches.setMaxSamplerCount(max_samplers);
+    impl->caches.overrideMaxSamplerCountForTest(max_samplers);
 }
 
 void Device::setMemoryBlockCreator(MemoryBlockCreator creator)
@@ -259,9 +259,8 @@ vn::graphics::SurfaceTargetResult Device::createSurfaceTarget(const vn::windowin
 
     // A DISPLAY-LESS DEVICE ANSWERS SILENTLY: that is a first-class state, not a failure (see SurfaceTargetStatus).
     // THE WINDOW POLICY IS DeviceWindows' (see DeviceWindows::createTarget): this verb keeps the host-verb gate and
-    // hands the live session's handles so a target created after initialize() attaches at once.
-    WindowDevice device = impl->windowDevice();
-    return impl->windows.createTarget(native_handle, initialized() ? &device : nullptr);
+    // states whether the live session exists so a target created after initialize() attaches at once.
+    return impl->windows.createTarget(native_handle, initialized());
 }
 
 Capabilities Device::capabilities() const noexcept

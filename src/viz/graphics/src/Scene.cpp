@@ -8,11 +8,16 @@
 #include <utility>
 #include <vector>
 
+#include <typeinfo>
+
 #include <vine/graphics/AutoTransform.hpp>
 #include <vine/graphics/Camera.hpp>
+#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/LightRig.hpp>
 #include <vine/graphics/DrawItem.hpp>
+
+#include "DerivedStreamCache.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -68,7 +73,8 @@ sptr<Node> findNodeRecursive(const sptr<Node>& node, const String& name)
  * @param layer_mask       Layers this query measures (see Node::setLayers).
  * @return World-space union of the selected visible content, empty when nothing in it is selected.
  */
-Aabbd visibleWorldBox(const Node& node, std::uint32_t inherited_layers, std::uint32_t layer_mask)
+Aabbd visibleWorldBox(const Node& node, std::uint32_t inherited_layers, std::uint32_t layer_mask,
+                      detail::DerivedStreamCache* cache)
 {
     if (!node.isVisible()) {
         return Aabbd::empty();
@@ -86,7 +92,7 @@ Aabbd visibleWorldBox(const Node& node, std::uint32_t inherited_layers, std::uin
     if (const auto* group = obj_cast<Group>(&node)) {
         Aabbd box = Aabbd::empty();
         for (const auto& child : group->children()) {
-            const Aabbd child_box = visibleWorldBox(*child, layers, layer_mask);
+            const Aabbd child_box = visibleWorldBox(*child, layers, layer_mask, cache);
             if (child_box.isValid()) {
                 box.expandBy(child_box);
             }
@@ -97,6 +103,9 @@ Aabbd visibleWorldBox(const Node& node, std::uint32_t inherited_layers, std::uin
     // for structure, so the mask never prunes it (see Scene::collectDrawItems).
     if ((layers & layer_mask) == 0) {
         return Aabbd::empty();
+    }
+    if (cache != nullptr && typeid(node) == typeid(Geometry)) {
+        return detail::derivedGeometrySubtreeBounds(static_cast<const Geometry&>(node), *cache).transformed(node.worldMatrix());
     }
     return node.boundingBox();
 }
@@ -308,7 +317,9 @@ Aabbd Scene::boundingBox(std::uint32_t layer_mask) const
     if (!visible_ || !hasRootedRoot()) {
         return Aabbd::empty();
     }
-    return detail::visibleWorldBox(*root_, kDefaultLayer, layer_mask);
+    detail::DerivedStreamCache*          cache = publisher_ != nullptr ? &publisher_->derivedCache() : nullptr;
+    const detail::ScopedDerivedStreamCache context(cache);
+    return detail::visibleWorldBox(*root_, kDefaultLayer, layer_mask, cache);
 }
 
 std::shared_ptr<const std::vector<DrawItem>>

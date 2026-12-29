@@ -71,10 +71,15 @@ therefore never see them and are never forced to build them.
   `[0.245, 1.256]`; 77,725 `ADVANCED_FACE` in 1905 bodies across two top-level shapes), so the huge extent is the
   garbage slots, not a far-from-origin model. `BRepMesh_BaseMeshAlgo::collectTriangles()` pre-binds frontier/fixed nodes with identity ids while assigning
   free nodes compact ids, so collisions leave holes. `src/base/brep/src/FaceSanitizer.hpp`
-  (`detail::sanitizeFaceTriangulation`, called in the sizing pass before bounds and in `extractFaceInto`) validates
-  nodes against the face geometry box and surface (2 x deflection + size floor) and repairs in place keeping node
-  and triangle counts; tests `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts` and
-  `Tessellation.aTriangulationNamingANodeOutsideItsListIsRepaired` (`tests/test_brep`). A trimmed scan of the model
+  (`detail::sanitizeFaceTriangulation`, called once per face in the chunk sizing pass before bounds with a task-local
+  reusable validity scratch, and once in `extractFaceInto` for the direct mesh path; chunk fill trusts the sanitized
+  triangulation and writes directly into the pre-sized chunk arrays, failing the body on a planned/actual count
+  mismatch) validates nodes against the face geometry box and surface (2 x deflection + size floor) and repairs in
+  place keeping node and triangle counts; tests `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts`,
+  `Tessellation.aTriangulationNamingANodeOutsideItsListIsRepaired`,
+  `Tessellation.MeshedFacesSanitizeOnceWithReusedTaskScratch`,
+  `Tessellation.DirectFillWritesAtPlacementOffsetsAndRejectsCountMismatch` and
+  `Tessellation.MalformedAndNormalTriangulationsMatchAcrossDirectAndChunkPaths` (`tests/test_brep`). A trimmed scan of the model
   (3223 bodies, 270k faces, STEPControl_Reader subprocess per batch) found ~46 corrupt faces per full mesh run,
   clustered on a few repeated body definitions (`b183..b199`, `b304..b310`). Read/scene/build logging checks the
   bounds at each hop: `brepstudio: read '<name>' ... bounds ...` (BrepRead.hpp `logBrepReadSummary`),

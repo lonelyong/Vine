@@ -10,8 +10,26 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
+
+/**
+ * @brief One resolved sampled binding: the descriptor write value plus the generation tokens of its view and sampler.
+ *
+ * @details
+ * - The same fixed-size value builds the cache key and the `VkDescriptorImageInfo` writes, so a lookup and a write
+ *   cannot rely on different resource generations. A recycled Vulkan handle carries a new token and cannot hit a
+ *   stale cached set.
+ */
+struct SampledBinding {
+    VkImageView   view{ VK_NULL_HANDLE };
+    VkSampler     sampler{ VK_NULL_HANDLE };
+    VkImageLayout layout{ static_cast<VkImageLayout>(0) };
+    ResourceToken view_token{};
+    ResourceToken sampler_token{};
+};
+
 
 namespace detail {
 
@@ -117,10 +135,13 @@ class VN_BACKEND_VK_API DescriptorSetCache final {
      * @param ring_buffer    The uniform ring buffer the set's dynamic buffer bindings name.
      * @return The set, or `VK_NULL_HANDLE` when the pool cannot serve a new set this frame.
      */
-    [[nodiscard]] VkDescriptorSet contentSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                                VkImageView                                               shadow_view,
-                                                VkSampler                                                 shadow_sampler,
-                                                VkBuffer                                                  ring_buffer);
+    [[nodiscard]] VkDescriptorSet contentSetFor(const std::array<SampledBinding, detail::kTextureSlots>& slots,
+                                                VkImageView        shadow_view,
+                                                ResourceToken      shadow_view_token,
+                                                VkSampler          shadow_sampler,
+                                                ResourceToken      shadow_sampler_token,
+                                                VkBuffer           ring_buffer,
+                                                ResourceToken      ring_token);
 
     /**
      * @brief Gets the full-screen set cached under the same resources, building it once.
@@ -131,10 +152,13 @@ class VN_BACKEND_VK_API DescriptorSetCache final {
      * @param ring_buffer    The uniform ring buffer the set's dynamic buffer bindings name.
      * @return The set, or `VK_NULL_HANDLE` when the pool cannot serve a new set this frame.
      */
-    [[nodiscard]] VkDescriptorSet fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
-                                                   VkImageView                                                   shadow_view,
-                                                   VkSampler                                                     shadow_sampler,
-                                                   VkBuffer                                                      ring_buffer);
+    [[nodiscard]] VkDescriptorSet fullscreenSetFor(const std::array<SampledBinding, detail::kFullscreenSamplerBindings>& slots,
+                                                   VkImageView        shadow_view,
+                                                   ResourceToken      shadow_view_token,
+                                                   VkSampler          shadow_sampler,
+                                                   ResourceToken      shadow_sampler_token,
+                                                   VkBuffer           ring_buffer,
+                                                   ResourceToken      ring_token);
 
     /**
      * @brief Gets the per-draw set bound to @p ring_buffer, building it once per ring generation.
@@ -142,7 +166,7 @@ class VN_BACKEND_VK_API DescriptorSetCache final {
      * @param ring_buffer The uniform ring buffer the set's dynamic draw binding names.
      * @return The set, or `VK_NULL_HANDLE` when the pool cannot serve it.
      */
-    [[nodiscard]] VkDescriptorSet drawSetFor(VkBuffer ring_buffer);
+    [[nodiscard]] VkDescriptorSet drawSetFor(VkBuffer ring_buffer, ResourceToken ring_token);
 
     /** @brief Descriptor sets this cache BUILT, cumulative (a cache miss, not a draw). */
     std::uint64_t setBuilds() const noexcept;

@@ -308,8 +308,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
         RenderPassCompatibility         compatibility{};
         std::uint32_t                   variant{ 0U };
         vn::graphics::Topology          topology{ vn::graphics::Topology::Triangles };
-        bool                            instanced{ false };
-        /// The geometry's non-empty channels plus the instance columns for an instanced command (the recipe's layout).
+        /// The complete effective vertex-input layout (bindings, input rates, attributes, offsets) for this recipe.
         VertexLayoutKey                 vertex_layout{};
 
         friend bool operator==(const PipelineLookupKey&, const PipelineLookupKey&) noexcept = default;
@@ -453,6 +452,8 @@ class VN_BACKEND_VK_API ContentPlanner final {
     detail::EpochTable<PipelineLookupKey, PipelineMemoEntry, PipelineLookupHash>          pipeline_entries_{};
     /// One recipe key rebuilt in place so a steady lookup copies no layout vector into the table.
     PipelineLookupKey pipeline_key_scratch_{};
+    /// Reusable binding key vector for FrameHead::geometryPlanFor.
+    std::vector<FrameHead::GeometryBinding> geometry_bindings_scratch_{};
     /// The head generation the memo tables describe (lagging until the first resolution of a new head).
     std::uint64_t memo_frame_serial_{ std::numeric_limits<std::uint64_t>::max() };
     /// How many material declarations needed slot resolution (see materialResolutions).

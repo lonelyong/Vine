@@ -48,15 +48,37 @@
  */
 VN_BACKEND_VK_NS_BEGIN
 
-/** @brief Identity of a vertex layout: the attributes a pipeline DECLARES, in binding order, each with its width. */
+/** @brief How a vertex-input binding advances: per vertex or per instance. */
+enum class VertexInputRate : std::uint8_t
+{
+    Vertex,
+    Instance,
+};
+
+/** @brief One vertex-input binding: binding index, byte stride and input rate. */
+struct VN_BACKEND_VK_API VertexLayoutBinding {
+    std::uint32_t   binding{ 0 };
+    std::uint32_t   stride{ 0 };
+    VertexInputRate input_rate{ VertexInputRate::Vertex };
+
+    /** @brief Compares the complete binding state. */
+    bool operator==(const VertexLayoutBinding& other) const noexcept
+    {
+        return binding == other.binding && stride == other.stride && input_rate == other.input_rate;
+    }
+};
+
+/** @brief One declared vertex attribute: shader location, component count/format, binding and byte offset. */
 struct VN_BACKEND_VK_API VertexLayoutSlot {
     std::uint32_t location{ 0 };   // Shader location the pipeline declares this attribute at.
-    std::uint32_t components{ 0 }; // Scalar components per vertex (1..4) - the attribute's FORMAT.
+    std::uint32_t components{ 0 }; // Scalar components (1..4); the backend's float vertex format is derived from this.
+    std::uint32_t binding{ 0 };    // Binding index this attribute reads from.
+    std::uint32_t offset{ 0 };     // Byte offset inside the binding's stride.
 
-    /** @brief Compares two slots. */
+    /** @brief Compares two slots completely. */
     bool operator==(const VertexLayoutSlot& other) const noexcept
     {
-        return location == other.location && components == other.components;
+        return location == other.location && components == other.components && binding == other.binding && offset == other.offset;
     }
 };
 
@@ -78,9 +100,14 @@ struct VN_BACKEND_VK_API VertexLayoutSlot {
  * - Canonical locations are the ABI's (see Geometry.hpp); a custom channel keeps its own location and width.
  */
 struct VN_BACKEND_VK_API VertexLayoutKey {
-    std::vector<VertexLayoutSlot> attributes; // One entry per declared attribute, in binding order.
+    std::vector<VertexLayoutBinding> bindings;   // Every binding referenced by an attribute (grouped instance matrix is one).
+    std::vector<VertexLayoutSlot>    attributes; // One entry per declared attribute, in binding order.
+    /// Bit i is set when the vertex stage reads attributes[i] (0 = none, e.g. full-screen). The complete layout is
+    /// kept in the key; the builder filters the declared Vulkan input by this effective-read mask, so the mask is part
+    /// of the generated pipeline rather than an out-of-key flag.
+    std::uint64_t                    active_attributes{ 0U };
 
-    /** @brief Compares the whole key. */
+    /** @brief Compares the complete key. */
     bool operator==(const VertexLayoutKey& other) const noexcept;
 };
 
@@ -107,8 +134,9 @@ struct VN_BACKEND_VK_API VertexLayoutKeyHash {
  * - @p out is cleared in place so a planner's reusable key pays no allocation when the same layout is rebuilt.
  *
  * @param geometry  The shape whose non-empty channels state the vertex inputs, in binding order.
- * @param instanced Whether the recipe also declares the four instance-matrix columns at locations 12-15.
- * @param out       Receives the layout slots (geometry channels first, then the instance columns when @p instanced).
+ * @param instanced Whether the recipe also declares one grouped instance-matrix binding (stride 64, input rate
+ *                  Instance) with four collected columns at locations 12-15 and column offsets 0/16/32/48.
+ * @param out       Receives the complete bindings and attributes (the reusable key is cleared in place).
  */
 VN_BACKEND_VK_API void fillVertexLayout(const vn::graphics::GeometryDescription& geometry, bool instanced, VertexLayoutKey& out);
 

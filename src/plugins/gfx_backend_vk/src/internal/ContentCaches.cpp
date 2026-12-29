@@ -1,5 +1,8 @@
 #include <vine/backend_vk/internal/ContentCaches.hpp>
 
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -8,7 +11,39 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-ContentCaches::ContentCaches() = default;
+ContentCaches::ContentCaches()
+{
+    batches_.setParticipants(ContentUploadBatches::Participants{
+      .finish =
+          [this](const ContentBatchId batch, const ContentBatchVerdict verdict, const ContentLock::Lock& held, ContentUploadBatches& coordinator) {
+              switch (verdict) {
+              case ContentBatchVerdict::Completed:
+                  images_.batchCompleted(batch, held);
+                  geometry_.batchCompleted(batch, held);
+                  break;
+              case ContentBatchVerdict::Refused:
+                  images_.batchRefused(batch, held);
+                  geometry_.batchRefused(batch, held);
+                  break;
+              case ContentBatchVerdict::Unproven:
+                  images_.batchUnproven(batch, held, coordinator);
+                  geometry_.batchUnproven(batch, held, coordinator);
+                  break;
+              }
+          },
+      .abandon = [this](const ContentBatchId batch, const ContentLock::Lock& held) {
+          images_.batchAbandoned(batch, held);
+          geometry_.batchAbandoned(batch, held);
+      },
+      .close = [this](const ContentBatchId batch, const ContentLock::Lock& held) {
+          images_.closeBatch(batch, held);
+          geometry_.closeBatch(batch, held);
+      },
+      .has_pending = [this](const ContentBatchId batch, const ContentLock::Lock& held) {
+          return images_.hasPendingUploads(batch, held) || geometry_.hasPendingUploads(batch, held);
+      },
+    });
+}
 
 ContentCaches::~ContentCaches()
 {
@@ -19,7 +54,8 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
                            const VkDevice                   device,
                            const VkPhysicalDevice           physical,
                            MemoryAllocator&                 allocator,
-                           const std::uint32_t              uniform_alignment,
+                           const DeviceFacts&               facts,
+                           ResourceTokens&                  tokens,
                            const std::span<const std::byte> pipeline_cache_data)
 {
     const ContentLock::Lock held = lock();
@@ -27,19 +63,19 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
     if (device == VK_NULL_HANDLE) {
         return false;
     }
-    uniform_alignment_ = uniform_alignment != 0U ? uniform_alignment : detail::kDefaultUniformAlignment;
+    facts_ = &facts;
 
     // ONE SET OF UNITS, THREE STEPS: a failure in any step tears down what earlier steps built, so the caller may
     // simply refuse to come up (`create`'s contract). Each unit is created with the proof already in hand.
-    if (!programs_.create(table, device, pipeline_cache_data, held)) {
+    if (!programs_.create(table, device, facts, pipeline_cache_data, held)) {
         destroyAll();
         return false;
     }
-    if (!geometry_.create(table, device, allocator, held)) {
+    if (!geometry_.create(table, device, allocator, facts, held)) {
         destroyAll();
         return false;
     }
-    if (!images_.create(table, device, physical, allocator, held)) {
+    if (!images_.create(table, device, allocator, facts, tokens, held)) {
         destroyAll();
         return false;
     }
@@ -54,16 +90,13 @@ void ContentCaches::destroy() noexcept
 
 void ContentCaches::destroyAll() noexcept
 {
+    batches_.destroy();
     // EACH UNIT TEARS ITSELF DOWN: park cleared, objects destroyed, counters blanked. The caller holds the lock (or
     // is `create`, which already holds it), so this calls the units' unguarded teardown verbs.
     programs_.destroy();
     geometry_.destroy();
     images_.destroy();
-    // THE DEVICE SETTINGS GO BACK TO THEIR PRE-SESSION DEFAULTS: a later create or a report before the next create
-    // sees no number a torn-down device happened to hold.
-    max_line_width_    = 1.0F;
-    uniform_alignment_ = detail::kDefaultUniformAlignment;
-    fill_mode_non_solid_ = false;
+    facts_ = nullptr;
 }
 
 bool ContentCaches::ready() const noexcept
@@ -85,37 +118,22 @@ void ContentCaches::setRetirement(ContentParkFn park)
     images_.setRetirement(std::move(park), held);
 }
 
-void ContentCaches::setCreationFeedback(const bool on) noexcept
-{
-    const ContentLock::Lock held = lock();
-    programs_.setCreationFeedback(on, held);
-}
 
-void ContentCaches::setLineWidthLimit(const float max_line_width) noexcept
-{
-    const ContentLock::Lock held = lock();
-    max_line_width_              = max_line_width >= 1.0F ? max_line_width : 1.0F;
-}
 
 float ContentCaches::lineWidthLimit() const noexcept
 {
-    return max_line_width_;
+    return facts_ != nullptr ? facts_->max_line_width : 1.0F;
 }
 
-void ContentCaches::setFillModeNonSolid(const bool enabled) noexcept
-{
-    const ContentLock::Lock held = lock();
-    fill_mode_non_solid_       = enabled;
-}
 
 bool ContentCaches::fillModeNonSolid() const noexcept
 {
-    return fill_mode_non_solid_;
+    return facts_ != nullptr && facts_->fill_mode_non_solid;
 }
 
 std::uint32_t ContentCaches::uniformAlignment() const noexcept
 {
-    return uniform_alignment_;
+    return facts_ != nullptr ? facts_->uniform_alignment : detail::kDefaultUniformAlignment;
 }
 
 VkDescriptorSetLayout ContentCaches::contentSetLayout() const noexcept
@@ -183,34 +201,15 @@ ContentCaches::Numbers ContentCaches::numbers() const
     return out;
 }
 
-void ContentCaches::setMaxAnisotropy(const float max_anisotropy) noexcept
-{
-    const ContentLock::Lock held = lock();
-    images_.setMaxAnisotropy(max_anisotropy, held);
-}
 
-void ContentCaches::setMaxTextureExtent(const std::uint32_t max_extent) noexcept
-{
-    const ContentLock::Lock held = lock();
-    images_.setMaxTextureExtent(max_extent, held);
-}
 
-void ContentCaches::setMaxSamplerLodBias(const float max_lod_bias) noexcept
-{
-    const ContentLock::Lock held = lock();
-    images_.setMaxSamplerLodBias(max_lod_bias, held);
-}
 
-void ContentCaches::setMaxSamplerCount(const std::uint32_t max_samplers) noexcept
-{
-    const ContentLock::Lock held = lock();
-    images_.setMaxSamplerCount(max_samplers, held);
-}
 
-void ContentCaches::setSamplerMirrorClampToEdge(const bool enabled) noexcept
+
+void ContentCaches::overrideMaxSamplerCountForTest(const std::uint32_t max_samplers) noexcept
 {
     const ContentLock::Lock held = lock();
-    images_.setSamplerMirrorClampToEdge(enabled, held);
+    images_.overrideMaxSamplerCountForTest(max_samplers, held);
 }
 
 std::uint64_t ContentCaches::lockAcquisitions() const noexcept
@@ -286,25 +285,16 @@ std::size_t ContentCaches::releaseStreams(const void* buffer)
     return geometry_.releaseStreams(buffer, held);
 }
 
-ContentBatchId ContentCaches::openUploadBatch()
+ContentBatchHandle ContentCaches::openUploadBatch()
 {
     const ContentLock::Lock held = lock();
-    return images_.openBatch(held);
-}
-
-void ContentCaches::closeUploadBatch(const ContentBatchId batch) noexcept
-{
-    const ContentLock::Lock held = lock();
-    images_.closeBatch(batch, held);
-    geometry_.closeBatch(batch, held);
+    return batches_.open();
 }
 
 bool ContentCaches::hasPendingUploads(const ContentBatchId batch) const
 {
     const ContentLock::Lock held = lock();
-    // BOTH KINDS OF UPLOAD: a texture copy and a device-local stream copy are recorded on the same driver's command
-    // buffer, and a warm-up whose only work was a stream copy has to submit its batch as well.
-    return images_.hasPendingUploads(batch, held) || geometry_.hasPendingUploads(batch, held);
+    return batches_.hasPending(batch, held);
 }
 
 std::size_t ContentCaches::releaseTexture(const vn::graphics::Texture& texture)
@@ -313,22 +303,13 @@ std::size_t ContentCaches::releaseTexture(const vn::graphics::Texture& texture)
     return images_.releaseTexture(texture, held);
 }
 
-void ContentCaches::endFrame(const ContentBatchId batch, const bool completed) noexcept
+void ContentCaches::endFrame(const ContentBatchId batch, const ContentBatchVerdict verdict) noexcept
 {
     const ContentLock::Lock held = lock();
     if (!ready()) {
         return;
     }
-    // TWO OUTCOMES, ONE PLACE THEY MEET (see the header): a batch whose fence was waited on publishes what it copied,
-    // a batch that never reached the queue publishes nothing.
-    if (completed) {
-        images_.batchCompleted(batch, held);
-        geometry_.batchCompleted(batch, held);
-    }
-    else {
-        images_.batchAbandoned(batch, held);
-        geometry_.batchAbandoned(batch, held);
-    }
+    batches_.finish(batch, verdict, held);
     // AND THE OWNERSHIP A FRAME'S END SETTLES, in the order the header states: geometry entries (which drop the
     // bindings that keep uploads alive), the uploads themselves, then programs with their pipelines, then textures.
     (void)geometry_.sweepUnheldGeometries(held);
@@ -336,4 +317,15 @@ void ContentCaches::endFrame(const ContentBatchId batch, const bool completed) n
     (void)images_.sweepUnheldTextures(held);
 }
 
+void ContentCaches::abandonFrame(const ContentBatchId batch) noexcept
+{
+    const ContentLock::Lock held = lock();
+    if (!ready()) {
+        return;
+    }
+    batches_.abandon(batch, held);
+    (void)geometry_.sweepUnheldGeometries(held);
+    (void)programs_.sweepUnheldPrograms(held);
+    (void)images_.sweepUnheldTextures(held);
+}
 VN_BACKEND_VK_NS_END

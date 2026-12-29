@@ -14,6 +14,7 @@
 
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/backend_vk/internal/TargetPlan.hpp>
 
@@ -87,6 +88,8 @@ struct TargetObjects {
     std::vector<VkImage>        colors{};
     std::vector<MemorySlice>    color_memory{};
     std::vector<VkImageView>    color_views{};
+    /// Parallel generation tokens for @ref color_views (one per colour picture; zero only when built without a token source).
+    std::vector<ResourceToken>  color_view_tokens{};
 
     /// Where each COLOUR PICTURE is, parallel to @ref colors: `Undefined` until a pass has written it, `ColorAttachment`
     /// after a pass (the resolve counts as one on a multisampled target), `ShaderReadOnly` while a full-screen draw samples it.
@@ -98,6 +101,8 @@ struct TargetObjects {
     std::vector<VkImage>        multisample_colors{};
     std::vector<MemorySlice>    multisample_color_memory{};
     std::vector<VkImageView>    multisample_color_views{};
+    /// Parallel generation tokens for @ref multisample_color_views.
+    std::vector<ResourceToken>  multisample_color_view_tokens{};
 
     /// Where each colour SAMPLE BUFFER is, parallel to @ref multisample_colors (empty on a single-sampled target):
     /// `Undefined` on first use and `ColorAttachment` afterwards - nothing samples or copies a sample buffer, so those
@@ -108,6 +113,8 @@ struct TargetObjects {
     VkImage        depth{ VK_NULL_HANDLE };
     MemorySlice    depth_memory{};
     VkImageView    depth_view{ VK_NULL_HANDLE };
+    /// Generation token of @ref depth_view (zero when no token source was present).
+    ResourceToken  depth_view_token{};
 
     /// Where the depth ATTACHMENT image is. On a SINGLE-SAMPLED target that image is the picture as well, so this is the
     /// record a shader's sampling moves (`depthPictureLayout()` names it in both shapes). On a borrowed depth this field
@@ -120,6 +127,8 @@ struct TargetObjects {
     VkImage        depth_resolve{ VK_NULL_HANDLE };
     MemorySlice    depth_resolve_memory{};
     VkImageView    depth_resolve_view{ VK_NULL_HANDLE };
+    /// Generation token of @ref depth_resolve_view.
+    ResourceToken  depth_resolve_view_token{};
 
     /// Where the depth RESOLVE picture is: a DIFFERENT image from @ref depth, which is why it needs a record of its own -
     /// a reader that samples the picture does not move the sample buffer, and stating one layout for both is an illegal
@@ -146,6 +155,8 @@ struct TargetObjects {
     /// The lender's picture VIEW as it was when this record was last compared (`TargetTable::ensure`): a snapshot used
     /// only to notice that the lender rebuilt its picture. The live image and view always come from @ref depth_lender.
     VkImageView borrowed_depth_view{ VK_NULL_HANDLE };
+    /// The lender's picture token as last compared (see TargetTable::ensure): a rebuilt lender picture is a new token.
+    ResourceToken borrowed_depth_token{};
 
     /// True until a pass has drawn into this attachment set: fresh images are UNDEFINED, so a pass that asked to LOAD
     /// an attachment is given CLEAR instead (loading an image nobody wrote is meaningless and invalid). It is the MIRROR of
@@ -357,6 +368,31 @@ struct TargetObjects {
     {
         return (borrowsDepth() || !hasDepthPicture()) ? VK_NULL_HANDLE : (hasDepthResolve() ? depth_resolve : depth);
     }
+    /** @brief Gets one colour picture's generation token, or zero when out of range. */
+    ResourceToken colorViewToken(const std::size_t index) const noexcept
+    {
+        return index < color_view_tokens.size() ? color_view_tokens[index] : ResourceToken{};
+    }
+
+    /** @brief Gets the generation token of the depth picture a reader sees (zero for a borrowed or unreadable depth). */
+    ResourceToken depthPictureViewToken() const noexcept
+    {
+        if (borrowsDepth() || !hasDepthPicture()) {
+            return {};
+        }
+        return hasDepthResolve() ? depth_resolve_view_token : depth_view_token;
+    }
+
+    /** @brief Gets the generation token of the depth view a pass attaches (the lender's picture token when borrowed). */
+    ResourceToken depthAttachmentViewToken() const noexcept
+    {
+        if (!depth_borrowed) {
+            return depth_view_token;
+        }
+        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        return lender != nullptr ? lender->depthPictureViewToken() : ResourceToken{};
+    }
+
     /** @brief Gets the view of @ref depthPicture (what a shader samples and what a LENDER hands to a borrower). */
     VkImageView depthPictureView() const noexcept
     {
@@ -584,7 +620,11 @@ VkImageAspectFlags depthAspectMask(VkFormat format) noexcept;
  * @param images    The record to fill.
  * @return true when every object exists.
  */
-[[nodiscard]] bool buildTarget(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, TargetObjects& images);
+[[nodiscard]] bool buildTarget(const VolkDeviceTable& table,
+                               VkDevice device,
+                               MemoryAllocator& allocator,
+                               TargetObjects& images,
+                               ResourceTokens* tokens = nullptr);
 
 /**
  * @brief Rebuilds the images and views for a new EXTENT, keeping the shape.
@@ -600,7 +640,11 @@ VkImageAspectFlags depthAspectMask(VkFormat format) noexcept;
  * @param images    The record whose `desc` already states the new extent and the unchanged shape.
  * @return true when the new attachments exist.
  */
-[[nodiscard]] bool resizeTarget(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, TargetObjects& images);
+[[nodiscard]] bool resizeTarget(const VolkDeviceTable& table,
+                                VkDevice device,
+                                MemoryAllocator& allocator,
+                                TargetObjects& images,
+                                ResourceTokens* tokens = nullptr);
 
 /**
  * @brief Destroys every object `images` holds (idempotent), including the images and the description.

@@ -26,6 +26,8 @@
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/RenderBackendRegistry.hpp>
@@ -59,6 +61,8 @@ struct ImagesDevice {
     Handles             handles{};
     VolkDeviceTable     table{};
     MemoryAllocator     allocator;
+    vn::backend_vk::DeviceFacts facts{};
+    vn::backend_vk::ResourceTokens tokens;
     VkCommandPool       pool{ VK_NULL_HANDLE };
     bool                ready{ false };
 
@@ -82,6 +86,11 @@ struct ImagesDevice {
         if (!allocator.open(table, handles.device, memory, 0U, 0U, 1U)) {
             return;
         }
+        facts.max_anisotropy = 16.0F;
+        facts.max_sampler_lod_bias = 2.0F;
+        facts.max_sampler_count = 4000U;
+        facts.max_texture_extent = 16384U;
+        vn::backend_vk::fillDeviceFormatFacts(handles.physical, facts);
         VkCommandPoolCreateInfo pool_info{};
         pool_info.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         pool_info.queueFamilyIndex = handles.graphics_family;
@@ -156,7 +165,7 @@ TEST(VkContentImagesTest, SamplerCacheReusesEqualStatesAndRefusesInvalidOnes)
     ContentLock  content_lock;
     ContentImages images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const Sampler base  = Sampler{};
     const VkSampler first = images.samplerFor(base, held);
@@ -193,7 +202,7 @@ TEST(VkContentImagesTest, SamplerCacheReusesEqualStatesAndRefusesInvalidOnes)
     mirror.address_u = Sampler::AddressMode::MirrorClampToEdge;
     EXPECT_EQ(images.samplerFor(mirror, held, &why), VK_NULL_HANDLE);
     EXPECT_FALSE(why.empty());
-    images.setSamplerMirrorClampToEdge(true, held);
+    images.overrideSamplerMirrorClampToEdgeForTest(true, held);
     const VkSampler mirror_handle = images.samplerFor(mirror, held);
     ASSERT_NE(mirror_handle, VK_NULL_HANDLE);
     EXPECT_EQ(images.samplerFor(mirror, held), mirror_handle);
@@ -214,7 +223,7 @@ TEST(VkContentImagesTest, TwoTexturesInOneBatchAreBothPendingAndPublished)
     ContentLock  content_lock;
     ContentImages images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const sptr<Texture2D> first  = makeTexture();
     const sptr<Texture2D> second = makeTexture();
@@ -260,7 +269,7 @@ TEST(VkContentImagesTest, PendingTotalsFollowCompletedAbandonedReleasedUploads)
     ContentLock  content_lock;
     ContentImages images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const sptr<Texture2D> a = makeTexture();
     const sptr<Texture2D> b = makeTexture();
@@ -346,7 +355,7 @@ TEST(VkContentImagesTest, ReleasingResidentAndPendingRevisionsCountsEveryEntry)
     ContentLock  content_lock;
     ContentImages images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const sptr<Texture2D> texture = makeTexture();
     String                why;
@@ -408,7 +417,7 @@ TEST(VkContentImagesTest, APendingRevisionSupersededBeforeCompletionIsRetired)
     ContentLock  content_lock;
     ContentImages images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const sptr<Texture2D> texture = makeTexture();
     String                why;
@@ -453,7 +462,7 @@ TEST(VkContentImagesTest, ManyTexturesInOneBatchPromoteAndReplaceByIdentity)
     ContentLock           content_lock;
     ContentImages         images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     std::vector<sptr<Texture2D>> textures;
     textures.reserve(kTextureCount);
@@ -532,7 +541,7 @@ TEST(VkContentImagesTest, ARefusedUploadIsRememberedUntilReleaseOrNewRevision)
     ContentLock             content_lock;
     ContentImages           images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const VkCommandBuffer commands = fixture.beginCommand();
     ASSERT_NE(commands, VK_NULL_HANDLE);
@@ -613,7 +622,7 @@ TEST(VkContentImagesTest, ABatchBookIsReusedAcrossFramesAndDroppedByCloseBatch)
     ContentLock             content_lock;
     ContentImages           images;
     const ContentLock::Lock held = content_lock.lock();
-    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.allocator, fixture.facts, fixture.tokens, held));
 
     const ContentImages::BatchId batch  = images.openBatch(held);
     const sptr<Texture2D>        first  = makeTexture();

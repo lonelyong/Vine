@@ -14,6 +14,8 @@
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ContentUploadBatch.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatches.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -67,6 +69,9 @@ struct StreamCache::Impl {
     VkDevice               device{ VK_NULL_HANDLE };
     /// The device's memory pool (borrowed: the device owns it and outlives this cache).
     MemoryAllocator* allocator{ nullptr };
+    /// Device-local stream arena (blocks live until destroy) and alignment facts for slices/staging.
+    StreamArena arena{};
+    VkDeviceSize staging_alignment{ 4U };
 
     /**
      * @brief What the device does with an object a frame may still name (see ContentRetirement).
@@ -111,7 +116,13 @@ struct StreamCache::Impl {
      * - THE STAGING BUFFERS GO WITH THE BATCH that recorded them: a frame and its warm-up are one driver, and another
      *   driver's command buffer never named them - so the driver that completes frees only its own.
      */
-    struct StreamBatch final : detail::UploadBatch<StreamKey, StreamEntry, StreamKeyHash> {};
+    struct StreamBatch final : detail::UploadBatch<StreamKey, StreamEntry, StreamKeyHash> {
+        /// One device-owned host-visible staging arena reused across this driver's completed/refused frames.
+        StagingArena staging_arena{};
+        /// Arena blocks touched by staged copies recorded since the last batch barrier (deduplicated).
+        std::vector<std::uint32_t> touched_blocks{};
+        bool staging_ready{ false };
+    };
     std::unordered_map<ContentBatchId, StreamBatch> batches;
     /// Driver batch books created, cumulative (see Progress::batch_books): a persistent book is reused across frames.
     std::uint64_t batch_books_{ 0 };
@@ -134,6 +145,8 @@ struct StreamCache::Impl {
     std::uint64_t stream_releases_{ 0 };
     std::uint32_t streams_live_{ 0 };
     std::uint64_t stream_bytes_live_{ 0 };
+    std::uint64_t staged_copies_{ 0 };
+    std::uint64_t copy_barriers_{ 0 };
 
     void destroyBuffer(VkBuffer& buffer, MemorySlice& memory) const noexcept
     {
@@ -153,93 +166,89 @@ struct StreamCache::Impl {
         on_withdraw_(withdrawn);
     }
 
-    /**
-     * @brief Records the copy of a staging buffer into a stream buffer (see @ref upload): two buffer barriers around
-     *        one `vkCmdCopyBuffer`, the copy written by the transfer stage and read from the vertex-input stage.
-     *
-     * @param staging  The host-visible source.
-     * @param target   The device-local destination.
-     * @param bytes    How many bytes the copy moves.
-     * @param commands The frame's command buffer (recording, outside any rendering instance).
-     * @param tally    Receives the barriers this records, or null.
-     */
-    void recordCopy(const VkBuffer staging, const VkBuffer target, const VkDeviceSize bytes, const VkCommandBuffer commands, BarrierTally* tally) const noexcept
+    /** @brief Records the staged range -> arena slice copy and marks the block for the one batch barrier. */
+    void recordStagedCopy(StreamBatch&           book,
+                          const VkBuffer         staging_buffer,
+                          const VkDeviceSize     staging_offset,
+                          const StreamSlice&     target,
+                          const VkDeviceSize     bytes,
+                          const VkCommandBuffer  commands) noexcept
     {
-        const BufferState no_access{ VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0 };
-        recordBufferBarrier(*table, commands, bufferBarrierBetween(target, 0U, VK_WHOLE_SIZE, no_access, bufferWriteAfterTransfer()), tally);
         VkBufferCopy region{};
-        region.srcOffset = 0U;
-        region.dstOffset = 0U;
+        region.srcOffset = staging_offset;
+        region.dstOffset = target.offset;
         region.size      = bytes;
-        table->vkCmdCopyBuffer(commands, staging, target, 1U, &region);
-        recordBufferBarrier(*table, commands, bufferBarrierBetween(target, 0U, VK_WHOLE_SIZE, bufferWriteAfterTransfer(), bufferVertexInputRead()), tally);
+        table->vkCmdCopyBuffer(commands, staging_buffer, target.buffer, 1U, &region);
+        if (std::find(book.touched_blocks.begin(), book.touched_blocks.end(), target.block) == book.touched_blocks.end()) {
+            book.touched_blocks.push_back(target.block);
+        }
+        ++staged_copies_;
     }
 
     /**
-     * @brief Creates a stream's buffer and fills it: through `map()` when the stream's memory type is host-visible
-     *        (integrated / ReBAR), otherwise through a host-visible staging buffer and a copy RECORDED on @p commands.
-     *
-     * @details
-     * - THE MEMORY IS `MemoryPurpose::Stream` (DEVICE_LOCAL, host-writable where the device offers one type that is
-     *   both): on a discrete GPU a host-visible stream is system memory the vertex fetch crosses PCIe for on every draw
-     *   (`T67`). The direct write is tried first because on an integrated device the mapped type IS the device-local
-     *   one, so no copy is owed at all.
-     * - PREPARED, THEN RECORDED (the `ContentImages` rule): every allocation happens before the first command, so a
-     *   refusal destroys only objects no command buffer names yet.
-     * - THE STAGING BUFFER BECOMES THE BATCH'S HERE: only the driver recording @p commands will name it, so
-     *   `batchCompleted` destroys it and `batchAbandoned` parks it.
-     *
-     * @param bytes    Bytes to upload (must be non-empty).
-     * @param usage    Buffer usage flags (carries TRANSFER_DST for the copy path).
-     * @param commands The frame's command buffer the copy is recorded on; null refuses the copy path.
-     * @param batch    The driver recording the copy (see ContentBatchId).
-     * @param tally    Receives the barriers the copy recorded, or null.
-     * @param buffer   Receives the stream buffer.
-     * @param memory   Receives the pool range it is bound into.
-     * @return Whether the bytes were written directly, copied, or not placed.
+     * @brief Allocates a stream slice and fills it: direct write when stream memory is host-visible, otherwise one
+     *        staged copy recorded into the batch's staging arena (no per-stream barrier).
      */
     [[nodiscard]] UploadState upload(std::span<const std::byte> bytes,
-                                     const VkBufferUsageFlags  usage,
                                      const VkCommandBuffer     commands,
                                      const ContentBatchId      batch,
-                                     BarrierTally*             tally,
-                                     VkBuffer&                 buffer,
-                                     MemorySlice&              memory)
+                                     StreamEntry&              entry)
     {
         if (bytes.empty()) {
             return UploadState::Failed;
         }
-        if (!detail::createBuffer(*table, device, *allocator, static_cast<VkDeviceSize>(bytes.size()), usage, MemoryPurpose::Stream, buffer, memory)) {
+        const StreamSlice slice = arena.allocate(static_cast<VkDeviceSize>(bytes.size()));
+        if (!slice.valid()) {
             return UploadState::Failed;
         }
-        // A HOST-WRITABLE STREAM IS THE WHOLE UPLOAD: the mapping IS the device-local memory on an integrated or ReBAR
-        // device, and the pool's mapping is persistent (coherent memory needs no flush).
-        if (void* const mapped = allocator->map(memory); mapped != nullptr) {
+        // A HOST-WRITABLE STREAM IS THE WHOLE UPLOAD: zero copy, zero staging, zero barrier.
+        if (void* const mapped = arena.mapSlice(slice); mapped != nullptr) {
             std::memcpy(mapped, bytes.data(), bytes.size());
+            entry.slice = slice;
             return UploadState::Mapped;
         }
-        // A PLAIN DEVICE-LOCAL STREAM CANNOT BE MAPPED: its bytes come from a staging buffer, copied by the frame's own
-        // command buffer at its head (a copy may not be recorded inside a rendering instance).
         if (commands == VK_NULL_HANDLE) {
-            destroyBuffer(buffer, memory);
+            StreamSlice released = slice;
+            arena.release(released);
             return UploadState::Failed;
         }
-        VkBuffer    staging_buffer = VK_NULL_HANDLE;
-        MemorySlice staging_memory{};
-        if (!detail::createHostBuffer(*table, device, *allocator, static_cast<VkDeviceSize>(bytes.size()), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_buffer, staging_memory)) {
-            destroyBuffer(buffer, memory);
+        StreamBatch& book = batchBook(batch);
+        if (!book.staging_ready) {
+            if (!book.staging_arena.create(*table, device, *allocator, staging_alignment)) {
+                StreamSlice released = slice;
+                arena.release(released);
+                return UploadState::Failed;
+            }
+            book.staging_ready = true;
+        }
+        VkBuffer     staging_buffer = VK_NULL_HANDLE;
+        VkDeviceSize staging_offset = 0U;
+        if (!book.staging_arena.reserve(static_cast<VkDeviceSize>(bytes.size()), staging_buffer, staging_offset)) {
+            StreamSlice released = slice;
+            arena.release(released);
             return UploadState::Failed;
         }
-        void* const mapped = allocator->map(staging_memory);
-        if (mapped == nullptr) {
-            destroyBuffer(staging_buffer, staging_memory);
-            destroyBuffer(buffer, memory);
+        // Stage bytes directly into the batch arena; the source must be host-visible coherent.
+        void* mapped_staging = nullptr;
+        // StagingArena exposes its blocks through the allocator map; reserve returned the block handle.
+        // We add a small helper below using mapStaging.
+        mapped_staging = mapStaging(book.staging_arena, staging_buffer, staging_offset);
+        if (mapped_staging == nullptr) {
+            StreamSlice released = slice;
+            arena.release(released);
             return UploadState::Failed;
         }
-        std::memcpy(mapped, bytes.data(), bytes.size());
-        recordCopy(staging_buffer, buffer, static_cast<VkDeviceSize>(bytes.size()), commands, tally);
-        batchBook(batch).staging.emplace_back(staging_buffer, staging_memory);
+        std::memcpy(mapped_staging, bytes.data(), bytes.size());
+        recordStagedCopy(book, staging_buffer, staging_offset, slice, static_cast<VkDeviceSize>(bytes.size()), commands);
+        entry.slice = slice;
         return UploadState::Copied;
+    }
+
+    /** @brief Maps a reserved staging range (looked up by block handle). */
+    void* mapStaging(StagingArena& staging, const VkBuffer buffer, const VkDeviceSize offset) const noexcept
+    {
+        // StagingArena stores its blocks; the map helper is exposed through the allocator pointer it was given.
+        return staging.mapRange(buffer, offset);
     }
 
     /**
@@ -311,7 +320,7 @@ struct StreamCache::Impl {
         entry->source            = vn::wptr<const vn::Buffer<T>>(source);
         entry->source_address    = source.get();
         entry->revision          = key.revision;
-        const UploadState state  = upload(bytes, StreamUsage<T>::value, commands, batch, tally, entry->buffer, entry->memory);
+        const UploadState state  = upload(bytes, commands, batch, *entry);
         if (state == UploadState::Failed) {
             entry->failed = true;
             streams.emplace(key, std::move(entry));
@@ -373,7 +382,7 @@ struct StreamCache::Impl {
     {
         const std::shared_ptr<StreamEntry> doomed = std::move(entry->second);
         streams.erase(entry);
-        if (doomed == nullptr || doomed->buffer == VK_NULL_HANDLE) {
+        if (doomed == nullptr || !doomed->slice.valid()) {
             return false;
         }
         ++stream_releases_;
@@ -382,7 +391,11 @@ struct StreamCache::Impl {
         }
         stream_bytes_live_ = doomed->bytes <= stream_bytes_live_ ? stream_bytes_live_ - doomed->bytes : 0U;
         const std::weak_ptr<const void> named = doomed;
-        retirement.releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
+        const StreamSlice               slice = doomed->slice;
+        retirement.releaseLater(named, [target = this, slice]() mutable {
+            StreamSlice released = slice;
+            target->arena.release(released);
+        });
         return true;
     }
 
@@ -416,11 +429,15 @@ struct StreamCache::Impl {
      */
     void parkDiscarded(const std::shared_ptr<StreamEntry>& doomed)
     {
-        if (doomed == nullptr || doomed->buffer == VK_NULL_HANDLE) {
+        if (doomed == nullptr || !doomed->slice.valid()) {
             return;
         }
         const std::weak_ptr<const void> named = doomed;
-        retirement.releaseLater(named, [target = this, entry = doomed]() { target->destroyBuffer(entry->buffer, entry->memory); });
+        const StreamSlice               slice = doomed->slice;
+        retirement.releaseLater(named, [target = this, slice]() mutable {
+            StreamSlice released = slice;
+            target->arena.release(released);
+        });
     }
 
     /**
@@ -455,7 +472,8 @@ struct StreamCache::Impl {
             stream_bytes_live_ += published->bytes;
         }
         book.pending.clear();
-        book.destroyStaging([this](VkBuffer& buffer, MemorySlice& memory) { destroyBuffer(buffer, memory); });
+        book.staging_arena.reset();
+        book.touched_blocks.clear();
     }
 
     /**
@@ -473,9 +491,82 @@ struct StreamCache::Impl {
             discardPending(entry);
         }
         book.pending.clear();
-        book.parkStaging([this](VkBuffer buffer, MemorySlice memory) {
-            retirement.releaseLater(std::weak_ptr<const void>{}, [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
-        });
+        book.staging_arena.reset();
+        book.touched_blocks.clear();
+    }
+
+    /** @brief REFUSED: the queue admitted nothing, so staging can be destroyed immediately and pending is discarded. */
+    void batchRefused(const ContentBatchId batch) noexcept
+    {
+        const auto found = batches.find(batch);
+        if (found == batches.end()) {
+            return;
+        }
+        StreamBatch& book = found->second;
+        for (auto& [key, entry] : book.pending) {
+            (void)key;
+            discardPending(entry);
+        }
+        book.pending.clear();
+        book.staging_arena.reset();
+        book.touched_blocks.clear();
+    }
+
+    /** @brief UNPROVEN: staging may still be read by the GPU, so its ownership moves to the device quarantine. */
+    void batchUnproven(const ContentBatchId batch, ContentUploadBatches& coordinator) noexcept
+    {
+        const auto found = batches.find(batch);
+        if (found == batches.end()) {
+            return;
+        }
+        StreamBatch& book = found->second;
+        for (auto& [key, entry] : book.pending) {
+            (void)key;
+            discardPending(entry);
+        }
+        book.pending.clear();
+        book.touched_blocks.clear();
+        if (book.staging_ready) {
+            auto staging = std::make_shared<StagingArena>(std::move(book.staging_arena));
+            book.staging_arena = StagingArena{};
+            book.staging_ready = false;
+            coordinator.quarantine([staging]() { staging->destroy(); });
+        }
+    }
+
+    /** @brief Records ONE batch barrier covering every touched arena block after all staged copies. */
+    void finishFrameHeadUploads(const VkCommandBuffer commands, const ContentBatchId batch, BarrierTally* tally) noexcept
+    {
+        if (commands == VK_NULL_HANDLE || table == nullptr) {
+            return;
+        }
+        const auto found = batches.find(batch);
+        if (found == batches.end() || found->second.touched_blocks.empty()) {
+            return;
+        }
+        std::vector<VkBufferMemoryBarrier2> barriers;
+        barriers.reserve(found->second.touched_blocks.size());
+        const BufferState from = bufferWriteAfterTransfer();
+        const BufferState to   = bufferVertexInputRead();
+        for (const std::uint32_t block : found->second.touched_blocks) {
+            const VkBuffer buffer = arena.blockBuffer(block);
+            if (buffer != VK_NULL_HANDLE) {
+                barriers.push_back(bufferBarrierBetween(buffer, 0U, VK_WHOLE_SIZE, from, to));
+            }
+        }
+        if (!barriers.empty()) {
+            VkDependencyInfo dependency{};
+            dependency.sType                    = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+            dependency.bufferMemoryBarrierCount = static_cast<std::uint32_t>(barriers.size());
+            dependency.pBufferMemoryBarriers    = barriers.data();
+            table->vkCmdPipelineBarrier2(commands, &dependency);
+            if (tally != nullptr) {
+                ++tally->dependencies;
+                tally->barriers += barriers.size();
+            }
+            ++copy_barriers_;
+        }
+        found->second.touched_blocks.clear();
     }
 
     /** @brief Drops one driver's book; any unproven work is abandoned first so nothing it recorded is leaked. */
@@ -574,7 +665,7 @@ struct StreamCache::Impl {
                 }
                 const std::shared_ptr<StreamEntry> discarded = std::move(pending->second);
                 pending                                       = book.pending.erase(pending);
-                if (discarded->buffer != VK_NULL_HANDLE) {
+                if (discarded->slice.valid()) {
                     ++stream_releases_;
                     ++dropped;
                 }
@@ -607,12 +698,6 @@ struct StreamCache::Impl {
     /** @brief Destroys every uploaded stream buffer (a teardown is not a release: it moves no counter). */
     void destroyStreams() noexcept
     {
-        for (auto& [key, entry] : streams) {
-            (void)key;
-            if (entry != nullptr) {
-                destroyBuffer(entry->buffer, entry->memory);
-            }
-        }
         streams.clear();
         streams_live_      = 0;
         stream_bytes_live_ = 0;
@@ -621,16 +706,6 @@ struct StreamCache::Impl {
     /** @brief Destroys every unproven stream copy and its staging buffer (teardown only: the device is idle). */
     void destroyBatches() noexcept
     {
-        for (auto& [batch, book] : batches) {
-            (void)batch;
-            for (auto& [key, entry] : book.pending) {
-                (void)key;
-                if (entry != nullptr) {
-                    destroyBuffer(entry->buffer, entry->memory);
-                }
-            }
-            book.destroyStaging([this](VkBuffer& buffer, MemorySlice& memory) { destroyBuffer(buffer, memory); });
-        }
         batches.clear();
     }
 
@@ -646,6 +721,7 @@ struct StreamCache::Impl {
         if (device != VK_NULL_HANDLE && table != nullptr) {
             destroyBatches();
             destroyStreams();
+            arena.destroy();
         }
         streams.clear();
         batches.clear();
@@ -658,6 +734,9 @@ struct StreamCache::Impl {
         streams_live_      = 0;
         stream_bytes_live_ = 0;
         batch_books_       = 0;
+        staging_alignment  = 4U;
+        staged_copies_     = 0;
+        copy_barriers_     = 0;
     }
 };
 
@@ -671,16 +750,20 @@ StreamCache::~StreamCache()
     destroy();
 }
 
-bool StreamCache::create(const VolkDeviceTable& device_table, const VkDevice device, MemoryAllocator& allocator)
+bool StreamCache::create(const VolkDeviceTable& device_table, const VkDevice device, MemoryAllocator& allocator, const DeviceFacts& facts)
 {
     destroy();
     if (device == VK_NULL_HANDLE) {
         return false;
     }
-    impl->table     = &device_table;
-    impl->device    = device;
-    impl->allocator = &allocator;
-    return true;
+    impl->table            = &device_table;
+    impl->device           = device;
+    impl->allocator        = &allocator;
+    impl->staging_alignment = std::max<VkDeviceSize>(4U, facts.optimal_buffer_copy_offset_alignment);
+    const VkDeviceSize stream_alignment = std::max({ impl->staging_alignment,
+                                                     facts.vertex_binding_offset_alignment,
+                                                     facts.index_binding_offset_alignment });
+    return impl->arena.create(device_table, device, allocator, stream_alignment);
 }
 
 void StreamCache::destroy() noexcept
@@ -748,6 +831,22 @@ void StreamCache::batchAbandoned(const ContentBatchId batch) noexcept
     impl->batchAbandoned(batch);
 }
 
+void StreamCache::batchRefused(const ContentBatchId batch) noexcept
+{
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    impl->batchRefused(batch);
+}
+
+void StreamCache::batchUnproven(const ContentBatchId batch, ContentUploadBatches& coordinator) noexcept
+{
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    impl->batchUnproven(batch, coordinator);
+}
+
 void StreamCache::closeBatch(const ContentBatchId batch) noexcept
 {
     impl->closeBatch(batch);
@@ -756,6 +855,14 @@ void StreamCache::closeBatch(const ContentBatchId batch) noexcept
 bool StreamCache::hasPendingUploads(const ContentBatchId batch) const noexcept
 {
     return impl->hasPendingUploads(batch);
+}
+
+void StreamCache::finishFrameHeadUploads(const VkCommandBuffer commands, const ContentBatchId batch, BarrierTally* tally) noexcept
+{
+    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
+        return;
+    }
+    impl->finishFrameHeadUploads(commands, batch, tally);
 }
 
 std::size_t StreamCache::releaseBuffer(const void* buffer)
@@ -795,6 +902,16 @@ StreamCache::Progress StreamCache::progress() const noexcept
     out.streams_live      = impl->streams_live_;
     out.stream_bytes_live = impl->stream_bytes_live_;
     out.batch_books       = impl->batch_books_;
+    out.arena_blocks      = impl->arena.blocksCreated();
+    out.arena_slices      = impl->arena.slicesAllocated();
+    std::uint64_t staging_blocks = 0;
+    for (const auto& [batch, book] : impl->batches) {
+        (void)batch;
+        staging_blocks += book.staging_arena.blocksCreated();
+    }
+    out.staging_blocks = staging_blocks;
+    out.staged_copies  = impl->staged_copies_;
+    out.copy_barriers  = impl->copy_barriers_;
     return out;
 }
 

@@ -185,13 +185,16 @@ struct TessellatedAssembly;
  * @brief Derived per-body tessellation results kept by an owner outside the source.
  *
  * @details
- * - Entries are keyed by an immutable `Body` revision object and hold its tessellated chunk entries plus local
- *   face/edge records; an unchanged body revision therefore reuses the same mesh buffers across projections while
- *   an edited body (a new revision) misses and is tessellated once. The cache owns a shared reference to each keyed
- *   body so an evicted source snapshot cannot leave a dangling key or let a new object reuse the address.
+ * - Entries are keyed by the body's stable `BodyId` and hold one immutable `Body` revision with its tessellated
+ *   chunk entries plus local face/edge records; an unchanged body revision therefore reuses the same mesh buffers
+ *   across projections while an edited body (a new revision with the same id) misses, is tessellated once, and
+ *   replaces the superseded revision's entry so it does not occupy a second cache slot. The cache owns a shared
+ *   reference to each keyed body so an evicted source snapshot cannot leave a dangling key or let a new object reuse
+ *   the address.
  * - An entry is reused only for the exact `TessellationOptions` it was produced with; a different option set
- *   recomputes and replaces it. The cache never changes a source body, never owns a projected model and may be
- *   cleared or dropped at any time without changing projection answers.
+ *   recomputes and replaces the body's entry in place (one active option set per body, not one set per body and
+ *   options). The cache never changes a source body, never owns a projected model and may be cleared or dropped at
+ *   any time without changing projection answers.
  * - The cache holds at most `capacity()` body revisions. When a store would exceed it, the least recently used
  *   revision (lookup or store refreshes recency) is evicted; eviction only drops a derived entry, so a later
  *   projection recomputes it and answers identically. A capacity of zero stores nothing.

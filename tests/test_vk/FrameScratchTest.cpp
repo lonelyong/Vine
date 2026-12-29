@@ -24,6 +24,7 @@
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/graphics/DrawAbi.hpp>
 #include <vine/graphics/LightAbi.hpp>
 #include <vine/graphics/RenderBackendRegistry.hpp>
@@ -59,6 +60,7 @@ struct ScratchDevice {
     VkDescriptorSetLayout       content_layout{ VK_NULL_HANDLE };
     VkDescriptorSetLayout       draw_layout{ VK_NULL_HANDLE };
     VkDescriptorSetLayout       fullscreen_layout{ VK_NULL_HANDLE };
+    vn::backend_vk::ResourceTokens tokens;
     bool                        ready{ false };
 
     ScratchDevice()
@@ -232,6 +234,7 @@ TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand
     ASSERT_TRUE(scratch.create(fixture.table,
                                fixture.handles.device,
                                fixture.allocator,
+                               fixture.tokens,
                                256U,
                                fixture.content_layout,
                                fixture.draw_layout,
@@ -286,6 +289,7 @@ TEST(VkFrameScratchTest, AStatedSliceCountGrowsTheRingBeforeRecording)
     ASSERT_TRUE(scratch.create(fixture.table,
                                fixture.handles.device,
                                fixture.allocator,
+                               fixture.tokens,
                                256U,
                                fixture.content_layout,
                                fixture.draw_layout,
@@ -346,6 +350,7 @@ TEST(VkFrameScratchTest, APacketSliceOverflowGrowsTheRingToTheFramesWholeDemand)
     ASSERT_TRUE(scratch.create(fixture.table,
                                fixture.handles.device,
                                fixture.allocator,
+                               fixture.tokens,
                                256U,
                                fixture.content_layout,
                                fixture.draw_layout,
@@ -390,31 +395,32 @@ TEST(VkFrameScratchTest, ASetKeyIncludesTheImageLayout)
     ASSERT_TRUE(scratch.create(fixture.table,
                                fixture.handles.device,
                                fixture.allocator,
+                               fixture.tokens,
                                256U,
                                fixture.content_layout,
                                fixture.draw_layout,
                                fixture.fullscreen_layout,
                                4U));
 
-    std::array<VkDescriptorImageInfo, vn::backend_vk::detail::kFullscreenSamplerBindings> read_only{};
-    for (VkDescriptorImageInfo& slot : read_only) {
-        slot.imageView   = fixture.views[0];
-        slot.sampler     = fixture.sampler;
-        slot.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    std::array<vn::backend_vk::SampledBinding, vn::backend_vk::detail::kFullscreenSamplerBindings> read_only{};
+    for (vn::backend_vk::SampledBinding& slot : read_only) {
+        slot.view   = fixture.views[0];
+        slot.sampler = fixture.sampler;
+        slot.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
-    std::array<VkDescriptorImageInfo, vn::backend_vk::detail::kFullscreenSamplerBindings> general = read_only;
-    for (VkDescriptorImageInfo& slot : general) {
-        slot.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    std::array<vn::backend_vk::SampledBinding, vn::backend_vk::detail::kFullscreenSamplerBindings> general = read_only;
+    for (vn::backend_vk::SampledBinding& slot : general) {
+        slot.layout = VK_IMAGE_LAYOUT_GENERAL;
     }
 
     scratch.beginFrame();
-    const VkDescriptorSet first = scratch.fullscreenSetFor(read_only, fixture.views[0], fixture.sampler);
-    const VkDescriptorSet second = scratch.fullscreenSetFor(general, fixture.views[0], fixture.sampler);
+    const VkDescriptorSet first = scratch.fullscreenSetFor(read_only, fixture.views[0], {}, fixture.sampler, {});
+    const VkDescriptorSet second = scratch.fullscreenSetFor(general, fixture.views[0], {}, fixture.sampler, {});
     ASSERT_NE(first, VK_NULL_HANDLE);
     ASSERT_NE(second, VK_NULL_HANDLE);
     EXPECT_NE(first, second) << "a different image layout reused the cached descriptor set";
     EXPECT_EQ(scratch.setBuilds(), 2U);
-    EXPECT_EQ(scratch.fullscreenSetFor(read_only, fixture.views[0], fixture.sampler), first);
+    EXPECT_EQ(scratch.fullscreenSetFor(read_only, fixture.views[0], {}, fixture.sampler, {}), first);
     scratch.destroy();
 }
 TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
@@ -428,6 +434,7 @@ TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
     ASSERT_TRUE(scratch.create(fixture.table,
                                fixture.handles.device,
                                fixture.allocator,
+                               fixture.tokens,
                                256U,
                                fixture.content_layout,
                                fixture.draw_layout,
@@ -435,11 +442,11 @@ TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
                                2U));
 
     const auto slots_for = [&fixture](const std::size_t view_index) {
-        std::array<VkDescriptorImageInfo, vn::backend_vk::detail::kFullscreenSamplerBindings> slots{};
-        for (VkDescriptorImageInfo& slot : slots) {
-            slot.imageView   = fixture.views[view_index];
-            slot.sampler     = fixture.sampler;
-            slot.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        std::array<vn::backend_vk::SampledBinding, vn::backend_vk::detail::kFullscreenSamplerBindings> slots{};
+        for (vn::backend_vk::SampledBinding& slot : slots) {
+            slot.view    = fixture.views[view_index];
+            slot.sampler = fixture.sampler;
+            slot.layout  = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
         return slots;
     };
@@ -448,8 +455,8 @@ TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
     const auto slots_c = slots_for(2U);
 
     scratch.beginFrame();
-    const VkDescriptorSet set_a = scratch.fullscreenSetFor(slots_a, fixture.views[0], fixture.sampler);
-    const VkDescriptorSet set_b = scratch.fullscreenSetFor(slots_b, fixture.views[0], fixture.sampler);
+    const VkDescriptorSet set_a = scratch.fullscreenSetFor(slots_a, fixture.views[0], {}, fixture.sampler, {});
+    const VkDescriptorSet set_b = scratch.fullscreenSetFor(slots_b, fixture.views[0], {}, fixture.sampler, {});
     ASSERT_NE(set_a, VK_NULL_HANDLE);
     ASSERT_NE(set_b, VK_NULL_HANDLE);
     EXPECT_NE(set_a, set_b);
@@ -458,29 +465,29 @@ TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
 
     // BOTH CACHED SETS WERE USED THIS FRAME: a third distinct key must not evict either one (the command buffer already
     // names them), so the pool is genuinely exhausted for this frame.
-    EXPECT_EQ(scratch.fullscreenSetFor(slots_c, fixture.views[0], fixture.sampler), VK_NULL_HANDLE);
+    EXPECT_EQ(scratch.fullscreenSetFor(slots_c, fixture.views[0], {}, fixture.sampler, {}), VK_NULL_HANDLE);
     EXPECT_EQ(scratch.setsLive(), 2U);
     EXPECT_EQ(scratch.setBuilds(), 2U);
 
     // FRAME TWO: A is touched again (last_frame 2), B stays stale (last_frame 1). C's miss evicts the least-recently-used
     // stale entry, which is B, and builds C.
     scratch.beginFrame();
-    EXPECT_EQ(scratch.fullscreenSetFor(slots_a, fixture.views[0], fixture.sampler), set_a);
-    const VkDescriptorSet set_c = scratch.fullscreenSetFor(slots_c, fixture.views[0], fixture.sampler);
+    EXPECT_EQ(scratch.fullscreenSetFor(slots_a, fixture.views[0], {}, fixture.sampler, {}), set_a);
+    const VkDescriptorSet set_c = scratch.fullscreenSetFor(slots_c, fixture.views[0], {}, fixture.sampler, {});
     ASSERT_NE(set_c, VK_NULL_HANDLE);
     EXPECT_EQ(scratch.setsLive(), 2U);
     EXPECT_EQ(scratch.setBuilds(), 3U);
 
     // FRAME THREE: A is touched again (last_frame 3), C stays stale (last_frame 2). B's miss evicts C, not A.
     scratch.beginFrame();
-    EXPECT_EQ(scratch.fullscreenSetFor(slots_a, fixture.views[0], fixture.sampler), set_a);
-    const VkDescriptorSet set_b_again = scratch.fullscreenSetFor(slots_b, fixture.views[0], fixture.sampler);
+    EXPECT_EQ(scratch.fullscreenSetFor(slots_a, fixture.views[0], {}, fixture.sampler, {}), set_a);
+    const VkDescriptorSet set_b_again = scratch.fullscreenSetFor(slots_b, fixture.views[0], {}, fixture.sampler, {});
     ASSERT_NE(set_b_again, VK_NULL_HANDLE);
     EXPECT_EQ(scratch.setsLive(), 2U);
     EXPECT_EQ(scratch.setBuilds(), 4U);
 
     // A AND B WERE BOTH USED THIS FRAME, SO C CANNOT EVICT EITHER ONE.
-    EXPECT_EQ(scratch.fullscreenSetFor(slots_c, fixture.views[0], fixture.sampler), VK_NULL_HANDLE);
+    EXPECT_EQ(scratch.fullscreenSetFor(slots_c, fixture.views[0], {}, fixture.sampler, {}), VK_NULL_HANDLE);
     EXPECT_EQ(scratch.setBuilds(), 4U);
 
     scratch.destroy();

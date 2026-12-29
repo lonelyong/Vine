@@ -154,9 +154,13 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     images.multisample_colors.clear();
     images.multisample_color_memory.clear();
     images.multisample_color_views.clear();
+    images.multisample_color_view_tokens.clear();
     images.colors.clear();
     images.color_memory.clear();
     images.color_views.clear();
+    images.color_view_tokens.clear();
+    images.depth_view_token = {};
+    images.depth_resolve_view_token = {};
     // THE LAYOUT RECORDS GO WITH THE IMAGES THEY DESCRIBE: the vectors are re-sized by createAttachments, and a record
     // that outlived its image would be an answer about something that no longer exists.
     images.multisample_color_layouts.clear();
@@ -184,7 +188,8 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
 [[nodiscard]] bool createAttachments(const VolkDeviceTable& table,
                                      const VkDevice         device,
                                      MemoryAllocator&       allocator,
-                                     TargetObjects&          images)
+                                     TargetObjects&          images,
+                                     ResourceTokens*         tokens)
 {
     const auto width  = static_cast<std::uint32_t>(images.desc.width);
     const auto height = static_cast<std::uint32_t>(images.desc.height);
@@ -220,6 +225,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
         images.multisample_colors.resize(images.colorCount());
         images.multisample_color_memory.resize(images.colorCount());
         images.multisample_color_views.resize(images.colorCount());
+        images.multisample_color_view_tokens.assign(images.colorCount(), ResourceToken{});
         for (std::size_t index = 0; index < images.colorCount(); ++index) {
             image_spec.format = images.colorFormat(index);
             if (detail::createImage(table, device, allocator, image_spec, images.multisample_colors[index], images.multisample_color_memory[index]) !=
@@ -228,6 +234,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
                 destroyAttachments(table, device, allocator, images);
                 return false;
             }
+            images.multisample_color_view_tokens[index] = tokens != nullptr ? tokens->mint() : ResourceToken{};
         }
         image_spec.samples = VK_SAMPLE_COUNT_1_BIT;
         image_spec.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -237,6 +244,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     images.colors.resize(images.colorCount());
     images.color_memory.resize(images.colorCount());
     images.color_views.resize(images.colorCount());
+    images.color_view_tokens.assign(images.colorCount(), ResourceToken{});
     for (std::size_t index = 0; index < images.colorCount(); ++index) {
         image_spec.format = images.colorFormat(index);
         if (detail::createImage(table, device, allocator, image_spec, images.colors[index], images.color_memory[index]) != detail::ImageCreateError::None ||
@@ -244,6 +252,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
             destroyAttachments(table, device, allocator, images);
             return false;
         }
+        images.color_view_tokens[index] = tokens != nullptr ? tokens->mint() : ResourceToken{};
     }
 
     // A BORROWED DEPTH IS NEVER CLEARED: the image already holds what the LENDER's pass wrote, and that picture is the
@@ -262,6 +271,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
             destroyAttachments(table, device, allocator, images);
             return false;
         }
+        images.depth_view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
 
         // THE DEPTH PICTURE of a multisampled target: the resolve attachment (see TargetObjects::depthPicture). It
         // exists only when the depth is DECLARED READABLE (TargetDesc::sampled_depth): the picture keeps every
@@ -276,6 +286,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
                 destroyAttachments(table, device, allocator, images);
                 return false;
             }
+            images.depth_resolve_view_token = tokens != nullptr ? tokens->mint() : ResourceToken{};
         }
     }
 
@@ -406,7 +417,11 @@ void TargetObjects::resetLayouts() noexcept
     fresh.store(true, std::memory_order_relaxed);
 }
 
-bool buildTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, TargetObjects& images)
+bool buildTarget(const VolkDeviceTable& table,
+                 const VkDevice device,
+                 MemoryAllocator& allocator,
+                 TargetObjects& images,
+                 ResourceTokens* tokens)
 {
     if (images.desc.width <= 0 || images.desc.height <= 0 || (images.colorCount() == 0U && !images.hasDepth()) ||
         images.colorCount() > kMaxColorAttachments) {
@@ -415,7 +430,7 @@ bool buildTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAllo
 
     // NO RENDER PASS TO BUILD: the attachments' formats are the shape, and a pass states its load ops on the command
     // buffer (see DynamicRendering). Nothing here depends on the extent, which is why a resize keeps every pipeline.
-    if (!createAttachments(table, device, allocator, images)) {
+    if (!createAttachments(table, device, allocator, images, tokens)) {
         destroyTarget(table, device, allocator, images);
         return false;
     }
@@ -423,7 +438,11 @@ bool buildTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAllo
     return true;
 }
 
-bool resizeTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, TargetObjects& images)
+bool resizeTarget(const VolkDeviceTable& table,
+                  const VkDevice device,
+                  MemoryAllocator& allocator,
+                  TargetObjects& images,
+                  ResourceTokens* tokens)
 {
     if (!images.built()) {
         return false; // nothing to keep: a resize presupposes a built target
@@ -431,7 +450,7 @@ bool resizeTarget(const VolkDeviceTable& table, const VkDevice device, MemoryAll
     // The SHAPE is unchanged (the caller only takes this path when `planTarget` answered ResizeInPlace), so every
     // pipeline compiled for it stays; only what the extent decides is replaced.
     destroyAttachments(table, device, allocator, images);
-    if (!createAttachments(table, device, allocator, images)) {
+    if (!createAttachments(table, device, allocator, images, tokens)) {
         destroyTarget(table, device, allocator, images);
         return false;
     }

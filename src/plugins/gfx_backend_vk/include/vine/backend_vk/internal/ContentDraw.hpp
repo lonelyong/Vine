@@ -11,7 +11,9 @@
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
+#include <vine/backend_vk/internal/DynamicStateContract.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
+#include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/graphics/DrawAbi.hpp>
 #include <vine/graphics/FrameDescription.hpp>
@@ -88,8 +90,12 @@ class VN_BACKEND_VK_API ContentDraw final {
     struct FullscreenSource {
         /// The source's colour attachment views, bound at set 0 bindings 0..N-1.
         std::span<const VkImageView> views{};
+        /// Generation tokens parallel to @ref views (see ResourceTokens); empty binds zero tokens only for legacy callers.
+        std::span<const ResourceToken> view_tokens{};
         /// The source's sampleable depth picture (`TargetObjects::depthPictureView`), bound at binding `views.size()`.
-        VkImageView depth_view{ VK_NULL_HANDLE };
+        VkImageView   depth_view{ VK_NULL_HANDLE };
+        /// Generation token of @ref depth_view.
+        ResourceToken depth_token{};
 
         /**
          * @brief Takes the exact picture set a target contributes to the full-screen ABI.
@@ -342,6 +348,8 @@ class VN_BACKEND_VK_API ContentDraw final {
         VkImageLayout sampled_layout{};
         VkImageView shadow_view{ VK_NULL_HANDLE };
         VkSampler shadow_sampler{ VK_NULL_HANDLE };
+        ResourceToken shadow_view_token{};
+        ResourceToken shadow_sampler_token{};
         vn::graphics::VineLightsBlock lights_block{};
         vn::graphics::VineShadowBlock shadow_block{};
         LightCounts packed_lights{};
@@ -374,23 +382,19 @@ class VN_BACKEND_VK_API ContentDraw final {
      */
     struct RecordedState {
         VkPipeline pipeline{ VK_NULL_HANDLE };
-        bool       viewport_set{ false };
+        /// Per DynamicStateField: whether the command buffer already holds that state family (see DynamicStateContract).
+        std::array<bool, DynamicStateContract::kFieldCount> field_set{};
         VkViewport viewport{};
-        bool       scissor_set{ false };
         VkRect2D   scissor{};
-        bool       line_width_set{ false };
         float      line_width{ 0.0F };
-        bool       depth_bias_set{ false };
         float      depth_bias_units{ 0.0F };
         float      depth_bias_factor{ 0.0F };
-        bool       raster_set{ false };
         VkPolygonMode      polygon{ VK_POLYGON_MODE_FILL };
         VkCullModeFlags    cull{ VK_CULL_MODE_NONE };
         VkFrontFace        front_face{ StateMapping::kFrontFace };
         VkBool32           depth_test{ VK_FALSE };
         VkBool32           depth_write{ VK_FALSE };
         VkCompareOp        depth_compare{ VK_COMPARE_OP_ALWAYS };
-        bool               blend_set{ false };
         VkBool32           blend_enabled{ VK_FALSE };
         VkBlendFactor      blend_src{ VK_BLEND_FACTOR_ONE };
         VkBlendFactor      blend_dst{ VK_BLEND_FACTOR_ZERO };
@@ -398,6 +402,19 @@ class VN_BACKEND_VK_API ContentDraw final {
         /// The index buffer binding in this command buffer (0 = none bound yet). The vertex streams live in
         /// `bound_buffers_` / `bound_offsets_` beside this object so their vectors keep capacity across frames.
         VkBuffer           index_buffer{ VK_NULL_HANDLE };
+        VkDeviceSize       index_offset{ 0 };
+
+        /// Answers whether the state family @p field was stated in this command buffer.
+        bool wasSet(const DynamicStateField field) const noexcept
+        {
+            return field_set[static_cast<std::size_t>(field)];
+        }
+
+        /// Marks the state family @p field as stated.
+        void markSet(const DynamicStateField field) noexcept
+        {
+            field_set[static_cast<std::size_t>(field)] = true;
+        }
     };
 
     /**
@@ -491,6 +508,8 @@ class VN_BACKEND_VK_API ContentDraw final {
         VkDescriptorSet    content_set{ VK_NULL_HANDLE };
         VkImageView        set_shadow_view{ VK_NULL_HANDLE };
         VkSampler          set_shadow_sampler{ VK_NULL_HANDLE };
+        ResourceToken      set_shadow_view_token{};
+        ResourceToken      set_shadow_sampler_token{};
         bool               set_attempted{ false };
     };
     /// Per-frame material state, parallel to `FrameHead::materials()` and reset by @ref beginFrame.

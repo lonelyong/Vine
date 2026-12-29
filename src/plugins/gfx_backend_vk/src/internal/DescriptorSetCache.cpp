@@ -55,12 +55,19 @@ struct DescriptorSetCache::Impl {
         VkImageView                              shadow{ VK_NULL_HANDLE };
         VkSampler                                shadow_sampler{ VK_NULL_HANDLE };
         VkBuffer                                 ring_buffer{ VK_NULL_HANDLE };
+        std::array<ResourceToken, kSetSlots>     view_tokens{};
+        std::array<ResourceToken, kSetSlots>     sampler_tokens{};
+        ResourceToken                            shadow_view_token{};
+        ResourceToken                            shadow_sampler_token{};
+        ResourceToken                            ring_token{};
 
         bool operator==(const SetKey& other) const noexcept
         {
             return fullscreen == other.fullscreen && views == other.views && samplers == other.samplers &&
                    layouts == other.layouts && shadow == other.shadow && shadow_sampler == other.shadow_sampler &&
-                   ring_buffer == other.ring_buffer;
+                   ring_buffer == other.ring_buffer && view_tokens == other.view_tokens &&
+                   sampler_tokens == other.sampler_tokens && shadow_view_token == other.shadow_view_token &&
+                   shadow_sampler_token == other.shadow_sampler_token && ring_token == other.ring_token;
         }
     };
 
@@ -86,6 +93,15 @@ struct DescriptorSetCache::Impl {
             mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.shadow)));
             mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.shadow_sampler)));
             mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.ring_buffer)));
+            for (const ResourceToken token : key.view_tokens) {
+                mix(token.value);
+            }
+            for (const ResourceToken token : key.sampler_tokens) {
+                mix(token.value);
+            }
+            mix(key.shadow_view_token.value);
+            mix(key.shadow_sampler_token.value);
+            mix(key.ring_token.value);
             return hash;
         }
     };
@@ -100,6 +116,8 @@ struct DescriptorSetCache::Impl {
     std::uint32_t max_cached_sets{ detail::kMaxCachedSets };
     /// The per-draw set: its only binding is the ring's draw block, so ONE handle serves every draw of a generation.
     VkDescriptorSet draw_set{ VK_NULL_HANDLE };
+    VkBuffer        draw_ring_buffer{ VK_NULL_HANDLE };
+    ResourceToken   draw_ring_token{};
     /// Frames this cache has begun - the stamp a cached set is evicted by.
     std::uint64_t frame_index{ 0 };
     std::uint64_t set_builds_{ 0 };
@@ -324,6 +342,8 @@ struct DescriptorSetCache::Impl {
         }
         sets.clear();
         freeSet(draw_set);
+        draw_ring_buffer = VK_NULL_HANDLE;
+        draw_ring_token  = {};
     }
 
     /** @brief Frees sets nobody has used for kSetRetentionFrames (see beginFrame). */
@@ -381,24 +401,44 @@ struct DescriptorSetCache::Impl {
 
     /** @brief The key a set is cached under (see SetKey). */
     template <std::size_t N>
-    static SetKey keyOf(const bool                                 fullscreen,
-                        const std::array<VkDescriptorImageInfo, N>& slots,
-                        const VkImageView                            shadow,
-                        const VkSampler                              shadow_sampler,
-                        const VkBuffer                               ring_buffer) noexcept
+    static SetKey keyOf(const bool                                        fullscreen,
+                        const std::array<SampledBinding, N>&              slots,
+                        const VkImageView                                 shadow,
+                        const ResourceToken                               shadow_view_token,
+                        const VkSampler                                   shadow_sampler,
+                        const ResourceToken                               shadow_sampler_token,
+                        const VkBuffer                                    ring_buffer,
+                        const ResourceToken                               ring_token) noexcept
     {
         static_assert(N <= kSetSlots, "a cached set cannot hold more sampler bindings than SetKey");
         SetKey key;
         key.fullscreen = fullscreen;
         for (std::size_t slot = 0; slot < N; ++slot) {
-            key.views[slot]    = slots[slot].imageView;
-            key.samplers[slot] = slots[slot].sampler;
-            key.layouts[slot]  = slots[slot].imageLayout;
+            key.views[slot]          = slots[slot].view;
+            key.samplers[slot]       = slots[slot].sampler;
+            key.layouts[slot]        = slots[slot].layout;
+            key.view_tokens[slot]    = slots[slot].view_token;
+            key.sampler_tokens[slot] = slots[slot].sampler_token;
         }
-        key.shadow         = shadow;
-        key.shadow_sampler = shadow_sampler;
-        key.ring_buffer    = ring_buffer;
+        key.shadow                = shadow;
+        key.shadow_sampler        = shadow_sampler;
+        key.ring_buffer           = ring_buffer;
+        key.shadow_view_token     = shadow_view_token;
+        key.shadow_sampler_token  = shadow_sampler_token;
+        key.ring_token            = ring_token;
         return key;
+    }
+
+    template <std::size_t N>
+    static std::array<VkDescriptorImageInfo, N> imageInfos(const std::array<SampledBinding, N>& slots) noexcept
+    {
+        std::array<VkDescriptorImageInfo, N> out{};
+        for (std::size_t index = 0; index < N; ++index) {
+            out[index].sampler     = slots[index].sampler;
+            out[index].imageView   = slots[index].view;
+            out[index].imageLayout = slots[index].layout;
+        }
+        return out;
     }
 
     /** @brief Answers the set cached under @p key, building it once (see SetKey). */
@@ -517,29 +557,45 @@ void DescriptorSetCache::beginFrame() noexcept
     }
 }
 
-VkDescriptorSet DescriptorSetCache::contentSetFor(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
-                                                  const VkImageView                                          shadow_view,
-                                                  const VkSampler                                            shadow_sampler,
-                                                  const VkBuffer                                             ring_buffer)
+VkDescriptorSet DescriptorSetCache::contentSetFor(const std::array<SampledBinding, detail::kTextureSlots>& slots,
+                                                  const VkImageView                                     shadow_view,
+                                                  const ResourceToken                                   shadow_view_token,
+                                                  const VkSampler                                       shadow_sampler,
+                                                  const ResourceToken                                   shadow_sampler_token,
+                                                  const VkBuffer                                        ring_buffer,
+                                                  const ResourceToken                                   ring_token)
 {
-    return impl->cachedSet(Impl::keyOf(false, slots, shadow_view, shadow_sampler, ring_buffer),
-                           [&] { return impl->buildContentSet(slots, shadow_view, shadow_sampler, ring_buffer); });
+    const auto infos = Impl::imageInfos(slots);
+    return impl->cachedSet(Impl::keyOf(false, slots, shadow_view, shadow_view_token, shadow_sampler, shadow_sampler_token, ring_buffer, ring_token),
+                           [&] { return impl->buildContentSet(infos, shadow_view, shadow_sampler, ring_buffer); });
 }
 
-VkDescriptorSet DescriptorSetCache::fullscreenSetFor(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
-                                                     const VkImageView                                                         shadow_view,
-                                                     const VkSampler                                                           shadow_sampler,
-                                                     const VkBuffer                                                            ring_buffer)
+VkDescriptorSet DescriptorSetCache::fullscreenSetFor(const std::array<SampledBinding, detail::kFullscreenSamplerBindings>& slots,
+                                                     const VkImageView        shadow_view,
+                                                     const ResourceToken      shadow_view_token,
+                                                     const VkSampler          shadow_sampler,
+                                                     const ResourceToken      shadow_sampler_token,
+                                                     const VkBuffer           ring_buffer,
+                                                     const ResourceToken      ring_token)
 {
-    return impl->cachedSet(Impl::keyOf(true, slots, shadow_view, shadow_sampler, ring_buffer),
-                           [&] { return impl->buildFullscreenSet(slots, shadow_view, shadow_sampler, ring_buffer); });
+    const auto infos = Impl::imageInfos(slots);
+    return impl->cachedSet(Impl::keyOf(true, slots, shadow_view, shadow_view_token, shadow_sampler, shadow_sampler_token, ring_buffer, ring_token),
+                           [&] { return impl->buildFullscreenSet(infos, shadow_view, shadow_sampler, ring_buffer); });
 }
 
-VkDescriptorSet DescriptorSetCache::drawSetFor(const VkBuffer ring_buffer)
+VkDescriptorSet DescriptorSetCache::drawSetFor(const VkBuffer ring_buffer, const ResourceToken ring_token)
 {
+    if (impl->draw_set != VK_NULL_HANDLE &&
+        (impl->draw_ring_buffer != ring_buffer || impl->draw_ring_token != ring_token)) {
+        impl->freeSet(impl->draw_set);
+        impl->draw_ring_buffer = VK_NULL_HANDLE;
+        impl->draw_ring_token  = {};
+    }
     if (impl->draw_set == VK_NULL_HANDLE) {
         impl->draw_set = impl->buildDrawSet(ring_buffer);
         if (impl->draw_set != VK_NULL_HANDLE) {
+            impl->draw_ring_buffer = ring_buffer;
+            impl->draw_ring_token  = ring_token;
             ++impl->set_builds_;
         }
     }

@@ -20,7 +20,9 @@
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/MaterialInstance.hpp>
+#include <vine/graphics/MaterialParameters.hpp>
 #include <vine/graphics/Node.hpp>
+#include <vine/graphics/Scene.hpp>
 #include <vine/graphics/StateNode.hpp>
 
 #include "BrepDisplayMap.hpp"
@@ -204,6 +206,8 @@ struct BrepHighlightContext {
     std::span<const vn::sptr<vn::graphics::Node>> edge_nodes;
     std::span<const std::uint32_t>         selected_node_indices;
     bool                                   edge_scene_active{ false };
+    vn::graphics::Scene*                   face_scene{ nullptr };
+    vn::graphics::Scene*                   edge_scene{ nullptr };
     std::function<bool(std::uint32_t)>     placement_visible;
 };
 
@@ -211,10 +215,14 @@ struct BrepHighlightContext {
  * @brief Applies node/element selection highlights to the scene and owns all highlight resources.
  *
  * @details
- * - A fully selected placement or a selected occurrence node switches the leaf's material binding to a cached
- *   `MaterialInstance` over its base material. A partially selected placement gets one overlay geometry sharing the
- *   leaf's position/normal channels with the selected triangle or segment indices. Overlays carry the dedicated
- *   overlay layer so the pick mask excludes them.
+ * - A fully selected placement or a selected occurrence node switches the leaf's material binding to one view-owned
+ *   `MaterialInstance` cached per complete base source material binding (asset/instance identity, revisions and
+ *   override state), shared by every highlighted leaf of that base material in this view. The clone inherits or
+ *   copies the base material's shading, culling and alpha state before applying highlight values. A partially
+ *   selected placement gets one overlay geometry sharing the leaf's position/normal channels with the selected
+ *   triangle or segment indices. Overlays carry the dedicated overlay layer so the pick mask excludes them.
+ * - When @ref BrepHighlightContext carries the scenes it mutates, one edit batch brackets every material rebind and
+ *   overlay node on both the face and split edge scenes, so one publication follows the whole selection change.
  * - The class mutates only view-owned presentation: original bindings are restored and overlays detached on clear.
  */
 class BrepHighlight {
@@ -243,6 +251,42 @@ class BrepHighlight {
     void apply(const BrepHighlightContext& context);
 
   private:
+    /// Complete identity of one base source material binding used as the view's highlight cache key.
+    struct BaseMaterialKey {
+        enum class Kind : std::uint8_t {
+            Empty,
+            Asset,
+            Instance,
+        };
+
+        Kind                   kind{ Kind::Empty };
+        vn::graphics::MaterialId asset{};
+        vn::graphics::MaterialId instance{};
+        std::uint64_t          asset_revision{ 0 };
+        std::uint64_t          instance_revision{ 0 };
+        std::uint32_t          override_bits{ 0 };
+
+        friend bool operator==(const BaseMaterialKey&, const BaseMaterialKey&) = default;
+    };
+
+    /// Hashes every field that distinguishes one base material binding from another.
+    struct BaseMaterialKeyHash {
+        std::size_t operator()(const BaseMaterialKey& key) const noexcept
+        {
+            std::size_t hash = std::hash<std::uint64_t>{}(key.asset.handle().bits());
+            const auto  combine = [&hash](const std::uint64_t value) {
+                hash ^= std::hash<std::uint64_t>{}(value) + static_cast<std::size_t>(0x9e3779b97f4a7c15ULL) +
+                        (hash << 6u) + (hash >> 2u);
+            };
+            combine(key.instance.handle().bits());
+            combine(static_cast<std::uint64_t>(key.kind));
+            combine(key.asset_revision);
+            combine(key.instance_revision);
+            combine(key.override_bits);
+            return hash;
+        }
+    };
+
     bool addOverlay(const BrepHighlightContext& context, const vn::sptr<vn::graphics::Geometry>& leaf,
                     std::uint32_t node, std::vector<std::uint32_t> indices, vn::graphics::Topology topology,
                     vn::graphics::MaterialBinding material);
@@ -262,13 +306,18 @@ class BrepHighlight {
                                                      const vn::graphics::Geometry* leaf, std::uint32_t node) const;
     vn::sptr<vn::graphics::Material> ensureHighlightMaterial();
     vn::graphics::MaterialBinding elementHighlightBinding(const vn::graphics::Geometry& leaf);
+    void pruneUnusedHighlightBindings();
+    [[nodiscard]] static BaseMaterialKey baseMaterialKey(const vn::graphics::MaterialBinding& binding) noexcept;
+    [[nodiscard]] static vn::graphics::MaterialBinding
+    createHighlightBinding(const vn::graphics::MaterialBinding& base_binding);
 
   private:
     std::vector<vn::sptr<vn::graphics::Node>> overlay_nodes_;
     std::unordered_set<const vn::graphics::Geometry*> overlay_leaves_;
     std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::graphics::MaterialBinding>> highlighted_;
     std::unordered_set<const vn::graphics::Geometry*> highlighted_leaves_;
-    std::unordered_map<const vn::graphics::Geometry*, vn::graphics::MaterialBinding> element_highlight_bindings_;
+    std::unordered_map<BaseMaterialKey, vn::graphics::MaterialBinding, BaseMaterialKeyHash> element_highlight_bindings_;
+    std::unordered_set<BaseMaterialKey, BaseMaterialKeyHash> applied_highlight_keys_;
     vn::sptr<vn::graphics::Material> highlight_;
 };
 
@@ -277,13 +326,24 @@ inline void BrepHighlight::clearScene()
     removeHighlight();
     removeOverlays();
     element_highlight_bindings_.clear();
+    applied_highlight_keys_.clear();
 }
 
 inline void BrepHighlight::apply(const BrepHighlightContext& context)
 {
+    std::optional<vn::graphics::Scene::Edit> face_batch;
+    std::optional<vn::graphics::Scene::Edit> edge_batch;
+    if (context.face_scene != nullptr) {
+        face_batch.emplace(*context.face_scene);
+    }
+    if (context.edge_scene != nullptr && context.edge_scene != context.face_scene) {
+        edge_batch.emplace(*context.edge_scene);
+    }
+    applied_highlight_keys_.clear();
     removeHighlight();
     removeOverlays();
     if (context.selection == nullptr) {
+        pruneUnusedHighlightBindings();
         return;
     }
     if (context.display_map != nullptr && !context.display_map->empty()) {
@@ -304,6 +364,7 @@ inline void BrepHighlight::apply(const BrepHighlightContext& context)
     for (const std::uint32_t node : context.selected_node_indices) {
         applyNodeHighlight(context, node);
     }
+    pruneUnusedHighlightBindings();
 }
 
 inline void BrepHighlight::removeHighlight()
@@ -396,24 +457,116 @@ inline vn::sptr<vn::graphics::Material> BrepHighlight::ensureHighlightMaterial()
     return highlight_;
 }
 
-inline vn::graphics::MaterialBinding BrepHighlight::elementHighlightBinding(const vn::graphics::Geometry& leaf)
+inline BrepHighlight::BaseMaterialKey BrepHighlight::baseMaterialKey(const vn::graphics::MaterialBinding& binding) noexcept
 {
-    if (const auto cached = element_highlight_bindings_.find(&leaf); cached != element_highlight_bindings_.end()) {
-        return cached->second;
+    BaseMaterialKey key;
+    if (binding.empty()) {
+        key.kind = BaseMaterialKey::Kind::Empty;
+        return key;
     }
-    const vn::graphics::MaterialBinding original = leaf.material();
-    vn::graphics::MaterialBinding        binding;
-    if (const auto asset = original.asset(); asset != nullptr) {
-        auto instance = vn::make_shared<vn::graphics::MaterialInstance>(asset);
-        instance->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
-        instance->setRoughness(0.333f);
-        binding = vn::graphics::MaterialBinding(std::move(instance));
+    const vn::sptr<vn::graphics::Material> asset = binding.asset();
+    key.asset = asset != nullptr ? asset->id() : vn::graphics::MaterialId{};
+    key.asset_revision = asset != nullptr ? asset->revision() : 0u;
+    if (const vn::sptr<vn::graphics::MaterialInstance> instance = binding.instance(); instance != nullptr) {
+        key.kind                = BaseMaterialKey::Kind::Instance;
+        key.instance            = instance->id();
+        key.instance_revision   = instance->revision();
+        key.override_bits       = instance->overrideMask().bits();
     }
     else {
+        key.kind = BaseMaterialKey::Kind::Asset;
+    }
+    return key;
+}
+
+inline vn::graphics::MaterialBinding
+BrepHighlight::createHighlightBinding(const vn::graphics::MaterialBinding& base_binding)
+{
+    const vn::graphics::MaterialParameters& base = base_binding.resolved();
+    const vn::sptr<vn::graphics::Material>  asset = base_binding.asset();
+    const vn::sptr<vn::graphics::MaterialInstance> base_instance = base_binding.instance();
+    auto instance = vn::make_shared<vn::graphics::MaterialInstance>(asset);
+    if (base_instance != nullptr) {
+        const vn::graphics::MaterialParameterMask mask = base_instance->overrideMask();
+        if (mask.has(vn::graphics::MaterialParameterId::BaseColor)) {
+            instance->setBaseColor(base.base_color);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::Emissive)) {
+            instance->setEmissive(base.emissive);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::Metallic)) {
+            instance->setMetallic(base.metallic);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::Roughness)) {
+            instance->setRoughness(base.roughness);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::Occlusion)) {
+            instance->setOcclusion(base.occlusion);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::NormalScale)) {
+            instance->setNormalScale(base.normal_scale);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::OcclusionStrength)) {
+            instance->setOcclusionStrength(base.occlusion_strength);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::AlphaMode)) {
+            instance->setAlphaMode(base.alpha_mode);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::AlphaCutoff)) {
+            instance->setAlphaCutoff(base.alpha_cutoff);
+        }
+        if (mask.has(vn::graphics::MaterialParameterId::DoubleSided) && base.double_sided.has_value()) {
+            instance->setDoubleSided(*base.double_sided);
+        }
+        const auto copy_texture = [&instance, &base, &mask](const vn::graphics::TextureSlot slot) {
+            const vn::graphics::MaterialParameterId item = vn::graphics::materialParameterIdOf(slot);
+            if (!mask.has(item)) {
+                return;
+            }
+            const vn::graphics::TextureSlotBinding& slot_binding =
+              base.textures[static_cast<std::size_t>(slot)];
+            instance->setTexture(slot, slot_binding.texture, slot_binding.sampler);
+        };
+        copy_texture(vn::graphics::TextureSlot::BaseColor);
+        copy_texture(vn::graphics::TextureSlot::MetallicRoughness);
+        copy_texture(vn::graphics::TextureSlot::Normal);
+        copy_texture(vn::graphics::TextureSlot::Occlusion);
+        copy_texture(vn::graphics::TextureSlot::Emissive);
+    }
+    instance->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, base.base_color.a));
+    instance->setRoughness(0.333f);
+    return vn::graphics::MaterialBinding(std::move(instance));
+}
+
+inline vn::graphics::MaterialBinding BrepHighlight::elementHighlightBinding(const vn::graphics::Geometry& leaf)
+{
+    const vn::graphics::MaterialBinding original = leaf.material();
+    const BaseMaterialKey               key      = baseMaterialKey(original);
+    applied_highlight_keys_.insert(key);
+    if (const auto cached = element_highlight_bindings_.find(key); cached != element_highlight_bindings_.end()) {
+        return cached->second;
+    }
+    vn::graphics::MaterialBinding binding;
+    if (original.empty()) {
         binding = vn::graphics::MaterialBinding(ensureHighlightMaterial());
     }
-    element_highlight_bindings_.emplace(&leaf, binding);
+    else {
+        binding = createHighlightBinding(original);
+    }
+    element_highlight_bindings_.emplace(key, binding);
     return binding;
+}
+
+inline void BrepHighlight::pruneUnusedHighlightBindings()
+{
+    for (auto it = element_highlight_bindings_.begin(); it != element_highlight_bindings_.end();) {
+        if (!applied_highlight_keys_.contains(it->first)) {
+            it = element_highlight_bindings_.erase(it);
+        }
+        else {
+            ++it;
+        }
+    }
 }
 
 inline vn::graphics::Group* BrepHighlight::overlayParent(const BrepHighlightContext& context,

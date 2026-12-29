@@ -1,5 +1,7 @@
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+
 #include <algorithm>
 #include <array>
 #include <map>
@@ -384,10 +386,8 @@ struct MemoryAllocator::Impl {
 
     const VolkDeviceTable*           table{ nullptr };
     VkDevice                          device{ VK_NULL_HANDLE };
-    VkPhysicalDeviceMemoryProperties  memory{};
-    VkDeviceSize                      max_allocation{ 0 };
-    VkDeviceSize                      max_buffer{ 0 };
-    VkDeviceSize                      granularity{ 1 };
+    const DeviceFacts*                facts{ nullptr };
+    DeviceFacts                       owned_facts{};
     MemoryBlockSizes                  block_sizes{};
     std::vector<std::unique_ptr<Block>> blocks{};
     /// Block lookup by the id a slice carries: map/release/hostVisible find their block in O(1) instead of
@@ -444,8 +444,8 @@ struct MemoryAllocator::Impl {
      */
     VkDeviceSize ceilingOf(const std::uint32_t type) const noexcept
     {
-        const VkDeviceSize heap    = heapBytesOf(memory, type);
-        const VkDeviceSize stated  = max_allocation;
+        const VkDeviceSize heap    = heapBytesOf(facts->memory, type);
+        const VkDeviceSize stated  = facts->max_memory_allocation_size;
         if (heap == 0U) {
             return stated;
         }
@@ -484,7 +484,7 @@ struct MemoryAllocator::Impl {
                                      VkResult&           driver_result)
     {
         const VkDeviceSize base = purpose == MemoryPurpose::HostVisible ? block_sizes.host_visible : block_sizes.device_local;
-        const VkDeviceSize heap = heapBytesOf(memory, type);
+        const VkDeviceSize heap = heapBytesOf(facts->memory, type);
         // THE BASE IS CAPPED AT AN EIGHTH OF THE HEAP: a device with 128 MiB of device-local memory must not see this
         // pool reserve 64 MiB of it for the first small image. A request larger than the cap still gets its block.
         const VkDeviceSize capped = heap > 0U ? std::min(base, heap / 8U) : base;
@@ -539,13 +539,7 @@ MemoryAllocator::~MemoryAllocator()
     close();
 }
 
-bool MemoryAllocator::open(const VolkDeviceTable&                  table,
-                           const VkDevice                          device,
-                           const VkPhysicalDeviceMemoryProperties& memory,
-                           const VkDeviceSize                      max_allocation_bytes,
-                           const VkDeviceSize                      max_buffer_bytes,
-                           const VkDeviceSize                      granularity,
-                           const MemoryBlockSizes                  block_sizes)
+bool MemoryAllocator::open(const VolkDeviceTable& table, const VkDevice device, const DeviceFacts& facts, const MemoryBlockSizes block_sizes)
 {
     const std::lock_guard<std::mutex> held(impl->lock);
     if (impl->table != nullptr) {
@@ -554,15 +548,46 @@ bool MemoryAllocator::open(const VolkDeviceTable&                  table,
     if (device == VK_NULL_HANDLE) {
         return false;
     }
-    impl->table          = &table;
-    impl->device         = device;
-    impl->memory         = memory;
-    impl->max_allocation = max_allocation_bytes;
-    impl->max_buffer     = max_buffer_bytes;
-    impl->granularity    = granularity > 1U ? granularity : 1U;
+    impl->table  = &table;
+    impl->device = device;
+    impl->facts  = &facts;
     impl->block_sizes    = block_sizes;
     impl->numbers        = MemoryStats{};
     impl->next_block_id  = 1;
+    impl->next_slice_token_ = 1;
+    impl->range_probes_ = 0;
+    return true;
+}
+
+bool MemoryAllocator::open(const VolkDeviceTable&                  table,
+                           const VkDevice                          device,
+                           const VkPhysicalDeviceMemoryProperties& memory,
+                           const VkDeviceSize                      max_allocation_bytes,
+                           const VkDeviceSize                      max_buffer_bytes,
+                           const VkDeviceSize                      granularity,
+                           const MemoryBlockSizes                  block_sizes)
+{
+    if (impl == nullptr) {
+        return false;
+    }
+    const std::lock_guard<std::mutex> held(impl->lock);
+    if (impl->table != nullptr) {
+        return false;
+    }
+    if (device == VK_NULL_HANDLE) {
+        return false;
+    }
+    impl->owned_facts = DeviceFacts{};
+    impl->owned_facts.memory = memory;
+    impl->owned_facts.max_memory_allocation_size = max_allocation_bytes;
+    impl->owned_facts.max_buffer_size = max_buffer_bytes;
+    impl->owned_facts.buffer_image_granularity = granularity > 1U ? granularity : 1U;
+    impl->facts = &impl->owned_facts;
+    impl->table = &table;
+    impl->device = device;
+    impl->block_sizes = block_sizes;
+    impl->numbers = MemoryStats{};
+    impl->next_block_id = 1;
     impl->next_slice_token_ = 1;
     impl->range_probes_ = 0;
     return true;
@@ -591,10 +616,8 @@ void MemoryAllocator::close() noexcept
     impl->numbers       = MemoryStats{};
     impl->table         = nullptr;
     impl->device        = VK_NULL_HANDLE;
-    impl->memory        = VkPhysicalDeviceMemoryProperties{};
-    impl->max_allocation = 0;
-    impl->max_buffer     = 0;
-    impl->granularity   = 1;
+    impl->facts         = nullptr;
+    impl->owned_facts   = DeviceFacts{};
 }
 
 bool MemoryAllocator::opened() const noexcept
@@ -609,7 +632,7 @@ bool MemoryAllocator::supportsHostVisible() const noexcept
     // under the same lock every other accessor uses. No allocation, no device call: this is the answer a readback needs
     // BEFORE it stops the device.
     const std::lock_guard<std::mutex> held(impl->lock);
-    return impl->openedLocked() && findMemoryType(impl->memory, ~0U, MemoryPurpose::HostVisible).has_value();
+    return impl->openedLocked() && findMemoryType(impl->facts->memory, ~0U, MemoryPurpose::HostVisible).has_value();
 }
 
 bool MemoryAllocator::hostVisible(const MemorySlice& slice) const noexcept
@@ -619,12 +642,12 @@ bool MemoryAllocator::hostVisible(const MemorySlice& slice) const noexcept
         return false;
     }
     const Impl::Block* const block = impl->blockOf(slice.block);
-    if (block == nullptr || block->type_index >= impl->memory.memoryTypeCount) {
+    if (block == nullptr || block->type_index >= impl->facts->memory.memoryTypeCount) {
         return false;
     }
     // THE SAME TEST map() MAKES (see there): the type's own property flags, not the purpose the block was made for -
     // a Block created to serve a device-local type that happens to be host-visible answers true for both.
-    const VkMemoryPropertyFlags flags = impl->memory.memoryTypes[block->type_index].propertyFlags;
+    const VkMemoryPropertyFlags flags = impl->facts->memory.memoryTypes[block->type_index].propertyFlags;
     return (flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
            (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 }
@@ -648,8 +671,8 @@ bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryPu
             answer = MemoryRefusal::InvalidRequest;
         }
         // A CEILING OF 0 IS "NOT STATED", not "this device allows nothing" - the reading every other ceiling here uses.
-        else if (impl->max_buffer > 0U && bytes > impl->max_buffer) {
-            report.limit_bytes = impl->max_buffer;
+        else if (impl->facts != nullptr && impl->facts->max_buffer_size > 0U && bytes > impl->facts->max_buffer_size) {
+            report.limit_bytes = impl->facts->max_buffer_size;
             answer             = MemoryRefusal::BeyondBufferLimit;
         }
         if (answer != MemoryRefusal::Ok) {
@@ -754,7 +777,7 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
                 return refuse(MemoryRefusal::InvalidRequest, VK_SUCCESS);
             }
 
-            const std::optional<std::uint32_t> type = findMemoryType(impl->memory, requirements.memoryTypeBits, purpose);
+            const std::optional<std::uint32_t> type = findMemoryType(impl->facts->memory, requirements.memoryTypeBits, purpose);
             if (!type.has_value()) {
                 return refuse(MemoryRefusal::NoType, VK_SUCCESS);
             }
@@ -779,7 +802,7 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
                     continue;
                 }
                 const std::optional<Impl::Block::Placement> placement =
-                    candidate->findPlace(requirements.size, requirements.alignment, tiling, impl->granularity, impl->range_probes_);
+                    candidate->findPlace(requirements.size, requirements.alignment, tiling, (impl->facts->buffer_image_granularity > 1U ? impl->facts->buffer_image_granularity : 1U), impl->range_probes_);
                 if (!placement.has_value()) {
                     continue;
                 }
@@ -801,7 +824,7 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
             // A FRESH BLOCK HOLDS EXACTLY ONE FREE RUN, so the search has to succeed unless the allocator contradicts itself:
             // a placement at offset 0 satisfies every alignment, and there is no neighbour to share a page with.
             const std::optional<Impl::Block::Placement> fresh_placement =
-                block->findPlace(requirements.size, requirements.alignment, tiling, impl->granularity, impl->range_probes_);
+                block->findPlace(requirements.size, requirements.alignment, tiling, (impl->facts->buffer_image_granularity > 1U ? impl->facts->buffer_image_granularity : 1U), impl->range_probes_);
             if (!fresh_placement.has_value()) {
                 return refuse(MemoryRefusal::Internal, VK_SUCCESS);
             }
@@ -889,8 +912,8 @@ void* MemoryAllocator::map(const MemorySlice& slice) noexcept
     // mapping nobody would flush (T67).
     constexpr VkMemoryPropertyFlags kMappable =
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-    if (block->type_index >= impl->memory.memoryTypeCount ||
-        (impl->memory.memoryTypes[block->type_index].propertyFlags & kMappable) != kMappable) {
+    if (block->type_index >= impl->facts->memory.memoryTypeCount ||
+        (impl->facts->memory.memoryTypes[block->type_index].propertyFlags & kMappable) != kMappable) {
         return nullptr;
     }
     if (block->mapped == nullptr) {

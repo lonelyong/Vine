@@ -1,5 +1,7 @@
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
 
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -170,8 +172,8 @@ struct ContentPrograms::Impl {
     std::uint64_t pipeline_releases_{ 0 };
     /// Pipelines the driver reported as served from the cache (see setCreationFeedback): the persisted cache's witness.
     std::uint64_t cache_hits_{ 0 };
-    /// Whether this device answers pipeline creation feedback (see setCreationFeedback).
-    bool creation_feedback{ false };
+    /// The immutable session device facts (borrowed; cleared before facts release).
+    const DeviceFacts* facts{ nullptr };
     /// Whether the driver refused the cache handed to it (see pipelineCachePreloadRefused).
     bool preload_refused_{ false };
     /// Whether a cache was handed to the driver at all (see pipelineCachePreloadHanded).
@@ -469,16 +471,14 @@ struct ContentPrograms::Impl {
      * @param failure           Receives WHICH failure it was (see PipelineFailure); written on every failure.
      * @return The pipeline's share, or empty.
      */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> buildPipeline(const PipelineKey&                                  key,
-                                                                VkShaderModule                                      vertex,
-                                                                const std::string&                                  vertex_entry,
-                                                                VkShaderModule                                      fragment,
-                                                                const std::string&                                  fragment_entry,
-                                                                const std::vector<VkVertexInputBindingDescription>& bindings,
-                                                                const std::vector<VkVertexInputAttributeDescription>& attributes,
-                                                                VkPipelineLayout                                    layout,
-                                                                vn::String&                                         why,
-                                                                PipelineFailure&                                    failure)
+    [[nodiscard]] std::shared_ptr<PipelineHandle> buildPipeline(const PipelineKey&    key,
+                                                                VkShaderModule        vertex,
+                                                                const std::string&    vertex_entry,
+                                                                VkShaderModule        fragment,
+                                                                const std::string&    fragment_entry,
+                                                                VkPipelineLayout      layout,
+                                                                vn::String&           why,
+                                                                PipelineFailure&      failure)
     {
         if (const auto found = pipelines.find(key); found != pipelines.end()) {
             return found->second;
@@ -501,13 +501,11 @@ struct ContentPrograms::Impl {
           .table              = table,
           .device             = device,
           .pipeline_cache     = pipeline_cache,
-          .creation_feedback  = creation_feedback,
+          .creation_feedback  = facts != nullptr && facts->creation_feedback,
           .vertex_module      = vertex,
           .vertex_entry       = vertex_entry.c_str(),
           .fragment_module    = fragment,
           .fragment_entry     = fragment_entry.c_str(),
-          .vertex_bindings    = bindings,
-          .vertex_attributes  = attributes,
           .layout             = layout,
         });
         if (built.pipeline == VK_NULL_HANDLE) {
@@ -552,7 +550,6 @@ struct ContentPrograms::Impl {
                                                                         const vn::graphics::ContentRef& identity,
                                                                         const VertexLayoutKey&          vertex_layout,
                                                                         const ProgramVariant&           variant,
-                                                                        const bool                      instanced,
                                                                         const RenderPassCompatibility&  compatibility,
                                                                         const vn::graphics::Topology    topology,
                                                                         vn::String&                     why,
@@ -565,72 +562,17 @@ struct ContentPrograms::Impl {
         key.topology      = topology;
         assignCompatibility(key.compatibility, compatibility);
         key.vertex_layout = vertex_layout;
-        // THE LAYOUT IS THE RECIPE'S OWN VALUE (`fillVertexLayout`): the instance columns are the TAIL appended by that
-        // one rule when `instanced`, so the geometry channels are the prefix before them.
-        const std::size_t instance_slots = instanced ? static_cast<std::size_t>(vn::graphics::kInstanceMatrixColumns) : 0U;
-        assert(key.vertex_layout.attributes.size() >= instance_slots);
-        const std::size_t geometry_channels = key.vertex_layout.attributes.size() - instance_slots;
-        // THE HIT PAYS NOTHING BUT THE LOOKUP: the key was rebuilt in the scratch's own vectors and the vertex input
-        // arrays below are only needed by the creation path.
+        filterVertexLayoutForProgram(program, key.vertex_layout);
+        // THE HIT PAYS NOTHING BUT THE LOOKUP: the complete key is rebuilt in the scratch's vectors and the builder
+        // derives the Vulkan vertex-input arrays from it only on a miss.
         if (const auto found = pipelines.find(key); found != pipelines.end()) {
             return found->second;
         }
-
-        std::vector<VkVertexInputBindingDescription>   bindings;
-        std::vector<VkVertexInputAttributeDescription> attributes;
-        bindings.reserve(geometry_channels + 1U);
-        attributes.reserve(key.vertex_layout.attributes.size());
-        for (std::size_t index = 0; index < geometry_channels; ++index) {
-            // ONLY WHAT THE VERTEX STAGE READS. A geometry carries the channels its data has; a program reads the ones
-            // it declares, and a pipeline that names the rest describes a vertex input nobody wrote (validation says
-            // so: "attribute at location N not consumed by vertex shader") and makes a draw fetch what it never uses.
-            // The binding NUMBER stays the geometry channel's index - that is the slot the draw binds the stream to -
-            // so narrowing leaves the binding side alone (see ContentDraw's vkCmdBindVertexBuffers).
-            const VertexLayoutSlot& slot = key.vertex_layout.attributes[index];
-            if (!program.vertexStageReads(slot.location)) {
-                continue;
-            }
-            const std::uint32_t             binding    = static_cast<std::uint32_t>(index);
-            const std::uint32_t             components = slot.components;
-            VkVertexInputBindingDescription binding_description{};
-            binding_description.binding   = binding;
-            binding_description.stride    = components * static_cast<std::uint32_t>(sizeof(float));
-            binding_description.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-            bindings.push_back(binding_description);
-
-            VkVertexInputAttributeDescription attribute{};
-            attribute.location = slot.location;
-            attribute.binding  = binding;
-            attribute.format   = vertexFormatOf(components);
-            attribute.offset   = 0U;
-            attributes.push_back(attribute);
-        }
-        // The instance stream is declared only when the stage reads it (a depth-only or unlit program may not); its
-        // binding keeps the LAST slot because that is where the draw binds the matrix (see ContentDraw). Asking about
-        // the FIRST column is enough: the four are one matrix input, so they are either all declared or none is.
-        if (instanced && program.vertexStageReads(key.vertex_layout.attributes[geometry_channels].location)) {
-            VkVertexInputBindingDescription binding_description{};
-            binding_description.binding   = static_cast<std::uint32_t>(geometry_channels);
-            binding_description.stride    = vn::graphics::kInstanceMatrixColumns * 4U * static_cast<std::uint32_t>(sizeof(float));
-            binding_description.inputRate = VK_VERTEX_INPUT_RATE_INSTANCE;
-            bindings.push_back(binding_description);
-            for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
-                VkVertexInputAttributeDescription attribute{};
-                attribute.location = key.vertex_layout.attributes[geometry_channels + column].location;
-                attribute.binding  = binding_description.binding;
-                attribute.format   = vertexFormatOf(4U);
-                attribute.offset   = column * 4U * static_cast<std::uint32_t>(sizeof(float));
-                attributes.push_back(attribute);
-            }
-        }
-
         return buildPipeline(key,
                              program.vertex,
                              program.vertex_entry,
                              program.fragment,
                              program.fragment_entry,
-                             bindings,
-                             attributes,
                              content_pipeline_layout,
                              why,
                              failure);
@@ -661,6 +603,7 @@ struct ContentPrograms::Impl {
         key.variant             = 0U;
         key.topology            = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
         assignCompatibility(key.compatibility, compatibility);
+        key.vertex_layout.bindings.clear();
         key.vertex_layout.attributes.clear();
         if (const auto found = pipelines.find(key); found != pipelines.end()) {
             return found->second;
@@ -671,8 +614,6 @@ struct ContentPrograms::Impl {
                              vertex.vertex_entry,
                              fragment.fragment,
                              fragment.fragment_entry,
-                             {},
-                             {},
                              fullscreen_pipeline_layout,
                              why,
                              failure);
@@ -760,11 +701,21 @@ struct ContentPrograms::Impl {
         pipeline_releases_ = 0;
         created_           = 0;
         cache_hits_        = 0;
-        creation_feedback  = false;
+        facts              = nullptr;
         preload_refused_   = false;
         preload_handed_    = false;
     }
 };
+
+void ContentPrograms::filterVertexLayoutForProgram(const ProgramEntry& program, VertexLayoutKey& layout) noexcept
+{
+    layout.active_attributes = 0U;
+    for (std::size_t index = 0; index < layout.attributes.size() && index < 64U; ++index) {
+        if (program.vertexStageReads(layout.attributes[index].location)) {
+            layout.active_attributes |= std::uint64_t{ 1U } << index;
+        }
+    }
+}
 
 ContentPrograms::ContentPrograms()
   : impl(std::make_unique<Impl>())
@@ -777,6 +728,7 @@ ContentPrograms::~ContentPrograms()
 
 bool ContentPrograms::create(const VolkDeviceTable&           table,
                              const VkDevice                   device,
+                             const DeviceFacts&               facts,
                              const std::span<const std::byte> pipeline_cache_data,
                              const ContentLock::Lock&         held)
 {
@@ -788,6 +740,7 @@ bool ContentPrograms::create(const VolkDeviceTable&           table,
 
     impl->table  = &table;
     impl->device = device;
+    impl->facts  = &facts;
 
     // THE CONTENT SET (set 0): material at 0, the five slots at 1-5, lights at 6 - the engine's arrangement, which is
     // also the one vine_params.glsl declares. The entries are filled in table order so a capacity constant's change
@@ -975,11 +928,6 @@ const vn::sptr<const vn::graphics::ShaderProgramDescription>& ContentPrograms::f
     return impl->fullscreen_vertex;
 }
 
-void ContentPrograms::setCreationFeedback(const bool on, const ContentLock::Lock& held) noexcept
-{
-    (void)held;
-    impl->creation_feedback = on;
-}
 
 VkDescriptorSetLayout ContentPrograms::contentSetLayout() const noexcept
 {
@@ -1019,7 +967,6 @@ std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentP
                                                                                         const vn::graphics::ContentRef&       identity,
                                                                                         const VertexLayoutKey&                vertex_layout,
                                                                                         const vn::graphics::ProgramVariant&   variant,
-                                                                                        const bool                            instanced,
                                                                                         const RenderPassCompatibility&        compatibility,
                                                                                         const vn::graphics::Topology          topology,
                                                                                         vn::String&                           why,
@@ -1027,7 +974,7 @@ std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentP
                                                                                         const ContentLock::Lock&              held)
 {
     (void)held;
-    return impl->ensureContentPipeline(program, identity, vertex_layout, variant, instanced, compatibility, topology, why, failure);
+    return impl->ensureContentPipeline(program, identity, vertex_layout, variant, compatibility, topology, why, failure);
 }
 
 std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureFullscreenPipeline(const ProgramEntry&                          fragment,

@@ -8,37 +8,57 @@ VN_BACKEND_VK_NS_BEGIN
 
 void fillVertexLayout(const vn::graphics::GeometryDescription& geometry, const bool instanced, VertexLayoutKey& out)
 {
+    out.bindings.clear();
     out.attributes.clear();
+    out.active_attributes = 0U;
+    std::uint32_t binding_index = 0U;
     for (const vn::graphics::GeometryChannel& channel : geometry.channels()) {
         if (channel.channel.empty()) {
             continue;
         }
-        out.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
+        const std::uint32_t components = channel.channel.components;
+        out.bindings.push_back(VertexLayoutBinding{ binding_index, components * static_cast<std::uint32_t>(sizeof(float)), VertexInputRate::Vertex });
+        out.attributes.push_back(VertexLayoutSlot{ channel.location, components, binding_index, 0U });
+        ++binding_index;
     }
     if (!instanced) {
+        out.active_attributes = out.attributes.size() >= 64U ? ~std::uint64_t{ 0U } : ((std::uint64_t{ 1U } << out.attributes.size()) - 1U);
         return;
     }
-    // THE INSTANCE MATRIX IS FOUR vec4 COLUMNS at locations 12-15 (see ShaderAbi's InstanceModel) and is part of the
-    // recipe's layout: a command that reads it and one that does not are two pipelines.
+    // THE INSTANCE MATRIX IS ONE STRIDE-64 INSTANCE-RATE BINDING THAT GROUPS FOUR vec4 COLUMNS at locations 12-15
+    // (see ShaderAbi's InstanceModel), with column byte offsets 0/16/32/48. Encoding the binding AND its attribute
+    // offsets in the key is what makes the pipeline's declared input equal the draw's binding.
     const std::uint32_t first = vn::graphics::attributeLocation(vn::graphics::VertexAttribute::InstanceModel);
+    out.bindings.push_back(VertexLayoutBinding{ binding_index,
+                                                vn::graphics::kInstanceMatrixColumns * 4U * static_cast<std::uint32_t>(sizeof(float)),
+                                                VertexInputRate::Instance });
     for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
-        out.attributes.push_back(VertexLayoutSlot{ first + column, 4U });
+        out.attributes.push_back(VertexLayoutSlot{ first + column, 4U, binding_index, column * 4U * static_cast<std::uint32_t>(sizeof(float)) });
     }
+    out.active_attributes = out.attributes.size() >= 64U ? ~std::uint64_t{ 0U } : ((std::uint64_t{ 1U } << out.attributes.size()) - 1U);
 }
 
 bool VertexLayoutKey::operator==(const VertexLayoutKey& other) const noexcept
 {
-    return attributes == other.attributes;
+    return bindings == other.bindings && attributes == other.attributes && active_attributes == other.active_attributes;
 }
 
 std::size_t VertexLayoutKeyHash::operator()(const VertexLayoutKey& key) const noexcept
 {
     std::size_t hash = 0;
     const auto  mix  = [&hash](std::uint64_t value) noexcept { hash ^= static_cast<std::size_t>(value) + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2); };
+    for (const VertexLayoutBinding& binding : key.bindings) {
+        mix(binding.binding);
+        mix(binding.stride);
+        mix(static_cast<std::uint64_t>(binding.input_rate));
+    }
     for (const VertexLayoutSlot& slot : key.attributes) {
         mix(slot.location);
         mix(slot.components);
+        mix(slot.binding);
+        mix(slot.offset);
     }
+    mix(key.active_attributes);
     return hash;
 }
 
@@ -91,10 +111,18 @@ std::size_t PipelineKeyHash::operator()(const PipelineKey& key) const noexcept
     mix(key.program.id.bits());
     mix(key.program.revision);
     mix(static_cast<std::uint64_t>(key.kind));
+    for (const VertexLayoutBinding& binding : key.vertex_layout.bindings) {
+        mix(binding.binding);
+        mix(binding.stride);
+        mix(static_cast<std::uint64_t>(binding.input_rate));
+    }
     for (const VertexLayoutSlot& slot : key.vertex_layout.attributes) {
         mix(slot.location);
         mix(slot.components);
+        mix(slot.binding);
+        mix(slot.offset);
     }
+    mix(key.vertex_layout.active_attributes);
     for (const auto format : key.compatibility.color_formats) {
         mix(static_cast<std::uint64_t>(format));
     }
@@ -118,7 +146,7 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
     // that can be delivered with a set command, or written into a buffer, is "nothing".
     static constexpr std::array<KeyAuditEntry, 6> kAudit{
         {
-         { "VertexLayoutKey", "one slot per declared attribute, IN BINDING ORDER: its location and its component count (the format) - \"which channels\" alone would share a pipeline across two widths" },
+         { "VertexLayoutKey", "complete vertex-input state: one binding per declared binding (index, stride, input rate), one attribute per declared input in binding order (location, component count/format, binding index, byte offset) - including the grouped stride-64 instance-matrix binding and its column offsets" },
          { "RenderPassCompatibility",
             "colour formats + depth format (or none) + the same attachments as OPAQUE DEVICE format codes + samples" },
          { "PipelineKey",

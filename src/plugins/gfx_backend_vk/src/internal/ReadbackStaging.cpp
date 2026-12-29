@@ -34,14 +34,6 @@ StagingRefusal ReadbackStaging::open(const VolkDeviceTable& table,
         return StagingRefusal::Failed;
     }
 
-    VkFenceCreateInfo fence_info{};
-    fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    if (table.vkCreateFence(device, &fence_info, nullptr, &fence_) != VK_SUCCESS) {
-        fence_ = VK_NULL_HANDLE;
-        release();
-        return StagingRefusal::Failed;
-    }
-
     // THE ONE BUFFER FACTORY (see detail::createHostBuffer): creation, the pool's two size ceilings and the binding
     // are its rule, so a readback is refused for exactly the reasons every other buffer is - and never hands the
     // driver a size `vkCreateBuffer` would reject.
@@ -98,43 +90,21 @@ void ReadbackStaging::recordCopy(const VkImage image, const VkImageAspectFlags a
     table_->vkCmdCopyImageToBuffer(commands_, image, layout, buffer_, 1U, &region);
 }
 
-StagingRunResult ReadbackStaging::run(const VkQueue queue, std::mutex& submit_lock) noexcept
+VkResult ReadbackStaging::end() noexcept
 {
-    StagingRunResult answered{};
     if (commands_ == VK_NULL_HANDLE) {
-        // NOT OPENED (or already failed): answer a result `ran` refuses instead of pretending success. `end` is the
-        // field the caller cannot mistake for a copy that ran.
-        answered.end = VK_ERROR_UNKNOWN;
-        return answered;
+        return VK_ERROR_UNKNOWN;
     }
+    return table_->vkEndCommandBuffer(commands_);
+}
 
-    answered.end = table_->vkEndCommandBuffer(commands_);
-    if (answered.end != VK_SUCCESS) {
-        return answered; // the recording never closed; nothing was submitted
-    }
-
-    VkSubmitInfo submit{};
-    submit.sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.commandBufferCount = 1U;
-    submit.pCommandBuffers    = &commands_;
-    {
-        // THE QUEUE IS EXTERNALLY SYNCHRONIZED (see the include note): the submit is the one call that needs the
-        // device's lock, and it is the only call taken under it - the wait below is where the time goes.
-        const std::lock_guard<std::mutex> submit_held(submit_lock);
-        answered.submit = table_->vkQueueSubmit(queue, 1U, &submit, fence_);
-    }
-    answered.wait = answered.submit == VK_SUCCESS ? table_->vkWaitForFences(device_, 1U, &fence_, VK_TRUE, UINT64_MAX)
-                                                  : answered.submit;
-
-    if (answered.wait == VK_SUCCESS) {
-        // A SIGNALED FENCE IS RESET BEFORE REUSE; a failed wait may leave it on an unfinished submission, which
-        // `VUID-vkResetFences-pFences-01123` forbids resetting (the staging object destroys it either way).
-        (void)table_->vkResetFences(device_, 1U, &fence_);
+void ReadbackStaging::completed() noexcept
+{
+    if (allocator_ != nullptr) {
         // A failed mapping is not a failed copy: bytes() answers empty and the caller's "is this a whole picture"
-        // check refuses the read (the mapping is a second fact, not a third way to lose the copy).
+        // check refuses the read.
         mapped_ = allocator_->map(memory_);
     }
-    return answered;
 }
 
 std::span<const std::byte> ReadbackStaging::bytes() const noexcept
@@ -157,10 +127,6 @@ void ReadbackStaging::release() noexcept
     if (pool_ != VK_NULL_HANDLE) {
         table_->vkDestroyCommandPool(device_, pool_, nullptr);
         pool_ = VK_NULL_HANDLE;
-    }
-    if (fence_ != VK_NULL_HANDLE) {
-        table_->vkDestroyFence(device_, fence_, nullptr);
-        fence_ = VK_NULL_HANDLE;
     }
     if (allocator_ != nullptr) {
         // THE FACTORY'S OWN DESTROYER (see HostBuffer.hpp): the buffer goes before the slice it is bound in, in the one
