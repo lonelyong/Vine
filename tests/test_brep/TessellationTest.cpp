@@ -24,6 +24,23 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
+#if defined(VN_BREP_TEST_HAS_OCCT)
+#    include <BRepBuilderAPI_MakeFace.hxx>
+#    include <BRep_Builder.hxx>
+#    include <BRep_Tool.hxx>
+#    include <Geom_Surface.hxx>
+#    include <Poly_Triangle.hxx>
+#    include <Poly_Triangulation.hxx>
+#    include <TopLoc_Location.hxx>
+#    include <TopoDS_Face.hxx>
+#    include <gp_Dir.hxx>
+#    include <gp_Pln.hxx>
+#    include <gp_Pnt.hxx>
+#    include <gp_Pnt2d.hxx>
+
+#    include "FaceSanitizer.hpp"
+#endif
+
 using vn::brep::hasBackend;
 using vn::brep::tessellateToMesh;
 
@@ -717,3 +734,108 @@ TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
         }
     }
 }
+
+#if defined(VN_BREP_TEST_HAS_OCCT)
+
+namespace
+{
+
+/**
+ * @brief Builds a planar 10 x 10 face carrying a valid two-triangle triangulation.
+ *
+ * @return The face and its attached triangulation (in the face's local frame).
+ */
+std::pair<TopoDS_Face, Handle(Poly_Triangulation)> planarFaceWithTriangulation()
+{
+    BRepBuilderAPI_MakeFace maker(gp_Pln(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0)), -5.0, 5.0, -5.0, 5.0);
+    TopoDS_Face           face = maker.Face();
+    const Handle(Geom_Surface) surface = BRep_Tool::Surface(face);
+    Handle(Poly_Triangulation) triangulation = new Poly_Triangulation(4, 2, true, false);
+    const gp_Pnt2d corners[4] = { gp_Pnt2d(-4.0, -4.0), gp_Pnt2d(4.0, -4.0), gp_Pnt2d(4.0, 4.0), gp_Pnt2d(-4.0, 4.0) };
+    for (int node = 1; node <= 4; ++node) {
+        const gp_Pnt2d uv = corners[node - 1];
+        triangulation->SetNode(node, surface->Value(uv.X(), uv.Y()));
+        triangulation->SetUVNode(node, uv);
+    }
+    triangulation->SetTriangle(1, Poly_Triangle(1, 2, 3));
+    triangulation->SetTriangle(2, Poly_Triangle(1, 3, 4));
+    BRep_Builder builder;
+    builder.UpdateFace(face, triangulation, true);
+    TopLoc_Location            location;
+    const Handle(Poly_Triangulation) attached = BRep_Tool::Triangulation(face, location);
+    return { face, attached };
+}
+
+} // namespace
+
+TEST(Tessellation, anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts)
+{
+    auto [face, triangulation] = planarFaceWithTriangulation();
+    ASSERT_FALSE(triangulation.IsNull());
+    ASSERT_EQ(triangulation->NbNodes(), 4);
+    ASSERT_EQ(triangulation->NbTriangles(), 2);
+    const gp_Pnt anchor = triangulation->Node(1);
+
+    // The shape an OCCT 8.0.2 BRepMesh slot left uninitialized holds: a huge finite point with a garbage UV, named by a
+    // triangle (the node was used by triangle 2). It must neither keep poisoning the face bound nor survive as a vertex.
+    triangulation->SetNode(4, gp_Pnt(1.0e18, -1.0e18, 0.0));
+    triangulation->SetUVNode(4, gp_Pnt2d(-123.0, 456.0));
+
+    EXPECT_TRUE(vn::brep::detail::sanitizeFaceTriangulation(face, triangulation, 0.1));
+    EXPECT_EQ(triangulation->NbNodes(), 4);
+    EXPECT_EQ(triangulation->NbTriangles(), 2);
+    for (int node = 1; node <= 4; ++node) {
+        const gp_Pnt point = triangulation->Node(node);
+        EXPECT_TRUE(std::isfinite(point.X()) && std::isfinite(point.Y()) && std::isfinite(point.Z()));
+        EXPECT_LE(std::fabs(point.X()), 5.5);
+        EXPECT_LE(std::fabs(point.Y()), 5.5);
+        EXPECT_LE(std::fabs(point.Z()), 0.5);
+        const gp_Pnt2d uv = triangulation->UVNode(node);
+        EXPECT_TRUE(std::isfinite(uv.X()) && std::isfinite(uv.Y()));
+        EXPECT_LE(std::fabs(uv.X()), 5.5);
+        EXPECT_LE(std::fabs(uv.Y()), 5.5);
+    }
+    // The repaired slot takes the anchor's point and UV; the triangle naming it collapses onto its own valid vertex.
+    EXPECT_DOUBLE_EQ(triangulation->Node(4).X(), anchor.X());
+    EXPECT_DOUBLE_EQ(triangulation->Node(4).Y(), anchor.Y());
+    EXPECT_DOUBLE_EQ(triangulation->Node(4).Z(), anchor.Z());
+    EXPECT_DOUBLE_EQ(triangulation->UVNode(4).X(), -4.0);
+    EXPECT_DOUBLE_EQ(triangulation->UVNode(4).Y(), -4.0);
+    int first = 0, second = 0, third = 0;
+    triangulation->Triangle(2).Get(first, second, third);
+    EXPECT_EQ(first, 1);
+    EXPECT_EQ(second, 3);
+    EXPECT_EQ(third, 1);
+    int untouched_a = 0, untouched_b = 0, untouched_c = 0;
+    triangulation->Triangle(1).Get(untouched_a, untouched_b, untouched_c);
+    EXPECT_EQ(untouched_a, 1);
+    EXPECT_EQ(untouched_b, 2);
+    EXPECT_EQ(untouched_c, 3);
+    // A clean triangulation is not touched again.
+    EXPECT_FALSE(vn::brep::detail::sanitizeFaceTriangulation(face, triangulation, 0.1));
+}
+
+TEST(Tessellation, aTriangulationNamingANodeOutsideItsListIsRepaired)
+{
+    auto [face, triangulation] = planarFaceWithTriangulation();
+    ASSERT_FALSE(triangulation.IsNull());
+    triangulation->SetTriangle(2, Poly_Triangle(1, 3, 7));
+
+    EXPECT_TRUE(vn::brep::detail::sanitizeFaceTriangulation(face, triangulation, 0.1));
+    EXPECT_EQ(triangulation->NbNodes(), 4);
+    EXPECT_EQ(triangulation->NbTriangles(), 2);
+    int first = 0, second = 0, third = 0;
+    triangulation->Triangle(2).Get(first, second, third);
+    EXPECT_GE(first, 1);
+    EXPECT_LE(first, 4);
+    EXPECT_GE(second, 1);
+    EXPECT_LE(second, 4);
+    EXPECT_GE(third, 1);
+    EXPECT_LE(third, 4);
+    EXPECT_EQ(first, 1);
+    EXPECT_EQ(second, 3);
+    EXPECT_EQ(third, 1);
+    EXPECT_FALSE(vn::brep::detail::sanitizeFaceTriangulation(face, triangulation, 0.1));
+}
+
+#endif // defined(VN_BREP_TEST_HAS_OCCT)

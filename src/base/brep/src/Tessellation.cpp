@@ -54,6 +54,7 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
+#include "FaceSanitizer.hpp"
 #include "FaceTessellation.hpp"
 #include "TopologyOrder.hpp"
 
@@ -262,10 +263,11 @@ struct FaceExtractionScratch {
  *
  * @param face            Face whose triangulation the mesher produced.
  * @param compute_normals Whether one normal per vertex is produced.
+ * @param deflection      Linear deflection the mesh was produced with, in model units.
  * @param scratch         Reusable buffers; @ref FaceExtractionScratch::block holds the answer on true.
  * @return true when the face holds triangles and the block was filled.
  */
-[[nodiscard]] bool extractFaceInto(const TopoDS_Face& face, bool compute_normals, FaceExtractionScratch& scratch)
+[[nodiscard]] bool extractFaceInto(const TopoDS_Face& face, bool compute_normals, const double deflection, FaceExtractionScratch& scratch)
 {
     detail::FaceTriangulation& block = scratch.block;
     block.positions.clear();
@@ -280,6 +282,7 @@ struct FaceExtractionScratch {
     if (triangulation->NbTriangles() == 0) {
         return false; // no triangle means no drawable face: an empty block would make an invalid mesh
     }
+    (void)detail::sanitizeFaceTriangulation(face, triangulation, deflection);
 
     block.positions.reserve(static_cast<std::size_t>(triangulation->NbNodes()));
     block.indices.reserve(static_cast<std::size_t>(triangulation->NbTriangles()) * 3u);
@@ -320,12 +323,13 @@ struct FaceExtractionScratch {
  *
  * @param face            Face whose triangulation the mesher produced.
  * @param compute_normals Whether one normal per vertex is produced.
+ * @param deflection      Linear deflection the mesh was produced with, in model units.
  * @return The face's positions, zero-based indices and, when requested, normals; empty when the face holds no triangle.
  */
-[[nodiscard]] std::optional<detail::FaceTriangulation> extractFace(const TopoDS_Face& face, bool compute_normals)
+[[nodiscard]] std::optional<detail::FaceTriangulation> extractFace(const TopoDS_Face& face, bool compute_normals, const double deflection)
 {
     FaceExtractionScratch scratch;
-    if (!extractFaceInto(face, compute_normals, scratch)) {
+    if (!extractFaceInto(face, compute_normals, deflection, scratch)) {
         return std::nullopt;
     }
     return std::move(scratch.block);
@@ -441,9 +445,11 @@ void runExtractionTasks(std::size_t task_count, Task&& task,
  *
  * @param faces           Faces of the meshed shape, in face order.
  * @param compute_normals Whether one normal per vertex is produced.
+ * @param deflection      Linear deflection the mesh was produced with, in model units.
  * @return One block per face that produced triangles, in the order of @p faces.
  */
 std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoDS_Face>& faces, bool compute_normals,
+                                                          const double deflection,
                                                           const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
     std::vector<std::optional<detail::FaceTriangulation>> slots(faces.size());
@@ -455,7 +461,7 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
             if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
                 return;
             }
-            slots[face_index] = extractFace(faces[face_index], compute_normals);
+            slots[face_index] = extractFace(faces[face_index], compute_normals, deflection);
         }
     }, cancel_scope);
 
@@ -797,6 +803,7 @@ struct FacePlacement {
  * @param placements     Per-face landing coordinates.
  * @param face_bounds    Per-face bounds measured while planning the chunks; span bounds reuse them.
  * @param compute_normals Whether normals are produced.
+ * @param deflection      Linear deflection the mesh was produced with, in model units.
  * @param begin          First face-slot position in the chunk.
  * @param end            One past the last face-slot position.
  * @param cancel_scope   Optional cancellation scope polled between faces.
@@ -806,6 +813,7 @@ void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
                         const std::vector<FacePlacement>& placements,
                         const std::vector<vn::geom::spatial::Aabbf>& face_bounds,
                         bool                            compute_normals,
+                        const double                    deflection,
                         std::size_t                     begin,
                         std::size_t                     end,
                         const vn::progress::ProgressScope* cancel_scope = nullptr)
@@ -817,7 +825,7 @@ void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
         }
         const std::uint32_t face_index = chunk.face_indices[slot];
         const FacePlacement& placement = placements[face_index];
-        if (!extractFaceInto(faces[face_index], compute_normals, scratch)) {
+        if (!extractFaceInto(faces[face_index], compute_normals, deflection, scratch)) {
             continue;
         }
         const detail::FaceTriangulation& block = scratch.block;
@@ -926,6 +934,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                         if (triangulation.IsNull() || triangulation->NbTriangles() <= 0) {
                             continue;
                         }
+                        // Repair any uninitialized OCCT mesher slot BEFORE the bounds and chunk plan read the nodes:
+                        // the repaired coordinates keep both the per-face span bounds and the chunked vertex data sane.
+                        (void)detail::sanitizeFaceTriangulation(faces[face_index], triangulation, options.deflection);
                         sizes[face_index].nodes     = static_cast<std::uint32_t>(triangulation->NbNodes());
                         sizes[face_index].triangles = static_cast<std::uint32_t>(triangulation->NbTriangles());
                         vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
@@ -1034,7 +1045,7 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 runExtractionTasks(chunk_tasks.size(), [&](const std::size_t task_index) {
                     const FaceChunkTask& task = chunk_tasks[task_index];
                     fillFaceChunkRange(faces, chunks[task.chunk_index], placements, face_bounds, options.compute_normals,
-                                       task.begin, task.end, &extract_stage);
+                                       options.deflection, task.begin, task.end, &extract_stage);
                 }, &extract_stage);
                 if (extract_stage.isCancelled() || faces_stage.isCancelled()) {
                     return false;
@@ -1238,7 +1249,7 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
         mesher_stage.complete();
         vn::progress::ProgressScope extract_stage(scope.next(0.45), {}, 1.0);
         std::vector<FaceTriangulation> blocks =
-          extractFaceBlocks(detail::mapFaces(*solid), options.compute_normals, &extract_stage);
+          extractFaceBlocks(detail::mapFaces(*solid), options.compute_normals, options.deflection, &extract_stage);
         if (extract_stage.isCancelled()) {
             return {};
         }

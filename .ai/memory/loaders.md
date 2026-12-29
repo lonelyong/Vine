@@ -63,6 +63,20 @@ therefore never see them and are never forced to build them.
   single-file parse (`StepFile_Read`) and transfer are single-threaded; separate `STEPControl_Reader`/stream pairs
   can run in parallel after controller init (OCCT test `OCC33657_ParallelReadersFromStream`), while XCAF document
   work is serialized by `XcafDocumentScope`. `IMeshTools_Parameters::InParallel` is already enabled by tessellation.
+- **OCCT 8.0.2 BRepMesh leaves uninitialized `Poly_Triangulation` node slots (2026-12-29)**: a huge STEP model
+  (`整车.stp`) crashed brepstudio's open (`Camera: the eye and the target must differ`) because a handful of faces
+  got garbage node points (zeros to `RealLast`) with triangles naming them; one such point made the scene bound
+  huge. The model itself sits near the origin (FreeCAD AABB `(-16, -951.8, -12)..(5279.75, 951.8, 2193.2)` mm; all
+  25,789,499 `CARTESIAN_POINT` entities finite, max |coordinate| 5279.75; all 1,214,988 rational B-spline weights in
+  `[0.245, 1.256]`; 77,725 `ADVANCED_FACE` in 1905 bodies across two top-level shapes), so the huge extent is the
+  garbage slots, not a far-from-origin model. `BRepMesh_BaseMeshAlgo::collectTriangles()` pre-binds frontier/fixed nodes with identity ids while assigning
+  free nodes compact ids, so collisions leave holes. `src/base/brep/src/FaceSanitizer.hpp`
+  (`detail::sanitizeFaceTriangulation`, called in the sizing pass before bounds and in `extractFaceInto`) validates
+  nodes against the face geometry box and surface (2 x deflection + size floor) and repairs in place keeping node
+  and triangle counts; tests `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts` and
+  `Tessellation.aTriangulationNamingANodeOutsideItsListIsRepaired` (`tests/test_brep`). A trimmed scan of the model
+  (3223 bodies, 270k faces, STEPControl_Reader subprocess per batch) found ~46 corrupt faces per full mesh run,
+  clustered on a few repeated body definitions (`b183..b199`, `b304..b310`).
 - **How `BrepLoader` reports progress**: `XSControl_Reader::ReadFile` / `ReadStream` take no progress range, so a
   STEP parse reports its `kParseShare` (0.15) by the bytes OCCT's scanner pulls through the `std::istream` it is
   handed (`CountingStreamBuf` wraps the stream buffer with a 64 KiB get area: a refill reports its bytes, and

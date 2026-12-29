@@ -259,7 +259,11 @@ flowchart LR
   allocating per face) and reuses the planning pass's face bounds for each span, so a body with hundreds of thousands
   of faces does not pay per-face heap traffic in extraction. Edge extraction appends each edge's polyline into one
   flat point pool per task and records a per-edge range instead of allocating a vector per edge, then chunk packing
-  copies each range once.
+  copies each range once. Before the sizing pass reads a face's nodes, `detail::sanitizeFaceTriangulation()`
+  (`FaceSanitizer.hpp`) repairs any uninitialized triangulation slot the OCCT mesher left (OCCT 8.0.2's
+  `BRepMesh_BaseMeshAlgo::collectTriangles()` can leave holes; `P11`): an invalid node takes an anchor node's
+  point/UV/normal and triangles naming it collapse onto a valid vertex, keeping `NbNodes`/`NbTriangles` unchanged so
+  chunk planning, `ElementSpan`s and the edge boundary polygons stay aligned.
 - **Boundary**: no per-face or per-edge node/mesh/future; a face or edge that produced no geometry keeps its topology
   record with no span and never renumbers later elements. Extraction tasks work over bounded face/edge ranges rather
   than one task per element. Chunk budgets are display-model policy values, not mesh-format constants or public ABI
@@ -428,6 +432,17 @@ The complete contract is in the header comments; this page records ownership and
   How to detect it: repeated concurrent projections of one shape (`BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`).
   How to prevent it: the OCCT mesh + extraction section is serialized by `occtTessellationMutex()` in
   `Tessellation.cpp`; do not remove that lock without an OCCT API that keeps triangulation per call/projection.
+- **P11**: OCCT 8.0.2's `BRepMesh_BaseMeshAlgo::collectTriangles()` can leave uninitialized slots in a face's
+  `Poly_Triangulation`.
+  How it fails: pre-bound frontier/fixed node ids and compact free-node ids collide, leaving holes holding arbitrary
+  memory (zeros, denormals, `RealLast`) and triangles naming them; the face/chunk/scene bounding box then spans
+  those points (view fitting and the shadow light camera see a huge extent) and a wild triangle is drawn.
+  How to detect it: `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts`; the damage is
+  visible as a mesh/chunk bound far outside the face's geometry box.
+  How to prevent it: `detail::sanitizeFaceTriangulation()` runs in the sizing pass (before span bounds are
+  computed) and in `extractFaceInto()`. It validates each node against the face's own geometry box and the surface
+  at its UV (tolerances: twice the deflection plus a size-scaled floor) and repairs in place without changing
+  node/triangle counts. Remove the call only with an OCCT version whose mesher no longer leaves holes.
 
 ## 7. Rejected Options
 
@@ -471,6 +486,7 @@ The complete contract is in the header comments; this page records ownership and
 | T8 | a one-body assembly projection has one occurrence node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks; face chunks group spatially separated faces into localized bounds | `Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`, `BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`; malformed-graph cases are `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs` |
 | T9 | with faces and edges requested, every rendered edge segment coincides with an edge of the tessellated face mesh on a curved solid | `Tessellation.edgesCoincideWithTessellatedFaceBoundaries` |
 | T10 | long tessellation reports progress through a borrowed `ProgressRange` and returns null when cancelled | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `tests/test_brep/TessellationTest.cpp` |
+| T11 | an uninitialized (huge/out-of-box) triangulation node and an out-of-range triangle index are repaired in place with node/triangle counts unchanged; a clean triangulation is untouched | `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts`, `Tessellation.aTriangulationNamingANodeOutsideItsListIsRepaired` |
 
 ## 9. Status and Evolution
 

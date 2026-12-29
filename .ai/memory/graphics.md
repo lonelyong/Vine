@@ -6298,3 +6298,17 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkMsaaTest.AFirstPassOfAFrameDoesNotLoadSamplesAnEarlierFrameDiscarded` (plus the existing second-pass case).
 - **Verification**: `test_vk` 380 cases / 56 suites (379 passed, 1 environment skip in the last run); `vn_plugin_gfx_backend_vk` builds;
   static/doc gates green. No public SDK or backend ABI change.
+
+## 2026-12-29 — the huge STEP open crash is not a far-from-origin camera case
+
+- **Report**: `brepstudio` opening the 2.7 GB vehicle STEP (`整车.stp`) logged
+  `document event handler threw: Camera: the eye and the target must differ (a zero direction has no view)` in
+  `open_document`, and only the HUD/ViewCube stayed visible (clicking the ViewCube never restored the model).
+- **The model is NOT far from the origin**: FreeCAD AABB `(-16, -951.8, -12)..(5279.75, 951.8, 2193.2)` mm, and a
+  scan of all 25,789,499 `CARTESIAN_POINT` entities found max |coordinate| 5279.75 with no non-finite value (the only
+  numeric literal above 1e5 is a layer name). A ~1e18 `lookAt(eye, eye + forward)` / world-space frustum theory for
+  THIS report was wrong and its uncommitted `Camera::lookAlong` / view-space `Frustum` change was discarded — none of
+  it is in the tree, and `lookAt(eye, eye + forward)` call sites were reverted with it.
+- **Actual cause is in brep, not graphics**: OCCT 8.0.2 `BRepMesh` leaves uninitialized `Poly_Triangulation` node
+  slots; one garbage node stretches the scene bounding box and breaks shadow-camera framing / view fitting. Fix and
+  witnesses: `FaceSanitizer.hpp`, `.ai/design/brep-operations.md` P11, `.ai/memory/loaders.md` (2026-12-29).
