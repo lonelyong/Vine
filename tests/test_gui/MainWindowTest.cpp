@@ -14,6 +14,8 @@
 
 #include <gtest/gtest.h>
 
+#include <QByteArray>
+#include <QCoreApplication>
 #include <QSize>
 #include <QWidget>
 
@@ -43,6 +45,41 @@ TEST(MainWindowTest, TheOpeningSizeIsStatedInsteadOfInheritedFromTheLayout)
 
 // The application button is the entry into the Backstage, and its label is UI text like everything else in this
 // layer. It used to be the one English label left ("File"), written straight into the SARibbon button.
+// The ribbon title bar draws the application mark itself (the window is frameless). It used to request SARibbon's
+// full-height icon; the mark now takes a 16 px icon inside SARibbon's 1 px padding each side, so the glyph sits at text
+// scale instead of filling the title band.
+TEST(MainWindowTest, TheTitleBarMarkUsesTheNativeSmallIconSize)
+{
+    auto wnd = std::make_unique<guifw::MainWindow>();
+    wnd->show();
+    QCoreApplication::processEvents();
+
+    auto* bar = wnd->ribbonBar();
+    ASSERT_NE(bar, nullptr);
+    auto* native_bar = bar->impl<QWidget>();
+    ASSERT_NE(native_bar, nullptr);
+
+    // Locate the title icon through Qt's dynamic object tree and read it as a QWidget: test_gui links only appfw's
+    // private SARibbon copy (two copies of the static metaobjects break qobject_cast across the DLL boundary), so this
+    // test must not reference SARibbon's own class methods directly.
+    QWidget* title_icon = nullptr;
+    const auto children = native_bar->findChildren<QWidget*>();
+    for (QWidget* child : children) {
+        if (child->metaObject()->className() == QByteArrayLiteral("SARibbonTitleIconWidget")) {
+            title_icon = child;
+            break;
+        }
+    }
+    ASSERT_NE(title_icon, nullptr);
+    // SARibbonTitleIconWidget::sizeHint() is iconSize + 2 * padding (padding is 1): 16 px -> 18x18 (the 16 px title mark
+    // plus 1 px padding each side).
+    EXPECT_EQ(title_icon->sizeHint(), QSize(18, 18));
+    // The title-bar layout must honour that hint instead of scaling the icon up to the full title-bar height, and the
+    // widget must have been laid out by the shown window (this failed when QSize::scale upscaled the icon to ~34 px).
+    EXPECT_EQ(title_icon->size(), QSize(18, 18));
+    EXPECT_TRUE(title_icon->isVisible());
+}
+
 TEST(MainWindowTest, TheApplicationButtonSpeaksTheUiLanguage)
 {
     auto wnd = std::make_unique<guifw::MainWindow>();

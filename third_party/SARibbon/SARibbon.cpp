@@ -14048,9 +14048,16 @@ void SARibbonTitleIconWidget::paintEvent(QPaintEvent* event)
 	QPainter painter(this);
 	// 绘制图标
 	if (!m_icon.isNull()) {
-		QSize iconSize = m_iconSize.scaled(rect().size(), Qt::KeepAspectRatio);
-		iconSize.setWidth(iconSize.width() - 2 * padding());
-		iconSize.setHeight(iconSize.height() - 2 * padding());
+		const int pad       = padding();
+		QSize     available = rect().size() - QSize(2 * pad, 2 * pad);
+		if (available.width() <= 0 || available.height() <= 0) {
+			return;
+		}
+		// Never upscale the configured icon size to fill the widget: resizing the title bar must not enlarge the mark.
+		QSize iconSize = m_iconSize;
+		if (iconSize.width() > available.width() || iconSize.height() > available.height()) {
+			iconSize.scale(available, Qt::KeepAspectRatio);
+		}
 		iconSize       = iconSize.expandedTo(QSize(8, 8));
 		QRect iconRect = QRect(
 			(width() - iconSize.width()) / 2, (height() - iconSize.height()) / 2, iconSize.width(), iconSize.height());
@@ -31627,9 +31634,12 @@ void SARibbonBarLayout::resizeInLooseStyle()
 			//! Application button不是纵向扩展，显示icon
 			if (titleIcon && titleIcon->isVisibleTo(ribbon)) {
 				QSize titleiconSizeHint = titleIcon->sizeHint();
-				titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
+				if (titleiconSizeHint.width() > titleBarControlHeight || titleiconSizeHint.height() > titleBarControlHeight) {
+					titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
+				}
+				const int titleIconY = y + 1 + (titleBarControlHeight - titleiconSizeHint.height()) / 2;
 				x -= titleiconSizeHint.width();
-				titleIcon->setGeometry(x, y + 1, titleiconSizeHint.width(), titleiconSizeHint.height());
+				titleIcon->setGeometry(x, titleIconY, titleiconSizeHint.width(), titleiconSizeHint.height());
 			}
 		}
 
@@ -31745,8 +31755,11 @@ void SARibbonBarLayout::resizeInLooseStyle()
 			//! Application button不是纵向扩展，显示icon
 			if (titleIcon && titleIcon->isVisibleTo(ribbon)) {
 				QSize titleiconSizeHint = titleIcon->sizeHint();
-				titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
-				titleIcon->setGeometry(x, y + 1, titleiconSizeHint.width(), titleiconSizeHint.height());
+				if (titleiconSizeHint.width() > titleBarControlHeight || titleiconSizeHint.height() > titleBarControlHeight) {
+					titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
+				}
+				const int titleIconY = y + 1 + (titleBarControlHeight - titleiconSizeHint.height()) / 2;
+				titleIcon->setGeometry(x, titleIconY, titleiconSizeHint.width(), titleiconSizeHint.height());
 				x += titleiconSizeHint.width();
 			}
 		}
@@ -31906,9 +31919,12 @@ void SARibbonBarLayout::resizeInCompactStyle()
 		// 2. 布局图标窗口 (mirrored to right edge)
 		if (titleIcon && titleIcon->isVisibleTo(ribbon)) {
 			QSize titleiconSizeHint = titleIcon->sizeHint();
-			titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
+			if (titleiconSizeHint.width() > titleBarControlHeight || titleiconSizeHint.height() > titleBarControlHeight) {
+				titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
+			}
+			const int titleIconY = y + 1 + (titleBarControlHeight - titleiconSizeHint.height()) / 2;
 			x -= titleiconSizeHint.width();
-			titleIcon->setGeometry(x, y + 1, titleiconSizeHint.width(), titleiconSizeHint.height());
+			titleIcon->setGeometry(x, titleIconY, titleiconSizeHint.width(), titleiconSizeHint.height());
 			barMinWidth += titleiconSizeHint.width();
 		}
 
@@ -32014,8 +32030,11 @@ void SARibbonBarLayout::resizeInCompactStyle()
 		// 2. 布局图标窗口
 		if (titleIcon && titleIcon->isVisibleTo(ribbon)) {
 			QSize titleiconSizeHint = titleIcon->sizeHint();
-			titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
-			titleIcon->setGeometry(x, y + 1, titleiconSizeHint.width(), titleiconSizeHint.height());
+			if (titleiconSizeHint.width() > titleBarControlHeight || titleiconSizeHint.height() > titleBarControlHeight) {
+				titleiconSizeHint.scale(titleBarControlHeight, titleBarControlHeight, Qt::KeepAspectRatio);
+			}
+			const int titleIconY = y + 1 + (titleBarControlHeight - titleiconSizeHint.height()) / 2;
+			titleIcon->setGeometry(x, titleIconY, titleiconSizeHint.width(), titleiconSizeHint.height());
 			x = titleIcon->geometry().right();
 			barMinWidth += titleiconSizeHint.width();
 		}

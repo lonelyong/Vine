@@ -1,5 +1,5 @@
 <RCC>
-    <!-- The framework's built-in application mark: the fallback identity tile a host shows when its AppInfo declares
+    <!-- The framework's built-in application mark: the fallback identity glyph a host shows when its AppInfo declares
          no mark of its own (AppInfo::logo / logo_dark empty or unreadable). It lives in the framework library, so it
          is registered before any plugin loads. -->
     <qresource prefix="/appfw">

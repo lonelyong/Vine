@@ -84,9 +84,10 @@ namespace
 
 using itype = MainWindowImpl;
 
-/// Side of the application mark drawn in the ribbon title bar; SARibbon's default fills the whole title bar, which is
-/// too heavy beside the window title text.
-constexpr int kTitleMarkSize = 20;
+/// Side of the application mark drawn in the ribbon title bar, in logical pixels: 16 px (32 px on a 2x display) inside
+/// SARibbon's 1 px padding on each side (18 px widget). The mark SVGs fill nearly all of their canvas, so this keeps the
+/// visible glyph at text scale instead of SARibbon's full-height default.
+constexpr int kTitleMarkSize = 16;
 
 MainWindow* s_current_main_window = nullptr;
 
@@ -117,8 +118,8 @@ void MainWindowImpl::applyAppTheme()
     }
     setRibbonTheme(app->theme() == Theme::Dark ? SARibbonTheme::RibbonThemeDark : SARibbonTheme::RibbonThemeOffice2021Blue);
 
-    // The ribbon title bar draws the application mark itself (the window is frameless); give it a normal title-bar
-    // size instead of SARibbon's full-height default, and let the in-window mark follow the dark/light theme variant.
+    // The ribbon title bar draws the application mark itself (the window is frameless); give it 16 px inside SARibbon's
+    // 1 px padding instead of its full-height default, and let the in-window mark follow the dark/light colourway.
     // The shared resolver picks the readable variant: an unreadable `logo_dark` falls back to the primary mark (and
     // then the framework's default mark) instead of leaving the title bar without an icon.
     SARibbonBar* const             bar        = ribbonBar();

@@ -571,12 +571,16 @@ flowchart LR
 - **Behaviour**: `brepstudio` product root builds one GUI `BrepStudio`, one console `brepstudio-cli`, one
   `brepstudio::Kit` library into the product package and one content plugin `brepstudio`; a headless kit suite, a
   GUI shell test seam and the CLI process tests are available without a display where the framework supports them.
-  Resources and translations use `brepstudio` prefix/context. The GUI front end compiles the application mark: a blue
-  isometric solid cube with white edges and a highlighted top face (`gui/res/brepstudio.svg`, dark-surface variant
-  `brepstudio-dark.svg`, multi-size `brepstudio.ico` generated with `tools/vnicon` and embedded through `gui/res/app.rc`,
-  Qt resources in `gui/res/app.qrc` under `/app`); `ProductIdentity` declares it and the plugin embeds the same primary
-  artwork through `vn_product_mark_header()`, so the window icon, startup frame, about page and plugin metadata share
-  one identity (`apps-product-template.md` 2.2).
+  Resources and translations use `brepstudio` prefix/context. The GUI front end compiles the application mark: a
+  transparent blue extruded solid capital B with real thickness — a bright front planar face, light top-facing
+  extrusion walls and deep-blue right-facing walls shading the oblique extrusion — and two D-shaped through-counters
+  (flat along the stem, rounded in the bowls) cut cleanly through the face (no inner-wall shading, so they stay
+  legible at 16–20 px), with the remaining stem, bar and bowl walls at least about 25 design units thick — so the mark pairs the product initial with a B-rep solid's
+  planar, lit and shaded faces, with no tile background or stroke lines (`gui/res/brepstudio.svg`, dark-background
+  colourway `brepstudio-dark.svg`, multi-size `brepstudio.ico` generated with `tools/vnicon` and embedded through
+  `gui/res/app.rc`, Qt resources in `gui/res/app.qrc` under `/app`); `ProductIdentity` declares it and the plugin embeds
+  the same primary artwork through `vn_product_mark_header()`, so the window icon, startup frame, about page and plugin
+  metadata share one identity (`apps-product-template.md` 2.2).
 - **Constraints** (C1, C5, C8): template composition, plugin-private document, no framework change, OCCT private.
 - **Requirements** (R1, R6): product id/manifest/plugin domain one spelling; no second framework/command system;
   kit has no Appfw/Graphics link.

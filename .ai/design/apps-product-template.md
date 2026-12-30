@@ -102,8 +102,9 @@ src/apps/<id>/
 - **What**: `apps::productConfig(ProductIdentity)` returns the `AppConfig` every front end of a product shares:
   process name "Vine", the build's version, copyright, licence, project links, credits, the standard build facts, the
   startup-frame title/subtitle (from the identity's display name and description), and the application mark. A front
-  end supplies its display name, description, product id (read from the build, never written again) and its two mark
-  resource paths (`app_icon`, `app_icon_dark`); `productConfig()` maps them to `AppInfo::logo` / `AppInfo::logo_dark`
+  end supplies its display name, description, product id (read from the build, never written again) and its primary
+  and optional dark-colourway mark resource paths (`app_icon`, `app_icon_dark`); `productConfig()` maps them to
+  `AppInfo::logo` / `AppInfo::logo_dark`
   or leaves them empty when no mark is declared (the framework's built-in mark then applies at read time, see
   `appfw-app-info.md` 2.5). A product appends its own `AppInfoRow`s if it has extra about facts.
 - **Why**: the manifest already exists; a second `Product` struct would be a second answer to "what is this
@@ -114,25 +115,29 @@ src/apps/<id>/
   installation of the window/splash marks; `src/apps/common` owns the conventions every installed product shares; a
   product owns its name, description, mark artwork, splash switch, `Render` declaration and any extra about facts.
 - **Mark artwork, one source per product**: a GUI product keeps the primary artwork at `gui/res/<id>.svg` and its
-  dark-surface variant at `gui/res/<id>-dark.svg`, and every other copy is derived from the primary:
-  - the GUI target compiles both as a Qt resource under `/app` (`gui/res/app.qrc`, aliases `<id>.svg` and
-    `<id>-dark.svg`), registered before any plugin loads;
+  optional dark-background colourway at `gui/res/<id>-dark.svg`, and every other copy is derived from the primary:
+  - the GUI target compiles each shipped mark as a Qt resource under `/app` (`gui/res/app.qrc`, aliases matching the
+    file names), registered before any plugin loads;
   - the Windows executable icon `gui/res/<id>.ico` (embedded through `gui/res/app.rc`) is generated from the primary
     SVG with `tools/vnicon`, carrying the standard nine-image set (16, 20, 24, 32, 40, 48, 64, 128, 256; the 256 entry
-    PNG-compressed, the rest 32-bit DIBs);
+    PNG-compressed, the rest 32-bit DIBs). `vnicon` measures the mark's ink and fits each entry centrally to 98 % of
+    its square (1 % transparent padding per side), guaranteeing a full-size Explorer/taskbar icon (`check_icons` rejects
+    an ICO entry whose ink fills less than 97 % of its canvas);
   - the content plugin's `VN_DECLARE_PLUGIN` identity icon is the same primary SVG: `vn_product_mark_header(target
     <Prefix>)` reads `gui/res/<id>.svg` at configure time and generates a per-product `<Prefix>.hpp` with the SVG as a
     string constant, so the plugin holds no second hand-copied artwork.
-- **The identity tile family**: every mark (products and the framework's built-in `src/fw/appfw/res/marks/`) is a
-  256 x 256 SVG with the same construction: a rounded-square tile `<rect x="10" y="10" width="236" height="236"
-  rx="54">` filled with a diagonal linear gradient from (30, 18) to (226, 238), an inner rim `<rect x="12.5" y="12.5"
-  width="231" height="231" rx="51.5">` (light: `#ffffff` at 24 % opacity, 3 px; dark: a bright tint of the tile colour
-  at 92 %, 4 px), and a monochrome white glyph inside a roughly 160 px safe box with strokes at least 16 units thick so
-  the glyph survives 16-24 px. The primary tile is self-contained and readable on light and dark taskbars; the
-  `-dark.svg` variant is the in-app mark for the ribbon title bar, startup frame and about page and draws the same
-  glyph on a darker surface. `scripts/check_icons.py` (CTest `check_icons`) enforces the tile geometry, the `<id>` /
-  `<id>-dark.svg` pairing, that the pair draws the same glyph, the `app.qrc` aliases, the `app.rc` line and the `.ico`
-  size set.
+- **The identity glyph family**: every mark (products and the framework's built-in `src/fw/appfw/res/marks/`) is a
+  256 x 256 SVG drawn as a desktop glyph, not a launcher tile: transparent background; only `<path>` / `<circle>`
+  shapes, optionally grouped; flat opaque fills/strokes in the product hue with a few tonal steps; and ink filling
+  about 98 % of the canvas's larger dimension (about 250 of 256 units), centred with a hairline margin, so the same SVG
+  renders full-size directly through the stock QIcon SVG engine for the window/taskbar icon and matches the executable
+  `.ico`. In-app surfaces request their own slot size (the ribbon title mark uses a 16 px icon inside SARibbon's 1 px
+  padding per side), so artwork never carries in-app optical padding. The mark sits directly on light and dark surfaces
+  without a tile or rim. The primary mark is the theme-neutral
+  window/taskbar/executable icon; the optional `-dark.svg` is its dark-background colourway for in-app identity
+  surfaces (ribbon title mark, startup frame, about page) and may change only fill/stroke colours, never geometry.
+  `scripts/check_icons.py` (CTest `check_icons`) enforces the flat transparent-glyph construction, the primary /
+  dark pair identity, the `app.qrc` aliases, the `app.rc` line and the `.ico` size set.
 
 ### 2.3 A front end is a declaration plus one boot call (G3, G7)
 
@@ -654,7 +659,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |
 | T13 | The product's contributions are registrations with product-prefixed ids: the Edit tab `meshstudio.tab.mesh`, the provider `meshstudio`, the dock ids `meshstudio.dock.*` | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*`, the panel ids in `MeshStudioPlugin.cpp` |
 | T14 | A product catalogue is one table: every row builds the model value it states, ids and kinds are unique, an unbuildable variant is absent, and the su, with the framework mark as the fallback for an identity that declares none | `ProductIdentityTest.ProductMarkAndSplashTextComeFromTheIdentity`, `ProductIdentityTest.UndeclaredMarkLeavesTheFrameworkFallbackToTheReader`, `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant`, `AppMarkTest.FrameworkDefaultMarkServesAnIdentityWithNoMark`, `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |
-| T16 | Every application mark carries the tile family's construction, pairs with a dark variant drawing the same glyph, matches its `app.qrc` aliases / `app.rc` icon and the ICO's standard size set | CTest `check_icons` (`scripts/check_icons.py`); `tools/vnicon` regenerates the `.ico` from the SVG
+| T16 | Every application mark is a transparent flat glyph on the compact 256 canvas, any dark colourway changes only fill/stroke colours and draws the same glyph, matches its `app.qrc` aliases / `app.rc` icon and the ICO's standard size set with each entry's ink filling at least 97 % of its canvas | CTest `check_icons` (`scripts/check_icons.py`); `tools/vnicon` regenerates the auto-fitted `.ico` from the SVG |
 | T15 | Product identity carries the application mark and splash text once; the framework installs the mark as window icon and theme-aware splash/about logo | `ProductIdentityTest.ProductMarkAndSplashTextComeFromTheIdentity`, `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant`, `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |
 
 ## 9. Status and Evolution

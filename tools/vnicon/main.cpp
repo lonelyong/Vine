@@ -14,6 +14,11 @@
  * 40 px shell variants). The 256 px entry is stored PNG-compressed, the smaller entries as 32-bit
  * BI_RGB bitmaps (BGRA + AND mask), which is the layout Windows Explorer, the taskbar and the
  * common dialogs expect.
+ *
+ * Each entry auto-fits the mark's ink bounding box to 98% of the square (1% transparent padding on
+ * each side of its larger dimension), centred. Application-mark SVGs already use a full-bleed canvas,
+ * so this is normally a no-op; the fit remains a guarantee that an older or externally authored mark
+ * still fills the Explorer and Windows taskbar slot instead of leaving the glyph undersized.
  */
 
 #include <QBuffer>
@@ -27,6 +32,7 @@
 #include <QStringList>
 #include <QTextStream>
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -34,6 +40,12 @@ namespace {
 
 /// The standard Windows icon size set: 16-256 px including the 20 px and 40 px shell variants.
 constexpr int kDefaultSizes[] = { 16, 20, 24, 32, 40, 48, 64, 128, 256 };
+
+/// Fraction of the square the mark's ink bounding box occupies after auto-fitting (1% padding per side).
+constexpr double kInkFill = 0.98;
+
+/// Reference square size used once to measure the mark's ink bounding box in SVG coordinates.
+constexpr int kProbeSize = 512;
 
 /// Writes one little-endian 16-bit value.
 void putLe16(QByteArray& out, int offset, std::uint16_t value)
@@ -51,16 +63,75 @@ void putLe32(QByteArray& out, int offset, std::uint32_t value)
     out[offset + 3] = static_cast<char>((value >> 24) & 0xFFu);
 }
 
-/// Renders the SVG at exactly `size` x `size` pixels (vector rasterization, not a resize of a larger image).
-QImage renderMark(QSvgRenderer& renderer, int size)
+/// Renders the SVG into the target rectangle of a `size` x `size` image (direct vector rasterization, not a resize
+/// of a larger image).
+QImage renderMark(QSvgRenderer& renderer, int size, const QRectF& target)
 {
     QImage image(size, size, QImage::Format_ARGB32);
     image.fill(Qt::transparent);
     QPainter painter(&image);
     painter.setRenderHint(QPainter::Antialiasing);
-    renderer.render(&painter, QRectF(0.0, 0.0, size, size));
+    renderer.render(&painter, target);
     painter.end();
     return image;
+}
+
+/// Measures the mark's ink bounding box in SVG user coordinates (the opaque/non-transparent drawing, excluding the
+/// SVG canvas margins), by rasterizing the vector once into a reference square.
+QRectF inkBounds(QSvgRenderer& renderer)
+{
+    QImage probe(kProbeSize, kProbeSize, QImage::Format_ARGB32);
+    probe.fill(Qt::transparent);
+    {
+        QPainter painter(&probe);
+        painter.setRenderHint(QPainter::Antialiasing);
+        renderer.render(&painter, QRectF(0.0, 0.0, kProbeSize, kProbeSize));
+    }
+
+    int min_x = kProbeSize;
+    int min_y = kProbeSize;
+    int max_x = -1;
+    int max_y = -1;
+    for (int y = 0; y < kProbeSize; ++y) {
+        const QRgb* line = reinterpret_cast<const QRgb*>(probe.constScanLine(y));
+        for (int x = 0; x < kProbeSize; ++x) {
+            if (qAlpha(line[x]) > 8) {
+                min_x = std::min(min_x, x);
+                min_y = std::min(min_y, y);
+                max_x = std::max(max_x, x);
+                max_y = std::max(max_y, y);
+            }
+        }
+    }
+    if (max_x < min_x || max_y < min_y) {
+        return {};
+    }
+
+    const QRectF box = renderer.viewBoxF();
+    const double scale_x = box.width() / kProbeSize;
+    const double scale_y = box.height() / kProbeSize;
+    return QRectF(box.x() + min_x * scale_x,
+                  box.y() + min_y * scale_y,
+                  (max_x - min_x + 1) * scale_x,
+                  (max_y - min_y + 1) * scale_y);
+}
+
+/// The destination rectangle that centres the ink bounding box in a `size` square and scales its larger dimension to
+/// `kInkFill` of that square. The full SVG canvas is rendered through this rectangle, so the vector is rasterized
+/// directly at each icon size while the artwork fills the slot.
+QRectF fittedTarget(QSvgRenderer& renderer, const QRectF& ink, int size)
+{
+    const QRectF box = renderer.viewBoxF();
+    const double ink_extent = std::max(ink.width(), ink.height());
+    if (ink_extent <= 0.0 || box.width() <= 0.0 || box.height() <= 0.0) {
+        return QRectF(0.0, 0.0, size, size);
+    }
+    const double scale = size * kInkFill / ink_extent;
+    const double target_w = box.width() * scale;
+    const double target_h = box.height() * scale;
+    const double target_x = size / 2.0 - (ink.center().x() - box.x()) * scale;
+    const double target_y = size / 2.0 - (ink.center().y() - box.y()) * scale;
+    return QRectF(target_x, target_y, target_w, target_h);
 }
 
 /// Encodes one image as a 32-bit BI_RGB DIB: BITMAPINFOHEADER, bottom-up BGRA pixels, then the 1-bit AND mask.
@@ -210,11 +281,16 @@ int main(int argc, char** argv)
         err << "vnicon: cannot render '" << svg_path << "' as SVG\n";
         return 1;
     }
+    const QRectF ink = inkBounds(renderer);
+    if (ink.isEmpty()) {
+        err << "vnicon: '" << svg_path << "' draws no visible ink\n";
+        return 1;
+    }
 
     std::vector<QImage> images;
     images.reserve(sizes.size());
     for (int size : sizes) {
-        images.push_back(renderMark(renderer, size));
+        images.push_back(renderMark(renderer, size, fittedTarget(renderer, ink, size)));
     }
 
     const QByteArray ico = encodeIco(images);

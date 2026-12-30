@@ -3,11 +3,25 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
+
+#if defined(Q_OS_WIN)
+#    ifndef NOMINMAX
+#        define NOMINMAX
+#    endif
+#    ifndef WIN32_LEAN_AND_MEAN
+#        define WIN32_LEAN_AND_MEAN
+#    endif
+#    include <windows.h>
+#endif
 
 #include <QFile>
+#include <QImage>
 #include <QImageReader>
+#include <QPixmap>
 #include <QString>
 #include <QSvgRenderer>
+#include <QWidget>
 
 #include <vine/logging/Log.hpp>
 
@@ -65,7 +79,7 @@ void warnUnreadableMark(const std::filesystem::path& path)
     VN_LOGW("Application mark '{}' is declared but cannot be read; using the fallback mark", text);
 }
 
-/// The framework's mark for a theme: the light tile is the default also for the theme-neutral window icon.
+/// The framework's mark for a theme: the primary colourway is the default also for the theme-neutral window icon.
 std::filesystem::path defaultMarkPath(Theme theme)
 {
     return std::filesystem::path(theme == Theme::Dark ? kDefaultMarkDark : kDefaultMark);
@@ -113,6 +127,32 @@ QIcon themedMark(const AppInfo& info, Theme theme)
 QIcon windowMark(const AppInfo& info)
 {
     return loadMark(resolveMarkPath(info, Theme::Light));
+}
+
+void applyNativeWindowIcon(QWidget* window, const QIcon& icon)
+{
+#if defined(Q_OS_WIN)
+    if (window == nullptr || icon.isNull()) {
+        return;
+    }
+    const QImage image = icon.pixmap(QSize(256, 256)).toImage().convertToFormat(QImage::Format_ARGB32);
+    if (image.isNull()) {
+        return;
+    }
+    const HICON hicon = image.toHICON();
+    if (hicon == nullptr) {
+        return;
+    }
+    // Windows stores the HICON pointer without copying it; keep every applied handle alive for the process lifetime.
+    static std::vector<HICON> retained;
+    retained.push_back(hicon);
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hicon));
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hicon));
+#else
+    (void)window;
+    (void)icon;
+#endif
 }
 
 } // namespace detail

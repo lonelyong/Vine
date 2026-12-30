@@ -15,6 +15,7 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <QWidget>
+#include <QWindow>
 
 #if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 5, 0)
 #    include <QSettings>
@@ -532,6 +533,17 @@ vn::async::Task<void> GuiApplication::startupEnd()
     auto* const window = d->main_window.get();
     if (!window->isVisible()) {
         window->show();
+    }
+
+    // Windows' taskbar and Alt+Tab scale from the native HICON; install a 256 px one (and refresh it when the window
+    // moves to a screen with another DPI) instead of Qt's system-metric-sized HICON, so the mark fills the slot.
+    if (auto* native = window->impl<QWidget>()) {
+        detail::applyNativeWindowIcon(native, QApplication::windowIcon());
+        if (QWindow* handle = native->windowHandle()) {
+            QObject::connect(handle, &QWindow::screenChanged, native, [native] {
+                detail::applyNativeWindowIcon(native, QApplication::windowIcon());
+            });
+        }
     }
 
     if (d->boot_splash == nullptr) {
