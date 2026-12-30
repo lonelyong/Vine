@@ -32,6 +32,13 @@ VN_GRAPHICS_NS_BEGIN
  * - KINDS: `D2` is one 2D image; `Cube` is six, each a 2D image with its own mip chain. Larger kinds
  *   (1D, 3D, arrays) are deliberately absent until something needs them - adding one means answering what
  *   `layerCount()` means for it.
+ * - THREAD [CONTENT THREAD] (default): fills (`setLayer` and the named subclass fill helpers) and host-side
+ *   reads belong to the content thread. A fill is a frame-boundary edit exactly like `Buffer::Edit`: call it
+ *   before `RenderEngine::frame()` or from a `FrameUpdate::onFrame()` callback (graphics-threading.md 2.4 / C30),
+ *   never while a frame that uploads this texture is still answering. The frame's engine half reads `layer`,
+ *   `ref` and `revision` on its own thread during upload, which is safe only under that same frame-boundary rule.
+ *   `revision()` and `ref()` are atomic; `ref()` reads the revision once so the ref names the pixels this
+ *   texture holds at that instant.
  *
  * @note
  * - This is the IMPORTED / SAMPLED side of an image: a pass reads it through `ImageInput::byTexture` (with an
@@ -108,6 +115,8 @@ class VN_GRAPHICS_API Texture : public Object {
      * @details
      * - THE REVISION IS READ ONCE, with the same acquire the backend's frame thread takes (see revision()): a caller
      *   that uploads the ref it was handed uploads exactly the pixels that ref names.
+     * - THREAD [ANY-THREAD VALUE]: the id is fixed at construction and the revision is one atomic acquire read, so
+     *   the frame thread may take the key while the content thread owns the texture's fill boundary.
      *
      * @return The ref of the values this texture holds now.
      */
@@ -173,6 +182,12 @@ class VN_GRAPHICS_API Texture : public Object {
      * would otherwise describe something other than what it is filled with — a state the backend could only
      * discover by uploading the wrong amount of data.
      *
+     * @details
+     * - THREAD [CONTENT THREAD]: belongs to the content thread, at a frame boundary (before `RenderEngine::frame()`
+     *   or inside a `FrameUpdate::onFrame()` callback); never while a frame uploading this texture is answering.
+     * - A fill replaces the layer's image pointer and then releases `revision()`, so a reader that acquires the new
+     *   revision sees the image written before the fill returned.
+     *
      * @param layer Layer index in `[0, layerCount())` (a cube's layers are its faces, in Face order).
      * @param image The image filling this layer, or null to clear the layer.
      * @throws std::out_of_range if @p layer is outside `[0, layerCount())`.
@@ -208,9 +223,11 @@ class VN_GRAPHICS_API Texture : public Object {
      * program's revision exists to prevent.
      *
      * @details
-     * - ATOMIC with an ACQUIRE read: the backend reads this on the frame's thread while the host fills the
-     *   texture, and a reader that observes a new revision has the pixels written before that fill returned.
-     *   Every fill stores with release (see setLayer).
+     * - ATOMIC with an ACQUIRE read: the backend reads this on the frame's thread after the content thread's fill
+     *   returned (the frame-boundary rule keeps the two from overlapping, see setLayer), and a reader that observes
+     *   a new revision has the pixels written before that fill returned. Every fill stores with release.
+     * - THREAD [ANY-THREAD VALUE]: the atomic counter is safe to read from any thread; it orders the fill's write
+     *   to a later reader, it does not make a concurrent `layer()` read or fill safe.
      *
      * @return Monotonic revision counter (starts at 0).
      */

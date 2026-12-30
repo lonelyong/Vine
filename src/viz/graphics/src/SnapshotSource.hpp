@@ -31,9 +31,10 @@ namespace detail
  * - ITS OWN MEMO, THE SAME RULE. A list is a pure function of (snapshot, view, mask), so two passes that draw the
  *   same view select once; the source owns one `DrawListMemo` instance keyed by the snapshot's `revision` (the scene
  *   owns its own instance for its content-thread queries).
- * - THREADS. The value is immutable and fixed at construction, so `collectDrawItems` takes NO lock on the read path;
- *   the memo belongs to the engine thread alone (`beginFrame` / `collectDrawItems`), and the snapshot pointer is read
- *   after the frame hand-over has published it.
+ * - THREADS. The value is immutable and fixed at construction, so `collectDrawItems` takes NO lock on the read path.
+ *   Its memo is single-threaded per source: one thread answers its views at a time - the engine thread in
+ *   EngineThread mode, the caller inline, and the caller of `prepare()` after it waited for the previous answer.
+ *   `beginFrame` opens the token on that same thread, and the snapshot pointer is fixed before publication.
  */
 class SnapshotSource final : public vn::graphics::DrawListSource
 {

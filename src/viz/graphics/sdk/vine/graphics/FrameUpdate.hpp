@@ -25,11 +25,12 @@ VN_GRAPHICS_NS_BEGIN
  *   object in that frame: the frame's id, what the previous frame cost, and the surface size in logical pixels with
  *   the ratio. It replaced "each object reads the clock itself" - one clock, and two overlays cannot disagree about
  *   which frame they are in.
- * - WHAT IT MAY TOUCH. Content and its own state, never a backend: it runs on the thread that builds the frame's
- *   content half, before any pass is described, and a publication it posts is what that frame draws (see
- *   `Scene::publish`). THREAD [CONTENT THREAD] / [BORROWED CALLBACK]: `onFrame` runs synchronously on the content
- *   thread with no engine lock held; it must write content, not drive `RenderEngine::frame()`, and must not destroy
- *   the object whose update is active or release the engine root's last owning handle.
+ * - WHAT IT MAY TOUCH. Content and its own state, never a backend: it runs on the content thread - the host thread
+ *   that owns the content and calls `RenderEngine::frame()` / `prepare()` (no dedicated content thread exists) -
+ *   before any pass is described, and a publication it posts is what that frame draws (see `Scene::publish`).
+ *   THREAD [CONTENT THREAD] / [BORROWED CALLBACK]: `onFrame` runs synchronously on that calling/content thread
+ *   with no engine lock held; it must write content, not drive `RenderEngine::frame()`, and must not destroy the
+ *   object whose update is active or release the engine root's last owning handle.
  *
  * @note
  * - A DECLARATION CANNOT CARRY ONE: this is an object interface, so an overlay is identified by identity (the

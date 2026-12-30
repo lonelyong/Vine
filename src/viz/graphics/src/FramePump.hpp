@@ -351,6 +351,10 @@ class FramePump {
      *   the mode untouched; #Build::Refusal::None means it was applied (or already was that mode).
      * - It USED to be a silent no-op, which made "I asked for a thread and did not get one" indistinguishable from "it
      *   is on a thread already" (`G4`: a verb that can fail says so, and the caller decides whether to report it).
+     * - A STOPPED RUNNER KEPT FOR ITS JOIN IS INLINE, NOT ENGINE-THREAD: the current mode is the runner's own
+     *   `accepting()` answer (see threaded), not "a runner object is stored". Asking for EngineThread while such a
+     *   stale runner is stored drains and joins it first, then starts the new thread; asking for Inline on one joins
+     *   it too, so an explicit Inline always leaves no stored runner.
      *
      * @param threaded Where the engine half runs.
      * @return #Build::Refusal::None when the mode is now @p threaded; otherwise why the entry was refused, unchanged.
@@ -366,6 +370,9 @@ class FramePump {
      *   `answeredPassCosts`), and that it is answered at all (`waitForFrame`). Publishing them from three calls let a
      *   host that polls WITHOUT waiting read one frame's picture beside the previous frame's numbers; they are
      *   published here, in that order, and the completion is the last (so a wait that returned sees all of it).
+     * - IT CLOSES THE FRAME EVEN WHEN THE COST COPY CANNOT ALLOCATE: the costs are copied before anything published
+     *   is touched and an allocation failure drops only the per-pass costs - the outcome, the answer and the phase
+     *   close still land, so `waitForFrame` and pass-table changes cannot be stranded behind an answered frame.
      * - ONE PUBLICATION MOMENT, TWO SEQUENTIAL STEPS (`G1` / `G4`): the answer, its costs and the packed present word
      *   land under `mutex_`; the present word is stored after the answer so a reader that observes a new
      *   `presentRecord()` frame and then reads `frameResult()` / `presentedCamera()` acquires `mutex_` and sees the
@@ -430,6 +437,18 @@ class FramePump {
     /// is about the caller, and the flag above says nothing about it. Same idiom as `FrameGate`'s entry stack, built
     /// without a lock and without an `atomic<std::thread::id>` (whose generic implementation may spin).
     inline static thread_local const FramePump* s_building_{ nullptr };
+    /**
+     * @brief Claims the interval and waits for the previous answer, then numbers the frame value when @p number_frame.
+     *
+     * @details
+     * - ONE ENTRY BODY FOR `claimFrame` AND `beginFrame`: the refusal, the claim and the wait for the previous answer
+     *   stay in one order, and numbering is the only difference (`Build::number` for the caller that decides later).
+     *
+     * @param number_frame Whether this entry numbers the frame value and consumes a frame id now.
+     * @return The build owning the interval, or an empty build with its refusal.
+     */
+    [[nodiscard]] Build enterFrame(bool number_frame);
+
     /**
      * @brief Takes the interval for the calling thread without waiting; false when this thread or another already holds it.
      */

@@ -130,9 +130,10 @@ class VN_GRAPHICS_API ShaderProgramDescription final {
  *   slots and pass-level inputs are layered on later (see .ai/design/graphics-rendering.md).
  * - A Geometry whose program() is null uses the session's default content program (material driven) -
  *   zero regression.
- * - THREAD [CONTENT THREAD] (default): stage/name edits belong to the owning content thread. `description()` /
- *   `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]`: the per-revision value is built/read under its cache
- *   lock, so several threads may describe one program and get the same immutable value (C22).
+ * - THREAD [CONTENT THREAD] (default): stage/name edits and live reads belong to the owning content thread.
+ *   `description()` / `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]`: the per-revision value is
+ *   built/read under its cache lock, so several threads may describe one program and get the same immutable value
+ *   (C22).
  */
 class VN_GRAPHICS_API ShaderProgram : public Object {
     VN_OBJECT_META_DECL;

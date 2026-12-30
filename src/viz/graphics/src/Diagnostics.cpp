@@ -46,23 +46,25 @@ void DiagnosticsState::report(const vn::graphics::RenderDiagnostic& diagnostic)
         }
     }
 
-    vn::graphics::DiagnosticSink sink;
-    {
-        const std::lock_guard<std::mutex> lock(sink_mutex_);
-        sink = sink_;
-    }
-    if (sink) {
-        // A SINK THAT THROWS IS THE HOST'S ERROR, NOT THE FRAMEWORK'S FAILURE. Every path in this module reports
-        // through here - a frame's own failure answer, a pass that skipped its content, a backend's refusal - and an
-        // exception out of the callback would travel back through whichever of them was running: it would cost a
-        // frame its answer (design 2.12, "a frame is always answered") and, on a frame thread, reach the thread
-        // function. The report has already been counted above, so what is lost is only the host's own observation of
-        // its own bug - and it cannot be reported through the route that just threw.
-        try {
+    // A SINK THAT THROWS - OR A COPY OF THE SINK THAT CANNOT ALLOCATE - IS THE HOST'S ERROR, NOT THE FRAMEWORK'S
+    // FAILURE. Every path in this module reports through here - a frame's own failure answer, a pass that skipped
+    // its content, a backend's refusal - and an exception out of the callback (or copying the callable) would
+    // travel back through whichever of them was running: it would cost a frame its answer (design 2.12, "a frame
+    // is always answered") and, on a frame thread, reach the thread function. The report has already been counted
+    // above, so what is lost is only the host's own observation of its own bug - and it cannot be reported through
+    // the route that just threw. The lock is released before the sink runs, so a re-entrant report or sink
+    // replacement cannot deadlock a callback that observes the route.
+    try {
+        vn::graphics::DiagnosticSink sink;
+        {
+            const std::lock_guard<std::mutex> lock(sink_mutex_);
+            sink = sink_;
+        }
+        if (sink) {
             sink(diagnostic);
         }
-        catch (...) {
-        }
+    }
+    catch (...) {
     }
 }
 

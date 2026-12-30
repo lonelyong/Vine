@@ -688,6 +688,37 @@ TEST(FramePumpTest, AStopAskedFromTheFrameThreadLeavesAnInlinePump)
 }
 
 /*
+ * @brief A stopped runner kept for its join does not mask a later thread switch.
+ *
+ * `threaded()` already answers false for that runner (see the case above), but `setThreaded` used to compare against
+ * "a runner object is stored" and answered Applied without creating one - the mode asked for was silently not
+ * applied. The mode decision now reads the runner's own answer, drains the stale runner and starts a new thread.
+ */
+TEST(FramePumpTest, AStoppedRunnerKeptForItsJoinDoesNotMaskALaterThreadSwitch)
+{
+    FramePump pump;
+    ASSERT_EQ(pump.setThreaded(true), FramePump::Build::Refusal::None);
+    std::promise<void> stopped;
+    std::future<void>  stopped_future = stopped.get_future();
+    pump.submit([&]() {
+        pump.stop();
+        stopped.set_value();
+    });
+    ASSERT_EQ(stopped_future.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    pump.waitIdle();
+    ASSERT_FALSE(pump.threaded());
+
+    EXPECT_EQ(pump.setThreaded(true), FramePump::Build::Refusal::None);
+    EXPECT_TRUE(pump.threaded()) << "the stopped runner is inline, so EngineThread starts a real thread";
+    std::atomic<bool> on_engine_thread{ false };
+    pump.submit([&]() { on_engine_thread = pump.onEngineThread(); });
+    pump.waitIdle();
+    EXPECT_TRUE(on_engine_thread.load()) << "the job ran on the new engine thread";
+    pump.stop();
+    EXPECT_FALSE(pump.threaded());
+}
+
+/*
  * @brief A number the pump has handed out is PENDING until that frame is answered - not "not answered, so false".
  *
  * The wait used to ride the runner's "nothing in flight" signal, which is already quiet while the content half builds

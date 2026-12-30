@@ -4,7 +4,7 @@
 > "an immutable snapshot produced by one publication" and "two atomic revisions". The history (why it used to be that way, which option was rejected) is in
 > `../decisions/ADR-2026-11-12-adopt-graphics-next.md`, `../decisions/ADR-2026-11-12-snapshot-takes-over-collection.md`
 > and git history; the `C1–C15` and `N1–N14` entries that only served the deleted mechanism are retired, and their numbers are not reused (see §5.1, §5.3).
-> **Last verified**: 2026-12-25
+> **Last verified**: 2026-12-30
 > **Scope**: who owns what of one frame's work on each of the two threads — what the content side and the engine side own, which values may cross the seam, who owns the surface and the swap chain,
 > where parallelism sits, and how shutdown finishes.
 > **Excludes** appfw's general async (`appfw-startup-phases.md`, `async-design.md`) and the Vulkan synchronisation details (`vk-backend.md`).
@@ -57,11 +57,14 @@ There is exactly one answer to "when does this copy expire": the publication val
 ### 2.1 Two worlds, one writer each
 
 - **What it is**: the **content world** = `Scene` / `Node` / `Geometry` / `Buffer` / `Program` / `Material` / `Texture` / `Camera`,
-  written only by the content thread; the **engine world** = the snapshot's `SnapshotSource`, the fact tables, the residency tables (`ResidencyClaims`
+  read and written only by the content thread (a role: the host thread that owns the content and calls `frame()` / `prepare()`,
+  with no thread object of its own — see §2.23); the **engine world** = the snapshot's `SnapshotSource`, the fact tables, the residency tables (`ResidencyClaims`
   and the backend's content caches: streams, images, materials, compiled pipelines), the recorded command stream and the swap chain, written only by the engine thread.
 - **Why**: two writers sharing one mutable graph can only rely on locks — locks enter every read path and conflict directly with "zero allocation in the steady state" (`G1` / `G10`).
   One writer each plus a value channel is the only shape that keeps both sides lock-free.
-- **Boundary**: the only cross-seam reads are "the published immutable value" (§2.2) and the values snapshotted with the pass (§2.14). The engine side **does not read** any mutable field of a content object.
+- **Boundary**: the only cross-seam reads are "the published immutable value" (§2.2), the locked description getters (§2.14 / C22) and the live `Buffer` / `Texture`
+  bytes the engine half uploads under the frame-boundary write rule (§2.4). The engine side **does not read** any other mutable field of a content object, and another
+  thread reading live content from the host side (not only writing it) is out of contract as well.
 
 ### 2.2 The only cross-thread payload: the immutable snapshot one publication produces
 
@@ -731,9 +734,11 @@ only when it differs from that default, waits, or refuses/serializes. The labels
   only as the owning table documents.
 - `ANY-THREAD WAIT` - callable from any thread; may block on a documented condition (a frame answer or the interval
   going quiet), and returns immediately when the caller is the thread that would satisfy its own wait, as specified.
-- `CONTENT THREAD` - belongs to the single content/UI thread; not concurrent with a frame build, another
-  content-thread call, or a lifecycle verb; values another thread needs cross only as immutable publications or
-  copied snapshots.
+- `CONTENT THREAD` - belongs to the single content/UI thread, a role rather than a thread this module creates or
+  checks: the host thread that owns the content and calls `frame()` / `prepare()` (the GUI thread in the usual
+  host). It is not concurrent with a frame build, another content-thread call, or a lifecycle verb; **both reads
+  and writes** of live content belong to it; values another thread needs cross only as immutable publications,
+  locked descriptions or copied snapshots.
 - `INTERVAL ENTRY` - a frame/lifecycle/pass-table verb that claims the frame interval (or the build lease); its doc
   says whether another host thread waits or gets a refusal, what the reentrant refusal is, and that a refusal changes
   nothing.
@@ -744,25 +749,41 @@ only when it differs from that default, waits, or refuses/serializes. The labels
 
 **Threads**
 
+- There is **no dedicated content thread**: `CONTENT THREAD` names a role, not a thread object, a TLS identity or a
+  checked owner. The host thread that owns the content and calls `frame()` / `prepare()` (the GUI thread in the
+  usual host) is the content thread; one host thread drives a frame at a time, and another host thread may drive
+  the next turn once the interval is free (T39), provided every content access is serialized with it. The content
+  half is always the calling thread; only the engine half can move to the engine thread.
 - Content thread owns `Scene` (and its nodes/lights/publisher state), `Geometry`/`Material`/`ShaderProgram`/`Camera`,
   `RenderPass` nodes and their execution facts, `SceneView`, `PassChain`, resize steps, and `RenderArea` (presentation,
   size, target binding). `frame()`'s content half (hooks, publication, target/size capture, `compileFrame`) runs on
   the thread that calls `frame()` / `prepare()`; one frame in flight.
+- Live content is **not safe to read from another thread either**: `Scene` / `Node` / `Geometry` / `Material` /
+  `Camera` / `RenderPass` nodes / `RenderArea` / `SceneView` / `PassChain` have no internal lock, so a second thread
+  reading them races the content thread's edits exactly as writing them does. The cross-thread content-side reads
+  are only the immutable `SceneSnapshotRef`, the `ANY-THREAD LOCKED` description getters (`Geometry::description`,
+  `Material::description` / `MaterialInstance::description`, `ShaderProgram::description` and their
+  `cachedDescription`), and the atomic `Buffer::revision` / `Texture::revision` counters. The frame engine half also
+  reads live `Buffer` / `Texture` bytes during upload; that read is safe only because the content thread keeps byte
+  edits to the frame boundary and does not touch them while a frame answers (§2.4 / C30).
 - Engine thread owns the frame engine half (`expandFrameValue` / `applyFrameSize` / `executeFrame` / present) and its
-  driver and applied-size state; it never calls content or UI and never reads the area's mutable fields.
+  driver and applied-size state; it never calls content or UI and never reads the area's mutable fields. Collection
+  (`expandPass` → `collectDrawItems`) is part of this half: it reads the immutable publication, never the live tree.
 - Any-thread values (`ANY-THREAD VALUE` / `ANY-THREAD LOCKED` / `ANY-THREAD WAIT`): immutable `SceneSnapshotRef`
   publications, `waitForFrame` (`ANY-THREAD WAIT`), `presentRecord`, `frameResult`, `presentedCamera`, `frameReport`,
   `frameTable`, composition snapshots (`device`, `capabilities`, `defaultContentProgram`), the locked output table
   (`publish` / `unpublish` / `resolve` / `transientTarget` / `transientTargetCount`) and atomic diagnostic counts /
-  sink installation. `frameDescription()` is an `HOST SERIALIZED` read of the frame value (wait for the answer before
-  reading it from another thread); `frameContext()` / `areaWidth()` / `areaHeight()` are `CONTENT THREAD` reads.
-  `RenderPass` accessors are `CONTENT THREAD` state: the table getters lock the row list and return a borrowed node,
-  not a snapshot of the node's declaration/execution fields.
+  sink installation. These are **published values of the last answered frame**: they are snapshots that may lag
+  the content by one frame (N15), and paired reads are correlated by their frame id. `frameDescription()` is an
+  `HOST SERIALIZED` read of the frame value (wait for the answer before reading it from another thread);
+  `frameContext()` / `areaWidth()` / `areaHeight()` are `CONTENT THREAD` reads. `RenderPass` accessors are
+  `CONTENT THREAD` state (reads too): the table getters lock the row list and return a borrowed node, not a
+  snapshot of the node's declaration/execution fields.
 - `Scene::setContentFrame` / `invalidateContent` / `collectDrawItems` and `SceneView` / `PassChain` / `RenderArea`
-  edits are content-thread operations; sharing one Scene between engines on different threads requires the owner to
-  serialise them (the published snapshot is immutable and may cross; live editing may not). Lifecycle verbs
-  (`initialize` / `setDevice` / `shutdown`) may move to another host thread only while the content thread is idle;
-  the interval orders frames, not UI edits.
+  edits and reads are content-thread operations; sharing one Scene between engines on different threads requires
+  the owner to serialise them (the published snapshot is immutable and may cross; live editing or reading may
+  not). Lifecycle verbs (`initialize` / `setDevice` / `shutdown`) may move to another host thread only while the
+  content thread is idle; the interval orders frames, not UI edits.
 
 **Diagnostics and errors**
 
@@ -860,7 +881,10 @@ DiagnosticsState::sink_mutex_  leaf: copied out and dropped before the callback
 ```
 
   `publishAnswer` used to hold `mutex_` while taking `phase_mutex_`; it now closes the phase before publishing
-  `completed_` (2.12), so the answer lock is a leaf. No path takes `state_mutex_` and then `phase_mutex_`; no path
+  `completed_` (2.12), so the answer lock is a leaf. Its only allocation (copying the per-pass costs) runs before
+  the answer state is touched and a failure drops only the costs, so a frame is still answered and the phase still
+  opens; the diagnostic report path counts first and swallows both a sink copy failure and a sink throw. No path
+  takes `state_mutex_` and then `phase_mutex_`; no path
   takes `table_mutex_` and then `phase_mutex_`; `FrameRunner` never calls back into the engine under its own lock.
   No engine-layer lock is held across a host callback, and no lock is held across a device call except
   `frameReport()`'s published-books read under `state_mutex_`: that read runs no callback and takes only the
@@ -870,7 +894,7 @@ DiagnosticsState::sink_mutex_  leaf: copied out and dropped before the callback
 
 | Wait | Waiter | Completion | Self-wait / bound |
 |---|---|---|---|
-| `waitForFrame(number, timeout)` | any host thread | `publishAnswer` stores `completed_`; engine-half exceptions are turned into a `Failed` answer (`answerEngineHalf`) and sink throws are swallowed | returns false at once for a self-build/answer thread or an unknown number; timeout bounds the caller |
+| `waitForFrame(number, timeout)` | any host thread | `publishAnswer` stores `completed_`; engine-half exceptions are turned into a `Failed` answer (`answerEngineHalf`), sink copy/throws are swallowed, and a failed pass-cost copy drops only the costs so the answer still lands | returns false at once for a self-build/answer thread or an unknown number; timeout bounds the caller |
 | `waitBetweenFrames()` / `PlanWait::Wait` / `beginLifecycle` | host/content thread | `releaseInterval`, `publishAnswer`, or `stop` closes the phase and notifies `interval_cv_` | returns immediately to the interval's own thread; no timeout by design (a frame body that never returns holds it) |
 | `prepare` / `beginFrame` / `claimFrame` `waitIdle` | host/content thread | runner clears `has_request` after the job returns, including a job that threw | returns immediately on the runner thread; runner state is shared so a stopped loop cannot strand a waiter |
 | `FrameRunner::stop` join | non-frame stopper | loop leaves after the job in flight; one joiner publishes Stopped and wakes other stoppers | frame-thread stop only asks the loop to leave and leaves the join to another thread; frame-thread jobs never wait on themselves |

@@ -866,16 +866,22 @@ void RenderEngine::reportEngineHalfFailure(detail::EngineFrame& frame, const cha
 {
     // ONE REPORT, THEN A DEFINITE OUTCOME. Severity is Error: unlike the wiring problems this route usually carries,
     // this frame drew nothing at all - and a host that only counted warnings would never learn why its picture stopped.
-    RenderDiagnostic diagnostic =
-        detail::engineProblem(u8"engine.frame.failed",
-                              DiagnosticCategory::SubmissionFailed,
-                              vn::format(u8"the frame's engine half threw, so the frame was not drawn: {}", what),
-                              vn::format(u8"frame {}", frame.number));
-    diagnostic.severity = DiagnosticSeverity::Error;
-    // THE REPORT CANNOT COST THE FRAME ITS ANSWER: `Diagnostics::report` counts first and never propagates a sink's
-    // exception (see its comment), so the publication below runs even when the host's callback throws. That is the
+    //
+    // THE REPORT CANNOT COST THE FRAME ITS ANSWER: building the diagnostic allocates, and `Diagnostics::report`
+    // counts first and never propagates a sink's exception (see its comment), so the formatting is contained here
+    // too and the publication below runs even under allocation failure or a throwing host sink. That is the
     // "a frame is always answered" guarantee of `answerEngineHalf`, and it holds for every report site, not this one.
-    diagnostics_.report(diagnostic);
+    try {
+        RenderDiagnostic diagnostic =
+            detail::engineProblem(u8"engine.frame.failed",
+                                  DiagnosticCategory::SubmissionFailed,
+                                  vn::format(u8"the frame's engine half threw, so the frame was not drawn: {}", what),
+                                  vn::format(u8"frame {}", frame.number));
+        diagnostic.severity = DiagnosticSeverity::Error;
+        diagnostics_.report(diagnostic);
+    }
+    catch (...) {
+    }
 
     frame.outcome = PresentOutcome::Failed;
     publishFrameAnswer(frame);

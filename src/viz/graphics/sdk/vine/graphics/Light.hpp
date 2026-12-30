@@ -97,6 +97,7 @@ inline constexpr double kMaxSpotConeDegrees = 90.0;
  *   keeps one of these as its storage and `Light::value()` returns a copy, so the value a frame carries and the
  *   values a light states cannot drift. `type` is the ONE answer to which of direction / position are meaningful
  *   (see lightTypeHasDirection / lightTypeHasPosition), so no second flag can contradict it.
+ * - THREAD [ANY-THREAD VALUE]: plain values, immutable once constructed and copied.
  */
 struct VN_GRAPHICS_API LightValue {
     LightId         id{};                                    // The light's identity (null when the value names no light).
@@ -126,6 +127,8 @@ struct VN_GRAPHICS_API LightValue {
  * - SHADOWS: a directional caster gets a depth pass with an orthographic light camera, a spot caster one with a
  *   perspective camera taken from its cone; a POINT caster has none yet (it needs six faces of one shadow - see
  *   backlog S6), so `setCastShadow` on a point light has no effect today and the host's diagnostic channel says so.
+ * - THREAD [CONTENT THREAD] (default): light edits and live reads belong to the content thread that owns the
+ *   scene; the value another thread reads is the `LightValue` copy carried in the published frame value.
  */
 class VN_GRAPHICS_API Light {
     VN_DISABLE_COPY_MOVE(Light);

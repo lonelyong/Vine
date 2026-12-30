@@ -38,6 +38,10 @@ using vn::math::Vec3d;
  *   projection is rebuilt per call (an orthographic one ignores the aspect, because its window already
  *   carries a shape).
  *
+ * - THREAD [CONTENT THREAD] (default): camera edits and live reads belong to the content thread that owns the
+ *   view or pass (the thread driving `RenderEngine::frame()` / `prepare()`); the value another thread reads is
+ *   the `CameraSnapshot` copied into a `View` or a published frame result.
+ *
  * @note
  * - projectionMatrix() is the CPU-side matrix: a right-handed view looking down -Z with clip space z in
  *   [-1, 1] (the classic OpenGL range). A backend may render under another convention - reverse-Z with

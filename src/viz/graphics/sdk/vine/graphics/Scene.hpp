@@ -106,12 +106,14 @@ struct VN_GRAPHICS_API ScenePublishResult {
  *   that is still attached elsewhere, and a root attached elsewhere afterwards takes the scene out of the
  *   picture (see setRoot).
  * - THREAD [CONTENT THREAD] (default): a Scene, its nodes/lights, and its derived publisher state (edit batch,
- *   publication cache, per-view memo, content frame token) belong to ONE content thread. Editing, `publish()`,
- *   `collectDrawItems()`, `boundingBox()` and `setContentFrame()` / `invalidateContent()` all run there. Only the
- *   immutable `SceneSnapshotRef` produced by `publish()` may cross threads; two engines drawing the same scene need
- *   its content published by that owner, and concurrent edits or frame announcements on one Scene are out of
- *   contract. (`Scene::setContentFrame` is announced by the engine's content half under the pass-table lock, on the
- *   thread that drives frames.)
+ *   publication cache, per-view memo, content frame token) belong to ONE content thread - the role of the host
+ *   thread that owns the scene and calls `RenderEngine::frame()` / `prepare()` (no dedicated thread exists).
+ *   Editing AND reading the live tree (`boundingBox()`, `collectDrawItems()`, node/field getters), `publish()`,
+ *   `setContentFrame()` and `invalidateContent()` all run there; another thread reading live content races the
+ *   content thread's edits just as writing it does. Only the immutable `SceneSnapshotRef` produced by `publish()`
+ *   may cross threads; two engines drawing the same scene need its content published by that owner, and concurrent
+ *   edits, reads or frame announcements on one Scene are out of contract. (`Scene::setContentFrame` is announced by
+ *   the engine's content half under the pass-table lock, on the thread that drives frames.)
  */
 class VN_GRAPHICS_API Scene : public Object {
     VN_OBJECT_META_DECL;

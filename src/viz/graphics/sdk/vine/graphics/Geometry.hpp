@@ -404,6 +404,10 @@ class VN_GRAPHICS_API GeometryDescription final {
  *   (Node::worldMatrix()) positions the data in world space; its world box is the bound of the location-0
  *   positions through that chain.
  * - Visibility / opacity are Node's (the fold rules are the base class's).
+ * - THREAD [CONTENT THREAD] (default): shape edits and live shape reads (channels, primitives, bounds) belong to
+ *   the content thread that owns the scene. The cross-thread read faces are `description()` and
+ *   `cachedDescription()`, both `THREAD [ANY-THREAD LOCKED]` through the description cache (C22); shape edits
+ *   remain content-thread acts.
  */
 class VN_GRAPHICS_API Geometry : public Node {
     VN_OBJECT_META_DECL;

@@ -77,6 +77,9 @@ struct NodeCacheStats
  *   removeChild, the geometry setters) calls invalidateBounds(), and a node whose placement or extent is
  *   computed OUTSIDE those paths must call it too. A node that answers only in world space (an overridden boundingBox()) is left uncached - its
  *   ancestors compute from scratch, which is always sound (see subtreeBounds).
+ * - THREAD [CONTENT THREAD] (default): node edits, the derived bounds/layer caches and every query belong to the
+ *   content thread that owns the scene; a live node is not safe to read from another thread either, and a
+ *   published `SceneSnapshotRef` is what a frame on another thread reads instead.
  */
 class VN_GRAPHICS_API Node : public Object {
     VN_OBJECT_META_DECL;

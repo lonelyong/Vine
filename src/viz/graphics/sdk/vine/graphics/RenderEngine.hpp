@@ -189,10 +189,12 @@ struct VN_GRAPHICS_API FrameThreadingOutcome {
  *
  * @details
  * - Inline (the default): both halves run inside frame(), on the calling thread - the behaviour every existing host and
- *   test has, and the one that needs no thread at all.
- * - EngineThread: frame() builds the content half here and hands the engine half (the expansion, the execute/present
- *   call) to a thread this engine owns. frame() then returns Submitted, the picture follows one frame later, and
- *   waitForFrame(n) is how a host asks "is frame n on screen yet" (screenshot, benchmark, shutdown).
+ *   test has, and the one that needs no thread at all. That calling thread is the content thread for the frame.
+ * - EngineThread: frame() builds the content half here (hooks, publication, compile/describe and binding each draw to
+ *   its immutable publication) and hands the engine half - the expansion, which includes collecting each view's draw
+ *   list from that publication, and the execute/present call - to a thread this engine owns. frame() then returns
+ *   Submitted, the picture follows one frame later, and waitForFrame(n) is how a host asks "is frame n on screen
+ *   yet" (screenshot, benchmark, shutdown).
  */
 enum class FrameThreading : std::uint8_t
 {
@@ -231,17 +233,29 @@ enum class FrameThreading : std::uint8_t
  *   `outputs`, `diagnostics`, `createArea`) take `self` because they mint a `wptr` observer (C6: a handle is made
  *   from a handle); an engine that is gone makes those handles answer "gone" instead of reaching into freed memory.
  * - THREAD [HOST SERIALIZED] (default): unless an entry carries its own `THREAD` bullet, the verb belongs to
- *   the host/content thread and is not called concurrently with a frame build/answer or a lifecycle verb.
+ *   the content thread and is not called concurrently with a frame build/answer or a lifecycle verb.
+ * - THERE IS NO DEDICATED CONTENT THREAD: "content thread" is a role, not a thread this module creates or checks.
+ *   The host thread that owns the content and calls `frame()` / `prepare()` (the GUI thread in the usual host) is
+ *   the content thread; one host thread drives a frame at a time, and another may take the next turn once the
+ *   interval is free, provided every content access is serialized with it.
+ * - LIVE CONTENT IS NOT CROSS-THREAD READABLE: `Scene`, `Node`, `Geometry`, `Material`, `Camera`, `RenderPass`
+ *   nodes, `RenderArea`, `SceneView`, `PassChain` and live `Buffer` / `Texture` bytes belong to the content thread
+ *   for WRITES AND READS alike - a handle returned by `pass` / `passFor` does not make its node safe to read beside
+ *   a compile, a plan edit or a content edit. The exceptions that cross threads are only the immutable
+ *   `SceneSnapshotRef`, the locked `description()` / `cachedDescription()` getters of content objects, the atomic
+ *   `Buffer::revision` / `Texture::revision` counters, and the engine half's upload read of live `Buffer` /
+ *   `Texture` bytes (safe because the content thread edits those bytes only at the frame boundary, before `frame()`
+ *   or inside a `FrameUpdate::onFrame()` callback, never while a frame is answering).
  * - THREAD READS: the PUBLISHED ANSWER getters (`presentRecord`, `frameResult`, `presentedCamera`, `frameTable`),
  *   `frameReport` (the backend's published frame books), the atomic diagnostic counts / sink installation, the
- *   composition snapshots (`device`, `capabilities`, `defaultContentProgram`) and the locked output verbs (`resolve`,
- *   `transientTarget`, `transientTargetCount`, `publish`, `unpublish`) are readable from any thread at any time.
- *   `frameDescription()` is not one of them: it reads the one frame value the building/answering thread fills.
- *   `RenderPass` nodes (`declaration`, `renderTarget`, `drawSize`, `sourceTarget`, ...), `Scene` and content objects
- *   are CONTENT-THREAD state: a handle returned by `pass` / `passFor` does not make its node safe to read beside a
- *   compile or a plan edit. Lifecycle verbs (`setDevice`, `initialize`, `shutdown`, `setFrameThreading`) enter the
- *   frame interval; the other mutators (`setDefaultContentProgram`, `bindSnapshot`, `unbindSnapshot`) run on the
- *   host/content thread and are not concurrent with a device swap.
+ *   composition snapshots (`device`, `capabilities`, `defaultContentProgram`) and the locked output verbs
+ *   (`resolve`, `transientTarget`, `transientTargetCount`, `publish`, `unpublish`) are readable from any thread at
+ *   any time. They are snapshots of the last ANSWERED frame: they may lag the content by one frame, and paired
+ *   reads are correlated by their frame id. `frameDescription()` is not one of them: it reads the one frame value
+ *   the building/answering thread fills, so wait for the answer before reading it from another thread. Lifecycle
+ *   verbs (`setDevice`, `initialize`, `shutdown`, `setFrameThreading`) enter the frame interval; the other mutators
+ *   (`setDefaultContentProgram`, `bindSnapshot`, `unbindSnapshot`) run on the content thread and are not concurrent
+ *   with a device swap.
  */
 class VN_GRAPHICS_API RenderEngine {
 
@@ -312,7 +326,9 @@ class VN_GRAPHICS_API RenderEngine {
      *
      * @details
      * - THREAD [INTERVAL ENTRY]: waits for the frame in flight from another host thread and holds the interval across the swap; from the interval holder it
-     *   is refused with `engine.device.refused_from_frame`, changing nothing.
+     *   is refused with `engine.device.refused_from_frame`, changing nothing. The frame interval orders frames, not
+     *   content edits: a call moved to another host thread is safe only while the content thread is idle (the host
+     *   serializes it with every content access, the same rule `graphics-threading.md` 2.23 states).
      * - SHARED OWNERSHIP, BORROWED LIFECYCLE AUTHORITY: the engine takes an intrusive reference, so the device
      *   cannot die while this engine still uses it, but it never brings the device up or takes it down - the party
      *   that created the device owns initialize()/shutdown() (see RenderDevice::initialize). That split is what
@@ -484,7 +500,9 @@ class VN_GRAPHICS_API RenderEngine {
      *
      * @details
      * - THREAD [INTERVAL ENTRY]: waits for the frame in flight from another host thread and attaches under the interval; from the interval holder it
-     *   returns false, reports `engine.initialize.refused_from_frame` once per episode, and changes nothing.
+     *   returns false, reports `engine.initialize.refused_from_frame` once per episode, and changes nothing. A call
+     *   moved to another host thread is safe only while the content thread is idle (the interval orders frames, not
+     *   content edits).
      * - The DEVICE IS NOT INITIALIZED HERE. It belongs to its creator (see RenderDevice::initialize), which brings it
      *   up (and follows a re-announced window) before this call; an engine that brought it up would tear a shared
      *   device down under whoever else is drawing through it.
@@ -511,7 +529,8 @@ class VN_GRAPHICS_API RenderEngine {
      * @details
      * - THREAD [INTERVAL ENTRY]: waits for an answered frame and joins while holding the lease; another thread mid-build is refused
      *   (`engine.shutdown.refused_in_flight`), the interval holder is refused (`refused_from_frame`), and nothing is torn down on
-     *   refusal.
+     *   refusal. A call moved to another host thread is safe only while the content thread is idle (the interval
+     *   orders frames, not content edits).
      * - THE DEVICE IS NOT SHUT DOWN: it is borrowed (see setDevice), and another engine may still be driving it. Its
      *   creator releases it - a host that also owns the device calls RenderDevice::shutdown() itself.
      * - The area's target is unbound FIRST, because it is one of the device's objects (see
@@ -635,12 +654,14 @@ class VN_GRAPHICS_API RenderEngine {
      *   animates measures its own time (an overlay's own wall clock, or a host that calls FrameUpdate::onFrame()
      *   before frame()), which is what the one `dt` a host had to hand over used to be - a number nothing in the
      *   frame read.
-     * - ONE THREAD DRIVES THE FRAMES, AND A SECOND ONE IS REFUSED (`G4`): this verb and prepare() build the content
-     *   half where they are called, so one host thread calls them in sequence - never two at once. Both entries that
-     *   cannot be resolved by waiting arrive as VALUES instead of a race: a call from the thread that already holds
-     *   the interval (a hook or a diagnostic sink driving the same engine, see setFrameThreading) is
-     *   EngineNotReadyReason::Reentrant, and one from ANOTHER host thread is EngineNotReadyReason::Concurrent.
-     *   Nothing is queued - a second frame is not this design's pipeline (`graphics-threading.md` 2.17).
+     * - ONE THREAD AT A TIME DRIVES THE FRAMES, AND A SECOND ONE IS REFUSED (`G4`): this verb and prepare() build the
+     *   content half where they are called, so the calling thread is the content thread for that frame; a host may
+     *   drive the next turn from another thread once the interval is free, provided every content access is
+     *   serialized with it, but two calls never overlap. Both entries that cannot be resolved by waiting arrive as
+     *   VALUES instead of a race: a call from the thread that already holds the interval (a hook or a diagnostic
+     *   sink driving the same engine, see setFrameThreading) is EngineNotReadyReason::Reentrant, and one from
+     *   ANOTHER host thread is EngineNotReadyReason::Concurrent. Nothing is queued - a second frame is not this
+     *   design's pipeline (`graphics-threading.md` 2.17).
      * - LIFETIME (`graphics-threading.md` 2.21 / C26): the caller keeps this engine alive for the frame. In
      *   EngineThread mode a submitted frame's engine half runs on this engine's own thread; the host may release its
      *   last owning handle on any OTHER thread, and the destructor waits for the frame to be answered and joins the
@@ -668,8 +689,9 @@ class VN_GRAPHICS_API RenderEngine {
      *   previous frame is answered, and before the frame's content half reads declarations or publications; edits and
      *   the matching `Scene::publish` / `SceneView::publishContent` therefore belong to THIS frame.
      * - WORK FROM OTHER THREADS IS DELEGATED HERE: worker threads do not mutate scene, buffer or texture content
-     *   directly. They hand requests to the content thread, which drains them here (the previous frame's engine half
-     *   is already finished, so no in-flight reader touches live bytes while the callback edits).
+     *   directly. They hand requests to the content thread - the caller of `frame()` / `prepare()`, the GUI thread
+     *   in the usual host - which drains them here (the previous frame's engine half is already finished, so no
+     *   in-flight reader touches live bytes while the callback edits).
      * - PUBLICATION IS THE CALLBACK'S: content edits become this frame's picture only when published before
      *   `onFrame` returns (see `Scene::publish` / `SceneView::publishContent`). `prepare()` does not run frame updates.
      * - ORDER AND LIFETIME: callbacks run in registration order, and one frame runs the list as it stood at its

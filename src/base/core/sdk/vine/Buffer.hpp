@@ -185,6 +185,8 @@ class Buffer {
      *   plain memory.
      * - Reading the bytes BEFORE observing a new revision is not made safe by this: the revision is what says
      *   "these are the new bytes".
+     * - The counter is safe to read from any thread; the bytes are not (see `Edit`): it orders a write that
+     *   returned to a later reader, and does not make a concurrent read or write safe.
      *
      * @return Monotonic revision counter (starts at 0).
      */
@@ -209,13 +211,18 @@ class Buffer {
      *   mutation (a growth reallocates); take what you need and finish inside the scope.
      *
      * @warning
-     * - Not thread-safe: another thread writing at the same time is a data race, with or without this scope.
-     * - A FRAME MAY READ THESE BYTES ON ANOTHER THREAD (`Buffer` is what the renderer uploads from), and the timing is
-     *   the WRITER's: rewriting the same elements and announcing is safe (the revision orders it), while GROWING or
-     *   REPLACING the storage moves the elements and must not happen while a frame that reads this buffer is in
-     *   flight - grow between frames, or hand over a new buffer object (a new identity). The class holds no lock on
-     *   purpose: one writer owns the bytes, and a value type that locked for it would charge every single-threaded
-     *   producer for a policy only a streaming host needs (see `.ai/decisions/ADR-2026-11-26-buffer-bytes-are-caller-managed.md`).
+     * - Not thread-safe: one writer owns the bytes. Another thread writing at the same time is a data race, with or
+     *   without this scope, and so is a reader touching the elements while this scope is active.
+     * - BYTE EDITS ARE CONTENT-THREAD, FRAME-BOUNDARY OPERATIONS (`.ai/design/graphics-threading.md` 2.4 / C30): the
+     *   thread that owns the content opens this scope directly before `RenderEngine::frame()` or inside a
+     *   `FrameUpdate::onFrame()` callback (after the previous frame is answered and before the next one is built).
+     *   Other threads hand their edits to that thread; they never write a buffer directly. A frame uploads these
+     *   bytes on its engine thread, and the revision pair orders the bytes a later frame reads (`release` here,
+     *   `acquire` in `revision()`), not a write concurrent with that read.
+     * - GROWING OR REPLACING THE STORAGE moves the elements, so it must happen at the same frame boundary too - or
+     *   hand over a new buffer object (a new identity). The class holds no lock on purpose: one writer owns the
+     *   bytes, and a value type that locked for it would charge every single-threaded producer for a policy only a
+     *   streaming host needs (see `.ai/decisions/ADR-2026-11-26-buffer-bytes-are-caller-managed.md`).
      */
     class Edit {
       public:

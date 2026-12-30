@@ -37,8 +37,8 @@ VN_GRAPHICS_NS_BEGIN
  *   revision moved (R1), so reading a resolved instance every frame costs two number comparisons.
  * - Transparency follows the resolved value: an instance that overrides the alpha mode to `Blend` is sorted as
  *   blended even when its asset is opaque (`resolved().alpha_mode`).
- * - THREAD [CONTENT THREAD] (default): instance setters belong to the owning content thread; `description()` /
- *   `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]` through the description cache (C22).
+ * - THREAD [CONTENT THREAD] (default): instance setters and live reads belong to the owning content thread;
+ *   `description()` / `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]` through the description cache (C22).
  */
 class VN_GRAPHICS_API MaterialInstance final {
     VN_DISABLE_COPY_MOVE(MaterialInstance);

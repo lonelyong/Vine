@@ -38,8 +38,8 @@ VN_GRAPHICS_NS_BEGIN
  * - Transparency is not a material value: `AlphaMode` says how alpha is USED, and the per-drawable opacity
  *   (`Node::setOpacity` / `Scene::setOpacity`) is the only magnitude, because one material is shared by every
  *   drawable that uses it (graphics-material.md §2.7).
- * - THREAD [CONTENT THREAD] (default): material setters belong to the owning content thread; `description()` /
- *   `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]` through the description cache (C22).
+ * - THREAD [CONTENT THREAD] (default): material setters and live reads belong to the owning content thread;
+ *   `description()` / `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]` through the description cache (C22).
  * - Emissive is HDR: its colour is linear and unbounded, and its ALPHA is the strength the colour is scaled by
  *   (`Colorf`'s fourth component is a scalar slot here, not an opacity, exactly as the block's `emissive.a`
  *   states).

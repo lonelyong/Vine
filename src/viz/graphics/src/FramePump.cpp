@@ -1,5 +1,7 @@
 #include "FramePump.hpp"
 
+#include <type_traits>
+
 VN_GRAPHICS_NS_BEGIN
 
 namespace detail
@@ -89,7 +91,7 @@ std::uint64_t FramePump::Build::number() const noexcept
     return id;
 }
 
-FramePump::Build FramePump::claimFrame()
+FramePump::Build FramePump::enterFrame(const bool number_frame)
 {
     // A SECOND FRAME IS REFUSED, NOT QUEUED (see takeInterval): the interval is claimed BEFORE anything is read or
     // moved, so a caller on another thread - and the engine's own thread asking about a frame it is inside - is
@@ -100,28 +102,25 @@ FramePump::Build FramePump::claimFrame()
     }
     // ONE FRAME IN FLIGHT: the previous engine half is finished before this value moves, so a caller cannot queue
     // frames and no two jobs ever touch the publications or the device at once (design 2.12, D12). The wait happens
-    // AFTER the claim, so the caller - while holding the interval - can inspect readiness before taking a frame id.
+    // AFTER the claim, so the caller - while holding the interval - can inspect readiness before taking a frame id,
+    // and a pass-table change that lands during it is answered Busy at once (the frame is still ANSWERING); the
+    // interval itself is already this caller's, which is what makes a second thread's entry a refusal rather than a
+    // queue behind this wait. Numbering is the only difference between the claim/start spellings (see Build::number).
     waitIdle();
+    if (number_frame) {
+        frame_.number = number_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+    }
     return Build{ *this, frame_ };
+}
+
+FramePump::Build FramePump::claimFrame()
+{
+    return enterFrame(false);
 }
 
 FramePump::Build FramePump::beginFrame()
 {
-    // A SECOND FRAME IS REFUSED, NOT QUEUED (see takeInterval): the interval is claimed BEFORE anything is read or
-    // moved, so a caller on another thread - and the engine's own thread asking about a frame it is inside - is
-    // answered here, and the frame value is only touched by the winner.
-    const Build::Refusal refusal = takeInterval();
-    if (refusal != Build::Refusal::None) {
-        return Build{ refusal };
-    }
-    // ONE FRAME IN FLIGHT: the previous engine half is finished before this value moves, so a caller cannot queue
-    // frames and no two jobs ever touch the publications or the device at once (design 2.12, D12). The wait happens
-    // BEFORE the value is handed out, so a pass-table change that lands during it is answered Busy at once (the frame is
-    // still ANSWERING); the interval itself is already this caller's, which is what makes a second thread's entry a
-    // refusal rather than a queue behind this wait.
-    waitIdle();
-    frame_.number = number_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
-    return Build{ *this, frame_ };
+    return enterFrame(true);
 }
 
 FramePump::Build FramePump::beginBuild()
@@ -302,10 +301,23 @@ FramePump::Build::Refusal FramePump::setThreaded(bool threaded)
     // THE INTERVAL ENDS WHEN THIS RETURNS, WHICHEVER WAY IT GOES: the same guard a build uses, over the value the last
     // compile filled (nothing is compiled here, so that value is never read).
     const Build lease{ *this, frame_ };
-    if (threaded == (runner_.load(std::memory_order_acquire) != nullptr)) {
-        return Build::Refusal::None; // already there
-    }
+    // THE CURRENT MODE IS THE RUNNER'S OWN ANSWER (see threaded), not "a runner object is stored": a stop asked from
+    // the engine thread cannot join itself, so a Stopping/Stopped runner stays stored for its later join while every
+    // caller already reads the pump as inline. Counting that object as EngineThread would make `setThreaded(true)`
+    // answer Applied while jobs still ran on the caller's thread.
+    const std::shared_ptr<FrameRunner> runner = runner_.load(std::memory_order_acquire);
+    const bool                         currently_threaded = runner != nullptr && runner->accepting();
     if (threaded) {
+        if (currently_threaded) {
+            return Build::Refusal::None; // already there
+        }
+        if (runner != nullptr) {
+            // A stopped runner kept for its join is finished and joined before the new one starts: no old job may
+            // still be in flight beside the new engine thread. We are not on it here (`takeInterval` refuses the
+            // engine thread as Reentrant).
+            runner->waitIdle();
+            runner->stop();
+        }
         // The thread exists only when a host asked for one: an engine that never does allocates nothing and starts
         // nothing, and the inline path stays literally the same code.
         runner_.store(std::make_shared<FrameRunner>(RunnerMode::Threaded), std::memory_order_release);
@@ -314,11 +326,13 @@ FramePump::Build::Refusal FramePump::setThreaded(bool threaded)
     // Back to inline: a frame in flight is finished first (the thread is joined, not detached), so nothing is being
     // answered while the host goes on to describe frames here. The store comes BEFORE the join, so a thread that is
     // waiting (see wait) already sees the inline answer; a waiter that took the old runner by shared ownership finishes
-    // on a stopped object, which answers "nothing is in flight" - the truth, since the frame was answered.
-    const std::shared_ptr<FrameRunner> runner = runner_.load(std::memory_order_acquire);
-    runner->waitIdle();
-    runner_.store(nullptr, std::memory_order_release);
-    runner->stop();
+    // on a stopped object, which answers "nothing is in flight" - the truth, since the frame was answered. A stale
+    // Stopping runner is drained and joined the same way, so an explicit Inline always leaves no stored runner.
+    if (runner != nullptr) {
+        runner->waitIdle();
+        runner_.store(nullptr, std::memory_order_release);
+        runner->stop();
+    }
     return Build::Refusal::None;
 }
 
@@ -329,10 +343,24 @@ void FramePump::publishAnswer(std::uint64_t number, PresentOutcome outcome, Fram
     // Storing the word under `mutex_` after `result_` makes the lock acquisition of the second read the ordering
     // edge that guarantees it sees the same frame. The cost vector is a copy because the frame value it came from
     // is reused by a later frame the moment this one is answered.
+    //
+    // THE ANSWER CANNOT BE LOST TO THE COST COPY: moving the result is a plain-field move, while copying the costs
+    // allocates. That copy is done BEFORE anything published is touched and a failure drops only the per-pass
+    // costs: the outcome, the answer and the phase close still land, so waitForFrame and every pass-table change
+    // cannot be stranded behind a frame that was answered but never said so (design 2.12, "a frame is always
+    // answered").
+    static_assert(std::is_nothrow_move_assignable_v<FrameResult>, "publishAnswer must close the frame without allocating");
+    std::vector<PassCost> costs;
+    try {
+        costs.assign(pass_costs.begin(), pass_costs.end());
+    }
+    catch (...) {
+        costs.clear();
+    }
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         result_ = std::move(result);
-        answered_pass_costs_.assign(pass_costs.begin(), pass_costs.end());
+        answered_pass_costs_.swap(costs);
         present_.store((number << 8U) | static_cast<std::uint64_t>(outcome), std::memory_order_release);
     }
     // THE PHASE CLOSES BEFORE THE COMPLETION BECOMES VISIBLE (`setAnswering`): a waiter that returns from the

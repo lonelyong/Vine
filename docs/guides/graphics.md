@@ -151,10 +151,12 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     `Plan::describe()` 打出人能读的表。`addPass` / `removePass` 已删，计划是唯一的声明形式。
   - **预热**：`prepare()` 不提交任何帧，只把下一帧要编译 / 上传的身份建好，返回 `PrepareReport`（这次调用建了什么）；
     预热过的帧再录制时 `builds` / `uploads` 增量为 0。
-  - **线程与帧的回读**：`setFrameThreading(Inline | EngineThread)`（生命周期决定，不是每帧开关；**在帧之间调用**——
-    帧温编译期间从别的宿主线程改模式会被拒绝并报 `engine.threading.refused_in_flight`）、
+  - **线程与帧的回读**：没有独立的 content thread 线程对象——**谁调用 `frame()` / `prepare()`（通常是 GUI 线程），谁就是这一帧的 content thread**；content half（钩子、发布、compile/describe、把绘制绑到不可变发布物）永远在调用线程，`EngineThread` 只把 engine half（展开——含从不可变发布物**收集**每个视图的绘制列表——以及 execute/present）交给引擎线程。
+    `setFrameThreading(Inline | EngineThread)`（生命周期决定，不是每帧开关；**在帧之间调用**——
+    帧正在编译期间从别的宿主线程改模式会被拒绝并报 `engine.threading.refused_in_flight`）、
     `waitForFrame(n)`（唯一显式等待，“这一帧上屏了”）、`frameResult()`（上一帧的完整值：`query.snapshot` /
     `query.view`（`View`：相机快照 + 设备像素区域 + 层掩码）/ passes / draw_packets / draws / 诊断 / present）、`presentRecord()` / `presentedCamera()`（后者的相机半边与两个简写）。
+    这些已发布答案是**上一帧回答时刻的快照**（可能比内容晚一帧），成对读取时按帧号对齐。
     拾取 / 锚点 / fit 一律用 `frameResult().query`，不要用活相机或活场景。
 - `RenderPass` —— 相机 + 渲染目标 + 渲染状态 + 清屏/深度策略。**没有 renderTarget 的 pass 画进窗口**，
   order 决定先后。
@@ -411,13 +413,18 @@ engine->shutdown();
 影响的是下一帧；`resize` 触发的链布局提交按 pass 表规则等待在途帧区间（不会直接调用设备动词）。
 规则见 `.ai/design/graphics-threading.md` 2.24 / C28。
 
-**场景内容只在内容线程修改（Buffer / Texture 也不从别的线程写）**：`Scene` / `Node` / `Geometry` / `StateNode` /
-`Camera` 以及 live 的 `Buffer` 字节、`Texture` 层都是内容线程状态；`Buffer::Edit` / `Texture::setLayer` 必须由内容线程在帧边界调用。
+**live 内容只在内容线程读写（写和读都算，Buffer / Texture 也不从别的线程动）**：`Scene` / `Node` / `Geometry` / `Material` /
+`Camera` / `RenderPass` 节点 / `RenderArea` / `SceneView` / `PassChain` 以及 live 的 `Buffer` 字节、`Texture` 层都是内容线程状态——
+没有内部锁，别的线程**读取 live 内容同样会和内容线程的编辑竞争**，不是只有写不行。`Buffer::Edit` / `Texture::setLayer` 必须由内容线程在帧边界调用。
 需要从别的线程委托更新时，宿主把请求放进自己的线程安全队列，再在 `RenderEngine::addFrameUpdate` 注册的
 `FrameUpdate::onFrame()` 里（或直接调用 `frame()` 前）由内容线程取出、修改并 `publish`。这个引擎级 frame-start 回调在
 `frame()` 开头、上一帧回答结束并拿到帧区间之后、本帧编译之前运行；`prepare()` 不运行它，回调里改的内容要发布才进入本帧。
+跨线程**可读**的只有：不可变 `SceneSnapshotRef`、受锁保护的 `description()` / `cachedDescription()`（`Geometry` / `Material` /
+`MaterialInstance` / `ShaderProgram`）、`Buffer::revision()` / `Texture::revision()` 原子计数，以及引擎已发布答案
+（`presentRecord()` / `frameResult()` / `presentedCamera()` / `frameReport()` / `frameTable()` 等）；`frameDescription()` 要先等该帧回答。
+引擎半上传时会在引擎线程读取 live 的 `Buffer` 字节 / `Texture` 层，这只看帧边界规则保证（内容线程不在帧回答期间改它们），
 因此 live 字节不会和正在渲染的引擎半并发读写；这也是为什么不需要改 `Buffer`（规则见 `.ai/design/graphics-threading.md`
-2.4 / 2.26 / C30）。
+2.4 / 2.23 / 2.26 / C30）。
 
 **所有权边界**：`RenderEngine` 是宿主持有的根对象，必须在所有依赖它的对象（`RenderArea` / `SceneView` / `PassChain` /
 句柄 / 回调闭包）之后销毁。诊断 sink、overlay worker、layout / resize 回调都是**借用**的同步回调：可以按文档修改

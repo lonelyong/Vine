@@ -49,10 +49,16 @@ CANONICAL_LABELS = frozenset({
 # The public headers whose surface is reachable from more than one thread (or whose callbacks run on a
 # documented thread): each must state its contract with the canonical vocabulary.
 CORE_HEADERS = frozenset({
+    "Camera.hpp",
     "ContentId.hpp",
     "Diagnostics.hpp",
     "DiagnosticsHandle.hpp",
     "FrameUpdate.hpp",
+    "Geometry.hpp",
+    "Light.hpp",
+    "Material.hpp",
+    "MaterialInstance.hpp",
+    "Node.hpp",
     "OutputRegistry.hpp",
     "PassChain.hpp",
     "PassRegistry.hpp",
@@ -69,6 +75,8 @@ CORE_HEADERS = frozenset({
     "Scene.hpp",
     "SceneSnapshotRef.hpp",
     "SceneView.hpp",
+    "ShaderProgram.hpp",
+    "Texture.hpp",
     "WindowPresentTarget.hpp",
 })
 
