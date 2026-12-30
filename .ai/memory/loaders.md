@@ -161,9 +161,10 @@ therefore never see them and are never forced to build them.
   `$mat.opacity < 1` also → Pbr (only it can hold transparency); `$clr.specular`/`$mat.shininess` →
   `PhongMaterial`; only `$clr.diffuse` → `ColorMaterial`.
 - **A default material the importer invented is not a material**: `AI_DEFAULT_MATERIAL_NAME` (used by assimp
-  for STL; white diffuse + **white specular**) answers empty in `makeMaterial()` — otherwise the specular folds
-  into metallic 1, and `builtin_forward.frag` multiplies the ambient term by `base * (1 - metallic)`, so the
-  model is all black in a scene without an environment map (visible only when selected, which swaps in the
+  for STL; white diffuse + **white specular**) and PLY's unnamed fabricated default (white ambient/diffuse/
+  specular + Gouraud + two-sided, exactly five properties) answer empty in `makeMaterial()` — otherwise the
+  specular folds into metallic 1, and `builtin_forward.frag` multiplies the ambient term by `base * (1 - metallic)`,
+  so the model is all black in a scene without an environment map (visible only when selected, which swaps in the
   highlight material). A file that really wrote `Kd 0 0 0` still yields a black model; that is the author's
   intent.
 - robotics/io has its own `StlMeshSource` (it does not link assimp; see `MeshBin.hpp`), deliberately

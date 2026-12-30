@@ -767,17 +767,54 @@ class ModelBuilder final : private MeshBuilderBase {
     bool                      has_bounds_{ false }; // true once a vertex has been measured.
 };
 
+/**
+ * @brief Reports whether @p source is the unnamed default material assimp's PLY loader fabricates for a file with no
+ *        material element.
+ *
+ * @details
+ * - assimp's PLY loader creates no `AI_DEFAULT_MATERIAL_NAME`: when the file carries no material element it invents an
+ *   unnamed material with exactly white ambient, diffuse and specular, Gouraud shading and two-sided state. The exact
+ *   five-property signature separates that invention from an authored PLY material element, whose missing colour
+ *   channels are black rather than white (all three colours authored white is the indistinguishable case, and that
+ *   white specular would fold to metallic 1 anyway).
+ *
+ * @param source The assimp material to inspect.
+ * @return true when the material matches the fabricated unnamed default.
+ */
+[[nodiscard]] bool isFabricatedPlyMaterial(const aiMaterial& source)
+{
+    int       shading_model = 0;
+    int       two_sided     = 0;
+    aiColor4D ambient{};
+    aiColor4D diffuse{};
+    aiColor4D specular{};
+    return source.mNumProperties == 5u &&
+           source.Get(AI_MATKEY_SHADING_MODEL, shading_model) == AI_SUCCESS &&
+           shading_model == static_cast<int>(aiShadingMode_Gouraud) &&
+           source.Get(AI_MATKEY_TWOSIDED, two_sided) == AI_SUCCESS && two_sided != 0 &&
+           source.Get(AI_MATKEY_COLOR_AMBIENT, ambient) == AI_SUCCESS &&
+           source.Get(AI_MATKEY_COLOR_DIFFUSE, diffuse) == AI_SUCCESS &&
+           source.Get(AI_MATKEY_COLOR_SPECULAR, specular) == AI_SUCCESS &&
+           ambient.r == 1.0f && ambient.g == 1.0f && ambient.b == 1.0f &&
+           diffuse.r == 1.0f && diffuse.g == 1.0f && diffuse.b == 1.0f &&
+           specular.r == 1.0f && specular.g == 1.0f && specular.b == 1.0f;
+}
+
 vn::sptr<Material> ModelBuilder::makeMaterial(const aiMaterial& source)
 {
     // An importer that invents a material for a file that authored none is not describing the file: assimp's STL
-    // loader creates one named AI_DEFAULT_MATERIAL_NAME with a white diffuse AND a white specular. That specular
-    // maps to metallic 1 in the engine's material (graphics-material.md 3.6), i.e. a perfect metal, and a metal's
-    // diffuse lobe is weighted out - so an untextured solid would shade black wherever there is no environment map.
-    // "No material" is a case every consumer already handles (MeshStudio's grey fallback included), so the
-    // entry keeps it rather than a material the file never stated.
+    // loader creates one named AI_DEFAULT_MATERIAL_NAME with a white diffuse AND a white specular, and its PLY loader
+    // creates the unnamed all-white material isFabricatedPlyMaterial() recognizes. That specular maps to metallic 1
+    // in the engine's material (graphics-material.md 3.6), i.e. a perfect metal, and a metal's diffuse lobe is
+    // weighted out - so an untextured solid would shade black wherever there is no environment map. "No material" is
+    // a case every consumer already handles (MeshStudio's grey fallback included), so the entry keeps it rather than
+    // a material the file never stated.
     aiString   name;
     const bool named = source.Get(AI_MATKEY_NAME, name) == AI_SUCCESS && name.length > 0;
     if (named && std::string_view(name.C_Str(), name.length) == AI_DEFAULT_MATERIAL_NAME) {
+        return {};
+    }
+    if (!named && isFabricatedPlyMaterial(source)) {
         return {};
     }
 

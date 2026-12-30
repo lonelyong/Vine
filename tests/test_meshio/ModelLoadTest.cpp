@@ -11,6 +11,7 @@
 #include <vector>
 
 #include <vine/Object.hpp>
+#include <vine/math/Vector3.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/PhongMaterial.hpp>
@@ -430,6 +431,44 @@ TEST(ModelLoadTest, AFileThatAuthorsNoMaterialReportsNone)
     ASSERT_EQ(model->meshes().size(), 1u);
     EXPECT_EQ(model->meshes()[0].material, nullptr) << "the importer's invented material is not the file's";
     EXPECT_NE(model->meshes()[0].mesh, nullptr);
+}
+
+TEST(ModelLoadTest, AMaterialLessModelExportedToPlyReportsNoMaterial)
+{
+    // A material-less model exported to PLY carries geometry and normals only: assimp's PLY writer has no material
+    // record, and its reader fabricates an unnamed all-white diffuse/specular/ambient material when the file has no
+    // material element. Keeping that material folds its white specular to metallic 1 and shades the model black
+    // without an environment map, instead of reaching the consumer's "no material" fallback.
+    const TempDir dir;
+    const auto    path = dir.path() / "materialless.ply";
+
+    auto mesh = vn::make_shared<TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f),
+                         vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
+    mesh->setNormals({ vn::math::Vec3f(0.0f, 0.0f, 1.0f), vn::math::Vec3f(0.0f, 0.0f, 1.0f),
+                       vn::math::Vec3f(0.0f, 0.0f, 1.0f) });
+    mesh->setIndices({ 0u, 1u, 2u });
+
+    Model::Entry entry;
+    entry.mesh = mesh;
+    Model::Node root;
+    root.meshes = { 0u };
+    Model model;
+    model.setRoot(0u);
+    model.setNodes({ root });
+    model.setMeshes({ entry });
+
+    MeshExporter exporter;
+    ASSERT_EQ(exporter.exportAs(model, vn::meshio::MeshFormat::Ply, path), vn::io::IoError::Ok);
+
+    MeshLoader loader(MeshLoader::Options{ .scale_mode = MeshLoader::ScaleMode::Disabled });
+    auto       loaded = loader.load(path);
+    ASSERT_TRUE(loaded);
+    const auto reloaded = loaded.take();
+
+    ASSERT_EQ(reloaded->meshes().size(), 1u);
+    EXPECT_EQ(reloaded->meshes()[0].material, nullptr) << "the PLY importer's fabricated default is not the file's";
+    EXPECT_NE(reloaded->meshes()[0].mesh, nullptr);
 }
 
 TEST(ModelLoadTest, ADuplicateCornerIsKeptBecauseWeldingIsNotOffered)

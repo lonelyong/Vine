@@ -214,9 +214,10 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 
 - **Behaviour**: `load()` keeps the structure (node tree / several meshes / materials), `loadMerged()` flattens it into
   one `IndexedTriangleMesh`; one entry for a path and one for a stream; `clearCache()`. A default material the importer
-  invents because the file names none (assimp's `AI_DEFAULT_MATERIAL_NAME`, which for STL comes with a white specular)
-  is **not reported to the caller**: the entry stays "no material", the same as the file (once a white specular folds
-  into metallic 1, a model renders black in a scene without an environment map, see `graphics-material.md` 3.6).
+  invents because the file names none (assimp's `AI_DEFAULT_MATERIAL_NAME` for STL, and PLY's unnamed material with all
+  three colours white, Gouraud shading and two-sided state) is **not reported to the caller**: the entry stays "no
+  material", the same as the file (once a white specular folds into metallic 1, a model renders black in a scene
+  without an environment map, see `graphics-material.md` 3.6).
 - **Scale**: neither post-processing set **welds vertices** (`aiProcess_JoinIdenticalVertices` is not in the list and
   there is no switch for it). A CAD-exported part carries its own vertices per face (per-face colour + per-face normal),
   coincident corners are never equal, and welding cannot merge them - so all it would cost is "one hash entry per
