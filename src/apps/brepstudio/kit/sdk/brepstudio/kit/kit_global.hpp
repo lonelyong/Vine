@@ -20,7 +20,7 @@
  * - Revision 2u addresses source definitions by stable `PartId`/`BodyId` instead of dense indices.
  * - Revision 3u adds the projection tessellation options to `BrepDocumentPayload` so a document keeps the precision
  *   chosen at open through edit re-projection and reload.
- * - Revision 4u adds `MeshExportMaterialMode` to `MeshExportOptions` and `ConvertOptions` so mesh export chooses one
- *   material for the whole model or one derived material per exported part.
+ * - Revision 4u adds `material_mode` (`MeshExportMaterialMode`) to `MeshExportOptions` and `ConvertOptions` so
+ *   mesh export chooses one material for the whole model or one derived material per exported part.
  */
 #define BREPSTUDIO_KIT_ABI_VERSION 4u

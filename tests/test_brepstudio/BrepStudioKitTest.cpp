@@ -232,6 +232,13 @@ std::size_t faceTriangleCount(const TessellatedAssembly& display)
     return total;
 }
 
+/// Reads a whole file as bytes for a content assertion.
+std::string readFileBytes(const std::filesystem::path& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 #if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
 
 /// Writes a STEP document with one assembly and two instances of one shared part definition.
@@ -1173,6 +1180,140 @@ TEST(BrepStudioKitTest, BuildMeshExportModelPerPartAssignsDistinctStructureMater
     for (const vn::models::Model::Entry& entry : display->model->meshes()) {
         EXPECT_EQ(entry.material, nullptr) << "the display projection is never mutated";
     }
+}
+
+TEST(BrepStudioKitTest, BrepOpenAndExportPreserveUtf8NamesAndSanitizePartMaterials)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a STEP read needs the backend";
+    }
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"盒体");
+    ASSERT_NE(body, nullptr);
+    const auto part = vn::make_shared<Part>(PartId(1u), vn::String(u8"零件_主体"),
+                                            std::vector<vn::sptr<const Body>>{ body });
+    std::vector<Occurrence> occurrences(2u);
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].name   = vn::String(u8"外壳 α");
+    occurrences[0].target = part->id();
+    occurrences[1].id     = OccurrenceId(2u);
+    occurrences[1].name   = vn::String(u8"Cover甲");
+    occurrences[1].target = part->id();
+    occurrences[1].transform.element(0u, 3u) = 4.0;
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String(u8"总装"), std::move(occurrences));
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    const auto assembly = vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+
+    const auto dir = std::filesystem::temp_directory_path() /
+                     std::filesystem::path(std::u8string(u8"vine_brepstudio_编码链路"));
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+    std::filesystem::create_directories(dir, ignored);
+    const auto step_path = dir / std::filesystem::path(std::u8string(u8"总装.step"));
+    ASSERT_EQ(BrepExporter().exportAssembly(*assembly, BrepFormat::Step, step_path), vn::io::IoError::Ok);
+    ASSERT_TRUE(std::filesystem::exists(step_path));
+
+    const BrepFileReadResult read = readBrepFile(step_path);
+    ASSERT_TRUE(read.ok()) << read.reason.as_std_str();
+    EXPECT_EQ(read.display_name.as_std_str(), vn::String(u8"总装.step").as_std_str());
+    EXPECT_EQ(read.assembly->parts()[0]->name().as_std_str(), vn::String(u8"零件_主体").as_std_str());
+    ASSERT_NE(read.assembly->definition(read.assembly->root()), nullptr);
+    EXPECT_EQ(read.assembly->definition(read.assembly->root())->name().as_std_str(), vn::String(u8"总装").as_std_str());
+
+    bool saw_root = false;
+    bool saw_first = false;
+    bool saw_second = false;
+    for (const vn::models::Model::Node& node : read.display->model->nodes()) {
+        saw_root   = saw_root || node.name.as_std_str() == "总装";
+        saw_first  = saw_first || node.name.as_std_str() == "外壳 α";
+        saw_second = saw_second || node.name.as_std_str() == "Cover甲";
+    }
+    EXPECT_TRUE(saw_root);
+    EXPECT_TRUE(saw_first);
+    EXPECT_TRUE(saw_second);
+
+    MeshExportOptions per_part_options;
+    per_part_options.material_mode = MeshExportMaterialMode::PerPart;
+
+    // glTF: valid UTF-8 JSON keeps the Unicode node names; the companion follows the Unicode path.
+    const auto gltf_path = dir / std::filesystem::path(std::u8string(u8"导出模型.gltf"));
+    const auto gltf_data = dir / std::filesystem::path(std::u8string(u8"导出模型.gltf.data"));
+    const MeshExportResult gltf_result =
+      exportMesh(*read.assembly, *read.display, gltf_path, vn::meshio::MeshFormat::Gltf, false, per_part_options);
+    ASSERT_TRUE(gltf_result.ok) << gltf_result.reason.as_std_str();
+    EXPECT_TRUE(std::filesystem::exists(gltf_path));
+    EXPECT_TRUE(std::filesystem::exists(gltf_data));
+    EXPECT_FALSE(std::filesystem::exists(dir / std::filesystem::path(std::u8string(u8"导出模型.bin"))));
+    {
+        const std::string gltf = readFileBytes(gltf_path);
+        EXPECT_TRUE(vn::isValidUtf8(gltf)) << "the glTF JSON stays well-formed UTF-8";
+        EXPECT_NE(gltf.find("总装"), std::string::npos);
+        EXPECT_NE(gltf.find("外壳 α"), std::string::npos);
+        EXPECT_NE(gltf.find("Cover甲"), std::string::npos);
+        EXPECT_NE(gltf.find("part_1_外壳_α"), std::string::npos);
+        EXPECT_NE(gltf.find("part_2_Cover甲"), std::string::npos);
+        EXPECT_NE(gltf.find("%E5%AF%BC%E5%87%BA%E6%A8%A1%E5%9E%8B.gltf.data"), std::string::npos)
+          << "the companion URI is percent-encoded";
+    }
+    {
+        vn::meshio::MeshLoader::Options loader_options;
+        loader_options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+        vn::meshio::MeshLoader loader(loader_options);
+        auto                   loaded = loader.load(gltf_path);
+        ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+        bool saw_loaded_name = false;
+        bool saw_first_material = false;
+        bool saw_second_material = false;
+        for (const vn::models::Model::Node& node : loaded.value()->nodes()) {
+            saw_loaded_name = saw_loaded_name || node.name.as_std_str() == "外壳 α";
+        }
+        for (const vn::models::Model::Entry& entry : loaded.value()->meshes()) {
+            if (entry.material != nullptr) {
+                saw_first_material  = saw_first_material || entry.material->name().as_std_str() == "part_1_外壳_α";
+                saw_second_material = saw_second_material || entry.material->name().as_std_str() == "part_2_Cover甲";
+            }
+        }
+        EXPECT_TRUE(saw_loaded_name) << "the glTF loader reads the UTF-8 node name back";
+        EXPECT_TRUE(saw_first_material);
+        EXPECT_TRUE(saw_second_material);
+    }
+
+    // OBJ/MTL: the material names keep valid UTF-8 text from the part names and replace only unsafe ASCII bytes
+    // (the space in "外壳 α" becomes '_'), so Chinese and mixed names stay readable across the flat MTL pair.
+    const auto obj_path = dir / std::filesystem::path(std::u8string(u8"导出模型.obj"));
+    const auto mtl_path = dir / std::filesystem::path(std::u8string(u8"导出模型.mtl"));
+    const MeshExportResult obj_result =
+      exportMesh(*read.assembly, *read.display, obj_path, vn::meshio::MeshFormat::Obj, false, per_part_options);
+    ASSERT_TRUE(obj_result.ok) << obj_result.reason.as_std_str();
+    {
+        const std::string obj = readFileBytes(obj_path);
+        const std::string mtl = readFileBytes(mtl_path);
+        EXPECT_TRUE(vn::isValidUtf8(obj));
+        EXPECT_TRUE(vn::isValidUtf8(mtl));
+        EXPECT_NE(obj.find("usemtl part_1_外壳_α"), std::string::npos);
+        EXPECT_NE(obj.find("usemtl part_2_Cover甲"), std::string::npos);
+        EXPECT_NE(mtl.find("newmtl part_1_外壳_α"), std::string::npos);
+        EXPECT_NE(mtl.find("newmtl part_2_Cover甲"), std::string::npos);
+
+        vn::meshio::MeshLoader::Options loader_options;
+        loader_options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+        vn::meshio::MeshLoader loader(loader_options);
+        auto                   loaded_obj = loader.load(obj_path);
+        ASSERT_TRUE(loaded_obj) << vn::io::ioErrorName(loaded_obj.error());
+        bool saw_obj_material = false;
+        for (const vn::models::Model::Entry& entry : loaded_obj.value()->meshes()) {
+            saw_obj_material =
+              saw_obj_material || (entry.material != nullptr && entry.material->name().as_std_str() == "part_1_外壳_α");
+        }
+        EXPECT_TRUE(saw_obj_material) << "the OBJ loader reads the UTF-8 MTL material name back";
+    }
+
+    std::filesystem::remove_all(dir, ignored);
+#else
+    GTEST_SKIP() << "the fixture writes STEP through XCAF";
+#endif
 }
 
 TEST(BrepStudioKitTest, BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree)

@@ -1,7 +1,7 @@
 # Model subset: derived model filtering for export and projection
 
 > **Status**: current (implemented in `models`; used by BrepStudio mesh export and MeshStudio selected export)
-> **Last verified**: 2026-12-26
+> **Last verified**: 2026-12-30
 > **Scope**: the generic `models::ModelSubset` plan that derives a filtered `models::Model` from an existing model by
 > node, entry and per-entry triangle selection. It excludes product selection state and typed identities
 > (`appfw-selection.md`, `brepstudio.md` 2.4, `meshstudio-editing.md` 2.1), B-rep source/topology
@@ -195,12 +195,12 @@ flowchart LR
 - **Behaviour**: BrepStudio `buildMeshExportModel()`/`exportMesh()` derive a mesh model from `TessellatedAssembly`
   for all/visible/selected scopes (selected occurrences, placed bodies, faces) and single/per-part materials and write
   it through `meshio`; `PerPart` decorates each part node's face entries with one derived `ColorMaterial`
-  (`part_<ordinal>[_<sanitized node name>]`, palette color) without mutating the source mesh pointer; MeshStudio
-  `export --scope selected` derives from the view's selected node subtree or selected triangles.
+  (`part_<ordinal>[_<sanitized node name>]`, palette color) while derived entries keep sharing the source mesh
+  pointer; MeshStudio `export --scope selected` derives from the view's selected node subtree or selected triangles.
 - **Constraints** (C5, C6): product selection stays in the view; B-rep topology/address mapping stays in the
   BrepStudio kit; export never mutates the document/source/projection.
 - **Requirements** (R6, R7): edge-only selection is refused for mesh export; per-occurrence face selection is exact;
-  per-part material decoration is deterministic and keeps shared part mesh data shared.
+  per-part material decoration is deterministic and keeps each placement's source mesh pointer shared.
 - **Acceptance** (T3): `BrepStudioKitTest.BuildMeshExportModel*`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`,
   `BrepStudioKitTest.ExportMeshWritesPerPartMaterialsAsObjGroups`,
   `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`,

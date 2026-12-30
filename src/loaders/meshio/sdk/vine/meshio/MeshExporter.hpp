@@ -21,7 +21,8 @@ VN_MESHIO_NS_BEGIN
  *
  * @details
  * - The TARGET decides how many files one write may produce: a path can hold a companion file (OBJ's .mtl, glTF's
- *   .bin), a stream or a data source holds exactly one self-contained file.
+ *   `<file>.data` buffer companion, e.g. `model.gltf.data`), a stream or a data source holds exactly one
+ *   self-contained file.
  * - A Model written to a format that cannot carry node transforms (STL, PLY) is flattened by the writer: the node
  *   transforms are applied and every mesh lands in the same file. Several meshes are written side by side - nothing is
  *   merged into a single mesh, and no boolean fusion is performed.
@@ -111,7 +112,8 @@ class VN_MESHIO_API MeshExporter {
      * - The node tree, every mesh and the material each mesh uses are written as the source described them; a node's
      *   transform stays on the node instead of being baked into its vertices. A format that cannot carry transforms
      *   (STL, PLY) is flattened by the writer instead, and the parts land in the same file.
-     * - A format that writes a companion file (OBJ's .mtl, glTF's .bin) places it next to @p file_path.
+     * - A format that writes a companion file (OBJ's .mtl, glTF's `<file>.data` buffer companion) places it next to
+     *   @p file_path.
      *
      * @param model     The model to export.
      * @param format    The target format.

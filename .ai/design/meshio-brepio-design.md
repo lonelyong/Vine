@@ -1,7 +1,7 @@
 # meshio / brepio - the public face of shape I/O
 
 > **Status**: current (the public face is implemented as described here; the OCCT backend is still missing, see 9.2)
-> **Last verified**: 2026-12-28
+> **Last verified**: 2026-12-30
 > **Scope**: the public API of `src/loaders/meshio` and `src/loaders/brepio`: the format vocabulary, the loaders, the
 > exporters, failure and caching.
 > Excludes the geometry data itself (see `graphics-geometry.md`) and the definition of VFS / Stream (see
@@ -99,7 +99,7 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 
 - **What**: each format has exactly one formatting implementation; `exportAs(path)`, `exportAs(stream)` and
   `createSource()` all build on it, with one set for `Mesh` and one for `Model`; a non-streaming format (`.gltf` needs
-  its `.bin`, `.3mf` needs a path) is rejected by `streamable == false`.
+  its `<file>.data` buffer companion, `.3mf` needs a path) is rejected by `streamable == false`.
 - **Why**: `G1`, `G5` - today the assimp path and the native STL/OBJ path do **not promise the same output**; once
   gathered, "one content, three targets" becomes testable.
 - **Flattening belongs to the writer, not to us**: registering the `stl`/`ply` exporters forces
@@ -234,6 +234,12 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 ### 3.1.3 F3 `MeshExporter`
 
 - **Behaviour**: six entries: `exportAs(mesh|model, format, path|stream)` and `createSource(mesh|model, format)`.
+  Names travel as UTF-8 `vn::String` bytes into assimp's fixed 1024-byte `aiString`, where they are truncated only on a
+  UTF-8 code-point boundary so JSON/XML outputs stay valid UTF-8. Non-binary glTF appends `.data` to the main file's
+  full name (e.g. `model.gltf` -> `model.gltf.data`) for its buffer companion and rewrites that buffer's
+  `buffers[].uri` to the companion's basename as a percent-encoded relative URI, so the pair is unmistakable, spaces
+  and non-ASCII names stay valid UTF-8/URI text and it is not a standalone `.bin` artifact; the loader decodes
+  `%XX` when resolving a sibling file. GLB packs JSON and buffer into one file.
 - **Constraints/requirements/acceptance**: `C4`, `C5`, `R1`, `R2`, `T1`, `T5`, `T7`.
 - **Caveats**: a source in an assimp format puts the whole file in memory on the first pull (`size()` is known); only
   native STL/OBJ is record by record.
@@ -292,7 +298,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | `Result<sptr<Mesh>> loadMerged(same)` | flattened into one `IndexedTriangleMesh` | the only entry that carries `PreTransformVertices` (`N6`) |
 | `void clearCache()` | releases the geometry in the cache | explicit release, no cap |
 | `Options{ scale_factor, encoding }` | given at construction, `options()` read-only | `encoding` only affects formats with `has_encoding` |
-| `IoError exportAs(mesh\|model, MeshFormat, path)` | writes the file and creates parent directories; the writer flattens flat formats | a `Model`'s companion parts (`.mtl`) go to the same directory |
+| `IoError exportAs(mesh\|model, MeshFormat, path)` | writes the file and creates parent directories; the writer flattens flat formats | a `Model`'s companion parts (OBJ's `.mtl`, glTF's `<file>.data` buffer) go to the same directory |
 | `IoError exportAs(mesh\|model, MeshFormat, ostream&)` | one self-contained content into one stream | `streamable == false` ⇒ `Unsupported` (`C4`); losing only a companion part is dropped and stated |
 | `shared_ptr<DataSource> createSource(mesh\|model, MeshFormat)` | the lazy version of `exportAs(stream)`: produced on the first pull, replayed by `rewind()` | a framework capability: in-package writing touches no temporary file (`G7`) |
 
@@ -422,6 +428,8 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | T13 | a stop requested before the read, inside the STEP parse or inside the OCCT translation answers `Cancelled`, returns no solid and caches nothing | `BrepIoTest.CancellingBeforeTheReadAnswersCancelled`, `BrepIoTest.CancellingInsideTheStepParseStopsTheScanBeforeTheParseShareEnds` (both `load()` and `loadAssembly()`), `BrepIoTest.CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNothing` |
 | T14 | a STEP parse reports positions inside its 0.15 share before it ends (bytes pulled through the stream) on both the path and the stream entry; a BREP read reports OCCT's own interior progress | `BrepIoTest.ReadingALargeStepFileReportsProgressInsideTheParse`, `BrepIoTest.ReadingALargeStepStreamReportsProgressInsideTheParse`, `BrepIoTest.ReadingABrepFileReportsProgressThroughItsReader` |
 | T15 | an assembly read reports progress inside its 0.10 conversion band before 1.0, and a stop requested in that band answers `Cancelled` without caching the refused snapshot | `BrepIoTest.AssemblyReadReportsProgressInItsConversionBand`, `BrepIoTest.CancellingInsideTheAssemblyConversionAnswersCancelledAndCachesNothing`, `BrepIoTest.BrepAssemblyReportsConversionProgressAndCancelsAndCachesNothing` |
+| T16 | non-binary glTF writes its buffer as the main file's full name plus `.data`, rewrites only `buffers[].uri` as a percent-encoded relative URI (leaving a node named like the old `.bin` alone), and reloads through that URI including a space and non-ASCII path | `MeshIoTest.GltfWritesItsBufferAsAGltfDataCompanion`, `MeshIoTest.GltfCompanionRewriteLeavesMatchingNodeNamesAlone` |
+| T17 | long UTF-8 mesh/node names are truncated on a code-point boundary into assimp's `aiString`, keeping the glTF JSON valid UTF-8 and reloadable | `MeshIoTest.LongUtf8NamesAreTruncatedOnCodePointBoundaries` |
 
 ## 9. Status and Evolution
 

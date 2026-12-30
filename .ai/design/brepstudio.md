@@ -732,7 +732,11 @@ flowchart LR
   edge-only selection is refused, and the document source/projection/revision/dirty state stay unchanged. Per-part
   mode gives every exported part-occurrence node one derived named/palette material shared by its face entries
   (`part_<ordinal>[_<sanitized node name>]`), so flat OBJ/MTL preserves which faces belong to which part without
-  claiming hierarchy; mesh data stays shared between placements of one part definition.
+  claiming hierarchy; the derived entries keep sharing each placement's source mesh pointer. Model node names stay
+  UTF-8 from XCAF open through glTF/OBJ export, and the derived per-part material name keeps valid UTF-8 text while
+  replacing unsafe ASCII bytes with `_`, so `外壳 α` gives `part_1_外壳_α` and `Cover甲` gives `part_2_Cover甲`.
+  `BrepStudioKitTest.BrepOpenAndExportPreserveUtf8NamesAndSanitizePartMaterials` pins the STEP open,
+  display-projection, glTF/OBJ export and material-name path with Unicode names and a Unicode output path.
 - **Constraints** (C1, C5, C8): source truth vs saved bytes; only a writer that stores the edited structure is
   registered writable; failed operation no mutation; no product message in a framework catalog.
 - **Requirements** (R4, R5, R9): reload atomic; dirty/save baseline and format capability truthful; export does not
@@ -756,19 +760,21 @@ flowchart LR
   crash hook to `appfw::runCliFrontEnd()`, `HostKind::Console`, no `Widgets`/`Render`). It declares `convert` in its own
   explicit CLI action table (`brepstudio::cli::cliActions()`, passed to `runCliFrontEnd`); `convert` is a standalone
   `CliProductAction`, not a `CommandManager` command. Its declared `CommandParameterSet` parameters are positional
-  `input`/`output` files plus `--format` and `--encoding` choices; its declared outputs are `output` and `format`; its
-  typed handler receives canonical `CommandArguments` and `context.progress.range()`. The framework parses/helps/renders
-  and enforces the pre-host lifecycle; the handler validates kit-dependent format facts and orchestrates
-  `brepstudio::Kit`: read a STEP/IGES/BREP file, resolve the output mesh format (`--format` overrides the output
-  extension) and write the derived mesh. A format without a text variant refuses `--encoding text`, an output path
-  naming no format without `--format` is refused, and unknown/duplicate/missing/out-of-domain arguments are caller
-  errors (exit 2) that write nothing; a read/write refusal exits 1. `brepstudio-cli help`/`help convert`/`convert
-  --help` expose generated action help; session commands remain in the plugin registry and are reachable only with
-  the REPL on an open document; `exec` is no longer a CLI action.
+  `input`/`output` files plus `--format`, `--encoding` and `--materials` choices; its declared outputs are `output` and
+  `format`; its typed handler receives canonical `CommandArguments` and `context.progress.range()`. The framework
+  parses/helps/renders and enforces the pre-host lifecycle; the handler reads the material mode into the kit options,
+  validates kit-dependent format facts and orchestrates `brepstudio::Kit`: read a STEP/IGES/BREP file, resolve the
+  output mesh format (`--format` overrides the output extension) and write the derived mesh. A format without a text
+  variant refuses `--encoding text`, an output path naming no format without `--format` is refused, and
+  unknown/duplicate/missing/out-of-domain arguments are caller errors (exit 2) that write nothing; a read/write
+  refusal exits 1. `brepstudio-cli help`/`help convert`/`convert --help` expose generated action help; session
+  commands remain in the plugin registry and are reachable only with the REPL on an open document; `exec` is no
+  longer a CLI action.
 - **Constraints** (C1, C5, C8): thin console leaf; explicit product action, no second command system; conversion is a
   derived mesh artifact, never a B-rep/STEP save.
 - **Requirements** (R1, R6, R11): one product id/plugin root for both front ends; `convert` owns its explicit
-  input/output/configuration validation; invalid encoding/format is refused before work and writes nothing.
+  input/output/configuration validation; invalid encoding/format or material choice is refused before work and writes
+  nothing.
 - **Acceptance** (T10): `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`,
   `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFile*`; `CliOptionsTest.*ProductAction*`.
 - **Caveats** (N7): `convert` is lossy mesh export; STEP source save is the separate `brep` format/save flow.
@@ -1116,7 +1122,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T6 | Modify face (planar normal offset) uses the same worker/commit revision/map/install path, moves the selected face by the signed distance, refuses non-planar/invalid/cancelled requests, and remaps selection/undo/dirty correctly; arbitrary replace-face is backlog `BS8` | `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`, `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent` |
 | T7 | Reload failed/success semantics and truthful save/export format surface: writable `step` writes the edited source and reloads, `iges`/`brep` are readable-only, save advances the baseline, dirty close/quit asks save/discard/cancel | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides`, `AssemblyLoadTest.StepAssemblyExport*` (`brep-source.md` T10) |
 | T8 | MeshStudio's mesh suites remain green and it owns no B-rep path; no product-to-product include exists | `test_meshstudio`, MeshStudio/MeshScene/MeshSelection GUI suites; no `meshstudio` include/dependency in `brepstudio` sources |
-| T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, single/per-part materials with distinct deterministic per-part names/colors in OBJ/MTL, per-occurrence face selection of a shared part, additive selected scopes, STL writing, command selection mapping and Export Backstage page; edge-only selection and a source/display mismatch are refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelPerPartAssignsDistinctStructureMaterials`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelSelectedScopesCombineAdditively`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.BuildMeshExportModelRefusesMismatchedSourceAndDisplay`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioKitTest.ExportMeshWritesPerPartMaterialsAsObjGroups`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
+| T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, single/per-part materials with distinct deterministic per-part names/colors in OBJ/MTL, per-occurrence face selection of a shared part, additive selected scopes, STL writing, command selection mapping and Export Backstage page; edge-only selection and a source/display mismatch are refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelPerPartAssignsDistinctStructureMaterials`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelSelectedScopesCombineAdditively`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.BuildMeshExportModelRefusesMismatchedSourceAndDisplay`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioKitTest.ExportMeshWritesPerPartMaterialsAsObjGroups`, `BrepStudioKitTest.BrepOpenAndExportPreserveUtf8NamesAndSanitizePartMaterials`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
 | T10 | Console front end and standalone convert action: version/list session commands, generated action usage/help, STEP->STL by extension, explicit `--format` override, `--materials per_part` OBJ/MTL grouping, invalid encoding/no-format caller errors write nothing, a stopped kit run writes nothing; convert is not a session command | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileHonoursPerPartMaterialMode`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting` |
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T12 | Display precision config/read parameters: config defaults seed the prepared declaration/dialog, accepted values apply to that document only (config unchanged), cancel opens nothing, invalid stored config falls back, non-interactive/programmatic opens use defaults, edit/reload keep document options and reload does not prompt or take current config | `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`, `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`, `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` |

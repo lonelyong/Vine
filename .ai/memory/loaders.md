@@ -30,8 +30,15 @@ therefore never see them and are never forced to build them.
     `aiProcess_PreTransformVertices` and copy the scene first); the OBJ exporter accumulates the node
     matrices itself while writing vertices. We only build a faithful aiScene; **do not flatten again on our
     side**.
-  - A format with `streamable == false` (`.gltf` needs its `.bin`, `.3mf` goes through a path) returns
-    `Unsupported` for a stream/source target; OBJ Model → stream drops the `.mtl` and keeps geometry and names.
+  - A format with `streamable == false` (`.gltf` needs its `<file>.data` buffer companion, `.3mf` goes through a path)
+    returns `Unsupported` for a stream/source target; OBJ Model → stream drops the `.mtl` and keeps geometry and names.
+  - Non-binary glTF appends `.data` to the main file's name (`model.gltf` + `model.gltf.data`) by renaming
+    assimp's `<prefix>.bin` and rewriting only `buffers[].uri`; never string-replace the basename globally, because a
+    node, mesh or material name can equal it. The new URI is percent-encoded; `CountingIOSystem::Open()` falls back to
+    a percent-decoded path when the literal sibling is absent.
+  - Names cross assimp's fixed `aiString` (1023 bytes max) through `setAiString()`, which truncates on a UTF-8
+    code-point boundary; a byte cut would write invalid UTF-8 into glTF JSON or XML (test
+    `MeshIoTest.LongUtf8NamesAreTruncatedOnCodePointBoundaries`).
 - `MeshSource` and `BinStlSource` / `AsciiStlSource` / `ObjSource` are gone: `createSource()` is the only lazy
   entry, its content is produced by `exportAs(stream)` (**the whole thing in memory**, generated on first
   pull, `rewind()` replays it).
@@ -53,6 +60,13 @@ therefore never see them and are never forced to build them.
   OCCT 8's stream read is `ReadStream(fileName, stream)` (no single-argument form); the path entry goes through
   `ReadFile`; `BRepTools`' Read/Write return `void`; `BRepBuilderAPI_*::Shape()` is **non-const**, so a constructor
   cannot be declared const.
+- **XCAF names are UTF-16**: `XcafAssemblyReader::nameOfLabel()` converts `TDataStd_Name` with
+  `String::fromUtf16` (surrogate pairs preserved), and `BrepExporter::setLabelName()` converts UTF-8 back to UTF-16;
+  STEP `ReadCodePage` is UTF-8, so Chinese and non-BMP names round-trip through `exportAssembly()`/`loadAssembly()`
+  (`AssemblyLoadTest.StepAssemblyExportPreservesUtf8Names`), and `\X2\` directives from other CAD tools decode
+  (`AssemblyLoadTest.StepAssemblyReadDecodesUnicodeControlDirectives`). `BrepStudio` keeps node names UTF-8 into
+  display/export; derived per-part material names keep valid UTF-8 text and replace unsafe ASCII bytes with `_`
+  (`外壳 α` -> `part_1_外壳_α`).
 - **STEP read modes**: both STEP entries use `stepReadParameters()` (`ReadTessellated=OnNoBRep`, UTF-8,
   `ReadSubshapeNames=false`); the helper initializes OCCT's STEP controllers (`STEPControl_Controller::Init()`,
   `STEPCAFControl_Controller::Init()`) before `DESTEP_Parameters::InitFromStatic()`, because an `Interface_Static`

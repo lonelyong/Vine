@@ -46,8 +46,11 @@ enum class MeshExportScope : std::uint8_t
  * - `PerPart` gives each exported part-occurrence node its own derived material, shared by all of that node's face
  *   entries. Every part occurrence gets a distinct, deterministic material name
  *   (`part_<ordinal>[_<sanitized node name>]`) and a palette color, so a flat format such as OBJ exposes one
- *   `usemtl` group per part. Shared part definitions still share the underlying mesh data; only the export-derived
- *   entries/materials differ. It is a flat grouping label and adds no hierarchy or transform to the format.
+ *   `usemtl` group per part. The derived entries still share their source mesh pointer; only the derived entry and
+ *   material objects differ. The `sanitized node name` keeps valid UTF-8 text and replaces unsafe ASCII bytes with
+ *   `_`, so a Chinese or mixed part name stays readable while the name cannot carry whitespace or control characters.
+ *   It is a flat grouping label and adds no hierarchy or transform to the format.
+ * - The target format decides whether materials are written at all: STL and PLY carry none and ignore the mode.
  */
 enum class MeshExportMaterialMode : std::uint8_t
 {
@@ -98,7 +101,8 @@ struct MeshExportOptions {
  * @details
  * - On success `model` is a derived generic model holding only the selected/visible occurrences and face triangles;
  *   it never mutates the document or its display projection. `Single` shares unchanged source meshes/materials;
- *   `PerPart` shares the source meshes but derives one material and one entry per part-node face reference.
+ *   `PerPart` shares the source meshes through its derived entries but gives each part node its own material and
+ *   entry objects.
  * - On refusal `model` is null and `reason` states why (English diagnostic text).
  */
 struct MeshExportModelResult {

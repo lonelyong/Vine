@@ -26,7 +26,7 @@ enum class MeshFormat : std::uint8_t
     Stl,         // Stereolithography (.stl); binary or text.
     Obj,         // Wavefront OBJ (.obj); text.
     Ply,         // Stanford polygon library (.ply); binary or text.
-    Gltf,        // glTF 2.0 (.gltf); writes its buffer as a companion .bin, so it needs a path.
+    Gltf,        // glTF 2.0 (.gltf); writes its buffer as <file>.data (e.g. model.gltf.data), so it needs a path.
     Glb,         // glTF 2.0 binary container (.glb).
     Fbx,         // Autodesk FBX (.fbx); binary or text.
     Collada,     // COLLADA (.dae); text.
@@ -41,7 +41,8 @@ enum class MeshFormat : std::uint8_t
  * - `has_encoding` says Options::encoding is a CHOICE for this format; a format without it has one encoding, and the
  *   option is ignored.
  * - `streamable` says one self-contained file exists, which is what a stream or a data source can hold. A format that
- *   needs a second file for its normal form (.gltf's .bin) or cannot be produced without a path (.3mf) answers false.
+ *   needs a second file for its normal form (glTF's `<file>.data` buffer companion) or cannot be produced without a
+ *   path (.3mf) answers false.
  */
 struct MeshFormatInfo {
     const char* extension;    // Lowercase extension with the leading dot (".stl"); "" for Unknown.

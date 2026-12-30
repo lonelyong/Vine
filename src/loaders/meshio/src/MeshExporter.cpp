@@ -12,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -32,6 +33,8 @@
 #include <vine/models/PhongMaterial.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/io/IoError.hpp>
+
+#include "GltfCompanion.hpp"
 
 VN_MESHIO_NS_BEGIN
 
@@ -114,6 +117,33 @@ MeshView viewOf(const vn::models::Mesh& mesh)
 }
 
 /**
+ * @brief Copies a UTF-8 name into assimp's fixed-capacity aiString without cutting a code point.
+ *
+ * @details
+ * - `aiString` holds at most `AI_MAXLEN - 1` bytes and assimp's own `Set()` truncates by byte count; a long node,
+ *   mesh or material name could therefore end inside a multi-byte UTF-8 sequence and make a JSON/XML output invalid
+ *   UTF-8. This truncates only at the start of the cut sequence.
+ *
+ * @param target Destination assimp string.
+ * @param text   UTF-8 source name.
+ */
+void setAiString(aiString& target, const vn::String& text)
+{
+    const std::string_view utf8  = text.std_str_view();
+    std::size_t            count = std::min(utf8.size(), static_cast<std::size_t>(AI_MAXLEN - 1u));
+    if (count < utf8.size()) {
+        while (count > 0u && (static_cast<unsigned char>(utf8[count]) & 0xC0u) == 0x80u) {
+            --count;
+        }
+    }
+    target.length = static_cast<ai_uint32>(count);
+    if (count > 0u) {
+        std::memcpy(target.data, utf8.data(), count);
+    }
+    target.data[count] = '\0';
+}
+
+/**
  * @brief What both scene writers share: the options a mesh's vertices are scaled by, and the ONE translation from a
  * Vine mesh to an aiMesh.
  *
@@ -160,7 +190,7 @@ void SceneWriterBase::fillMesh(aiMesh& io_mesh, const Shape& mesh) const
 
         const vn::String& name = mesh.name();
         if (!name.empty()) {
-            io_mesh.mName.Set(reinterpret_cast<const char*>(name.c_str()));
+            setAiString(io_mesh.mName, name);
         }
         io_mesh.mPrimitiveTypes = aiPrimitiveType_TRIANGLE;
 
@@ -421,7 +451,7 @@ void ModelSceneWriter::fillMaterial(aiMaterial& io_material, const Material& mat
 {
     if (!material.name().empty()) {
         aiString name;
-        name.Set(reinterpret_cast<const char*>(material.name().c_str()));
+        setAiString(name, material.name());
         io_material.AddProperty(&name, AI_MATKEY_NAME);
     }
 
@@ -494,7 +524,7 @@ aiNode* ModelSceneWriter::buildNode(std::uint32_t index) const
 
     auto node = std::make_unique<aiNode>();
     if (!source.name.empty()) {
-        node->mName.Set(reinterpret_cast<const char*>(source.name.c_str()));
+        setAiString(node->mName, source.name);
     }
     node->mTransformation = toAiMatrix(source.transform);
 
@@ -648,15 +678,22 @@ bool writerExists(const Assimp::Exporter& exporter, const char* format_id)
 }
 
 /**
- * @brief Writes a scene to a file, creating missing parent directories.
+ * @brief Writes a scene to a file, creating missing parent directories and finishing its companion files.
+ *
+ * @details
+ * - Assimp writes the main file and the companions it owns (OBJ's `.mtl`); a glTF buffer companion needs one final
+ *   adoption (`.gltf.data` name and `buffers[].uri` update). Owning that step here means every path export produces
+ *   the same complete pair regardless of whether it started from a mesh or a model.
  *
  * @param scene The scene to write.
+ * @param format The target format; selects any post-write companion adoption.
  * @param format_id The writer id.
  * @param file_path The output file path.
- * @return IoError::Ok on success; Unsupported when this build has no such writer, IoFailure when the file cannot be
- *         written.
+ * @return IoError::Ok on success; Unsupported when this build has no such writer, IoFailure when a file or companion
+ *         cannot be written.
  */
-vn::io::IoError writeScene(const aiScene& scene, const char* format_id, const std::filesystem::path& file_path)
+vn::io::IoError writeScene(const aiScene& scene, MeshFormat format, const char* format_id,
+                           const std::filesystem::path& file_path)
 {
     Assimp::Exporter exporter;
     if (!writerExists(exporter, format_id)) {
@@ -674,7 +711,13 @@ vn::io::IoError writeScene(const aiScene& scene, const char* format_id, const st
 
     Assimp::ExportProperties properties;
     const aiReturn           status = exporter.Export(&scene, format_id, reinterpret_cast<const char*>(file_path.u8string().data()), 0, &properties);
-    return status == AI_SUCCESS ? vn::io::IoError::Ok : vn::io::IoError::IoFailure;
+    if (status != AI_SUCCESS) {
+        return vn::io::IoError::IoFailure;
+    }
+    if (format == MeshFormat::Gltf) {
+        return detail::adoptGltfDataCompanion(file_path);
+    }
+    return vn::io::IoError::Ok;
 }
 
 /**
@@ -852,7 +895,7 @@ vn::io::IoError MeshExporter::exportAs(const Shape& mesh, MeshFormat format, con
 
     try {
         const MeshSceneWriter writer(options_, mesh);
-        return writeScene(writer.scene(), format_id, file_path);
+        return writeScene(writer.scene(), format, format_id, file_path);
     }
     catch (const std::exception&) {
         return vn::io::IoError::InvalidData; // the mesh is not geometry this writer can state
@@ -868,7 +911,7 @@ vn::io::IoError MeshExporter::exportAs(const Model& model, MeshFormat format, co
 
     try {
         const ModelSceneWriter writer(options_, model);
-        return writeScene(writer.scene(), format_id, file_path);
+        return writeScene(writer.scene(), format, format_id, file_path);
     }
     catch (const std::exception&) {
         return vn::io::IoError::InvalidData; // the model is malformed, or holds a mesh this writer cannot state
@@ -900,8 +943,8 @@ vn::io::IoError MeshExporter::exportAs(const Model& model, MeshFormat format, st
         return vn::io::IoError::Unsupported;
     }
 
-    // A stream cannot hold the companion a path target gets (OBJ's .mtl, glTF's .bin): the geometry, the names and the
-    // node tree are kept, the companion is not.
+    // A stream cannot hold the companion a path target gets (OBJ's .mtl, glTF's .gltf.data): the geometry, the names
+    // and the node tree are kept, the companion is not.
     const char* const format_id = writerId(format, options_.encoding, /*keeps_side_files=*/false);
     if (format_id == nullptr) {
         return vn::io::IoError::Unsupported;

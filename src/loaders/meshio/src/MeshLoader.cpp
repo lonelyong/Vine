@@ -31,6 +31,8 @@
 #include <vine/math/Vector3.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
+#include "UriCodec.hpp"
+
 VN_MESHIO_NS_BEGIN
 
 namespace
@@ -186,10 +188,10 @@ class StopRequest {
 /**
  * @brief Wraps one assimp stream so every byte read advances the read stage of the caller's scale.
  *
- * The parser asks for its bytes through here whether it is reading the main file or a sibling one (.mtl, .bin), and
- * the count is divided by the MAIN file's size - which is why the stage's local length is that size, not the sum of
- * every file: a source is expected to be read about once, and a sibling that pushes the count past it is clamped by
- * the stage rather than spending the build's share.
+ * The parser asks for its bytes through here whether it is reading the main file or a sibling one (.mtl,
+ * .gltf.data), and the count is divided by the MAIN file's size - which is why the stage's local length is that size,
+ * not the sum of every file: a source is expected to be read about once, and a sibling that pushes the count past it
+ * is clamped by the stage rather than spending the build's share.
  */
 class CountingIOStream final : public Assimp::IOStream {
   public:
@@ -282,12 +284,48 @@ class CountingIOSystem final : public Assimp::DefaultIOSystem {
         }
         Assimp::IOStream* inner = DefaultIOSystem::Open(file, mode);
         if (inner == nullptr) {
+            inner = openDecodedPath(file, mode);
+        }
+        if (inner == nullptr) {
             return nullptr;
         }
         return new CountingIOStream(inner, read_stage_, stop_);
     }
 
   private:
+    /**
+     * @brief Opens @p file through the default file system, falling back to a percent-decoded sibling path.
+     *
+     * @details
+     * - A glTF sibling URI is percent-encoded; open the decoded UTF-8 path when the literal name is absent. Decoding
+     *   the basename first keeps a literal `%` in the directory path intact; decoding the whole path covers a URI that
+     *   also encodes a subdirectory component.
+     *
+     * @param file Literal path Assimp asked for.
+     * @param mode Open mode Assimp passes through.
+     * @return The opened stream, or null when neither candidate exists; the caller owns it.
+     */
+    Assimp::IOStream* openDecodedPath(const char* file, const char* mode)
+    {
+        const std::string_view path = file;
+        const std::size_t      separator = path.find_last_of("/\\");
+        const std::size_t      name_start = separator == std::string_view::npos ? 0u : separator + 1u;
+        const std::string      name = std::string(path.substr(name_start));
+        const std::string      decoded_name = detail::percentDecodeUriPath(name);
+        if (decoded_name != name) {
+            std::string candidate(path.substr(0u, name_start));
+            candidate += decoded_name;
+            if (Assimp::IOStream* stream = DefaultIOSystem::Open(candidate.c_str(), mode); stream != nullptr) {
+                return stream;
+            }
+        }
+        const std::string decoded = detail::percentDecodeUriPath(path);
+        if (decoded != std::string(path)) {
+            return DefaultIOSystem::Open(decoded.c_str(), mode);
+        }
+        return nullptr;
+    }
+
     vn::progress::ProgressScope& read_stage_; // The stage every opened stream reports into.
     StopRequest&                 stop_;       // The stop request the whole file system observes.
 };
@@ -768,15 +806,15 @@ class ModelBuilder final : private MeshBuilderBase {
 };
 
 /**
- * @brief Reports whether @p source is the unnamed default material assimp's PLY loader fabricates for a file with no
- *        material element.
+ * @brief Reports whether @p source is the unnamed default material assimp's PLY loader fabricates for a polygon file
+ *        with no material element.
  *
  * @details
- * - assimp's PLY loader creates no `AI_DEFAULT_MATERIAL_NAME`: when the file carries no material element it invents an
- *   unnamed material with exactly white ambient, diffuse and specular, Gouraud shading and two-sided state. The exact
- *   five-property signature separates that invention from an authored PLY material element, whose missing colour
- *   channels are black rather than white (all three colours authored white is the indistinguishable case, and that
- *   white specular would fold to metallic 1 anyway).
+ * - assimp's PLY loader creates no `AI_DEFAULT_MATERIAL_NAME`: when a file with faces carries no material element it
+ *   invents an unnamed material with exactly white ambient, diffuse and specular, Gouraud shading and two-sided state.
+ *   The exact five-property signature separates that invention from an authored PLY material element, whose missing
+ *   colour channels are black rather than white (all three colours authored white is the indistinguishable case, and
+ *   that white specular would fold to metallic 1 anyway).
  *
  * @param source The assimp material to inspect.
  * @return true when the material matches the fabricated unnamed default.

@@ -478,6 +478,107 @@ TEST(AssemblyLoadTest, StepAssemblyExportPreservesSharedSubassembliesAndMultiple
 #endif
 }
 
+TEST(AssemblyLoadTest, StepAssemblyExportPreservesUtf8Names)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a STEP write needs the backend";
+    }
+#if defined(VN_BREPIO_HAS_OCCT)
+    // XCAF stores names as UTF-16; the source keeps UTF-8 and the STEP read/write path must carry both BMP and
+    // non-BMP names through without local-8-bit transcoding.
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), u8"box body");
+    ASSERT_NE(body, nullptr);
+    const auto part = vn::make_shared<Part>(PartId(1u), vn::String(u8"零件_🚀"),
+                                            std::vector<vn::sptr<const Body>>{ body });
+    std::vector<Occurrence> occurrences(2u);
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].name   = vn::String(u8"实例一");
+    occurrences[0].target = part->id();
+    occurrences[0].transform.element(0u, 3u) = 10.0;
+    occurrences[1].id     = OccurrenceId(2u);
+    occurrences[1].name   = vn::String(u8"instance-β");
+    occurrences[1].target = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String(u8"总装"), std::move(occurrences));
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    const auto assembly = vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+
+    std::ostringstream step;
+    ASSERT_EQ(BrepExporter().exportAssembly(*assembly, BrepFormat::Step, step), IoError::Ok);
+    ASSERT_FALSE(step.str().empty());
+
+    std::istringstream input(step.str());
+    BrepLoader         loader;
+    const auto         result = loader.loadAssembly(input, BrepFormat::Step);
+    ASSERT_TRUE(result) << "the UTF-8-named assembly should read back";
+    const vn::sptr<const Assembly> loaded = *result;
+    ASSERT_NE(loaded.get(), nullptr);
+    ASSERT_EQ(loaded->parts().size(), 1u);
+    EXPECT_EQ(loaded->parts()[0]->name().as_std_str(), vn::String(u8"零件_🚀").as_std_str());
+    const vn::rptr<const AssemblyDefinition> loaded_root = loaded->definition(loaded->root());
+    ASSERT_NE(loaded_root, nullptr);
+    EXPECT_EQ(loaded_root->name().as_std_str(), vn::String(u8"总装").as_std_str());
+    ASSERT_EQ(loaded_root->occurrences().size(), 2u);
+    EXPECT_EQ(loaded_root->occurrences()[0].name.as_std_str(), vn::String(u8"实例一").as_std_str());
+    EXPECT_EQ(loaded_root->occurrences()[1].name.as_std_str(), vn::String(u8"instance-β").as_std_str());
+#else
+    GTEST_SKIP() << "the fixture writes STEP through XCAF";
+#endif
+}
+
+TEST(AssemblyLoadTest, StepAssemblyReadDecodesUnicodeControlDirectives)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a STEP write needs the backend";
+    }
+#if defined(VN_BREPIO_HAS_OCCT)
+    // STEP files from other CAD tools spell non-ASCII product names with ISO 10303-21 \X2\ UTF-16 control
+    // directives; the UTF-8 read code page must still decode those directives into the same Unicode names.
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), u8"box body");
+    ASSERT_NE(body, nullptr);
+    const auto part = vn::make_shared<Part>(PartId(1u), vn::String(u8"ZZPARTZZ"),
+                                            std::vector<vn::sptr<const Body>>{ body });
+    Occurrence occurrence;
+    occurrence.id     = OccurrenceId(1u);
+    occurrence.name   = vn::String(u8"ZZOCCZZ");
+    occurrence.target = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String(u8"ZZROOTZZ"), std::vector<Occurrence>{ occurrence });
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    const auto assembly = vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+
+    std::ostringstream step;
+    ASSERT_EQ(BrepExporter().exportAssembly(*assembly, BrepFormat::Step, step), IoError::Ok);
+    const auto replace_all = [](std::string text, const std::string& from, const std::string& to) {
+        for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+            text.replace(at, from.size(), to);
+        }
+        return text;
+    };
+    std::string bytes = replace_all(step.str(), "ZZPARTZZ", "\\X2\\96F64EF6\\X0\\"); // 零件
+    bytes             = replace_all(bytes, "ZZOCCZZ", "\\X2\\5B9E4F8B\\X0\\");      // 实例
+    bytes             = replace_all(bytes, "ZZROOTZZ", "\\X2\\603B88C5\\X0\\");     // 总装
+    EXPECT_EQ(bytes.find("ZZPARTZZ"), std::string::npos) << "the placeholder should have been encoded";
+
+    std::istringstream input(bytes);
+    BrepLoader         loader;
+    const auto         result = loader.loadAssembly(input, BrepFormat::Step);
+    ASSERT_TRUE(result) << "the directive-encoded names should read back";
+    const vn::sptr<const Assembly> loaded = *result;
+    ASSERT_NE(loaded.get(), nullptr);
+    EXPECT_EQ(loaded->parts()[0]->name().as_std_str(), vn::String(u8"零件").as_std_str());
+    const vn::rptr<const AssemblyDefinition> loaded_root = loaded->definition(loaded->root());
+    ASSERT_NE(loaded_root, nullptr);
+    EXPECT_EQ(loaded_root->name().as_std_str(), vn::String(u8"总装").as_std_str());
+    ASSERT_EQ(loaded_root->occurrences().size(), 1u);
+    EXPECT_EQ(loaded_root->occurrences()[0].name.as_std_str(), vn::String(u8"实例").as_std_str());
+#else
+    GTEST_SKIP() << "the fixture writes STEP through XCAF";
+#endif
+}
+
 TEST(AssemblyLoadTest, ExportedEditedAssemblyReloadsTheEditedBody)
 {
     if (!hasBackend()) {

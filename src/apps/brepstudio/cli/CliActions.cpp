@@ -30,14 +30,14 @@ using vn::appfw::CommandValue;
 /**
  * @brief Builds the declared parameter set of the `convert` B-rep to mesh action.
  *
- * @return The single default parameter set: the shared input/output/format/encoding block.
+ * @return The single default parameter set: the shared input/output/format/encoding block plus the material
+ *         grouping choice.
  */
 std::vector<CommandParameterSet> convertParameters()
 {
     CommandParameterSet set;
     set.parameters = vn::apps::meshFileParameters(u8"Input B-rep file (STEP, IGES or BREP)",
                                                   brepstudio::kit::meshFormatNames());
-    // The shared block carries input/output/--format/--encoding; convert adds the material grouping choice.
 
     CommandParameter materials;
     materials.name          = u8"materials";

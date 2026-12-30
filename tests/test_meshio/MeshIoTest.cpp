@@ -119,7 +119,7 @@ TEST(MeshIoTest, FormatVocabularyIsTheReadContract)
     EXPECT_STREQ(formatName(MeshFormat::Unknown), "Unknown");
     EXPECT_TRUE(formatInfo(MeshFormat::Stl).has_encoding) << "STL has a binary and a text spelling";
     EXPECT_FALSE(formatInfo(MeshFormat::Obj).has_encoding);
-    EXPECT_FALSE(formatInfo(MeshFormat::Gltf).streamable) << "glTF's main form needs a companion .bin";
+    EXPECT_FALSE(formatInfo(MeshFormat::Gltf).streamable) << "glTF's main form needs a .gltf.data companion";
     EXPECT_FALSE(formatInfo(MeshFormat::Unknown).streamable);
 }
 
@@ -292,6 +292,141 @@ TEST(MeshIoTest, LineMeshEntriesAreSkippedByTheTriangleModelExporter)
     EXPECT_EQ(exported.triangleCount(), 12u);
 
     std::filesystem::remove(path);
+}
+
+TEST(MeshIoTest, GltfWritesItsBufferAsAGltfDataCompanion)
+{
+    const auto path      = std::filesystem::temp_directory_path() / "vn_meshio_companion.gltf";
+    const auto data_path = std::filesystem::temp_directory_path() / "vn_meshio_companion.gltf.data";
+    const auto bin_path  = std::filesystem::temp_directory_path() / "vn_meshio_companion.bin";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(data_path, ignored);
+    std::filesystem::remove(bin_path, ignored);
+
+    MeshExporter exporter;
+    ASSERT_EQ(exporter.exportAs(*makeCube(), MeshFormat::Gltf, path), vn::io::IoError::Ok);
+    EXPECT_TRUE(std::filesystem::exists(path));
+    EXPECT_TRUE(std::filesystem::exists(data_path)) << "the buffer companion carries the main file's full name";
+    EXPECT_FALSE(std::filesystem::exists(bin_path)) << "no standalone .bin companion remains";
+
+    std::ifstream in(path, std::ios::binary);
+    const std::string gltf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(gltf.find("vn_meshio_companion.gltf.data"), std::string::npos);
+    EXPECT_EQ(gltf.find("vn_meshio_companion.bin"), std::string::npos);
+
+    MeshLoader loader(noScaling());
+    auto       loaded = loader.loadMerged(path);
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    EXPECT_EQ(loaded.value()->triangleCount(), 12u) << "the loader follows the companion URI";
+
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(data_path, ignored);
+    std::filesystem::remove(bin_path, ignored);
+}
+
+TEST(MeshIoTest, GltfCompanionRewriteLeavesMatchingNodeNamesAlone)
+{
+    // The emitted buffer basename can also be a node or material name; replacing the first quoted occurrence would
+    // then rewrite the wrong string (or reject the export as ambiguous). The rewrite must target buffers[].uri only.
+    // The non-ASCII path with a space also pins that the URI is percent-encoded and reloads through decoding.
+    const auto        utf8_name = std::u8string(u8"vn_meshio_编码 named_bin");
+    const auto        path      = std::filesystem::temp_directory_path() / std::filesystem::path(utf8_name + u8".gltf");
+    const auto        data_path = std::filesystem::temp_directory_path() / std::filesystem::path(utf8_name + u8".gltf.data");
+    const auto        bin_path  = std::filesystem::temp_directory_path() / std::filesystem::path(utf8_name + u8".bin");
+    const std::string old_name  = reinterpret_cast<const char*>(utf8_name.data()) + std::string(".bin");
+    std::error_code   ignored;
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(data_path, ignored);
+    std::filesystem::remove(bin_path, ignored);
+
+    vn::models::Model::Entry entry;
+    entry.mesh = makeCube();
+    vn::models::Model::Node root;
+    root.name   = vn::String::fromUtf8(old_name);
+    root.meshes = { 0u };
+    vn::models::Model model;
+    model.setRoot(0u);
+    model.setNodes({ root });
+    model.setMeshes({ entry });
+
+    MeshExporter exporter;
+    ASSERT_EQ(exporter.exportAs(model, MeshFormat::Gltf, path), vn::io::IoError::Ok);
+    EXPECT_TRUE(std::filesystem::exists(data_path));
+    EXPECT_FALSE(std::filesystem::exists(bin_path)) << "no standalone .bin companion remains";
+
+    std::ifstream in(path, std::ios::binary);
+    const std::string gltf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(gltf.find("\"vn_meshio_%E7%BC%96%E7%A0%81%20named_bin.gltf.data\""), std::string::npos)
+      << "the companion URI is a percent-encoded relative URI";
+    std::size_t old_name_occurrences = 0u;
+    for (std::size_t at = gltf.find(old_name); at != std::string::npos; at = gltf.find(old_name, at + 1u)) {
+        ++old_name_occurrences;
+    }
+    EXPECT_EQ(old_name_occurrences, 1u) << "only the node name still carries the old .bin spelling";
+
+    MeshLoader loader(noScaling());
+    auto       loaded = loader.load(path);
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    bool found_node = false;
+    for (const vn::models::Model::Node& node : loaded.value()->nodes()) {
+        found_node = found_node || node.name.as_std_str() == old_name;
+    }
+    EXPECT_TRUE(found_node) << "the node name is not part of the buffer URI rewrite";
+
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(data_path, ignored);
+    std::filesystem::remove(bin_path, ignored);
+}
+
+TEST(MeshIoTest, LongUtf8NamesAreTruncatedOnCodePointBoundaries)
+{
+    // Assimp's aiString holds at most AI_MAXLEN - 1 bytes; truncating by byte count can end inside a multi-byte
+    // UTF-8 sequence of a long B-rep node/mesh name and make the glTF JSON invalid UTF-8.
+    const auto path      = std::filesystem::temp_directory_path() / "vn_meshio_long_utf8.gltf";
+    const auto data_path = std::filesystem::temp_directory_path() / "vn_meshio_long_utf8.gltf.data";
+    const auto bin_path  = std::filesystem::temp_directory_path() / "vn_meshio_long_utf8.bin";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(data_path, ignored);
+    std::filesystem::remove(bin_path, ignored);
+
+    const std::string glyph = vn::String(u8"零").as_std_str();
+    std::string       long_name = "x";
+    for (int i = 0; i < 400; ++i) {
+        long_name += glyph;
+    }
+
+    auto mesh = makeCube();
+    mesh->setName(vn::String::fromUtf8(long_name));
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    vn::models::Model::Node root;
+    root.name   = vn::String::fromUtf8(long_name);
+    root.meshes = { 0u };
+    vn::models::Model model;
+    model.setRoot(0u);
+    model.setNodes({ root });
+    model.setMeshes({ entry });
+
+    MeshExporter exporter;
+    ASSERT_EQ(exporter.exportAs(model, MeshFormat::Gltf, path), vn::io::IoError::Ok);
+    EXPECT_TRUE(std::filesystem::exists(data_path));
+
+    std::ifstream in(path, std::ios::binary);
+    const std::string gltf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_TRUE(vn::isValidUtf8(gltf)) << "the clipped UTF-8 name stays a whole code point sequence";
+
+    MeshLoader loader(noScaling());
+    auto       loaded = loader.load(path);
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    for (const vn::models::Model::Node& node : loaded.value()->nodes()) {
+        EXPECT_TRUE(vn::isValidUtf8(node.name.as_std_str()));
+    }
+
+    std::filesystem::remove(path, ignored);
+    std::filesystem::remove(data_path, ignored);
+    std::filesystem::remove(bin_path, ignored);
 }
 
 TEST(MeshIoTest, VertexColorsSurviveAPlyRoundTrip)

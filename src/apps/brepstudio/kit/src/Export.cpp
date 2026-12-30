@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <vine/Colorf.hpp>
+#include <vine/String.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshExporter.hpp>
 #include <vine/models/ColorMaterial.hpp>
@@ -38,47 +39,78 @@ constexpr std::array<vn::Colorf, 8> kPartMaterialPalette = {
     vn::Colorf(0.42f, 0.43f, 0.18f, 1.0f), // olive
 };
 
+/// Longest byte count kept from a part node's name inside the derived material name.
+constexpr std::size_t kMaxPartLabelBytes = 48u;
+
 /**
- * @brief Builds the unique, format-safe material name for one exported part node.
+ * @brief Turns a part node's name into the readable label of its derived material.
  *
  * @details
- * - The ordinal makes the name unique even when two nodes share a name or have an empty name; the sanitized node
- *   name keeps it readable. Only ASCII letters, digits, '.', '-' and '_' survive, other bytes become '_'; the label
- *   is trimmed and capped so a very long node name cannot dominate the file.
+ * - Valid UTF-8 text keeps its non-ASCII code points so Chinese or mixed names stay readable; ASCII letters, digits,
+ *   '.', '-' and '_' survive, other ASCII bytes become '_'. Leading and trailing '_' are trimmed and the result is
+ *   capped at @ref kMaxPartLabelBytes on a UTF-8 code-point boundary so a very long node name cannot dominate the
+ *   file. An empty, wholly unsafe or non-UTF-8 name yields an empty label, leaving just `part_<ordinal>`.
  *
- * @param ordinal   One-based material ordinal in the derived model's node/mesh order.
  * @param node_name Source node name (UTF-8); may be empty.
- * @return The material name, for example `part_1_first` or `part_2`.
+ * @return Sanitized label; empty when nothing usable remains.
  */
-std::string partMaterialName(const std::size_t ordinal, const vn::String& node_name)
+std::string sanitizedPartLabel(const vn::String& node_name)
 {
     const std::string_view node_text = node_name.std_str_view();
-    std::string            label;
+    if (!vn::isValidUtf8(node_text)) {
+        return {};
+    }
+    std::string label;
     label.reserve(node_text.size());
     for (const char character : node_text) {
-        const unsigned char byte = static_cast<unsigned char>(character);
-        const bool          safe = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+        const auto byte = static_cast<unsigned char>(character);
+        if (byte >= 0x80u) {
+            label.push_back(character); // valid UTF-8 sequence: keep the part's text readable
+            continue;
+        }
+        const bool safe = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
                           (byte >= '0' && byte <= '9') || byte == '.' || byte == '-' || byte == '_';
         label.push_back(safe ? character : '_');
     }
     const std::size_t first = label.find_first_not_of('_');
     if (first == std::string::npos) {
-        label.clear();
+        return {};
     }
-    else if (first > 0u) {
+    if (first > 0u) {
         label.erase(0u, first);
     }
     while (!label.empty() && label.back() == '_') {
         label.pop_back();
     }
-    if (label.size() > 48u) {
-        label.resize(48u);
+    if (label.size() > kMaxPartLabelBytes) {
+        std::size_t kept = kMaxPartLabelBytes;
+        while (kept > 0u && (static_cast<unsigned char>(label[kept]) & 0xC0u) == 0x80u) {
+            --kept;
+        }
+        label.resize(kept);
         while (!label.empty() && label.back() == '_') {
             label.pop_back();
         }
     }
+    return label;
+}
 
-    std::string name = "part_" + std::to_string(ordinal);
+/**
+ * @brief Builds the unique, format-safe material name for one exported part node.
+ *
+ * @details
+ * - The ordinal makes the name unique even when two nodes share a name or have an empty name; the sanitized label
+ *   from `sanitizedPartLabel()` keeps it readable. The derived name is format-safe text while the model node keeps
+ *   its UTF-8 name.
+ *
+ * @param ordinal   One-based material ordinal in the derived model's node/mesh order.
+ * @param node_name Source node name (UTF-8); may be empty.
+ * @return The material name, for example `part_1_first` or `part_2_零件`.
+ */
+std::string partMaterialName(const std::size_t ordinal, const vn::String& node_name)
+{
+    std::string       name  = "part_" + std::to_string(ordinal);
+    const std::string label = sanitizedPartLabel(node_name);
     if (!label.empty()) {
         name += '_';
         name += label;
@@ -102,7 +134,11 @@ void applyPartMaterials(vn::models::Model& model)
     const std::vector<vn::models::Model::Entry> source_entries = model.meshes();
     std::vector<vn::models::Model::Node>        nodes          = model.nodes();
     std::vector<vn::models::Model::Entry>       entries;
-    entries.reserve(source_entries.size());
+    std::size_t                                 entry_count = 0u;
+    for (const vn::models::Model::Node& node : nodes) {
+        entry_count += node.meshes.size();
+    }
+    entries.reserve(entry_count);
 
     std::size_t ordinal = 0u;
     for (vn::models::Model::Node& node : nodes) {

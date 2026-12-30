@@ -430,7 +430,7 @@ flowchart LR
   | assembly label with component labels | one shared `AssemblyDefinition` with stable `AssemblyId`, whose occurrences carry stable `OccurrenceId`s |
   | component label referencing a shape/assembly label | occurrence with local `TopLoc_Location` transform targeting a stable `PartId` or `AssemblyId` |
   | shape label with solids/shells | shared `Part` with stable `PartId` and one `Body` per top-level solid/shell carrying a stable `BodyId` |
-  | `TDataStd_Name` / product instance name | occurrence/definition/part name when present; an unnamed component falls back to its referred definition's name; body name comes from its shape name; empty otherwise |
+  | `TDataStd_Name` / product instance name | occurrence/definition/part name when present; an unnamed component falls back to its referred definition's name; body name comes from its shape name; empty otherwise. `TDataStd_Name` is UTF-16 and reaches `vn::String` as UTF-8 through `String::fromUtf16` (surrogate pairs preserved); STEP reads use the UTF-8 code page and the writer converts UTF-8 back to UTF-16 |
   | repeated reference to one shape or assembly label | shared `Part` / shared `AssemblyDefinition` by stable id; the source graph is not expanded per occurrence |
 
   IGES and BREP have no product structure: they map to one synthetic part with bodies from their top-level shapes
@@ -762,6 +762,8 @@ flowchart LR
   leaves no partial object/file, single-shape writer unchanged.
 - **Acceptance** (T10): `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`,
   `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`,
+  `AssemblyLoadTest.StepAssemblyExportPreservesUtf8Names`,
+  `AssemblyLoadTest.StepAssemblyReadDecodesUnicodeControlDirectives`,
   `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`,
   `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats`.
 - **Caveats** (N4, N9, N17): stable ids/body names are not STEP facts and reload assigns fresh ids; unreachable
@@ -1109,7 +1111,7 @@ signatures and documentation become the contract when they land.
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
 | T8 | Existing single-shape `BrepLoader`/tessellation library tests remain unchanged; MeshStudio is mesh-only and links no B-rep module | existing `test_brep`, `test_brepio` suites continue to pass; `MeshOperationsTest.DoesNotClaimBrepFileExtensions`, `test_gui/MeshSceneTest.cpp` |
 | T9 | Staged assembly transactions commit multi-body/structural changes atomically, share unchanged definitions/parts/bodies and refuse invalid graphs without mutation | `BrepSourceTest.AssemblyEditReplacesMultipleBodiesInOneSnapshot`, `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`, `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation` |
-| T10 | STEP assembly writing preserves reachable shared part/subassembly definitions, names, occurrence transforms and bodies; an edited body saves its edited faces; non-STEP/invalid/non-affine inputs refuse without bytes | `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`, `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`, `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`, `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats` |
+| T10 | STEP assembly writing preserves reachable shared part/subassembly definitions, UTF-8 names (including non-BMP text), occurrence transforms and bodies; reading decodes `\X2\` Unicode control directives; an edited body saves its edited faces; non-STEP/invalid/non-affine inputs refuse without bytes | `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`, `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`, `AssemblyLoadTest.StepAssemblyExportPreservesUtf8Names`, `AssemblyLoadTest.StepAssemblyReadDecodesUnicodeControlDirectives`, `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`, `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats` |
 | T11 | A cancelled projection/edit returns null/refusal with unchanged input; kit read/edit forwards its progress range into `brep` and reports cancellation; a shared cache is safe across concurrent projections | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation` |
 
 ## 9. Status and Evolution
