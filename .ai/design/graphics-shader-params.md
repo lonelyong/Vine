@@ -151,8 +151,11 @@ binding 0 as a read-only std430 storage buffer `VineDrawRecords` of 128-byte `Vi
 owns the binding number; `vine_params.glsl` declares the storage buffer under `#ifdef VN_BATCH_DRAW` beside the legacy
 std140 block. Legacy host programs keep `VinePushRange` + `VineDrawBlock` unchanged; the backend reflects the vertex stage's
 SPIR-V to choose the batch pipeline layout (`ProgramStore`). Built-in fragment stages receive the record's opacity through a
-flat location-4 varying because a fragment stage cannot index the vertex-stage record buffer. The existing
-`VineDrawBlock` bytes, normal matrix and material/light/shadow blocks are untouched.
+flat location-4 varying because a fragment stage cannot index the vertex-stage record buffer. The set 1 storage
+binding is `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC`: each run binds a chunk-sized window (aligned to
+`minStorageBufferOffsetAlignment`, at most `maxStorageBufferRange`) and addresses its record slot relative to that chunk,
+so a frame larger than the storage range splits into chunks instead of failing. The existing `VineDrawBlock` bytes,
+normal matrix and material/light/shadow blocks are untouched.
 
 ## 3. Features
 
@@ -252,9 +255,11 @@ reserved set/binding range; a user-defined block may only land outside the reser
   `VineDrawBlock`; `VineBatchView` (two matrices, 128 B) + set 1 binding 0 std430 `VineDrawRecords` is additive and
   selected only when a program's vertex stage declares the record binding. `packBatchView(folded_projection, view, out)`
   writes `clip_from_world` and `view` column-major; `packDrawBlock` stays the one packer of the per-record block.
-- **Constraints**: `C7`, `C8`; the storage buffer range is bounded at frame head against `maxStorageBufferRange`; the
-  GLSL binding table is checked by `scripts/check_vk_bindings.py` against `ContentAbi.hpp` (both `VineDrawBlock` and
-  `VineDrawRecords` at `kDrawSet` / `kDrawBinding`).
+- **Constraints**: `C7`, `C8`; the batch storage descriptor is a dynamic-offset storage buffer whose chunk range fits
+  `maxStorageBufferRange` and whose offsets are aligned to `minStorageBufferOffsetAlignment` (`DeviceFacts` computes the
+  chunk layout; `FrameDriver` pads the record region to whole chunks); the GLSL binding table is checked by
+  `scripts/check_vk_bindings.py` against `ContentAbi.hpp` (both `VineDrawBlock` and `VineDrawRecords` at `kDrawSet` /
+  `kDrawBinding`).
 - **Acceptance**: `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
   `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
   `scripts/vn_shader_check.sh` (compiles every `VN_BATCH_DRAW` combination) and `scripts/check_vk_bindings.py`.

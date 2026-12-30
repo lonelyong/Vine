@@ -85,6 +85,10 @@ class VN_BACKEND_VK_API ContentPlanner final {
         /// Maximum records one indirect command may issue (`VkPhysicalDeviceLimits::maxDrawIndirectCount`); a run never
         /// crosses it, so the recorder's one indirect call per run stays within the device limit.
         std::uint32_t            max_draw_indirect_count{ 0xFFFFFFFFU };
+        /// Bytes of one dynamic-offset batch record chunk (at most maxStorageBufferRange and aligned).
+        VkDeviceSize             batch_record_chunk_bytes{ 128U * 1024U * 1024U };
+        /// Records per chunk (`chunk_bytes / sizeof(VineDrawBlock)`), never zero for a supported device.
+        std::uint32_t            batch_records_per_chunk{ (128U * 1024U * 1024U) / 128U };
     };
 
     /**
@@ -513,6 +517,8 @@ class VN_BACKEND_VK_API ContentPlanner final {
     std::vector<FrameHead::GeometryBinding> geometry_bindings_scratch_{};
     /// The head generation the memo tables describe (lagging until the first resolution of a new head).
     std::uint64_t memo_frame_serial_{ std::numeric_limits<std::uint64_t>::max() };
+    /// Frame-wide sequential slot of the next batch record planned in this head (drives chunk splitting).
+    std::uint64_t next_batch_record_slot_{ 0U };
     /// How many material declarations needed slot resolution (see materialResolutions).
     std::uint64_t material_resolutions_{ 0U };
     /// How many program lookups reached `ContentPrograms::ensureProgram` (see programResolutions).

@@ -126,6 +126,8 @@ struct RecipeKeyHash {
 struct StoredRecipe {
     RecipeKey key{};
     bool      order_independent{ false };
+    /// The recipe's opaque order-independence relies on the pass' default TestAndWrite depth policy.
+    bool      pass_dependent_order{ false };
 };
 
 /**
@@ -219,6 +221,7 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
                                 stored.key = key;
                                 stored.order_independent =
                                   isOpaqueOrderIndependent(key.authored_state, PassRenderState{}, key.topology, key.transparent);
+                                stored.pass_dependent_order = stored.order_independent && !key.authored_state.depth.has_value();
                                 recipes.push_back(std::move(stored));
                                 (void)recipe_lookup.emplace(std::move(key), recipe_index);
                             }
@@ -331,6 +334,13 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
                     group_indices.emplace_back();
                 }
                 group_indices[found->second].push_back(raw_index);
+            }
+            if (group_recipes.size() > 1U) {
+                for (const std::uint32_t recipe : group_recipes) {
+                    if (recipes[recipe].pass_dependent_order) {
+                        payload->requires_depth_test_and_write = true;
+                    }
+                }
             }
             for (std::size_t group = 0U; group < group_recipes.size(); ++group) {
                 emit_batch(group_recipes[group], group_indices[group]);

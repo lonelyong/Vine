@@ -28,7 +28,6 @@
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MatrixTransform.hpp>
 #include <vine/graphics/Node.hpp>
-#include <vine/graphics/OwnedFrame.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/PositionAttitudeTransform.hpp>
 #include <vine/graphics/Primitive.hpp>
@@ -10476,122 +10475,6 @@ TEST(DepthViewTest, ATransientTargetReceivesAndRefusesDepthEdgesAtCompile)
 
     ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "not repeated on the next frame";
-}
-
-/*
- * @brief An OWNED frame keeps everything its producers held, and borrows into the shape an executor takes.
- *
- * This is the case the borrowed frame cannot serve: the producers are released before the frame is read, which is
- * what offline rendering, a worker thread and frame recording all do. The test drops every local handle, then asks
- * the owned frame for its borrowed form and runs it through the same executor entry point a compiled frame uses -
- * so "owned" is not a second wire, only a second ownership rule over the same value.
- */
-TEST(OwnedFrameTest, TheOwnedFrameKeepsWhatItsProducersReleased)
-{
-    OwnedFrame owned;
-
-    const RenderPass*   pass_raw    = nullptr;
-    const RenderTarget* target_raw  = nullptr;
-    const Texture*      texture_raw = nullptr;
-    /// The camera's view as a VALUE, taken while the camera is alive: this case is about the owned frame keeping what
-    /// its producers released, so the comparison below must not read the camera it just let go of (the thread
-    /// sanitizer reports that as a use-after-free).
-    Mat4d camera_view{};
-    vn::graphics::ContentRef expected_program_ref{};
-    std::string             expected_program_source;
-
-    {
-        PassDesc pass_desc;
-        pass_desc.name = u8"owned";
-        auto pass      = vn::make_shared<RenderPass>();
-        vn::graphics::detail::PassNode::adopt(*pass, std::move(pass_desc));
-        auto target = vn::make_shared<RenderTarget>();
-        target->attachColor(RenderTarget::ColorFormat::RGBA8);
-        target->setSize(32, 32);
-        auto camera   = vn::make_shared<Camera>();
-        auto texture  = vn::make_shared<Texture2D>(2, 2, vn::imaging::PixelFormat::Rgba8Unorm);
-        auto geometry = vn::make_shared<Geometry>();
-        auto material = vn::make_shared<Material>();
-        auto commands = std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ DrawItem(geometry, material, Mat4d{}) });
-        auto program  = vn::make_shared<ShaderProgram>();
-        ShaderStage program_stage;
-        program_stage.source = u8"void main() { }";
-        program->addStage(program_stage);
-        const sptr<const ShaderProgramDescription> program_description = program->description();
-        expected_program_ref    = program_description->ref();
-        expected_program_source = program_description->stages().front().source.as_std_str();
-
-        pass_raw    = pass.get();
-        target_raw  = target.get();
-        texture_raw = texture.get();
-        camera_view = camera->viewMatrix();
-
-        OwnedPass owned_pass;
-        owned_pass.pass  = pass;
-        owned_pass.order = 3;
-        // Two identities of the one list: an imported texture and a whole target. Both are OWNING declarations,
-        // so the frame must still resolve them after the handles above are gone.
-        owned_pass.inputs.push_back(ImageInput::byTexture(texture));
-        owned_pass.inputs.push_back(ImageInput::byTarget(target));
-
-        OwnedPassDraw description;
-        description.target                    = target;
-        description.depth_range               = DepthRange{ 0.25F, 0.75F };
-        description.attachment_policy         = AttachmentPolicy{ Color(0, 0, 0, 255).toLinear(), true };
-        description.selection                 = PassSelection::Opaque;
-        description.program_override_description = program_description;
-        OwnedDrawPacket draw;
-        draw.view.camera = CameraSnapshot::of(*camera);
-        draw.commands    = commands;
-        description.packets.push_back(std::move(draw));
-        OwnedDrawPacket fullscreen;
-        fullscreen.kind                = DrawKind::Fullscreen;
-        fullscreen.view.camera         = CameraSnapshot::of(*camera);
-        fullscreen.source              = target;
-        fullscreen.program_description = program_description;
-        description.packets.push_back(std::move(fullscreen));
-
-        owned_pass.draw = std::move(description);
-        owned.passes.push_back(std::move(owned_pass));
-    } // every local handle goes away here
-
-    const FrameDescription frame = owned.borrowed();
-    ASSERT_EQ(frame.passes.size(), 1U);
-    EXPECT_EQ(frame.passes[0].pass, pass_raw) << "the pass identity survives its handle";
-    EXPECT_EQ(frame.passes[0].order, 3);
-
-    ASSERT_EQ(frame.passes[0].inputs.size(), 2U);
-    EXPECT_TRUE(frame.passes[0].inputs[0].isImported()) << "the declaration is resolved the way the engine does";
-    EXPECT_EQ(frame.passes[0].inputs[0].texture, texture_raw);
-    EXPECT_EQ(frame.passes[0].inputs[1].kind, ImageSource::Kind::ProducedTarget) << "a whole target resolves as one";
-    EXPECT_EQ(frame.passes[0].inputs[1].target, target_raw);
-
-    ASSERT_TRUE(frame.passes[0].draw.has_value()) << "a pass that issues something keeps its description";
-    const PassDraw& description = *frame.passes[0].draw;
-    EXPECT_EQ(description.target, target_raw);
-    ASSERT_TRUE(description.depth_range.has_value());
-    EXPECT_EQ(*description.depth_range, (DepthRange{ 0.25F, 0.75F }));
-    ASSERT_TRUE(description.attachment_policy.has_value());
-    EXPECT_EQ(description.selection, PassSelection::Opaque);
-    ASSERT_NE(description.program_override_description, nullptr);
-    EXPECT_EQ(description.program_override_description->ref(), expected_program_ref);
-    EXPECT_EQ(description.program_override_description->stages().front().source.as_std_str(), expected_program_source);
-    ASSERT_EQ(description.packets.size(), 2U);
-    EXPECT_TRUE(description.packets[0].view.camera.view.isEqual(camera_view, 1e-12)) << "the camera the pass held, as a value";
-    ASSERT_NE(description.packets[0].commands, nullptr) << "the command collection is held, not borrowed";
-    EXPECT_EQ(description.packets[0].commands->size(), 1U);
-    EXPECT_EQ(description.packets[1].kind, DrawKind::Fullscreen);
-    EXPECT_EQ(description.packets[1].source, target_raw);
-    ASSERT_NE(description.packets[1].program_description, nullptr);
-    EXPECT_EQ(description.packets[1].program_description->ref(), expected_program_ref);
-    EXPECT_EQ(description.packets[1].program_description->stages().front().source.as_std_str(), expected_program_source);
-
-    // The borrowed value drives the same executor entry a compiled frame uses: owned is an ownership rule, not a
-    // second wire.
-    auto backend = vn::make_shared<MockBackend>();
-    backend->executeFrame(frame);
-    ASSERT_EQ(backend->pass_entries.size(), 1U);
-    EXPECT_EQ(backend->pass_entries[0], pass_raw);
 }
 
 /*

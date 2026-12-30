@@ -1,10 +1,12 @@
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -130,27 +132,54 @@ class ContentTable
     void replace(const std::size_t index, T value)
     {
         assert(index < count_);
-        const std::size_t chunk_index  = index / kChunkSize;
-        const std::size_t chunk_offset = index % kChunkSize;
-        if (chunks_[chunk_index].use_count() == 1U) {
-            (*chunks_[chunk_index])[chunk_offset] = std::move(value);
-            return;
+        (*mutableChunk(index / kChunkSize))[index % kChunkSize] = std::move(value);
+    }
+
+    /**
+     * @brief Replaces @p count entries starting at @p first with @p values, cloning each touched shared chunk once.
+     *
+     * @details
+     * - This is the bounded replacement used when a geometry re-resolves its primitive bindings with an unchanged
+     *   count: reusing its old range keeps the draw-binding table bounded by the live geometry shapes instead of
+     *   appending a new range on every material edit, while any already-published snapshot keeps its own old chunk.
+     *
+     * @param first  First slot to replace; `first + values.size()` must not exceed `size()`.
+     * @param values Replacement values, in slot order.
+     */
+    void replaceRange(const std::size_t first, const std::span<const T> values)
+    {
+        assert(first <= count_ && values.size() <= count_ - first);
+        std::size_t cursor = first;
+        std::size_t remaining = values.size();
+        std::size_t position = 0U;
+        while (remaining != 0U) {
+            const std::size_t chunk_index  = cursor / kChunkSize;
+            const std::size_t chunk_offset = cursor % kChunkSize;
+            const std::size_t available    = std::min(remaining, kChunkSize - chunk_offset);
+            Chunk&            chunk        = *mutableChunk(chunk_index);
+            for (std::size_t index = 0U; index < available; ++index) {
+                chunk[chunk_offset + index] = values[position + index];
+            }
+            cursor += available;
+            position += available;
+            remaining -= available;
         }
-        auto copy = std::make_shared<Chunk>(*chunks_[chunk_index]);
-        (*copy)[chunk_offset] = std::move(value);
-        chunks_[chunk_index]  = std::move(copy);
     }
 
   private:
+    std::shared_ptr<Chunk>& mutableChunk(const std::size_t chunk_index)
+    {
+        auto& chunk = chunks_[chunk_index];
+        if (chunk.use_count() != 1U) {
+            auto copy = std::make_shared<Chunk>(*chunk);
+            chunk     = std::move(copy);
+        }
+        return chunk;
+    }
+
     Chunk& mutableTailChunk()
     {
-        auto& last = chunks_.back();
-        if (last.use_count() == 1U) {
-            return *last;
-        }
-        auto copy  = std::make_shared<Chunk>(*last);
-        chunks_.back() = std::move(copy);
-        return *chunks_.back();
+        return *mutableChunk(chunks_.size() - 1U);
     }
 
   private:

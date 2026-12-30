@@ -114,7 +114,7 @@ bool PipelineStore::create(const VolkDeviceTable&     table,
     }
     VkDescriptorSetLayoutBinding batch_binding{};
     batch_binding.binding         = kDrawBinding;
-    batch_binding.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    batch_binding.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
     batch_binding.descriptorCount = 1U;
     batch_binding.stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     layout_info.bindingCount      = 1U;

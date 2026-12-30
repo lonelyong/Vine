@@ -111,7 +111,7 @@ std::uint64_t PublicationStore::memoHits() const noexcept
     const std::lock_guard<std::mutex> lock(publications_mutex_);
     std::uint64_t hits = 0U;
     for (const Publication& publication : publications_) {
-        hits += publication.source->memoHits();
+        hits += publication.source->memoHits() + publication.source->batchMemoHits();
     }
     return hits;
 }
@@ -121,7 +121,7 @@ std::uint64_t PublicationStore::memoStores() const noexcept
     const std::lock_guard<std::mutex> lock(publications_mutex_);
     std::uint64_t stores = 0U;
     for (const Publication& publication : publications_) {
-        stores += publication.source->memoStores();
+        stores += publication.source->memoStores() + publication.source->batchMemoStores();
     }
     return stores;
 }

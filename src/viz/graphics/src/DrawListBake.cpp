@@ -311,7 +311,7 @@ const void* materialSlotKey(const MaterialBinding& binding)
  * @param binding The material binding to resolve.
  * @return Its slot index in `SceneContent::materials`.
  */
-std::uint32_t materialSlot(SceneBake& bake, const MaterialBinding& binding)
+std::uint32_t materialSlot(SceneBake& bake, const MaterialBinding& binding, bool& appended)
 {
     if (binding.empty()) {
         return 0U;
@@ -324,6 +324,7 @@ std::uint32_t materialSlot(SceneBake& bake, const MaterialBinding& binding)
     const std::uint32_t slot = static_cast<std::uint32_t>(bake.content.materials.size());
     bake.content.materials.push(MaterialSlot{ binding, binding.description() });
     bake.material_slots.emplace(key, slot);
+    appended = true;
     return slot;
 }
 
@@ -332,9 +333,10 @@ std::uint32_t materialSlot(SceneBake& bake, const MaterialBinding& binding)
  *
  * @param bake    The bake whose content table and dedup map are used.
  * @param program The program handle, or null for "no program".
+ * @param appended Receives whether a new content-table slot was appended.
  * @return Slot index in `SceneContent::programs` (0 when @p program is null).
  */
-std::uint32_t programSlot(SceneBake& bake, const sptr<ShaderProgram>& program)
+std::uint32_t programSlot(SceneBake& bake, const sptr<ShaderProgram>& program, bool& appended)
 {
     if (program == nullptr) {
         return 0U;
@@ -347,6 +349,7 @@ std::uint32_t programSlot(SceneBake& bake, const sptr<ShaderProgram>& program)
     const std::uint32_t slot = static_cast<std::uint32_t>(bake.content.programs.size());
     bake.content.programs.push(ProgramSlot{ program, program->description() });
     bake.program_slots.emplace(key, slot);
+    appended = true;
     return slot;
 }
 
@@ -373,6 +376,13 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
                   const std::uint32_t existing_geometry_slot, bool* const content_changed)
 {
     RowOwn own;
+    bool   table_changed = false;
+    const auto mutating_slot = [&table_changed](bool& appended) {
+        if (appended) {
+            table_changed = true;
+            appended      = false;
+        }
+    };
     own.fold.local      = node->localTransformMatrix();
     own.fold.opacity    = node->opacity();
     own.fold.layers     = node->layers();
@@ -382,15 +392,21 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
     if (const auto* state_node = obj_cast<StateNode>(node.get())) {
         own.body.owns_state   = true;
         own.body.state        = state_node->renderState();
-        own.body.material_slot = materialSlot(bake, state_node->material());
-        own.body.program_slot  = programSlot(bake, state_node->program());
+        bool appended = false;
+        own.body.material_slot = materialSlot(bake, state_node->material(), appended);
+        mutating_slot(appended);
+        own.body.program_slot = programSlot(bake, state_node->program(), appended);
+        mutating_slot(appended);
     }
     if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
         const sptr<const GeometryDescription> description = geometry->description();
         const MaterialBinding                 geometry_material = geometry->material();
         const sptr<ShaderProgram>             geometry_program  = geometry->program();
-        const std::uint32_t                   geometry_material_slot = materialSlot(bake, geometry_material);
-        const std::uint32_t                   geometry_program_slot  = programSlot(bake, geometry_program);
+        bool                                  appended = false;
+        const std::uint32_t                   geometry_material_slot = materialSlot(bake, geometry_material, appended);
+        mutating_slot(appended);
+        const std::uint32_t                   geometry_program_slot  = programSlot(bake, geometry_program, appended);
+        mutating_slot(appended);
         const std::size_t                     primitive_count        = geometry->primitiveCount();
         vn::SmallVector<DrawBinding, 4U>      bindings;
         for (std::size_t ordinal = 0; ordinal < primitive_count; ++ordinal) {
@@ -404,8 +420,10 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
                 !primitive->material.empty() ? primitive->material : geometry_material;
             const sptr<ShaderProgram> primitive_program =
                 primitive->program != nullptr ? primitive->program : geometry_program;
-            binding.material_slot = primitive_material.empty() ? geometry_material_slot : materialSlot(bake, primitive_material);
-            binding.program_slot  = primitive_program == nullptr ? geometry_program_slot : programSlot(bake, primitive_program);
+            binding.material_slot = primitive_material.empty() ? geometry_material_slot : materialSlot(bake, primitive_material, appended);
+            mutating_slot(appended);
+            binding.program_slot  = primitive_program == nullptr ? geometry_program_slot : programSlot(bake, primitive_program, appended);
+            mutating_slot(appended);
             binding.drawn = !(primitive->hasInstances() && primitive->instanceCount() == 0u);
             if (primitive->hasInstances()) {
                 binding.instance_transforms = primitive->instance_transforms;
@@ -425,8 +443,10 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
             for (const DrawBinding& binding : bindings) {
                 bake.content.draws.push(binding);
             }
+            bake.live_draw_slots += draw_count;
             own.body.geometry_slot = static_cast<std::uint32_t>(bake.content.geometries.size());
             bake.content.geometries.push(GeometrySlot{ geometry, description, draw_begin, draw_count });
+            table_changed = true;
         }
         else {
             const GeometrySlot& old = bake.content.geometries.at(existing_geometry_slot);
@@ -442,11 +462,23 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
             if (same_bindings) {
                 draw_begin = old.draw_begin;
             }
+            else if (old.draw_count == draw_count && draw_count != 0U) {
+                // Reuse the old range COW: old snapshots keep their own chunk, while the current bake's draw table
+                // stays bounded by live geometry shapes instead of appending a new range on every material edit.
+                bake.content.draws.replaceRange(old.draw_begin, std::span<const DrawBinding>(bindings.data(), bindings.size()));
+                draw_begin = old.draw_begin;
+                slot_changed = true;
+            }
             else {
                 draw_begin = static_cast<std::uint32_t>(bake.content.draws.size());
                 for (const DrawBinding& binding : bindings) {
                     bake.content.draws.push(binding);
                 }
+                if (old.draw_count != 0U) {
+                    bake.wasted_draw_slots += old.draw_count;
+                }
+                bake.live_draw_slots -= old.draw_count;
+                bake.live_draw_slots += draw_count;
                 slot_changed = true;
             }
             slot_changed = slot_changed || old.geometry != geometry || old.description != description ||
@@ -454,19 +486,20 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
             if (slot_changed) {
                 bake.content.geometries.replace(existing_geometry_slot,
                                                 GeometrySlot{ geometry, description, draw_begin, draw_count });
+                table_changed = true;
             }
             own.body.geometry_slot = existing_geometry_slot;
         }
         own.body.draw_begin = draw_begin;
         own.body.draw_count = draw_count;
-        if (slot_changed && content_changed != nullptr) {
-            *content_changed = true;
-        }
         (void)recordLeafBox(own.body, readLeafBox(*node, cache));
     }
     else if (obj_cast<Group>(node.get()) == nullptr) {
         // A leaf the engine does not own: the same rule (see readLeafBox).
         (void)recordLeafBox(own.body, readLeafBox(*node, cache));
+    }
+    if (table_changed && content_changed != nullptr) {
+        *content_changed = true;
     }
 
     return own;
@@ -549,6 +582,8 @@ void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity, DerivedSt
     bake.material_slots.clear();
     bake.program_slots.clear();
     bake.content          = SceneContent{};
+    bake.live_draw_slots  = 0U;
+    bake.wasted_draw_slots = 0U;
     bake.parent_opacity   = opacity;
     const std::size_t reserve = countVisibleNodes(root);
     bake.rows.reserve(reserve);
@@ -593,25 +628,26 @@ std::uint32_t resolveSubtree(SceneBake& bake, std::uint32_t index)
     return last_row - first_row;
 }
 
-std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache)
+std::uint32_t refreshBoxes(SceneBake& bake, const std::span<const std::uint32_t> rows, DerivedStreamCache* const cache)
 {
-    if (bake.rows.empty()) {
+    if (bake.rows.empty() || rows.empty()) {
         return 0U;
     }
     // The boxes are the one part of the rows that a BYTE edit can stale without a delta, and the freshness key is the
     // geometry's own (its channels' revisions and their slices - see Geometry::localBounds). Asking a LEAF for its
     // own box is a cache hit unless something it reads announced; a container needs no ask at all (its box is the
-    // union its children already answered), and a MIRROR has no nodes and therefore refreshes nothing (its boxes are
-    // the handshake's until a box delta exists - see the declaration).
+    // union its children already answered).
     std::vector<std::uint32_t> changed;
-    const std::size_t          count = std::min(bake.rows.size(), bake.nodes.size());
-    for (std::size_t index = 0; index < count; ++index) {
-        const sptr<Node>& node = bake.nodes[index];
-        if (node == nullptr || bake.rows[index].links.child_count != 0) {
+    changed.reserve(rows.size());
+    for (const std::uint32_t row : rows) {
+        if (row >= bake.rows.size() || row >= bake.nodes.size()) {
             continue;
         }
-        if (recordLeafBox(bake.rows[index].own.body, readLeafBox(*node, cache))) {
-            const std::uint32_t row = static_cast<std::uint32_t>(index);
+        const sptr<Node>& node = bake.nodes[row];
+        if (node == nullptr || bake.rows[row].links.child_count != 0U) {
+            continue;
+        }
+        if (recordLeafBox(bake.rows[row].own.body, readLeafBox(*node, cache))) {
             bake.markRowDirty(row);
             changed.push_back(row);
         }
@@ -640,57 +676,20 @@ std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache)
     return refreshed;
 }
 
-namespace
+std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* const cache)
 {
-
-/**
- * @brief Re-takes one live object's immutable description, storing it only when it moved.
- *
- * @details
- * - A material's values and a program's text are edited through live objects, so no node mutator announces them and
- *   the graph epoch cannot see the change - while the values a command carries do change (see refreshValues).
- * - The slot keeps its old value when the object is null or its description is unchanged, which is what keeps a
- *   publication from claiming an edit nobody made.
- *
- * @param object The live object, or null when the slot holds none.
- * @param slot   The description the row carries; receives the new one when it moved.
- * @return true when @p slot changed.
- */
-template <typename Pointer, typename Description>
-bool retakeDescription(const Pointer& object, Description& slot)
-{
-    if (object == nullptr) {
-        return false;
+    if (bake.rows.empty()) {
+        return 0U;
     }
-    Description next = object->description();
-    if (next == slot) {
-        return false;
+    std::vector<std::uint32_t> rows;
+    rows.reserve(bake.rows.size());
+    for (std::size_t index = 0U; index < bake.rows.size(); ++index) {
+        if (bake.rows[index].links.child_count == 0U) {
+            rows.push_back(static_cast<std::uint32_t>(index));
+        }
     }
-    slot = std::move(next);
-    return true;
+    return refreshBoxes(bake, rows, cache);
 }
-
-/**
- * @brief Re-takes a bound material's immutable description, storing it only when it moved.
- *
- * @param object The material binding, or empty when the slot holds none.
- * @param slot   The description the row carries; receives the new one when it moved.
- * @return true when @p slot changed.
- */
-bool retakeDescription(const MaterialBinding& object, sptr<const MaterialDescription>& slot)
-{
-    if (object.empty()) {
-        return false;
-    }
-    sptr<const MaterialDescription> next = object.description();
-    if (next == slot) {
-        return false;
-    }
-    slot = std::move(next);
-    return true;
-}
-
-} // namespace
 
 std::uint32_t refreshValues(SceneBake& bake, bool* const selection_changed)
 {
@@ -735,6 +734,16 @@ std::uint32_t refreshValues(SceneBake& bake, bool* const selection_changed)
         }
     }
     return moved;
+}
+
+bool contentCompactionNeeded(const SceneBake& bake) noexcept
+{
+    if (bake.wasted_draw_slots > std::max<std::size_t>(4096U, bake.live_draw_slots)) {
+        return true;
+    }
+    const std::size_t live_upper_bound = bake.live_draw_slots + bake.rows.size();
+    return bake.content.materials.size() > 2U * live_upper_bound + 4096U ||
+           bake.content.programs.size() > 2U * live_upper_bound + 4096U;
 }
 
 SortKey makeSortKeyFor(const bool          transparent,

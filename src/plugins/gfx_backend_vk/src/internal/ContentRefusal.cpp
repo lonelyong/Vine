@@ -35,6 +35,7 @@ const char8_t* contentRefusalCode(const ContentRefusalCause cause) noexcept
     case ContentRefusalCause::NoRunnablePass: return u8"vk.content.no_runnable_pass";
     case ContentRefusalCause::PlanMissing: return u8"vk.content.plan_missing";
     case ContentRefusalCause::WrongPath: return u8"vk.content.wrong_path";
+    case ContentRefusalCause::BatchDepthPolicyUnsupported: return u8"vk.content.batch_depth_policy";
     case ContentRefusalCause::Count: break; // the sentinel names no cause
     }
     return u8"vk.content.wrong_path"; // unreachable for a valid enumerator; never a silent null

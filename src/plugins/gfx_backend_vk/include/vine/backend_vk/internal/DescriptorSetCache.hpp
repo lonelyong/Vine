@@ -170,11 +170,11 @@ class VN_BACKEND_VK_API DescriptorSetCache final {
     [[nodiscard]] VkDescriptorSet drawSetFor(VkBuffer ring_buffer, ResourceToken ring_token);
 
     /**
-     * @brief Gets the batch draw-record set bound to @p record_buffer (one storage-buffer binding at binding 0).
+     * @brief Gets the dynamic storage-buffer set bound to @p record_buffer (one dynamic binding at binding 0).
      *
-     * @param record_buffer The frame batch data buffer's record region.
+     * @param record_buffer The frame batch data buffer.
      * @param record_token  Generation token of @p record_buffer.
-     * @param range         Bytes of the record region the storage descriptor exposes.
+     * @param range         Descriptor range of one dynamic-offset chunk (at most `maxStorageBufferRange`).
      * @return The set, or `VK_NULL_HANDLE` when the batch layout or pool is unavailable.
      */
     [[nodiscard]] VkDescriptorSet batchSetFor(VkBuffer record_buffer, ResourceToken record_token, VkDeviceSize range);

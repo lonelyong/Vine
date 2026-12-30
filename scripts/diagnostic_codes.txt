@@ -62,6 +62,7 @@ vk.content.screen_no_source         — a full-screen draw named no source targe
 vk.content.screen_source_too_wide   — a full-screen draw's source target has more colour attachments than the full-screen ABI's sampler bindings: the draw was skipped
 vk.content.screen_import_skipped    — a full-screen pass' imported texture could not be bound (the source's picture set left it no binding, or the upload failed): the binding samples the 1x1 stand-in
 vk.content.wrong_path               — a full-screen draw reached the content path (or a scene draw the screen path): a wiring defect
+vk.content.batch_depth_policy        — a pre-grouped batch list required TestAndWrite depth but the pass used TestOnly or Disabled: the packet was refused instead of reordering opaque draws
 vk.content.stand_in_missing         — the 1x1 stand-in every absent texture slot binds could not be made: draws were skipped
 vk.content.uniform_ring_full        — the frame's uniform ring had no slice left: the draw was skipped and the ring grows
 vk.content.descriptor_set_missing   — the descriptor cache could not hand out a set: the draw was skipped

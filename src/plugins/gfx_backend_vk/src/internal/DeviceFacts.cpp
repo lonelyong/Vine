@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <numeric>
 
 #include <vine/backend_vk/internal/SampleCounts.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/graphics/RenderTarget.hpp>
+#include <vine/graphics/ShaderAbi.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -70,10 +72,22 @@ void fillDeviceFormatFacts(const VkPhysicalDevice physical, DeviceFacts& facts) 
     }
 }
 
+BatchRecordBufferLayout batchRecordBufferLayout(const DeviceFacts& facts) noexcept
+{
+    constexpr VkDeviceSize kRecordBytes = sizeof(vn::graphics::VineDrawBlock);
+    const VkDeviceSize     alignment    = facts.min_storage_buffer_offset_alignment != 0U ? facts.min_storage_buffer_offset_alignment : 1U;
+    const VkDeviceSize     step         = std::lcm(alignment, kRecordBytes);
+    if (facts.max_storage_buffer_range < kRecordBytes || step == 0U || step > facts.max_storage_buffer_range) {
+        return {};
+    }
+    const VkDeviceSize chunk_bytes = (facts.max_storage_buffer_range / step) * step;
+    return BatchRecordBufferLayout{ chunk_bytes, static_cast<std::uint32_t>(chunk_bytes / kRecordBytes) };
+}
+
 bool batchedDrawsSupported(const DeviceFacts& facts) noexcept
 {
     return facts.multi_draw_indirect && facts.draw_indirect_first_instance &&
-           facts.max_storage_buffer_range >= sizeof(vn::graphics::VineDrawBlock);
+           batchRecordBufferLayout(facts).records_per_chunk != 0U;
 }
 
 vn::graphics::Capabilities capabilitiesFromFacts(const DeviceFacts& facts, const bool presenting) noexcept

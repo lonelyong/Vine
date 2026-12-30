@@ -6677,16 +6677,28 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `DrawListSource::collectDrawBatches` (default null) and `DrawPacket::batches` are additive; `Capabilities::BatchedDraws`
   is negotiated before expansion. Batch grouping preserves `(draw_order, layer, transparent)` segments; only
   `isOpaqueOrderIndependent` opaque draws regroup by recipe, and `expandPass` allows batches only for
-  `DepthPolicy::TestAndWrite` (`Disabled` and `TestOnly` fall back to legacy commands). `SnapshotSource` memoises by
-  `selection_revision`; `PublicationStore` shares a per-scene `BatchSelectionCache` across value-only publications.
+  `DepthPolicy::TestAndWrite` (`Disabled` and `TestOnly` fall back to legacy commands). `DrawBatchList::requiresDepthTestAndWrite`
+  records whether opaque grouping relied on the default `TestAndWrite` policy; the vk planner refuses such a list under
+  another policy with `vk.content.batch_depth_policy` (no silent reordering). `SnapshotSource` memoises by
+  `selection_revision`; `PublicationStore` shares a per-scene `BatchSelectionCache` across value-only publications, and a
+  source-memo hit touches the shared payload's retirement stamp so idle frames cannot evict it. `PublicationStore::memoHits`
+  / `memoStores` include the batch counters so `RenderEngine` host metrics cover batch frames. `DrawBatchHash` normalizes
+  signed zero in float fields to match `RenderState::operator==`.
 - **vk batch ABI/recording**: `VineBatchView` (128 B push) + `VineDrawRecords` (set 1 binding 0 std430, 128 B
   `VineDrawBlock` stride) with `#ifdef VN_BATCH_DRAW` in built-in shaders; reflection reads the vertex stage's SPIR-V
-  declaration (`batch_abi`), and a host program without it falls back per recipe. `planBatchPacket` resolves each recipe
-  once, runs split on pipeline/geometry plan/index buffer/offset/indexed/winding key, and `FrameScratch` batch data
-  stages/copies records+indirect commands before the passes (`bufferBatchRead` barrier). `recordBatchPacket` preserves
-  derived order when a packet mixes batch and fallback recipes and re-pushes `VineBatchView` after a legacy push.
-  Diagnostics: `vk.frame.batch_failed` when staging cannot allocate/range; `RecordingNumbers` counters are
-  `batches` / `batch_runs` / `indirect_draws` / `batch_records` / `fallback_draws` / `batch_buffer_bytes`.
+  declaration (`batch_abi`), and a host program without it falls back per recipe. A batch-defined compile failure retries
+  the legacy program compile and uses legacy fallback when it succeeds; only both failures refuse the recipe.
+  `planBatchPacket` resolves each recipe once, runs split on pipeline/geometry plan/index buffer/offset/indexed/winding key
+  and dynamic record-chunk boundary, and `FrameScratch` batch data stages/copies records+indirect commands before the passes
+  (`bufferBatchRead` barrier). `DeviceFacts::batchRecordBufferLayout` derives a chunk multiple of `lcm(minStorageBufferOffsetAlignment, 128)`
+  under `maxStorageBufferRange`; set 1 binding 0 is `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC`, each run binds four dynamic
+  offsets (material, lights, shadow block, record chunk) and `firstInstance = slot % records_per_chunk`. `FrameScratch`
+  pads a multi-chunk record region to whole chunks and clamps a single-chunk descriptor range to its buffer capacity, so
+  exceeding `maxStorageBufferRange` splits chunks instead of failing the frame without padding small frames to a chunk.
+  `recordBatchPacket` preserves derived order when a packet mixes batch and fallback recipes and re-pushes `VineBatchView`
+  after a legacy push. Diagnostics: `vk.frame.batch_failed` only when staging cannot allocate or the chunk layout cannot
+  be represented; `RecordingNumbers` counters are `batches` / `batch_runs` / `indirect_draws` / `batch_records` /
+  `fallback_draws` / `batch_buffer_bytes`.
 - **Residency/dense table**: `ResidencyClaims::admitMany` does one table lock for a batch, but **must clear/withdraw the
   output vector BEFORE locking** - a `Claim` destructor calls `withdraw()` and locks the same non-recursive mutex
   (the trap that hung the first `AdmitMany*` test). `ContentGeometry` uses an open-addressed `GeometryTable` and
@@ -6695,8 +6707,37 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   recording instead of recording invalid indirect commands.
 - **Gates/ABI/docs**: `VN_RENDER_BACKEND_ABI_VERSION` is 42u with baseline digest `3a7025...`; `SEAM_SHARED_HEADERS`
   gained `DrawBatch.hpp`; `check_vk_bindings.py` checks both `VineDrawBlock` and `VineDrawRecords`;
-  `vn_shader_check.sh` compiles every `VN_BATCH_DRAW` combination. Witnesses: `DrawBatchTest.*` (8 cases in
-  `test_graphics`), `VkBatchDrawTest.*` (6 cases in `test_vk`), `ResidencyClaimsTest.AdmitMany*`,
+  `vn_shader_check.sh` compiles every `VN_BATCH_DRAW` combination. Witnesses: `DrawBatchTest.*` (11 cases in
+  `test_graphics`), `VkBatchDrawTest.*` (9 cases in `test_vk`), `ResidencyClaimsTest.AdmitMany*`,
   `VkResidencyTest.AGeometryBatch*`, `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`.
-- **Verification**: `test_graphics` 927/927; `test_vk` 436 cases / 61 suites (excluding `HostWindowReadTest.*`: 431 pass,
-  2 environment skips); all doc/static gates green except unrelated parallel meshstudio/translation worktree files.
+
+## 2026-12-31 — review hardening of the batch/publication landing
+
+- **Owned-frame mirror deleted**: `OwnedFrame.hpp` (`OwnedFrame`, `OwnedPass`, `OwnedPassDraw`, `OwnedDrawPacket`) and
+  `OwnedFrameTest` are removed. The frame value already carries immutable content tables and copied descriptions; the
+  hand-mirrored owned shape had no consumer and silently dropped `DrawPacket::batches`. No graphics ABI revision moved
+  (`check_backend_abi.py` stays 42u: frozen closure unchanged).
+- **Scene change feed**: `SceneChangeFeed` keeps watched position/instance buffers in a compact flat table with row
+  dependency links (`FlatIndex.hpp` is the shared open-addressed map); `unwatchRow` prunes a geometry's old dependencies
+  before refreshing it, and `beginWatchingRows` rebuilds the table per row count. `ScenePublisher::applyRowRefreshes` is
+  the one incremental refresh path for subscription and epoch fallback: it re-reads world-only leaves under a moved
+  ancestor, updates watches, epochs and split `selection`/`content` revisions precisely, and rebuilds when content slots
+  need compaction. `row_of_node_` uses `FlatIndex`. No graphics flag was added to core `Buffer` (the edit epoch idea was
+  rejected and reverted).
+- **Content tables**: `SceneContent::ChunkedTable::replaceRange` reuses a geometry's draw range copy-on-write when its
+  primitive count is unchanged; primitive-count changes append and count wasted slots, and `contentCompactionNeeded`
+  triggers a full table rebuild past `max(4096, live_draw_slots)` wasted draw ranges or `2 * (live_draw_slots + rows) + 4096`
+  material/program slots.
+- **Batch path**: chunked dynamic storage buffer (above), depth-policy refusal `vk.content.batch_depth_policy`, legacy
+  compile retry, shared batch-cache touch on idle source memo hits, host batch metrics included; witnesses
+  `DrawListBakeTest.AContentSlotEditReusesItsDrawRangeAndKeepsOldSnapshots`,
+  `DrawListBakeTest.ContentCompactionIsBoundedByLiveSlotsAndWaste`,
+  `SnapshotTest.MovingAnAncestorReReadsAWorldOnlyLeaf`,
+  `SnapshotTest.ABufferEditRefreshesOnlyDependentRowsAndSharesUntouchedChunks`,
+  `SceneChangeFeedTest.WatchesReportOnlyDependentRowsAndPruneOnUnwatch`,
+  `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`,
+  `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram`,
+  `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`. `test_graphics` 934 / 94; `test_vk` 439 / 62
+  (excluding `HostWindowReadTest.*` 436 / 61, 434 pass / 2 environment skips).
+- **Verification**: `test_graphics` 934/934; `test_vk` 436 cases / 61 suites excluding `HostWindowReadTest.*` (434 pass,
+  2 environment skips); all doc/static gates green (unrelated parallel meshstudio/translation worktree files untouched).

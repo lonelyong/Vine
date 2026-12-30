@@ -830,6 +830,9 @@ void DeviceCore::SessionOpen::assembleFacts()
     facts.max_sampler_count = properties.limits.maxSamplerAllocationCount;
     facts.max_draw_indirect_count = properties.limits.maxDrawIndirectCount;
     facts.max_storage_buffer_range = properties.limits.maxStorageBufferRange;
+    facts.min_storage_buffer_offset_alignment = properties.limits.minStorageBufferOffsetAlignment != 0U
+                                                    ? properties.limits.minStorageBufferOffsetAlignment
+                                                    : 1U;
     facts.uniform_alignment = properties.limits.minUniformBufferOffsetAlignment != 0U
                                   ? static_cast<std::uint32_t>(properties.limits.minUniformBufferOffsetAlignment)
                                   : detail::kDefaultUniformAlignment;

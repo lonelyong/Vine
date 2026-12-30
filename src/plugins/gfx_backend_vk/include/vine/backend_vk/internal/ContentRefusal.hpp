@@ -43,6 +43,7 @@ enum class ContentRefusalCause : std::uint8_t
     NoRunnablePass,            // The frame names a pass that has nothing it can record.
     PlanMissing,               // The resolved draw plan for this pass is missing.
     WrongPath,                 // A draw was planned for the other path (content vs full-screen).
+    BatchDepthPolicyUnsupported, // A pre-grouped batch list assumed TestAndWrite depth but the pass uses another policy.
     FullscreenImportSkipped,   // A full-screen pass' imported texture could not be bound: the source's picture set
                                // left it no binding, or the cache could not upload it. The binding samples the stand-in.
     SamplerSkipped,            // A sampler state could not be served (a non-finite value, an inverted LOD range, or the

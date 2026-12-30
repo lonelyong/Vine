@@ -80,6 +80,10 @@ std::shared_ptr<const vn::graphics::DrawBatchList> SnapshotSource::collectDrawBa
         {
             batch_hits_.fetch_add(1U, std::memory_order_relaxed);
             entry.last_used_frame = frame_;
+            if (batch_cache_ != nullptr) {
+                // The shared selection payload stays in use while this source answers from its bound-list memo.
+                batch_cache_->touch(view, snapshot.selection_revision, frame_);
+            }
             return entry.batches;
         }
     }

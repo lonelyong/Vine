@@ -136,6 +136,11 @@ bool DrawBatchList::viewportUsed() const noexcept
     return storage_ != nullptr && storage_->payload != nullptr && storage_->payload->viewport_used;
 }
 
+bool DrawBatchList::requiresDepthTestAndWrite() const noexcept
+{
+    return storage_ != nullptr && storage_->payload != nullptr && storage_->payload->requires_depth_test_and_write;
+}
+
 namespace detail
 {
 
@@ -170,6 +175,18 @@ bool BatchSelectionCache::find(const vn::graphics::View& view, const std::uint64
         }
     }
     return false;
+}
+
+void BatchSelectionCache::touch(const vn::graphics::View& view, const std::uint64_t selection_revision, const std::uint64_t frame) noexcept
+{
+    for (Entry& entry : entries_) {
+        if (entry.selection_revision == selection_revision &&
+            matchesViewSelection(entry.camera, entry.viewport, entry.layer_mask, entry.viewport_sensitive, view))
+        {
+            entry.last_used_frame = frame;
+            return;
+        }
+    }
 }
 
 void BatchSelectionCache::store(const vn::graphics::View& view, const std::uint64_t selection_revision,

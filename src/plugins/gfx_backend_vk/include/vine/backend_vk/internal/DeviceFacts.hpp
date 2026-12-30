@@ -62,6 +62,8 @@ struct VN_BACKEND_VK_API DeviceFacts {
     /// `VkPhysicalDeviceLimits::maxDrawIndirectCount` (max records one `vkCmdDraw*Indirect` may issue).
     std::uint32_t max_draw_indirect_count{ 0xFFFFFFFFU };
     VkDeviceSize  max_storage_buffer_range{ 128U * 1024U * 1024U };
+    /// `VkPhysicalDeviceLimits::minStorageBufferOffsetAlignment` (dynamic storage-buffer chunk alignment).
+    VkDeviceSize  min_storage_buffer_offset_alignment{ 1U };
 
     /// Memory facts.
     VkPhysicalDeviceMemoryProperties memory{};
@@ -85,8 +87,49 @@ struct VN_BACKEND_VK_API DeviceFacts {
     std::uint32_t optimalTilingFeatures(VkFormat format) const noexcept;
 };
 
+/**
+ * @brief One chunk of the frame's batch draw-record buffer: a storage range that fits the device limit and an aligned
+ *        dynamic offset.
+ */
+struct BatchRecordBufferLayout {
+    VkDeviceSize chunk_bytes{ 0 };      ///< Bytes per dynamic-offset chunk (multiple of 128 and the offset alignment).
+    std::uint32_t records_per_chunk{ 0 }; ///< `VineDrawBlock` records in one chunk (0 when unsupported).
+
+    /** @brief Answers whether @p slot starts a new dynamic-offset chunk. */
+    bool opensChunk(const std::uint64_t slot) const noexcept
+    {
+        return records_per_chunk != 0U && slot % records_per_chunk == 0U;
+    }
+
+    /** @brief Gets the dynamic offset of @p slot's chunk inside the record buffer (0 when unsupported). */
+    VkDeviceSize chunkOffsetForSlot(const std::uint64_t slot) const noexcept
+    {
+        return records_per_chunk != 0U ? static_cast<VkDeviceSize>(slot / records_per_chunk) * chunk_bytes : 0U;
+    }
+
+    /** @brief Gets @p slot's index inside its chunk (`firstInstance` / `VineDrawRecords` index; 0 when unsupported). */
+    std::uint32_t localSlot(const std::uint64_t slot) const noexcept
+    {
+        return records_per_chunk != 0U ? static_cast<std::uint32_t>(slot % records_per_chunk) : 0U;
+    }
+};
+
 /** @brief Answers whether @p facts offers everything the batch indirect path needs (features + record storage range). */
 bool batchedDrawsSupported(const DeviceFacts& facts) noexcept;
+
+/**
+ * @brief Gets the chunk geometry for the frame batch record buffer.
+ *
+ * @details
+ * - `VineDrawRecords` is read through one dynamic-offset storage-buffer descriptor whose range must not exceed
+ *   `maxStorageBufferRange`; each `vkCmdBindDescriptorSets` offset must be a multiple of
+ *   `minStorageBufferOffsetAlignment`. The chunk size is the largest multiple of both a 128-byte record and the
+ *   alignment that fits the range, so any frame record count is split into chunks instead of failing the frame.
+ *
+ * @param facts Device facts (see batchedDrawsSupported).
+ * @return The chunk layout; `records_per_chunk == 0` when the device cannot hold one record.
+ */
+BatchRecordBufferLayout batchRecordBufferLayout(const DeviceFacts& facts) noexcept;
 
 /** @brief Fills the format masks in @p facts from one physical device (queries each tracked format once). */
 void fillDeviceFormatFacts(VkPhysicalDevice physical, DeviceFacts& facts) noexcept;

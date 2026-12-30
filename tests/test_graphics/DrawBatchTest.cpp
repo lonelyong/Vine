@@ -21,6 +21,7 @@
 #include <vine/graphics/MatrixTransform.hpp>
 #include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/Scene.hpp>
+#include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/StateResolution.hpp>
 #include <vine/graphics/View.hpp>
 
@@ -32,6 +33,7 @@
 
 using vn::sptr;
 using vn::graphics::DrawBatch;
+using vn::graphics::DrawBatchRecipe;
 using vn::graphics::DrawBatchList;
 using vn::graphics::DrawBatchRecord;
 using vn::graphics::DrawItem;
@@ -179,6 +181,8 @@ TEST(DrawBatchTest, OneSameRecipeSceneSelectsOneBatchAndExpandsOnlyOnce)
     EXPECT_EQ(pass.packets.front().batches.get(), batches.get()) << "the memo shares the list";
     EXPECT_TRUE(vn::graphics::packetDraws(pass.packets.front()));
     EXPECT_EQ(vn::graphics::drawItemsOf(pass.packets.front()), 20U);
+    EXPECT_GE(store.memoStores(), 1U) << "batch selection builds are part of the host collection metrics";
+    EXPECT_GE(store.memoHits(), 1U) << "batch selection reuse is part of the host collection metrics";
 
     // The legacy path is still selected when the capability is absent.
     DrawPacket legacy_draw = draw;
@@ -503,4 +507,108 @@ TEST(DrawBatchTest, OnlyTheTestAndWriteDepthPolicyUsesBatchesBeforeExpansion)
     expandPass(pass, true);
     EXPECT_NE(pass.packets.front().batches, nullptr);
     EXPECT_EQ(pass.packets.front().commands, nullptr);
+}
+
+TEST(DrawBatchTest, SignedZeroRenderStateValuesCompareAndHashEqual)
+{
+    DrawBatchRecipe negative;
+    negative.authored_state.pointSize  = -0.0F;
+    negative.authored_state.lineWidth  = -0.0F;
+    negative.authored_state.polygonOffset = vn::graphics::PolygonOffset{ -0.0F, -0.0F };
+
+    DrawBatchRecipe positive;
+    positive.authored_state.pointSize  = 0.0F;
+    positive.authored_state.lineWidth  = 0.0F;
+    positive.authored_state.polygonOffset = vn::graphics::PolygonOffset{ 0.0F, 0.0F };
+
+    EXPECT_TRUE(negative == positive) << "C++ float equality treats signed zero as equal";
+    EXPECT_EQ(negative.hash(), positive.hash()) << "equal recipes must hash identically";
+}
+
+TEST(DrawBatchTest, OpaqueGroupingReportsWhenItReliesOnTheDefaultDepthPolicy)
+{
+    const auto build_scene = [](const bool authored_depth) {
+        struct Fixture {
+            Scene scene;
+            sptr<Group> root;
+        };
+        auto fixture = std::make_shared<Fixture>();
+        fixture->root = vn::make_shared<Group>();
+        fixture->scene.setRoot(fixture->root);
+        auto red  = vn::make_shared<Material>();
+        auto blue = vn::make_shared<Material>();
+        red->setBaseColor(vn::Colorf{ 1.0F, 0.0F, 0.0F, 1.0F });
+        blue->setBaseColor(vn::Colorf{ 0.0F, 0.0F, 1.0F, 1.0F });
+        auto group = vn::make_shared<Group>();
+        if (authored_depth) {
+            auto state = vn::make_shared<vn::graphics::StateNode>();
+            state->setDepth(vn::graphics::DepthState{});
+            group = state;
+        }
+        for (int index = 0; index < 4; ++index) {
+            auto geometry = triangleGeometry();
+            geometry->setMaterial(index % 2 == 0 ? red : blue);
+            group->addChild(geometry);
+        }
+        fixture->root->addChild(group);
+        fixture->scene.publish();
+        return fixture;
+    };
+
+    const auto default_depth_fixture = build_scene(false);
+    const auto default_list = default_depth_fixture->scene.collectDrawBatches(clipBoxView());
+    ASSERT_NE(default_list, nullptr);
+    ASSERT_GT(default_list->batches().size(), 1U);
+    EXPECT_TRUE(default_list->requiresDepthTestAndWrite())
+        << "interleaved opaque recipes were regrouped using the pass' default TestAndWrite depth";
+
+    const auto authored_fixture = build_scene(true);
+    const auto authored_list = authored_fixture->scene.collectDrawBatches(clipBoxView());
+    ASSERT_NE(authored_list, nullptr);
+    ASSERT_GT(authored_list->batches().size(), 1U);
+    EXPECT_FALSE(authored_list->requiresDepthTestAndWrite())
+        << "explicit authored depth makes the grouping independent of the pass depth policy";
+}
+
+TEST(DrawBatchTest, IdleFramesKeepTheSharedBatchSelectionAlive)
+{
+    Scene scene;
+    auto  root = vn::make_shared<Group>();
+    scene.setRoot(root);
+    auto material = vn::make_shared<Material>();
+    material->setBaseColor(vn::Colorf{ 1.0F, 0.0F, 0.0F, 1.0F });
+    auto geometry = triangleGeometry();
+    geometry->setMaterial(material);
+    root->addChild(geometry);
+    ASSERT_TRUE(scene.publish().posted());
+
+    PublicationStore store;
+    store.beginFrame(1U);
+    SnapshotSource* const source = store.sourceFor(scene, store.publicationFor(scene));
+    ASSERT_NE(source, nullptr);
+    const View view = clipBoxView();
+    const auto first = source->collectDrawBatches(view);
+    ASSERT_NE(first, nullptr);
+
+    // Frame 2 answers from the source's own memo; that hit must refresh the shared payload's retirement stamp.
+    store.beginFrame(2U);
+    const auto second = source->collectDrawBatches(view);
+    ASSERT_EQ(second.get(), first.get());
+    EXPECT_GE(source->batchMemoHits(), 1U);
+
+    material->setBaseColor(vn::Colorf{ 0.0F, 1.0F, 0.0F, 1.0F });
+    ASSERT_TRUE(scene.publish().posted());
+
+    // Frame 3 is a new value-only publication: its shared payload must still be resident after the idle frame.
+    store.beginFrame(3U);
+    SnapshotSource* const next_source = store.sourceFor(scene, store.publicationFor(scene));
+    ASSERT_NE(next_source, nullptr);
+    const auto next = next_source->collectDrawBatches(view);
+    ASSERT_NE(next, nullptr);
+    EXPECT_EQ(next_source->batchMemoStores(), 0U)
+        << "an idle frame must not let the shared batch selection be evicted";
+    EXPECT_EQ(next->selectionRevision(), first->selectionRevision());
+    EXPECT_NE(next->contentRevision(), first->contentRevision());
+    ASSERT_NE(next->materialDescription(1U), nullptr);
+    EXPECT_FLOAT_EQ(next->materialDescription(1U)->values().base_color.g, 1.0F);
 }

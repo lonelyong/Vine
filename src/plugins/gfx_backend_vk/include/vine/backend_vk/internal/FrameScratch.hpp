@@ -235,16 +235,17 @@ class VN_BACKEND_VK_API FrameScratch final {
     /**
      * @brief Opens one frame's batch data: ensures the retained staging/device buffers hold the frame's demand.
      *
-     * @param record_count          VineDrawBlock records this frame packs.
+     * @param records_region_bytes  Bytes of the record region: the used records for a single-chunk frame, or the whole
+     *                              chunk-padded region when the frame spans several dynamic-offset chunks.
      * @param indexed_command_count Indexed indirect commands this frame packs.
      * @param draw_command_count    Non-indexed indirect commands this frame packs.
      * @param layout                Receives the byte layout and staging pointer on success.
      * @return true when the buffers can hold the demand.
      */
-    [[nodiscard]] bool beginBatchData(std::size_t         record_count,
-                                      std::size_t         indexed_command_count,
-                                      std::size_t         draw_command_count,
-                                      BatchFrameLayout&   layout);
+    [[nodiscard]] bool beginBatchData(VkDeviceSize      records_region_bytes,
+                                      std::size_t       indexed_command_count,
+                                      std::size_t       draw_command_count,
+                                      BatchFrameLayout& layout);
 
     /**
      * @brief Copies this frame's packed batch bytes from staging to device memory and records the read barrier.
@@ -258,8 +259,14 @@ class VN_BACKEND_VK_API FrameScratch final {
     VkBuffer batchDataBuffer() const noexcept;
     /** @brief Gets the generation token of @ref batchDataBuffer. */
     ResourceToken batchDataToken() const noexcept;
-    /** @brief Gets the storage-buffer descriptor set bound to this frame's batch record region. */
-    [[nodiscard]] VkDescriptorSet batchSetFor(VkDeviceSize record_bytes);
+    /**
+     * @brief Gets the dynamic-offset storage-buffer descriptor set bound to this frame's batch record buffer.
+     *
+     * @param chunk_bytes Descriptor range of one record chunk (at most maxStorageBufferRange); a single-chunk frame
+     *                    clamps the range to the buffer capacity so it does not allocate a full chunk.
+     * @return The descriptor set, or null when the batch layout/pool is unavailable.
+     */
+    [[nodiscard]] VkDescriptorSet batchSetFor(VkDeviceSize chunk_bytes);
     /** @brief Gets how many batch data buffer generations were created (capacity growth witness). */
     std::uint64_t batchBufferBuilds() const noexcept;
     /** @brief Gets the bytes copied to the device batch buffer in the most recent frame. */

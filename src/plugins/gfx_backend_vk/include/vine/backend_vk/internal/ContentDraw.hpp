@@ -373,7 +373,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param fallback_commands Synthesized legacy commands for non-batch recipes.
      * @param fallback_plans   Legacy plans paired by index with @p fallback_commands.
      * @param batch_buffer     The frame device buffer holding records and indirect commands.
-     * @param batch_set        Set 1 bound to the batch record storage buffer.
+     * @param batch_set        Dynamic-offset set 1 bound to one batch record chunk (offset from the run).
      * @param refusal          Receives the first refusal, or null.
      * @param lights           Receives light counts, or null.
      */

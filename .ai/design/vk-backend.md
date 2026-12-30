@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **426 cases / 60 suites** (2026-12-30; 424 pass, 2 environment skips in the recorded run - the two X11 `HostWindowReadTest` failures are environment-only).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **439 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 436 cases / 61 suites, 434 pass and 2 environment skips in the recorded run).
 
 ### 1.2 Goals
 
@@ -1173,7 +1173,8 @@ and every cache has a witness a test can read.**
   written as a `static_assert` in `ContentAbi.hpp` - a table that outgrew the floor fails the BUILD instead of failing
   on some device. The same argument covers every uniform descriptor RANGE: `maxUniformBufferRange`'s floor is
   16384 and the four block sizes are compile-time values, so one `static_assert` holds them under it - while
-  `maxStorageBufferRange`'s floor (128 MiB) has no consumer, because this backend writes no storage descriptor.
+  the batch record binding is the one storage descriptor: its dynamic chunk range is bounded by
+  `maxStorageBufferRange` and its offset by `minStorageBufferOffsetAlignment` (`DeviceFacts::batchRecordBufferLayout`).
 - **A SAMPLER'S TWO QUALITY REQUESTS ARE CLAMPED**: `Sampler::anisotropy` and `Sampler::lod_bias` are requests, and a
   value past `maxSamplerAnisotropy` / `maxSamplerLodBias` is a spec-invalid sampler
   (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`, `-mipLodBias-01069`), so `ContentImages::samplerFor` answers with the
@@ -1473,9 +1474,16 @@ and every cache has a witness a test can read.**
   `FrameHead::BatchPlan` per recipe and compact `RecordPlan`s, then recorded by `ContentDraw::recordBatchPacket`. A recipe
   resolves the program variant (`VN_BATCH_DRAW`), pipeline (`PipelineKey::batch_draw`), material entry and state once; the
   batch draws through `VineBatchView` (128-byte push: folded `clip_from_world` + `view`) and the set 1 binding 0
-  `VineDrawRecords` std430 storage buffer. `FrameScratch` owns the per-driver staging + device-local
-  batch record/indirect buffer, copied once before the rendering passes with the `bufferBatchRead` barrier; each `BatchRun`
-  (pipeline/geometry plan/index buffer/offset/indexed/reversing-winding key) binds once and issues one
+  `VineDrawRecords` std430 storage buffer exposed as `VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC`. `DeviceFacts`
+  computes one dynamic chunk (`batchRecordBufferLayout`: largest multiple of `lcm(minStorageBufferOffsetAlignment,
+  sizeof(VineDrawBlock))` under `maxStorageBufferRange`); `ContentPlanner` splits runs at chunk boundaries and records the
+  run's `record_buffer_offset`, while `FrameDriver` packs records linearly, writes `firstInstance = slot % chunk_records`
+  and pads a multi-chunk staged record region to whole chunks (a single-chunk frame clamps its descriptor range to
+  the buffer capacity) so a frame larger than the storage range still draws without padding small frames to a full
+  chunk. `FrameScratch`
+  owns the per-driver staging + device-local batch record/indirect buffer, copied once before the rendering passes with
+  the `bufferBatchRead` barrier; each `BatchRun` (pipeline/geometry plan/index buffer/offset/indexed/reversing-winding/
+  chunk key) binds once with four dynamic offsets (material, lights, shadow block, record chunk) and issues one
   `vkCmdDrawIndexedIndirect` or `vkCmdDrawIndirect`. `RecordingNumbers` reports `batches`, `batch_runs`, `indirect_draws`,
   `batch_records`, `fallback_draws` and `batch_buffer_bytes`.
 - **Why**: `G10` / `G11` - per-draw binds, push constants and descriptor writes are command-buffer state and cannot vary
@@ -1487,8 +1495,12 @@ and every cache has a witness a test can read.**
   vertex stage does not declare the batch storage binding, or a device whose `batchedDrawsSupported` check lacks
   `multiDrawIndirect`, `drawIndirectFirstInstance` or the record storage range, falls back through the legacy recorder;
   `recordBatchPacket` walks plans in derived order so a mixed host/builtin packet keeps fallback commands in their place
-  and re-pushes `VineBatchView` after a legacy push. Capability is advertised as `Features::Feature::BatchedDraws`; a staged
-  batch that cannot be allocated or exceeds `maxStorageBufferRange` reports `vk.frame.batch_failed` and skips the frame.
+  and re-pushes `VineBatchView` after a legacy push. A recipe whose batch-defined compile fails is retried in legacy form
+  before refusal: if the legacy program compiles, the recipe falls back; the recipe is refused only when both fail. A
+  pre-grouped list whose opaque grouping relied on the default `TestAndWrite` depth policy reports
+  `vk.content.batch_depth_policy` and is refused when the pass uses `TestOnly` or `Disabled`. Capability is advertised as
+  `Features::Feature::BatchedDraws`; a staged batch that cannot be allocated (or an unrepresentable staging layout)
+  reports `vk.frame.batch_failed` and skips the frame, while reaching `maxStorageBufferRange` only adds dynamic chunks.
   `prepareFrame` resolves batch heads/uploads but never packs or copies frame draw data.
 - **Witnesses**: `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
   `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns`,
@@ -1496,6 +1508,9 @@ and every cache has a witness a test can read.**
   `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder`,
   `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`,
   `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
+  `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram`,
+  `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`,
+  `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`,
   `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`,
   `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`,
   `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`.
@@ -1861,24 +1876,32 @@ and every cache has a witness a test can read.**
 
 - **Behaviour**: `planBatchPacket` resolves each recipe once (program variant under `VN_BATCH_DRAW`, batch pipeline layout,
   material entry, resolved state), batches geometry admission by unique identity, and records only valid records/runs. The
-  batch vertex stage reads `VineDrawRecords[gl_InstanceIndex]` (set 1 binding 0 std430, 128 B `VineDrawBlock` stride) and
-  the `VineBatchView` push; the fragment stages receive flat opacity at location 4 from the vertex stage. `FrameDriver`
-  packs the per-record blocks and indirect commands into `FrameScratch::FrameBatchData`, copies them to device memory and
-  records the `bufferBatchRead` barrier before the first pass. A run binds pipeline, content+batch descriptor sets, push
-  view, vertex/index buffers once and issues one indirect call; `RecordingNumbers` carries the witnesses.
+  batch vertex stage reads `VineDrawRecords[gl_InstanceIndex]` (set 1 binding 0 std430, 128 B `VineDrawBlock` stride,
+  bound as a dynamic-offset storage buffer) and the `VineBatchView` push; the fragment stages receive flat opacity at
+  location 4 from the vertex stage. `FrameDriver` packs the per-record blocks and indirect commands into
+  `FrameScratch::FrameBatchData`, pads the record region to whole dynamic chunks, copies them to device memory and records
+  the `bufferBatchRead` barrier before the first pass. A run binds pipeline, content+batch descriptor sets with four
+  dynamic offsets (including its chunk offset), push view, vertex/index buffers once and issues one indirect call;
+  `RecordingNumbers` carries the witnesses.
 - **Constraints**: `C4`, `C5`, `C11`; capability is `batchedDrawsSupported` from device facts; legacy fallback preserves
-  order and `ContentDraw` re-pushes the batch view after a legacy fallback command. `VineDrawRecords` and `VineBatchView`
-  are checked by `scripts/check_vk_bindings.py` and the static assertions in `ShaderAbi.hpp` / `ContentAbi.hpp`.
+  order and `ContentDraw` re-pushes the batch view after a legacy fallback command. A batch compile failure retries the
+  legacy compile and falls back when it succeeds; a pre-grouped opaque list depending on default `TestAndWrite` depth is
+  refused (`vk.content.batch_depth_policy`) under any other pass depth policy. `VineDrawRecords` and `VineBatchView` are
+  checked by `scripts/check_vk_bindings.py` and the static assertions in `ShaderAbi.hpp` / `ContentAbi.hpp`.
 - **Acceptance**: `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
   `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns`,
   `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder`,
   `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath`,
   `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`,
-  `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`.
+  `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
+  `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram`,
+  `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`,
+  `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`.
 - **Caveat**: batch data is frame scratch sized by demand; a future asynchronous frame path needs the staging range in its
-  per-frame ring. A batch that exceeds `maxStorageBufferRange` fails staging with `vk.frame.batch_failed` instead of
-  silently truncating, and the planner splits a run at `maxDrawIndirectCount` so one record run never crosses the device's
-  indirect-count limit.
+  per-frame ring. Records are split into dynamic-offset chunks of `batchRecordBufferLayout` bytes instead of failing at
+  `maxStorageBufferRange`; only staging allocation or a layout that cannot be represented (for example a chunk offset past
+  the 32-bit dynamic-offset limit) reports `vk.frame.batch_failed`. The planner splits a run at `maxDrawIndirectCount`
+  so one record run never crosses the device's indirect-count limit.
 
 ## 4. Public Interface
 
@@ -2390,7 +2413,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (426 cases / 60 suites on 2026-12-30; 424 passed / 2 environment skips in the recorded run - the allocator did not hand the withdrawn texture's address back; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (439 cases / 62 suites on 2026-12-31; excluding `HostWindowReadTest.*` 436 cases / 61 suites, 434 passed / 2 environment skips in the recorded run - the allocator did not hand the withdrawn texture's address back; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2459,6 +2482,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T135 | a same-recipe batch packet issues one indirect run and draws the legacy picture | `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels` and `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns` (`RecordingNumbers` batch_runs/indirect_draws/records plus pixel equality; one recipe -> one run, two recipes -> two runs) - §2.35 / F16 |
 | T136 | mixed host and built-in recipes keep derived order, and host programs without the batch declarations use the legacy fallback with its own counter | `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder` and `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath` (fallback/paint order plus `fallback_draws` counter) - §2.35 |
 | T137 | batch staging is retained and grows with frame demand; a batch geometry admission resolves every unique identity and remembers a refusal; the capability requires both indirect features and the record range; reflection reads the batch binding from the vertex SPIR-V | `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`, `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`, `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`, `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`, `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding` - §2.35 / F16 |
+| T138 | record chunks stay within the device storage range and alignment; a pre-grouped opaque batch list relying on default `TestAndWrite` depth is refused under another policy; a batch compile failure falls back to the legacy program | `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment` (aligned chunk computation, rounded-down non-multiple range, too-small refusal), `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy` (`vk.content.batch_depth_policy`, zero batch/fallback/indirect records), `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram` (legacy pixels and `fallback_draws`) - §2.35 / F16 |
 
 ## 9. Status and Evolution
 
@@ -2471,7 +2495,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `TargetRequest` / `TargetPolicy`, `ColorAttachments` / `DepthAttachment`, `FrameWorkspace` and one
   `ReportEpisodes<FrameCause>` set. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **436 cases / 61 suites** (2026-12-30; excluding `HostWindowReadTest.*` 433 cases / 60 suites, 431 passed / 2 environment skips in the recorded run), `test_graphics` **927 / 94** (2026-12-30, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **439 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 436 cases / 61 suites, 434 passed / 2 environment skips in the recorded run), `test_graphics` **934 / 94** (2026-12-31, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass. The batch path (§2.35 / F16) is landed: recipe/record/run planning, staged batch data, `VineBatchView`/`VineDrawRecords`, dense geometry table + batch admission, and legacy fallback with order preservation.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

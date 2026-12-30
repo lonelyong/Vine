@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <limits>
@@ -11,6 +12,7 @@
 #include <malloc.h>
 #endif
 
+#include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/Buffer.hpp>
 #include <vine/math/Point3.hpp>
@@ -25,11 +27,13 @@
 #include <vine/graphics/MatrixTransform.hpp>
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/Scene.hpp>
+#include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/AutoTransform.hpp>
 #include <vine/graphics/ViewPlacement.hpp>
 
 #include "DrawListBake.hpp"
+#include "SceneChangeFeed.hpp"
 #include "SceneRows.hpp"
 #include "SceneSnapshot.hpp"
 
@@ -134,6 +138,28 @@ class WorldAnswerLeaf : public Geometry {
         Aabbd box = Aabbd::empty();
         box.expandBy(vn::math::Point3d(-half_extent, -half_extent, -half_extent));
         box.expandBy(vn::math::Point3d(half_extent, half_extent, half_extent));
+        return box;
+    }
+};
+
+/**
+ * @brief A world-only leaf whose world-space answer follows its world placement.
+ *
+ * @details
+ * - It states nothing in its own frame (Geometry::subtreeBounds answers nullopt for a subclass), so the row keeps the
+ *   box its boundingBox() gives; that box moves with worldMatrix(), which is why an ancestor placement edit must
+ *   RE-READ the leaf instead of reusing the old world-space answer.
+ */
+class WorldTrackedLeaf : public Geometry {
+  public:
+    double half_extent{ 0.5 };
+
+    Aabbd boundingBox() const override
+    {
+        const vn::math::Point3d centre = worldMatrix() * vn::math::Point3d(0.0, 0.0, 0.0);
+        Aabbd box = Aabbd::empty();
+        box.expandBy(vn::math::Point3d(centre.x - half_extent, centre.y - half_extent, centre.z - half_extent));
+        box.expandBy(vn::math::Point3d(centre.x + half_extent, centre.y + half_extent, centre.z + half_extent));
         return box;
     }
 };
@@ -646,12 +672,267 @@ TEST(DrawListBakeTest, ARefreshClassifiesWhatMoved)
     leaf->setLayers(1U << 3U);
     EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RefoldSubtree) << "a layer declaration is part of it too";
 
-    // A body edit is representable in the compact value row (content slots/range), so it re-folds the row's subtree
-    // without rebuilding the table; only an invalid row index still asks for the conservative rebuild.
+    // A geometry material change rebinds the geometry's existing draw range copy-on-write: the row's range indices
+    // stay put, so the row needs no re-fold, while the content-table changed flag moves content/selection revisions.
     auto material = vn::make_shared<vn::graphics::Material>();
     leaf->setMaterial(material);
-    EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RefoldSubtree) << "a body edit refreshes in place now";
+    bool content_changed = false;
+    EXPECT_EQ(refreshRow(bake, leaf_index, nullptr, &content_changed), RowRefresh::NoChange)
+        << "a same-count geometry binding edit reuses the row's draw range";
+    EXPECT_TRUE(content_changed) << "the content table changed even though the row indices did not";
 
     // An index that names no row cannot be refreshed: the conservative answer is the rebuild.
     EXPECT_EQ(refreshRow(bake, static_cast<std::uint32_t>(bake.rows.size())), RowRefresh::RebuildTable);
+}
+
+TEST(DrawListBakeTest, AContentSlotEditReusesItsDrawRangeAndKeepsOldSnapshots)
+{
+    auto root = vn::make_shared<Group>();
+    const sptr<Geometry> leaf = triangle();
+    root->addChild(leaf);
+
+    SceneBake bake;
+    buildRows(root, bake);
+
+    std::uint32_t leaf_index = 0U;
+    for (; leaf_index < bake.rows.size(); ++leaf_index) {
+        if (bake.rows[leaf_index].identity == leaf->id()) {
+            break;
+        }
+    }
+    ASSERT_LT(leaf_index, bake.rows.size());
+    const std::uint32_t geometry_slot = bake.rows[leaf_index].own.body.geometry_slot;
+    ASSERT_NE(geometry_slot, vn::graphics::detail::kNoGeometrySlot);
+    const std::uint32_t draw_begin = bake.rows[leaf_index].own.body.draw_begin;
+    const std::size_t   draw_table_size = bake.content.draws.size();
+    ASSERT_EQ(bake.content.geometries.at(geometry_slot).draw_begin, draw_begin);
+    ASSERT_EQ(bake.content.geometries.at(geometry_slot).draw_count, 1U);
+    ASSERT_EQ(bake.content.geometries.at(geometry_slot).draw_begin, 0U);
+
+    const auto before = vn::graphics::detail::makeSceneSnapshot(bake, vn::graphics::detail::RowsVersion{ 1U, 1U, 0U, 0U }, nullptr);
+    ASSERT_NE(before, nullptr);
+    const std::uint32_t old_material_slot = before->content.draws.at(draw_begin).material_slot;
+
+    // A material edit with the same primitive count rewrites the geometry's existing range copy-on-write: the table
+    // does not grow, the row keeps its slot/range indices, and the published snapshot keeps its own old chunk.
+    const auto material = vn::make_shared<vn::graphics::Material>();
+    material->setBaseColor(vn::Colorf{ 1.0F, 0.0F, 0.0F, 1.0F });
+    leaf->setMaterial(material);
+    bool content_changed = false;
+    EXPECT_EQ(refreshRow(bake, leaf_index, nullptr, &content_changed), RowRefresh::NoChange);
+    EXPECT_TRUE(content_changed) << "the content table changed even though the row's range indices did not";
+    EXPECT_EQ(bake.rows[leaf_index].own.body.draw_begin, draw_begin);
+    EXPECT_EQ(bake.content.draws.size(), draw_table_size) << "the range was reused instead of appended";
+    EXPECT_GT(bake.content.draws.at(draw_begin).material_slot, old_material_slot);
+    EXPECT_EQ(before->content.draws.at(draw_begin).material_slot, old_material_slot)
+        << "the old snapshot must keep the range it was published with";
+
+    // A primitive-count change cannot keep the range length: the new range is appended, the old one is recorded as
+    // wasted, and the live slot count follows the new geometry shape.
+    const std::size_t live_before    = bake.live_draw_slots;
+    const std::size_t wasted_before  = bake.wasted_draw_slots;
+    vn::graphics::Primitive extra;
+    extra.topology = vn::graphics::Topology::Triangles;
+    leaf->addPrimitive(extra);
+    leaf->bumpRevision();
+    content_changed = false;
+    EXPECT_EQ(refreshRow(bake, leaf_index, nullptr, &content_changed), RowRefresh::RefoldSubtree)
+        << "the range indices changed, so the row's own body moved";
+    EXPECT_TRUE(content_changed);
+    EXPECT_EQ(bake.rows[leaf_index].own.body.draw_count, 2U);
+    EXPECT_EQ(bake.live_draw_slots, live_before + 1U);
+    EXPECT_EQ(bake.wasted_draw_slots, wasted_before + 1U) << "the orphaned one-draw range is now dead";
+    EXPECT_GT(bake.content.draws.size(), draw_table_size + 1U);
+
+    // Repeated same-count material edits keep reusing the new range; only the table bound can trigger compaction.
+    const std::size_t grown_size = bake.content.draws.size();
+    for (int index = 0; index < 8; ++index) {
+        const auto next = vn::make_shared<vn::graphics::Material>();
+        next->setBaseColor(vn::Colorf{ 0.0F, static_cast<float>(index) / 8.0F, 0.0F, 1.0F });
+        leaf->setMaterial(next);
+        (void)refreshRow(bake, leaf_index, nullptr, &content_changed);
+        EXPECT_TRUE(content_changed);
+    }
+    EXPECT_EQ(bake.content.draws.size(), grown_size) << "same-count binding edits never grow the draw table";
+}
+
+TEST(DrawListBakeTest, ContentCompactionIsBoundedByLiveSlotsAndWaste)
+{
+    auto root = vn::make_shared<Group>();
+    const sptr<Geometry> leaf = triangle();
+    root->addChild(leaf);
+    SceneBake bake;
+    buildRows(root, bake);
+    EXPECT_FALSE(vn::graphics::detail::contentCompactionNeeded(bake));
+
+    // Toggle the primitive count enough times that orphaned draw ranges exceed the threshold.
+    bool toggled = false;
+    for (int step = 0; step < 6000 && !vn::graphics::detail::contentCompactionNeeded(bake); ++step) {
+        leaf->clearPrimitives();
+        vn::graphics::Primitive primitive;
+        primitive.topology = vn::graphics::Topology::Triangles;
+        leaf->addPrimitive(primitive);
+        if (toggled) {
+            leaf->addPrimitive(primitive);
+        }
+        leaf->bumpRevision();
+        bool changed = false;
+        (void)refreshRow(bake, 1U, nullptr, &changed);
+        toggled = !toggled;
+    }
+    EXPECT_TRUE(vn::graphics::detail::contentCompactionNeeded(bake))
+        << "the orphaned draw ranges must trigger a rebuild instead of growing without bound";
+
+    // The material/program slot tables are bounded by the same live upper bound: a chain of distinct material
+    // bindings on one geometry accumulates slots only until the compaction predicate answers true.
+    auto                 root_materials = vn::make_shared<Group>();
+    const sptr<Geometry> material_leaf  = triangle();
+    root_materials->addChild(material_leaf);
+    SceneBake material_bake;
+    buildRows(root_materials, material_bake);
+    EXPECT_FALSE(vn::graphics::detail::contentCompactionNeeded(material_bake));
+    for (int step = 0; step < 6000 && !vn::graphics::detail::contentCompactionNeeded(material_bake); ++step) {
+        const auto material = vn::make_shared<vn::graphics::Material>();
+        material->setBaseColor(vn::Colorf{ 0.0F, static_cast<float>(step % 8) / 8.0F, 0.0F, 1.0F });
+        material_leaf->setMaterial(material);
+        bool changed = false;
+        (void)refreshRow(material_bake, 1U, nullptr, &changed);
+    }
+    EXPECT_TRUE(vn::graphics::detail::contentCompactionNeeded(material_bake))
+        << "the material slot table growth must trigger a rebuild past its bound";
+}
+
+TEST(SnapshotTest, MovingAnAncestorReReadsAWorldOnlyLeaf)
+{
+    auto                 root = vn::make_shared<Group>();
+    auto                 arm  = placed(0.0, 0.0, 0.0);
+    const auto           leaf = vn::make_shared<WorldTrackedLeaf>();
+    arm->addChild(leaf);
+    root->addChild(arm);
+
+    Scene scene;
+    scene.setRoot(root);
+    const View view = clipBoxView();
+    const auto before = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(before, nullptr);
+
+    // The leaf answers in world space and its answer follows the moved ancestor; the incremental path must re-read
+    // that answer instead of carrying the old world box into the new ancestor transform.
+    arm->setMatrix(vn::math::translate(2.0, 0.0, 0.0));
+    const auto after = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(after->version.table, before->version.table) << "the edit stays on the incremental path";
+    bool saw_leaf = false;
+    for (std::size_t index = 0; index < after->row_count; ++index) {
+        const Row& row = after->row(index);
+        if (row.identity == leaf->id()) {
+            saw_leaf = true;
+            ASSERT_TRUE(row.resolved.world_box.isValid());
+            EXPECT_NEAR(row.resolved.world_box.max().x, 2.5, 1e-12)
+                << "the world-only leaf's answer was re-read after its ancestor moved";
+            EXPECT_NEAR(row.resolved.local_box.max().x, 0.5, 1e-12)
+                << "the re-read world box folds back into the leaf's local frame";
+        }
+    }
+    EXPECT_TRUE(saw_leaf);
+    const std::vector<DrawItem> selected = vn::graphics::detail::selectSnapshot(*after, view).commands;
+    expectSameDrawList(selected, scene.collectDrawItems(view));
+}
+
+TEST(SnapshotTest, ABufferEditRefreshesOnlyDependentRowsAndSharesUntouchedChunks)
+{
+    auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.5F, 0.0F });
+    auto streaming = [&positions]() {
+        auto geometry = vn::make_shared<Geometry>();
+        geometry->setPositions(positions);
+        geometry->bumpRevision();
+        return geometry;
+    };
+    const sptr<Geometry> first  = streaming();
+    const sptr<Geometry> second = streaming();
+
+    auto root = vn::make_shared<Group>();
+    root->addChild(first);
+    for (int index = 0; index < 70; ++index) {
+        root->addChild(triangle());
+    }
+    root->addChild(second);
+
+    Scene scene;
+    scene.setRoot(root);
+    const auto before = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(before, nullptr);
+    ASSERT_GE(before->chunks.size(), 3U) << "the two dependent rows sit in separate chunks with untouched rows between";
+    const std::uint64_t bakes_before = scene.contentBakeCount();
+
+    {
+        auto edit = positions->edit();
+        edit[0]   = 2.0F;
+        edit[1]   = 2.0F;
+        edit[2]   = 0.0F;
+    }
+    const auto after = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(after, nullptr);
+    EXPECT_EQ(scene.contentBakeCount(), bakes_before) << "a buffer edit refreshes rows, it does not rebuild the table";
+
+    bool saw_first  = false;
+    bool saw_second = false;
+    for (std::size_t index = 0; index < after->row_count; ++index) {
+        const Row& row = after->row(index);
+        if (row.identity == first->id() || row.identity == second->id()) {
+            ASSERT_TRUE(row.resolved.local_box.isValid());
+            EXPECT_NEAR(row.resolved.local_box.max().x, 2.0, 1e-12)
+                << "both rows sharing the edited buffer must be refreshed";
+            saw_first  = saw_first || row.identity == first->id();
+            saw_second = saw_second || row.identity == second->id();
+        }
+    }
+    EXPECT_TRUE(saw_first);
+    EXPECT_TRUE(saw_second);
+    EXPECT_NE(after->chunks[0], before->chunks[0]) << "the first dependent row's chunk must be copied";
+    EXPECT_EQ(after->chunks[1], before->chunks[1]) << "the untouched middle chunk stays shared";
+    EXPECT_NE(after->chunks[2], before->chunks[2]) << "the second dependent row's chunk must be copied";
+}
+
+TEST(SceneChangeFeedTest, WatchesReportOnlyDependentRowsAndPruneOnUnwatch)
+{
+    auto positions_a = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.0F });
+    auto positions_b = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.0F });
+    auto geometry_a  = vn::make_shared<Geometry>();
+    auto geometry_b  = vn::make_shared<Geometry>();
+    geometry_a->setPositions(positions_a);
+    geometry_a->bumpRevision();
+    geometry_b->setPositions(positions_b);
+    geometry_b->bumpRevision();
+    const auto description_a = geometry_a->description();
+    const auto description_b = geometry_b->description();
+
+    vn::graphics::detail::SceneChangeFeed feed;
+    feed.beginWatchingRows(3U);
+    feed.watchRow(0U, *description_a);
+    feed.watchRow(2U, *description_a);
+    feed.watchRow(1U, *description_b);
+
+    std::vector<std::uint32_t> moved;
+    EXPECT_FALSE(feed.takeMovedRows(moved)) << "an untouched watch table reports nothing";
+
+    positions_a->bumpRevision();
+    EXPECT_TRUE(feed.takeMovedRows(moved));
+    std::sort(moved.begin(), moved.end());
+    EXPECT_EQ(moved, (std::vector<std::uint32_t>{ 0U, 2U })) << "the shared buffer reports every dependent row once";
+    EXPECT_FALSE(feed.takeMovedRows(moved)) << "the shadow revision advanced, so a second look is quiet";
+
+    positions_b->bumpRevision();
+    feed.unwatchRow(1U);
+    EXPECT_FALSE(feed.takeMovedRows(moved)) << "unwatching prunes the dependency instead of reporting a stale row";
+
+    feed.watchRow(1U, *description_a);
+    positions_a->bumpRevision();
+    EXPECT_TRUE(feed.takeMovedRows(moved));
+    ASSERT_EQ(moved.size(), 3U) << "the re-watched row joined the shared dependency";
+    EXPECT_TRUE(std::find(moved.begin(), moved.end(), 1U) != moved.end());
+
+    feed.clearWatches();
+    positions_a->bumpRevision();
+    EXPECT_FALSE(feed.takeMovedRows(moved)) << "a cleared watch table has no dependencies to report";
 }

@@ -753,11 +753,11 @@ path, selected before expansion when the backend does not advertise batch suppor
 | T1 | 500k publish has no per-row heap allocations and row value ≤400 B | new scene-scale test with allocation counter; static row-size assertion (when S1 lands) |
 | T2 | Content descriptions live once per identity and old snapshots keep old values | new `SceneSnapshot` content-table sharing/revision test |
 | T3 | Unchanged publish/collect visits zero rows and returns <1 ms at 500k | new `ScenePublisherScaleTest` counters; existing scene tests plus `rows_visited`/`chunks_copied` witnesses |
-| T4 | One geometry body edit at 500k avoids full table rebuild; one buffer/material edit refreshes only dependents | new edit-path test with row/chunk/slot counters; shared-buffer edit marks all dependent rows |
+| T4 | One geometry body edit at 500k avoids full table rebuild; one buffer/material edit refreshes only dependents | `SnapshotTest.ABufferEditRefreshesOnlyDependentRowsAndSharesUntouchedChunks`, `SceneChangeFeedTest.WatchesReportOnlyDependentRowsAndPruneOnUnwatch`, `DrawListBakeTest.AContentSlotEditReusesItsDrawRangeAndKeepsOldSnapshots`, `DrawListBakeTest.ContentCompactionIsBoundedByLiveSlotsAndWaste` |
 | T5 | Material value edit copies content chunk only and reuses view selection data | new value-edit test with chunk-copy counters; pixel test old/new publication |
 | T6 | Shared-root subscriptions stay independent and detach safely | new multi-scene feed teardown test under ASan; hidden-row rebuild test; mutation-order test |
 | T7 | Batch derivation emits one batch for 500k same-recipe records and compact records | new `DrawBatchSelectionTest`; recipe/batch/record counts; no `DrawItem` allocation on batch path |
-| T8 | Order contract: transparent/drawOrder/layer exact; opaque recipe grouping pinned | new order tests + pixel comparison with legacy |
+| T8 | Order contract: transparent/drawOrder/layer exact; opaque recipe grouping pinned, pre-grouped default-depth regrouping refused off `TestAndWrite`; compile fallback and record chunks pinned | `DrawBatchTest.OpaqueGroupingReportsWhenItReliesOnTheDefaultDepthPolicy`, `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`, `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram`, `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`, legacy pixel comparisons |
 | T9 | Selection memo reuses value-only snapshots and misses appropriately on camera/structure | new memo test with `SnapshotSource` hits/stores counters |
 | T10 | Batch seam carries exactly one payload and falls back before expansion | new engine/expand test with fake capability off; packet invariant test |
 | T11 | ABI/plugin version and baseline updated with legacy suite green | `python3 scripts/check_backend_abi.py`; `build/bin/test_graphics --gtest_brief=1`; `build/bin/test_vk --gtest_brief=1` |
@@ -779,11 +779,15 @@ clock gate is not introduced as a brittle fine-grained unit test.
 
 ### 9.1 Current Status
 
-Implemented (2026-12-30): compact chunk-shared rows and `SceneContent` tables with the root-scoped `SceneChangeFeed`
-and split selection/content revisions (S1); `DrawBatchList` derivation with the order predicate, additive packet/source
-seam, capability negotiation before expansion and legacy fallback (S2); `VineBatchView` / `VineDrawRecords` batch ABI,
-batch/record/run plans, staged `FrameBatchData`, indirect runs, counters, dense `ContentGeometry` table and batch
-`admitMany` admission (S3/S4). `VN_RENDER_BACKEND_ABI_VERSION` is 42u; the normative facts are in `graphics-scene.md`,
+Implemented (2026-12-30), review-hardened 2026-12-31: compact chunk-shared rows and `SceneContent` tables with the
+root-scoped `SceneChangeFeed` and split selection/content revisions (S1); `DrawBatchList` derivation with the order
+predicate and `requiresDepthTestAndWrite` pass-depth contract, additive packet/source seam, capability negotiation before
+expansion and legacy fallback (S2); `VineBatchView` / `VineDrawRecords` batch ABI, batch/record/run plans, staged
+`FrameBatchData`, indirect runs split at aligned dynamic record-chunk boundaries, counters, dense `ContentGeometry` table
+and batch `admitMany` admission (S3/S4). The 2026-12-31 hardening removed the unused owned-frame mirror, made the change
+feed a flat watched-buffer dependency table with world-leaf refresh and content-slot copy-on-write reuse/compaction, added
+the pre-grouped depth-policy refusal and batch-compile legacy retry, and fixed shared batch-cache retention and host batch
+metrics. `VN_RENDER_BACKEND_ABI_VERSION` is 42u; the normative facts are in `graphics-scene.md`,
 `graphics-frame-pipeline.md`, `graphics-shader-params.md`, `vk-backend.md` §2.35 / F16 and `graphics-sessions.md`.
 The legacy `DrawItem`/host-program path remains the fallback and keeps its picture.
 

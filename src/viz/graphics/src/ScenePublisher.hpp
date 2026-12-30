@@ -1,9 +1,10 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
-#include <unordered_map>
-#include <unordered_set>
+#include <span>
 #include <vector>
 
 #include <vine/Buffer.hpp>
@@ -12,6 +13,7 @@
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/Scene.hpp>
 
+#include "FlatIndex.hpp"
 #include "SceneChangeFeed.hpp"
 #include "SceneSnapshot.hpp"
 
@@ -169,8 +171,28 @@ class ScenePublisher final
     static DerivedStreamCache* cacheOf(const vn::graphics::Scene& scene) noexcept;
 
   private:
-    /// Applies the node ids reported since the last publication; false when the table must be rebuilt.
-    bool refreshObservedChanges(const std::vector<NodeId>& changed_nodes) const;
+    /**
+     * @brief Maps the node ids reported since the last publication to rows and applies them.
+     *
+     * @param changed_nodes Distinct changed node ids from the root subscription.
+     * @return false when a node is hidden/removed or the graph shape changed under the table (caller rebuilds).
+     */
+    [[nodiscard]] bool refreshObservedChanges(const std::vector<NodeId>& changed_nodes) const;
+
+    /**
+     * @brief Re-reads one set of rows, their world-space leaves and their topmost subtrees in place.
+     *
+     * @details
+     * - THE ONE INCREMENTAL REFRESH PATH: the subscription path (`refreshObservedChanges`) and the epoch-scan fallback
+     *   (`refreshChangedRows`) both end here, so world-space leaf re-reads, geometry buffer-watch updates, epoch
+     *   bookkeeping and split-revision bumps cannot diverge between them.
+     * - Returns false when a row is no longer valid or the content table's dead-slot share crossed its compaction
+     *   bound; the caller then rebuilds the whole table.
+     *
+     * @param rows Row indices whose own node epochs moved (may include ancestors; deduplicated by the caller).
+     * @return true when the rows were brought up to date in place.
+     */
+    [[nodiscard]] bool applyRowRefreshes(std::span<const std::uint32_t> rows) const;
 
     /**
      * @brief Builds (once per epoch) and box-refreshes the rows a collection reads, and returns them.
@@ -205,15 +227,18 @@ class ScenePublisher final
     GraphScan rowsStillMatchTheGraph() const;
 
     /**
-     * @brief Re-reads the rows the graph announced, and re-folds only their topmost subtrees.
+     * @brief Re-reads the rows whose epochs moved, and re-folds only their topmost subtrees.
      *
      * @details
-     * - THE INCREMENTAL PATH, and it never guesses: a structure change, a body change, or "nothing worth re-folding"
-     *   answers false, and the caller rebuilds the table instead (see rebuildRows).
+     * - THE EPOCH-SCAN FALLBACK (used when the epoch moved without a node inbox entry): it verifies the graph shape
+     *   first, then runs the same `applyRowRefreshes` as the subscription path.
      *
      * @return true when the rows were brought up to date in place.
      */
     [[nodiscard]] bool refreshChangedRows() const;
+
+    /** @brief Registers every geometry row's watched buffers after a table build. */
+    void rebuildBufferWatches() const;
 
     /** @brief Replaces the table with one fresh build, carrying the serial counter across (see SceneBake::next_serial). */
     void rebuildRows() const;
@@ -272,8 +297,8 @@ class ScenePublisher final
     // what the content query answers too (see snapshot()).
     vn::graphics::SceneSnapshotRef published_snapshot_;
 
-    /// NodeId bits -> row index for the current table (content-side incremental navigation only).
-    mutable std::unordered_map<std::uint64_t, std::uint32_t> row_of_node_{};
+    /// NodeId bits -> row index for the current table (flat open-addressed so a 500k rebuild stays one allocation).
+    mutable detail::FlatIndex<std::uint64_t, std::uint32_t, std::hash<std::uint64_t>> row_of_node_{};
 
     /// All external-change observation (root subscription, value clock, watched buffers) in one owner.
     mutable SceneChangeFeed change_feed_{};

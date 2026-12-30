@@ -145,9 +145,9 @@ static_assert(sizeof(PushRangeConstants) == 128U, "the push range is two mat4, a
 // `VkDescriptorBufferInfo::range` this backend writes for a uniform block is one of these four compile-time sizes - so a
 // runtime check would compare a constant against a floor no device may undercut. A block that grew past the floor fails
 // the build here instead of writing an invalid descriptor at run time. The batch draw-record descriptor is the one
-// storage-buffer binding: its range is sized to the frame's record array and checked against the device's
-// `maxStorageBufferRange` before the frame is staged (see FrameDriver::packBatchFrame), with `VineDrawBlock` itself
-// checked against the array stride below.
+// storage-buffer binding and the one runtime-sized range: `DeviceFacts::batchRecordBufferLayout` derives a dynamic chunk
+// from `maxStorageBufferRange` and `minStorageBufferOffsetAlignment` (see DeviceFacts.hpp), and each run binds one chunk
+// through a dynamic offset, with `VineDrawBlock` itself checked against the array stride below.
 static_assert(sizeof(vn::graphics::VineMaterialBlock) <= 16384U && sizeof(vn::graphics::VineLightsBlock) <= 16384U &&
                   sizeof(vn::graphics::VineDrawBlock) <= 16384U && sizeof(vn::graphics::VineShadowBlock) <= 16384U,
               "every uniform descriptor range must stay under the device's guaranteed maxUniformBufferRange (16384)");

@@ -28,6 +28,7 @@ struct DrawBatchPayload {
     std::vector<DrawBatchRecord> records{};
     std::vector<DrawBatch>       batches{};
     bool                         viewport_used{ false };
+    bool                         requires_depth_test_and_write{ false };
     std::uint64_t                selection_revision{ 0 };
 };
 
@@ -80,6 +81,20 @@ class BatchSelectionCache {
      */
     bool find(const vn::graphics::View& view, std::uint64_t selection_revision, std::uint64_t frame,
               std::shared_ptr<const DrawBatchPayload>& payload) noexcept;
+
+    /**
+     * @brief Refreshes the retirement stamp of a matching entry without copying its payload.
+     *
+     * @details
+     * - A per-publication `SnapshotSource` that answers from its own bound-list memo still proves the shared selection
+     *   entry is in use for that view; touching it here keeps the shared cache from evicting the payload during idle
+     *   frames, which would force a value-only publication to re-select.
+     *
+     * @param view              View that was answered.
+     * @param selection_revision Selection revision the source answers for.
+     * @param frame             Frame token using the entry.
+     */
+    void touch(const vn::graphics::View& view, std::uint64_t selection_revision, std::uint64_t frame) noexcept;
 
     /** @brief Stores one selection payload for @p view and @p selection_revision. */
     void store(const vn::graphics::View& view, std::uint64_t selection_revision,

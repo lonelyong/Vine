@@ -983,7 +983,9 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
     std::uint32_t last_counted_batch = std::numeric_limits<std::uint32_t>::max();
 
     for (const FrameHead::BatchRun& run : runs) {
-        if (run.record_count == 0U || run.batch_plan >= batch_plans.size() || run.geometry_plan == FrameHead::kNoGeometryPlan) {
+        if (run.record_count == 0U || run.batch_plan >= batch_plans.size() || run.geometry_plan == FrameHead::kNoGeometryPlan ||
+            run.record_buffer_offset > std::numeric_limits<std::uint32_t>::max())
+        {
             continue;
         }
         const FrameHead::BatchPlan& plan = batch_plans[run.batch_plan];
@@ -1056,16 +1058,19 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
         recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, run.reverses_winding);
 
         const VkDescriptorSet sets[2]{ content_set, batch_set };
-        const std::uint32_t offsets[3]{ static_cast<std::uint32_t>(material_slice),
+        // THE DYNAMIC OFFSETS, in binding order across both sets: set 0's material/lights/shadow block, then set 1's
+        // record chunk (the run's `record_buffer_offset` selects the chunk whose dynamic range fits the device limit).
+        const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(material_slice),
                                         static_cast<std::uint32_t>(packet_slice),
-                                        static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()) };
+                                        static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
+                                        static_cast<std::uint32_t>(run.record_buffer_offset) };
         table.vkCmdBindDescriptorSets(commands,
                                       VK_PIPELINE_BIND_POINT_GRAPHICS,
                                       batch_layout_constants,
                                       0U,
                                       2U,
                                       sets,
-                                      3U,
+                                      4U,
                                       offsets);
         if (!pushed_view) {
             table.vkCmdPushConstants(commands,

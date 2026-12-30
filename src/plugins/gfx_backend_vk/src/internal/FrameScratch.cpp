@@ -405,18 +405,17 @@ VkDescriptorSet FrameScratch::drawSetFor()
     return impl->sets.drawSetFor(impl->ring.buffer, impl->ring.token);
 }
 
-bool FrameScratch::beginBatchData(const std::size_t         record_count,
-                                  const std::size_t         indexed_command_count,
-                                  const std::size_t         draw_command_count,
-                                  BatchFrameLayout&         layout)
+bool FrameScratch::beginBatchData(const VkDeviceSize records_region_bytes,
+                                  const std::size_t  indexed_command_count,
+                                  const std::size_t  draw_command_count,
+                                  BatchFrameLayout&  layout)
 {
     layout = BatchFrameLayout{};
     impl->batch.total_bytes = 0;
-    const VkDeviceSize records_bytes = static_cast<VkDeviceSize>(record_count) * sizeof(vn::graphics::VineDrawBlock);
     const VkDeviceSize indexed_bytes = static_cast<VkDeviceSize>(indexed_command_count) * sizeof(VkDrawIndexedIndirectCommand);
     const VkDeviceSize draw_bytes    = static_cast<VkDeviceSize>(draw_command_count) * sizeof(VkDrawIndirectCommand);
     layout.records_offset          = 0U;
-    layout.indexed_commands_offset = detail::alignedUp(records_bytes, 16U);
+    layout.indexed_commands_offset = detail::alignedUp(records_region_bytes, 16U);
     layout.draw_commands_offset    = detail::alignedUp(layout.indexed_commands_offset + indexed_bytes, 16U);
     layout.total_bytes             = detail::alignedUp(layout.draw_commands_offset + draw_bytes, 16U);
     if (layout.total_bytes == 0U) {
@@ -457,9 +456,13 @@ ResourceToken FrameScratch::batchDataToken() const noexcept
     return impl->batch.token;
 }
 
-VkDescriptorSet FrameScratch::batchSetFor(const VkDeviceSize record_bytes)
+VkDescriptorSet FrameScratch::batchSetFor(const VkDeviceSize chunk_bytes)
 {
-    return impl->sets.batchSetFor(impl->batch.device, impl->batch.token, record_bytes);
+    // The buffer's capacity is its VkBuffer size: a single-chunk frame exposes the capacity range (clamped below the
+    // device chunk limit), so it never needs a full chunk of padding for a few records. Multi-chunk frames allocate at
+    // least chunk_count * chunk_bytes, so min(chunk_bytes, capacity) is the full chunk range they bind.
+    const VkDeviceSize range = impl->batch.capacity < chunk_bytes ? impl->batch.capacity : chunk_bytes;
+    return impl->sets.batchSetFor(impl->batch.device, impl->batch.token, range);
 }
 
 std::uint64_t FrameScratch::batchBufferBuilds() const noexcept

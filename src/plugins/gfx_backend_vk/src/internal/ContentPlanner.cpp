@@ -16,6 +16,7 @@
 #include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/PassSelection.hpp>
@@ -226,6 +227,7 @@ void ContentPlanner::openHead(const FrameHead& head)
     material_entries_.clear();
     program_entries_.clear();
     pipeline_entries_.clear();
+    next_batch_record_slot_ = 0U;
 }
 
 ContentPrograms::ProgramEntry* ContentPlanner::resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
@@ -886,6 +888,12 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
     if (batches == nullptr) {
         return;
     }
+    if (batches->requiresDepthTestAndWrite() && pass.state.depth != vn::graphics::DepthPolicy::TestAndWrite) {
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::BatchDepthPolicyUnsupported),
+                       vn::String(u8"vk: a pre-grouped batch list assumed TestAndWrite depth, but the pass uses another depth policy"));
+        return;
+    }
     const std::span<const vn::graphics::DrawBatch>      batch_span  = batches->batches();
     const std::span<const vn::graphics::DrawBatchRecord> record_span = batches->records();
     (void)head.beginBatchPlans(packet, batch_span.size());
@@ -893,6 +901,9 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
     if (batch_span.empty()) {
         return;
     }
+    const std::uint32_t records_per_chunk =
+      context.batch_records_per_chunk != 0U ? context.batch_records_per_chunk : 0xFFFFFFFFU;
+    const BatchRecordBufferLayout batch_layout{ context.batch_record_chunk_bytes, records_per_chunk };
 
     // ONE RESIDENCY ADMISSION PER PACKET: deduplicate the geometry identities the batch records name, then admit the
     // missing ones in one `ResidencyClaims::admitMany` table lock. Each record later resolves through the frame's memo.
@@ -933,9 +944,6 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
             continue;
         }
         const std::size_t begin_index = record_span.empty() ? 0U : static_cast<std::size_t>(batch.records.data() - record_span.data());
-        plan.record_begin            = static_cast<std::uint32_t>(begin_index);
-        plan.record_count            = static_cast<std::uint32_t>(batch.records.size());
-        plan.transparent             = batch.recipe.transparent;
         if (pass.selection == vn::graphics::PassSelection::Opaque && batch.recipe.transparent) {
             continue; // the pass asked for opaque content only: nothing failed
         }
@@ -991,6 +999,15 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
         ContentPrograms::ProgramEntry* const batch_program =
           resolveProgram(program_description, variant, build_why, context.held, /*batch_draw*/ true);
         if (batch_program == nullptr) {
+            // A source authored for the legacy ABI can fail only under the batch define (e.g. a host stage that
+            // branches on VN_BATCH_DRAW). Keep the legacy path authoritative: try it before refusing the recipe.
+            vn::String                           legacy_why;
+            ContentPrograms::ProgramEntry* const legacy_program =
+              resolveProgram(program_description, variant, legacy_why, context.held, /*batch_draw*/ false);
+            if (legacy_program != nullptr) {
+                emit_legacy_fallback();
+                continue;
+            }
             refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                            contentRefusalCode(ContentRefusalCause::ProgramRefused),
                            build_why.empty() ? vn::String(u8"vk: the batch content program could not be compiled") : std::move(build_why));
@@ -1086,6 +1103,8 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
             }
             const bool indexed          = record_plan.index_buffer != VK_NULL_HANDLE;
             const bool reverses_winding = record.reverses_winding;
+            const std::uint64_t         slot         = next_batch_record_slot_++;
+            const VkDeviceSize          chunk_offset = batch_layout.chunkOffsetForSlot(slot);
             const auto opens_run = [&]() {
                 if (open_run == std::numeric_limits<std::size_t>::max()) {
                     return true;
@@ -1095,7 +1114,8 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
                   context.max_draw_indirect_count != 0U ? context.max_draw_indirect_count : std::numeric_limits<std::uint32_t>::max();
                 return previous.geometry_plan != record_plan.geometry_plan || previous.index_buffer != record_plan.index_buffer ||
                        previous.index_offset != record_plan.index_offset || previous.indexed != indexed ||
-                       previous.reverses_winding != reverses_winding || previous.record_count >= max_records;
+                       previous.reverses_winding != reverses_winding || previous.record_count >= max_records ||
+                       previous.record_buffer_offset != chunk_offset;
             };
             if (opens_run()) {
                 if (plan.run_count == 0U) {
@@ -1110,6 +1130,7 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
                 run.index_offset         = record_plan.index_offset;
                 run.indexed              = indexed;
                 run.reverses_winding     = reverses_winding;
+                run.record_buffer_offset = chunk_offset;
                 open_run                 = packet.batchRuns().size() - 1U;
                 ++plan.run_count;
             }

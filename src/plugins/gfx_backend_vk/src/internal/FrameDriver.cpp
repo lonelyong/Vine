@@ -845,8 +845,16 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
     const bool batch_draw_supported = facts != nullptr && batchedDrawsSupported(*facts);
     const std::uint32_t max_draw_indirect_count =
       facts != nullptr && facts->max_draw_indirect_count != 0U ? facts->max_draw_indirect_count : std::numeric_limits<std::uint32_t>::max();
-    const ContentPlanner::ResolveContext resolve_context{ cache_lock, commands_, uploadBatch(), frame_admissions, &workspace_.tally,
-                                                          batch_draw_supported, max_draw_indirect_count };
+    const BatchRecordBufferLayout batch_record_layout = facts != nullptr ? batchRecordBufferLayout(*facts) : BatchRecordBufferLayout{};
+    const ContentPlanner::ResolveContext resolve_context{ cache_lock,
+                                                          commands_,
+                                                          uploadBatch(),
+                                                          frame_admissions,
+                                                          &workspace_.tally,
+                                                          batch_draw_supported,
+                                                          max_draw_indirect_count,
+                                                          batch_record_layout.chunk_bytes,
+                                                          batch_record_layout.records_per_chunk };
     // THE DEFAULT PROGRAM IS A VALUE FOR THIS RESOLUTION (see program_mutex): a host may announce another one while
     // this runs, and a head that read the field twice could compile two variants of one answer.
     vn::sptr<const vn::graphics::ShaderProgramDescription> head_program;
@@ -1050,20 +1058,41 @@ bool FrameDriver::packBatchFrame()
     if (record_count == 0U) {
         return true;
     }
-    const VkDeviceSize record_bytes = static_cast<VkDeviceSize>(record_count) * sizeof(vn::graphics::VineDrawBlock);
-    if (const DeviceFacts* facts = owner_.facts(); facts != nullptr && record_bytes > facts->max_storage_buffer_range) {
+    const DeviceFacts* const facts = owner_.facts();
+    const BatchRecordBufferLayout record_layout = facts != nullptr ? batchRecordBufferLayout(*facts) : BatchRecordBufferLayout{};
+    if (record_layout.records_per_chunk == 0U || record_layout.chunk_bytes == 0U) {
+        return false;
+    }
+    const std::size_t chunk_count = (record_count + record_layout.records_per_chunk - 1U) / record_layout.records_per_chunk;
+    // A single-chunk frame needs no trailing chunk padding: its descriptor range is clamped to the buffer capacity
+    // (see FrameScratch::batchSetFor). A frame spanning several dynamic chunks pads the record region to whole chunks
+    // so every dynamic offset plus the fixed chunk range stays inside the buffer.
+    const VkDeviceSize records_region_bytes =
+      chunk_count > 1U ? static_cast<VkDeviceSize>(chunk_count) * record_layout.chunk_bytes
+                       : static_cast<VkDeviceSize>(record_count) * sizeof(vn::graphics::VineDrawBlock);
+    // A dynamic storage offset is a uint32 in Vulkan; a frame that would need an offset past 4 GiB cannot bind its
+    // last chunk through one descriptor and is refused rather than truncated.
+    if (chunk_count > 1U &&
+        static_cast<VkDeviceSize>(chunk_count - 1U) * record_layout.chunk_bytes > std::numeric_limits<std::uint32_t>::max())
+    {
         return false;
     }
     FrameScratch::BatchFrameLayout layout;
-    if (!scratch_.beginBatchData(record_count, indexed_command_count, draw_command_count, layout) || layout.staging == nullptr) {
+    if (!scratch_.beginBatchData(records_region_bytes, indexed_command_count, draw_command_count, layout) ||
+        layout.staging == nullptr)
+    {
         return false;
     }
     std::byte* const records_base = layout.staging + layout.records_offset;
     std::byte* const indexed_base = layout.staging + layout.indexed_commands_offset;
     std::byte* const draw_base    = layout.staging + layout.draw_commands_offset;
-    std::size_t      record_cursor  = 0U;
-    std::size_t      indexed_cursor = 0U;
-    std::size_t      draw_cursor    = 0U;
+    const std::size_t record_stride = sizeof(vn::graphics::VineDrawBlock);
+    if (records_region_bytes > record_count * record_stride) {
+        std::memset(records_base + record_count * record_stride, 0, static_cast<std::size_t>(records_region_bytes - record_count * record_stride));
+    }
+    std::size_t record_cursor  = 0U;
+    std::size_t indexed_cursor = 0U;
+    std::size_t draw_cursor    = 0U;
 
     for (FrameHead::Pass& pass : head.passes()) {
         if (pass.draw == nullptr) {
@@ -1085,6 +1114,10 @@ bool FrameDriver::packBatchFrame()
                 if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE) {
                     continue;
                 }
+                const VkDeviceSize expected_offset = record_layout.chunkOffsetForSlot(record_cursor);
+                if (run.record_buffer_offset != expected_offset) {
+                    return false; // planner and pack disagree on the chunk split
+                }
                 const std::size_t first_command = run.indexed ? indexed_cursor : draw_cursor;
                 for (std::uint32_t offset = 0U; offset < run.record_count; ++offset) {
                     const std::size_t record_index = static_cast<std::size_t>(run.record_begin) + offset;
@@ -1095,12 +1128,13 @@ bool FrameDriver::packBatchFrame()
                     if (record_plan.geometry_plan == FrameHead::kNoGeometryPlan) {
                         continue;
                     }
-                    const std::uint32_t slot = static_cast<std::uint32_t>(record_cursor++);
+                    const std::size_t   global_slot = record_cursor++;
+                    const std::uint32_t slot        = record_layout.localSlot(global_slot);
                     const vn::graphics::DrawBatchRecord& record = records[record_index];
                     const vn::math::Mat4d model_view = description.view.camera.view * record.model_matrix;
                     vn::graphics::VineDrawBlock block{};
                     (void)vn::graphics::packDrawBlock(record.model_matrix, model_view, record.opacity, plan.resolved.state.pointSize, block);
-                    std::memcpy(records_base + static_cast<VkDeviceSize>(slot) * sizeof(block), &block, sizeof(block));
+                    std::memcpy(records_base + global_slot * record_stride, &block, sizeof(block));
                     if (run.indexed) {
                         VkDrawIndexedIndirectCommand command{};
                         command.indexCount    = record_plan.index_count;
@@ -1134,7 +1168,7 @@ bool FrameDriver::packBatchFrame()
     }
     scratch_.commitBatchData(commands_, &workspace_.tally);
     frame_batch_buffer_ = scratch_.batchDataBuffer();
-    frame_batch_set_    = scratch_.batchSetFor(record_bytes);
+    frame_batch_set_    = scratch_.batchSetFor(record_layout.chunk_bytes);
     return frame_batch_set_ != VK_NULL_HANDLE;
 }
 

@@ -299,7 +299,7 @@ struct DescriptorSetCache::Impl {
         write.dstSet          = set;
         write.dstBinding      = detail::kDrawBinding;
         write.descriptorCount = 1U;
-        write.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
         write.pBufferInfo     = &record_info;
         table->vkUpdateDescriptorSets(device, 1U, &write, 0U, nullptr);
         return set;
@@ -544,7 +544,7 @@ bool DescriptorSetCache::create(const VolkDeviceTable& table,
     pool_sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // the larger of the material and full-screen sampler spans + the shadow map, per cached set.
     pool_sizes[1].descriptorCount = impl->max_cached_sets * 2U * static_cast<std::uint32_t>(Impl::kSetSlots + 1U);
-    pool_sizes[2].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    pool_sizes[2].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
     pool_sizes[2].descriptorCount = 1U;
 
     VkDescriptorPoolCreateInfo pool_info{};

@@ -318,10 +318,7 @@ class FrameHead final {
         std::uint32_t                       color_attachments{ 0 };
         std::uint32_t                       material_entry{ kNoMaterial };
         vn::graphics::ProgramVariant        variant{};
-        bool                                transparent{ false };
         bool                                batch_abi{ false };
-        std::uint32_t                       record_begin{ 0 };
-        std::uint32_t                       record_count{ 0 };
         std::uint32_t                       fallback_begin{ 0 };
         std::uint32_t                       fallback_count{ 0 };
         std::uint32_t                       run_begin{ 0 }; ///< First BatchRun owned by this recipe.
@@ -334,10 +331,7 @@ class FrameHead final {
             color_attachments = 0;
             material_entry    = kNoMaterial;
             variant           = {};
-            transparent       = false;
             batch_abi         = false;
-            record_begin      = 0;
-            record_count      = 0;
             fallback_begin    = 0;
             fallback_count    = 0;
             run_begin         = 0;
@@ -375,19 +369,22 @@ class FrameHead final {
         VkDeviceSize  index_offset{ 0 };
         bool          indexed{ false };
         bool          reverses_winding{ false };
+        /// Dynamic offset of this run's record chunk inside the frame batch data buffer.
+        VkDeviceSize  record_buffer_offset{ 0 };
         VkDeviceSize  command_offset{ 0 };
 
         void clear() noexcept
         {
-            batch_plan       = 0;
-            record_begin     = 0;
-            record_count     = 0;
-            geometry_plan    = kNoGeometryPlan;
-            index_buffer     = VK_NULL_HANDLE;
-            index_offset     = 0;
-            indexed          = false;
-            reverses_winding = false;
-            command_offset   = 0;
+            batch_plan           = 0;
+            record_begin         = 0;
+            record_count         = 0;
+            geometry_plan        = kNoGeometryPlan;
+            index_buffer         = VK_NULL_HANDLE;
+            index_offset         = 0;
+            indexed              = false;
+            reverses_winding     = false;
+            record_buffer_offset = 0;
+            command_offset       = 0;
         }
     };
 

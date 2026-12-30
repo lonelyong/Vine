@@ -401,8 +401,8 @@ keeps the old argument.
   bake), with the vsg dynamic-state list unified and `depthBiasEnable` baked so `setPolygonOffset` takes effect.
 
 - `ADR-2026-11-20-draw-packet-and-fullscreen-vocabulary.md` — **a draw packet is not a draw call, and a
-  full-screen pass is not a screen**: `DrawCall` → `DrawPacket` (+ `OwnedDraw` → `OwnedDrawPacket`), the
-  `Screen` enumerator → `Fullscreen` in `PassKind` / `DrawPacket::Kind` / `DrawKind` / `FrameHead::Kind` and
+  full-screen pass is not a screen**: `DrawCall` → `DrawPacket` (the owned-copy variant was later deleted; packets borrow
+  or carry immutable content tables), the `Screen` enumerator → `Fullscreen` in `PassKind` / `DrawPacket::Kind` / `DrawKind` / `FrameHead::Kind` and
   `ScreenPass` → `FullscreenPass`, `FrameOutcome` → `FrameCallOutcome`, the `Capabilities` forwarders and
   `DeviceClock::WindowId` deleted, `FrameStats.hpp` → `FrameReport.hpp`; `draws` realigned to the item count
   with `draw_packets` beside it; five migration notes (`BC-28`…`BC-32`) in `graphics-rendering.md` 2.10 and
@@ -1249,7 +1249,10 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   compact per-draw records with an explicit order contract, and a capability-gated vk batch content ABI (`VineBatchView`
   push constants + `VineDrawRecords` storage buffer) with per-recipe planning, run splitting, staged draw-data buffers,
   dense geometry admission and one indirect draw per run, while the legacy `DrawItem`/host-program path stays the
-  fallback; normative facts live in the graphics design pages and `vk-backend.md` §2.35 / F16.
+  fallback; normative facts live in the graphics design pages and `vk-backend.md` §2.35 / F16. The review hardening
+  removed the unused owned-frame mirror, reused/compacted content slots, made the change feed a flat watched-buffer
+  dependency table, added the pre-grouped depth-policy refusal and batch-compile legacy fallback, and split batch records
+  into aligned dynamic-offset storage chunks so a frame past `maxStorageBufferRange` still draws.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

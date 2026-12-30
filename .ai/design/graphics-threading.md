@@ -45,7 +45,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 - No locks added to `Node` / `Geometry` / `Buffer` (D2).
 - Content editing does not become asynchronous (D1).
 - No per-pass parallel recording at this layer (§2.7); parallelism only over pure values in the derivation layer.
-- No remote rendering / recording (`OwnedFrame`'s consumers are already divided into three scenarios).
+- No remote rendering or recording in this layer.
 
 ### 1.4 One-paragraph conclusion
 
@@ -338,7 +338,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   A frame's pass and packet carry program VALUES only (`PassDraw::program_override_description` / `DrawPacket::program_description`), never a
   live `ShaderProgram`. Deleting the command's live pointers would need a content registration channel (the trigger of T30/T22), and there is no
   consumer today (`G8`).
-  Program/material values are re-taken at the publication boundary through `detail::refreshValues` (they do not go through node mutators, and the epoch cannot see them).
+  Program/material values are re-taken at the publication boundary through `detail::refreshValues`, which rewrites only the affected content-table slots copy-on-write (the values do not go through node mutators, and the epoch cannot see them).
 
 ### 2.15 Publication and expansion are two halves, and the frame value carries only the publication (`G2` / `G12`)
 
@@ -954,10 +954,10 @@ DiagnosticsState::sink_mutex_  leaf: copied out and dropped before the callback
 |---|---|---|---|
 | F1 | Establishing the two worlds | the host builds the content; the engine half gets that content's published snapshot at the frame head | Landed |
 | F2 | The publication protocol | one publication = one pointer swap; a three-state answer + a snapshot handle | Landed (5b-2a) |
-| F3 | Scene-graph structure updates | attach / detach / reparent / root swap **need no notification at all**: the next publication's content is the new structure | Landed |
+| F3 | Scene-graph structure updates | the root-scoped subscription reports changed node ids, the incremental path validates child order/count and falls back to a table rebuild for attach / detach / reparent / root swap; the next publication's content is the new structure | Landed |
 | F4 | Node state updates | placement / opacity / layers / drawOrder fold into the next publication; hidden = no row produced | Landed |
 | F5 | Geometry, material and program value updates | content tables carry `(id, revision)` descriptions while rows carry slot indices; an old frame reads old values | Landed |
-| F15 | Change feed and split revisions | root-scoped node subscription + value clock + watched buffers drive incremental row/content refresh; selection revision vs content revision | Landed |
+| F15 | Change feed and split revisions | root-scoped node subscription + value clock + flat watched-buffer dependency links drive incremental row/content refresh (world-only leaves re-read under a moved ancestor; content-table draw ranges reused copy-on-write and compacted past their bound); selection revision vs content revision | Landed |
 | F6 | Camera updates | the camera is content and an event takes effect at once; a query uses the snapshot of the frame that was answered (N17) | Landed |
 | F7 | Byte content and streaming | `Buffer::edit()` only advances the revision (the revision is atomic; writers release, readers acquire); the engine side polls through residency entries (see §2.4) | Landed |
 | F8 | Per frame | content half: hooks → publication → describe; engine half: bind → expand → execute → present → report | Landed |

@@ -130,13 +130,13 @@ struct RowLinks {
  * @details
  * - IT IS ONE VALUE BECAUSE IT IS READ IN ONE PASS. `readRowOwn` builds it from a node and the row takes it as it is,
  *   so a field added here can never survive an edit because somebody forgot to extend a reset list.
- * - IT IS TWO NAMED GROUPS BECAUSE THE EDIT PATH ASKS TWO DIFFERENT QUESTIONS (see `RowRefresh`): `fold` is what a
- *   re-fold re-derives from values alone, `body` is what changes the row's meaning. A new field joins one of them
- *   deliberately, and each group compares as a whole (defaulted equality), so no hand-written field list exists
- *   anywhere in the classification.
- * - THE CONTENT VALUES ARE TAKEN WITH THE NODE INTO `SceneContent` SLOTS: geometry, material and program descriptions
- *   are copied once into the bake's immutable content tables, so nothing downstream has to ask a live object for its
- *   values on a thread that does not own it (see `.ai/design/graphics-threading.md`).
+ * - IT IS TWO NAMED GROUPS FOR READABILITY: `fold` is the placement and fold input, `body` is the content the row
+ *   names. Both groups compare through defaulted equality; a change in either is now representable in the value row
+ *   (slots and ranges), so `refreshRow()` answers `RefoldSubtree` rather than rebuilding the table. The only
+ *   `RebuildTable` answer is a row index that no longer names a source row.
+ * - THE CONTENT VALUES LIVE IN `SceneContent`: geometry, material and program descriptions are taken once into the
+ *   bake's immutable content tables, so nothing downstream has to ask a live object for its values on a thread that
+ *   does not own it (see `.ai/design/graphics-threading.md`).
  */
 struct RowOwn {
     /**
@@ -163,7 +163,8 @@ struct RowOwn {
     };
 
     /**
-     * @brief The own facts that change the ROW SET rather than the fold's answer (see RowRefresh::RebuildTable).
+     * @brief The own content facts the row names: inherited state/material/program slots, own bounds and geometry
+     *        slot/range. A body change is value-encoded and re-folds the row's subtree in place.
      */
     struct Body {
         /// A StateNode's contribution is meaningful (see `state`).
@@ -239,12 +240,16 @@ inline constexpr std::size_t kSnapshotRowsPerChunk = 32U;
  * - WHAT IS NOT HERE. Anything a camera decides: the frustum test, the sort key, the final list. Nor anything a
  *   PUBLICATION decides: the last snapshot and its version belong to the publisher (see `ScenePublisher`), so a
  *   table cannot disagree with itself about which publication it is current with.
- * - LIFETIME. A row holds SHARES of the content it names (geometry, material, program), so a row can never name a
- *   freed object. The table is dropped when the graph announces a change (the epoch) or the scene invalidates.
+ * - LIFETIME. Rows name content by slot index; `SceneContent` owns the immutable descriptions and the live geometry
+ *   leases, so a snapshot and the bake never share mutable content values. The table is dropped when the graph
+ *   announces a structural change or the scene invalidates.
  * - WHAT IS CONTENT-SIDE ONLY. `nodes` / `node_epochs` are the build's record of which node each row came from and
- *   when it was read, used by `refreshRow` and `refreshBoxes` (a byte edit announces itself on a buffer, so the box
- *   that depends on those bytes has to be re-read). They are NOT part of the draw list: a published snapshot drops
- *   them, which is why nothing in the fold or the select reads a node.
+ *   when it was read, used by `refreshRow` and `refreshBoxes` (a byte edit moves a buffer's revision, and the feed's
+ *   watch table names exactly the rows whose boxes must be re-read). They are NOT part of the draw list: a published
+ *   snapshot drops them, which is why nothing in the fold or the select reads a node.
+ * - `live_draw_slots` / `wasted_draw_slots` witness the content-table budget. Re-resolving a geometry with the same
+ *   primitive count rewrites its existing draw range copy-on-write; a primitive-count change appends a new range and
+ *   records the orphaned one, and the publisher rebuilds the table when the orphaned share exceeds a bound.
  */
 struct SceneBake {
     std::vector<Row> rows{};
@@ -268,6 +273,11 @@ struct SceneBake {
     /// Identity dedup maps for content slots; content-side build/refresh bookkeeping only (a snapshot drops them).
     std::unordered_map<const void*, std::uint32_t> material_slots{};
     std::unordered_map<const void*, std::uint32_t> program_slots{};
+
+    /// Live primitive-binding slots referenced by the geometry rows (sum of `RowOwn::Body::draw_count`).
+    std::size_t live_draw_slots{ 0 };
+    /// Primitive-binding slots orphaned by a geometry shape-count change since the last rebuild (compaction trigger).
+    std::size_t wasted_draw_slots{ 0 };
 
     /// Chunks touched since the last snapshot publication. A row write marks its fixed-size chunk; `makeSceneSnapshot`
     /// copies only marked chunks and shares the rest, so an edit costs O(changed chunks) instead of O(rows).
@@ -327,63 +337,84 @@ void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity = 1.0F, De
 std::uint32_t resolveSubtree(SceneBake& bake, std::uint32_t index);
 
 /**
- * @brief Re-reads the own boxes of the rows whose geometry revision moved, and folds the ancestors' boxes.
+ * @brief Re-reads the own boxes of @p rows and folds the ancestors' boxes.
  *
  * @details
- * - Byte content does not travel as a delta (see the design): a writer announces it on the buffer, so a box has to be
- *   re-read when that revision moves. This is the ONE step that still needs the content's thread, and it is a poll
- *   over the nodes the build recorded (`SceneBake::nodes`) - never a read inside the select.
- * - Only boxes are recomputed (plus the placement transform), and only for the leaves whose answer MOVED: the
- *   refresh compares what each leaf states with what the row holds, so a streaming buffer costs its own chain, and a
- *   collection over unchanged boxes folds nothing at all. The chains of several changed leaves are deduped and folded
- *   deepest-first, because in walk order a child always sits after its parent.
- * - A SNAPSHOT has no nodes, so it does not refresh: its boxes are the publication's until a box
- *   delta exists (a known gap, not a silent read of content).
+ * - Byte content does not travel as a delta (see the design): a writer announces it on the buffer, the publisher's
+ *   buffer-watch dependency table names the leaf rows that read it, and this step re-reads only those leaves. This is
+ *   the ONE step that still needs the content's thread, never a read inside the select.
+ * - Only boxes are recomputed (plus the placement transform), and only for the leaves whose answer MOVED: a streaming
+ *   buffer costs its own chain, and a collection over unchanged boxes folds nothing at all. The chains of several
+ *   changed leaves are deduped and folded deepest-first, because in walk order a child always sits after its parent.
+ * - A SNAPSHOT has no nodes, so it does not refresh: its boxes are the publication's until a box delta exists.
+ *
+ * @param bake  The table to refresh.
+ * @param rows  Leaf row indices whose watched buffer moved (deduplicated by the caller).
+ * @param cache Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
+ * @return How many rows' own box actually changed (0 when nothing moved, in which case nothing was folded).
+ */
+std::uint32_t refreshBoxes(SceneBake& bake, std::span<const std::uint32_t> rows, DerivedStreamCache* cache = nullptr);
+
+/**
+ * @brief Re-reads every leaf box in @p bake (standalone tables and tests; production passes the affected rows).
  *
  * @param bake  The table to refresh.
  * @param cache Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
- * @return How many rows' own box actually changed (0 when nothing moved, in which case nothing was folded).
+ * @return How many rows' own box actually changed.
  */
 std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache = nullptr);
 
 /**
- * @brief Re-takes every row's value halves (material values, program text), and answers how many rows actually moved.
+ * @brief Re-takes the content-table material/program descriptions and answers how many slots actually moved.
  *
  * @details
  * - THE TWO CONTENT FACTS THE GRAPH EPOCH CANNOT SEE. A geometry's shape, a node's placement and WHICH program or
- *   material a node names all change through a mutator that announces itself (`Node::announceContentChange`), which is
- *   what the epoch counts. A material's values and a program's stages are edited through LIVE OBJECTS
+ *   material a node names all change through a mutator that announces itself (`Node::announceContentChange`), which
+ *   is what the epoch counts. A material's values and a program's stages are edited through LIVE OBJECTS
  *   (`Material::setXxx` / `ShaderProgram::replaceStages`) - no node is touched, so no epoch moves, and a list memoised
  *   on that epoch would keep drawing the old values forever.
- * - SO THIS IS THE PUBLISH BOUNDARY FOR VALUES, the value half of `refreshBoxes`: the content side (the only thread
- *   that may read the objects) walks its own rows, takes `MaterialBinding::description()` and
- *   `ShaderProgram::description()` - a pointer compare in a steady frame, one new value when a revision moved - and
- *   reports what moved. The caller turns a non-zero answer into a version bump, and every consumer keyed on that
- *   version (the list memo, a snapshot source) then re-derives.
- * - ONE FUNCTION FOR BOTH because they share the rule (no epoch, new value at the next publication) and the version a
- *   publication compares; splitting them would be two spellings of one boundary (G1).
- * - A MIRROR has no live objects (see the class note), so it does not refresh: its rows carry the values they were
- *   published with, which is exactly the one-publication lag every content fact has.
+ * - SO THIS IS THE PUBLISH BOUNDARY FOR VALUES: the content side (the only thread that may read the objects) walks
+ *   the `SceneContent` material and program slots, re-takes their immutable descriptions, and replaces only a slot
+ *   whose description moved (copy-on-write chunk). Rows are not visited or copied; an old snapshot keeps its old
+ *   content chunks.
+ * - An alpha-mode change also moves `selection_revision`, because it changes the opaque/transparent classification;
+ *   any other value edit rebinds the content table and keeps the batch selection payload.
  *
- * @param bake              The table to refresh; its rows are edited in place.
+ * @param bake              The table to refresh; its content slots are edited copy-on-write.
  * @param selection_changed Receives whether a material alpha mode moved, which changes transparent sorting and
  *                          therefore invalidates selection data; optional.
- * @return How many rows' values changed (0 when nothing moved).
+ * @return How many content slots' values changed (0 when nothing moved).
  */
 std::uint32_t refreshValues(SceneBake& bake, bool* selection_changed = nullptr);
+
+/**
+ * @brief Answers whether orphaned content-table slots have grown past their compaction bound.
+ *
+ * @details
+ * - A geometry re-resolves its draw range in place when its primitive count matches, but a primitive-count change
+ *   appends a new range and every newly named material/program appends a slot. The table stays bounded by rebuilding
+ *   the whole row table when the orphaned draw ranges or the material/program slot tables grow past twice the live
+ *   upper bound (`live_draw_slots + rows` bounds both: every draw binding names at most one material/program, and every
+ *   row's own state names at most one).
+ *
+ * @param bake The table to inspect.
+ * @return true when the publisher should rebuild the table to reclaim dead slots.
+ */
+bool contentCompactionNeeded(const SceneBake& bake) noexcept;
 
 /**
  * @brief What re-reading one row's own facts found, and therefore what the table needs.
  *
  * @details
- * - The three answers are the three costs: nothing, one subtree re-folded, or a rebuilt table. They are named for the
- *   ACTION the caller takes rather than for the field that moved, so an answer cannot be mistaken for evidence.
+ * - The three answers are the three costs: nothing, one subtree re-folded, or a rebuilt table. Body changes are
+ *   representable in the value row (slots/range indices) and return `RefoldSubtree`; `RebuildTable` is the defensive
+ *   answer for a row index that no longer names a source row (a caller that validated the row never sees it).
  */
 enum class RowRefresh
 {
     NoChange,      ///< The row's own facts are the same (an ancestor's epoch moved, nothing below did).
-    RefoldSubtree, ///< Only `RowOwn::Fold` moved; the fold can re-derive the row's subtree in place.
-    RebuildTable   ///< `RowOwn::Body` moved; the caller must rebuild the table from the graph.
+    RefoldSubtree, ///< The own values or content slots moved; the fold re-derives this row's subtree in place.
+    RebuildTable   ///< The row index does not name a valid source row; the caller must rebuild from the graph.
 };
 
 /**
@@ -394,12 +425,14 @@ enum class RowRefresh
  *   source cannot disagree, so there is no "wrong node" answer to defend against.
  * - It never touches `links` or `resolved`: the structure is the caller's to rebuild when it changes, and the
  *   resolved side is the fold's to write (see `resolveSubtree`).
- * - The classification is asked of the two own GROUPS (`RowOwn::Fold` / `RowOwn::Body`), not of a hand-written field
- *   list, so a field added to `RowOwn` joins the classification by construction.
+ * - A content-table mutation (a new material/program slot or a replaced geometry slot/draw range) sets
+ *   @p content_changed so the publisher moves `content_revision` (and selection revision when the geometry recipe
+ *   changed) even when the row's own placement/body index compares equal.
  *
- * @param bake  The table to refresh.
- * @param index The row to refresh.
- * @param cache Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
+ * @param bake            The table to refresh.
+ * @param index           The row to refresh.
+ * @param cache           Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
+ * @param content_changed Receives whether a content-table slot/range changed; optional.
  * @return What the caller has to do (see RowRefresh).
  */
 RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache = nullptr, bool* content_changed = nullptr);

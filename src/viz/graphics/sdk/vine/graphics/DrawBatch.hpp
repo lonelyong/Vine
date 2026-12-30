@@ -239,6 +239,20 @@ class VN_GRAPHICS_API DrawBatchList final {
      */
     bool viewportUsed() const noexcept;
 
+    /**
+     * @brief Whether this list's opaque grouping assumed a pass whose depth policy is `TestAndWrite`.
+     *
+     * @details
+     * - Opaque recipe grouping is order-independent either unconditionally (the content authored explicit
+     *   depth-test+depth-write+strict-closer state and no blend) or only under the default content depth policy
+     *   `TestAndWrite`. When this method is true at least one grouped opaque run relied on that default (several
+     *   recipes were regrouped across each other), so a pass with `TestOnly` or `Disabled` depth must not execute the
+     *   pre-grouped list: it would change which opaque surface wins. A `TestAndWrite` pass satisfies the assumption.
+     *
+     * @return true when a pass with a non-TestAndWrite depth policy must refuse the list.
+     */
+    bool requiresDepthTestAndWrite() const noexcept;
+
   private:
     explicit DrawBatchList(std::shared_ptr<const Storage> storage) noexcept;
 

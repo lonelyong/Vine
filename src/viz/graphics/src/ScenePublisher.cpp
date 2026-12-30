@@ -644,77 +644,106 @@ bool ScenePublisher::refreshObservedChanges(const std::vector<NodeId>& changed_n
     if (content_bake_ == nullptr) {
         return false;
     }
-
-    std::vector<std::uint32_t> changed_rows;
-    changed_rows.reserve(changed_nodes.size());
-    std::vector<std::uint32_t> refold_rows;
-    refold_rows.reserve(changed_nodes.size());
+    std::vector<std::uint32_t> rows;
+    rows.reserve(changed_nodes.size());
     for (const NodeId node_id : changed_nodes) {
         const auto found = row_of_node_.find(nodeKey(node_id));
-        if (found == row_of_node_.end()) {
+        if (found == nullptr) {
             return false; // a node hidden or removed under this root: rebuild the row set
         }
-        const std::uint32_t index = found->second;
+        const std::uint32_t index = *found;
         if (index >= content_bake_->rows.size() || index >= content_bake_->nodes.size() ||
             content_bake_->nodes[index] == nullptr || !content_bake_->nodes[index]->isVisible())
         {
             return false;
         }
         const Node* const changed = content_bake_->nodes[index].get();
-        const Row& row = content_bake_->rows[index];
-        const Node* expected_parent =
+        const Row&        row     = content_bake_->rows[index];
+        const Node* const expected_parent =
             row.links.parent == RowLinks::kNoParent ? nullptr : content_bake_->nodes[row.links.parent].get();
         if (changed->parent() != expected_parent || !childRowsMatch(*content_bake_, index, *changed)) {
             return false;
         }
-        bool content_changed = false;
-        const RowRefresh answer = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
+        rows.push_back(index);
+    }
+    return applyRowRefreshes(rows);
+}
+
+bool ScenePublisher::applyRowRefreshes(const std::span<const std::uint32_t> rows) const
+{
+    if (content_bake_ == nullptr) {
+        return false;
+    }
+    std::vector<std::uint32_t> refold_rows;
+    std::vector<std::uint32_t> touched_rows;
+    refold_rows.reserve(rows.size());
+    touched_rows.reserve(rows.size());
+    bool selection_moved = false;
+    bool content_moved   = false;
+
+    const auto watch_row = [this](const std::uint32_t index) {
+        const Row& row = content_bake_->rows[index];
+        if (row.own.body.geometry_slot == kNoGeometrySlot) {
+            return;
+        }
+        const GeometrySlot& slot = content_bake_->content.geometries.at(row.own.body.geometry_slot);
+        if (slot.description != nullptr) {
+            change_feed_.watchRow(index, *slot.description);
+        }
+    };
+
+    const auto refresh_one = [&](const std::uint32_t index) -> bool {
+        if (index >= content_bake_->rows.size() || index >= content_bake_->nodes.size() ||
+            content_bake_->nodes[index] == nullptr)
+        {
+            return false;
+        }
+        // Remove the row's old buffer dependencies before re-reading: a geometry refresh may replace its immutable
+        // description (and release the old buffers), and the watch table must never hold a stale raw buffer key.
+        change_feed_.unwatchRow(index);
+        bool             content_changed = false;
+        const RowRefresh answer          = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
         if (answer == RowRefresh::RebuildTable) {
             return false;
         }
+        watch_row(index);
         if (answer == RowRefresh::RefoldSubtree) {
+            selection_moved = true;
             refold_rows.push_back(index);
         }
-        if (content_changed || answer == RowRefresh::RefoldSubtree) {
-            ++selection_generation_;
-            ++content_generation_;
+        if (content_changed) {
+            content_moved   = true;
+            selection_moved = true;
         }
-        if (content_bake_->rows[index].own.body.geometry_slot != kNoGeometrySlot) {
-            const GeometrySlot& slot = content_bake_->content.geometries.at(content_bake_->rows[index].own.body.geometry_slot);
-            if (slot.geometry != nullptr) {
-                change_feed_.watchGeometry(*slot.geometry);
-            }
+        touched_rows.push_back(index);
+        return true;
+    };
+
+    for (const std::uint32_t index : rows) {
+        if (!refresh_one(index)) {
+            return false;
         }
-        changed_rows.push_back(index);
     }
 
-    // A custom leaf that answered only in WORLD space must re-read its box when an ancestor placement moves; standard
+    // A custom leaf that answers only in WORLD space must re-read its box when an ancestor placement moves; standard
     // leaves state their box in their own frame and need nothing. The flag keeps this O(1) for the normal tree.
-    std::vector<std::uint32_t> world_leaves;
-    for (const std::uint32_t index : refold_rows) {
+    const std::size_t initial_refold_rows = refold_rows.size();
+    for (std::size_t position = 0U; position < initial_refold_rows; ++position) {
+        const std::uint32_t index = refold_rows[position];
         if (index >= content_bake_->rows.size() || !content_bake_->rows[index].resolved.contains_world_leaf) {
             continue;
         }
         const std::uint32_t end = content_bake_->rows[index].links.end;
         for (std::uint32_t leaf = index + 1U; leaf < end; ++leaf) {
-            Row& row = content_bake_->rows[leaf];
+            const Row& row = content_bake_->rows[leaf];
             if (row.own.body.world_box.has_value() && !row.own.body.local_box.has_value()) {
-                bool             changed = false;
-                const RowRefresh leaf_answer = refreshRow(*content_bake_, leaf, derived_cache_.get(), &changed);
-                if (leaf_answer == RowRefresh::RebuildTable) {
+                if (!refresh_one(leaf)) {
                     return false;
-                }
-                if (leaf_answer == RowRefresh::RefoldSubtree || changed) {
-                    if (changed) {
-                        ++selection_generation_;
-                        ++content_generation_;
-                    }
-                    world_leaves.push_back(leaf);
                 }
             }
         }
     }
-    refold_rows.insert(refold_rows.end(), world_leaves.begin(), world_leaves.end());
+
     std::sort(refold_rows.begin(), refold_rows.end());
     refold_rows.erase(std::unique(refold_rows.begin(), refold_rows.end()), refold_rows.end());
     for (const std::uint32_t index : refold_rows) {
@@ -730,13 +759,24 @@ bool ScenePublisher::refreshObservedChanges(const std::vector<NodeId>& changed_n
             (void)resolveSubtree(*content_bake_, index);
         }
     }
-    for (const std::uint32_t index : changed_rows) {
+    std::sort(touched_rows.begin(), touched_rows.end());
+    touched_rows.erase(std::unique(touched_rows.begin(), touched_rows.end()), touched_rows.end());
+    for (const std::uint32_t index : touched_rows) {
         for (std::uint32_t current = index; current != RowLinks::kNoParent;
              current = content_bake_->rows[current].links.parent) {
             if (current < content_bake_->nodes.size() && content_bake_->nodes[current] != nullptr) {
                 content_bake_->node_epochs[current] = content_bake_->nodes[current]->contentEpoch();
             }
         }
+    }
+    if (contentCompactionNeeded(*content_bake_)) {
+        return false;
+    }
+    if (selection_moved) {
+        ++selection_generation_;
+    }
+    if (content_moved) {
+        ++content_generation_;
     }
     return true;
 }
@@ -963,13 +1003,7 @@ const SceneBake& ScenePublisher::ensureRows() const
     }
 
     if (rebuilt) {
-        change_feed_.clearWatches();
-        for (std::size_t index = 0; index < content_bake_->content.geometries.size(); ++index) {
-            const GeometrySlot& slot = content_bake_->content.geometries.at(index);
-            if (slot.geometry != nullptr) {
-                change_feed_.watchGeometry(*slot.geometry);
-            }
-        }
+        rebuildBufferWatches();
     }
     else {
         if (change_feed_.takeValueChange()) {
@@ -982,12 +1016,12 @@ const SceneBake& ScenePublisher::ensureRows() const
                 }
             }
         }
-        if (change_feed_.buffersMoved()) {
-            if (refreshBoxes(*content_bake_, derived_cache_.get()) > 0U) {
-                ++box_generation_;
-                ++selection_generation_;
-                ++content_generation_;
-            }
+        std::vector<std::uint32_t> moved_rows;
+        if (change_feed_.takeMovedRows(moved_rows) &&
+            refreshBoxes(*content_bake_, moved_rows, derived_cache_.get()) > 0U)
+        {
+            ++box_generation_;
+            ++selection_generation_;
         }
     }
 
@@ -1014,6 +1048,8 @@ const SceneBake& ScenePublisher::resetToEmpty() const
     content_bake_->content = SceneContent{};
     content_bake_->material_slots.clear();
     content_bake_->program_slots.clear();
+    content_bake_->live_draw_slots   = 0U;
+    content_bake_->wasted_draw_slots = 0U;
     content_bake_->clearDirtyRows();
     publication_cache_.reset();
     ++table_generation_;
@@ -1085,72 +1121,29 @@ ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
 
 bool ScenePublisher::refreshChangedRows() const
 {
-    // A node edit bumps its own epoch and every ancestor's, so the rows whose epochs moved are the edited rows plus
-    // their ancestors. When the structure did not change and every edited row changed only its placement set
-    // (placement / opacity / layers / order / view placement), re-read those rows and re-fold only their topmost
-    // subtrees. Anything else - a child insert / remove, a state or geometry change, a material whose values moved -
-    // answers false and the caller rebuilds; the fast path must never guess.
     const GraphScan scan = rowsStillMatchTheGraph();
     if (!scan.matches || scan.changed.empty()) {
         return false;
     }
+    return applyRowRefreshes(scan.changed);
+}
 
-    std::vector<std::uint32_t> placement_changed;
-    bool                       content_moved = false;
-    for (const std::uint32_t index : scan.changed) {
-        bool             content_changed = false;
-        const RowRefresh answer = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
-        if (answer == RowRefresh::RebuildTable) {
-            return false;
+void ScenePublisher::rebuildBufferWatches() const
+{
+    change_feed_.beginWatchingRows(content_bake_ != nullptr ? content_bake_->rows.size() : 0U);
+    if (content_bake_ == nullptr) {
+        return;
+    }
+    for (std::size_t index = 0U; index < content_bake_->rows.size(); ++index) {
+        const Row& row = content_bake_->rows[index];
+        if (row.own.body.geometry_slot == kNoGeometrySlot) {
+            continue;
         }
-        if (answer == RowRefresh::RefoldSubtree) {
-            placement_changed.push_back(index);
-        }
-        content_moved = content_moved || content_changed;
-        if (content_bake_->rows[index].own.body.geometry_slot != kNoGeometrySlot) {
-            const GeometrySlot& slot = content_bake_->content.geometries.at(content_bake_->rows[index].own.body.geometry_slot);
-            if (slot.geometry != nullptr) {
-                change_feed_.watchGeometry(*slot.geometry);
-            }
+        const GeometrySlot& slot = content_bake_->content.geometries.at(row.own.body.geometry_slot);
+        if (slot.description != nullptr) {
+            change_feed_.watchRow(static_cast<std::uint32_t>(index), *slot.description);
         }
     }
-    if (placement_changed.empty()) {
-        if (content_moved) {
-            ++selection_generation_;
-            ++content_generation_;
-            for (const std::uint32_t index : scan.changed) {
-                content_bake_->node_epochs[index] = content_bake_->nodes[index]->contentEpoch();
-            }
-            return true;
-        }
-        return false; // every changed row answered "nothing to re-fold": no reason to keep the old table for that
-    }
-    // The incremental refresh changed a placement (and maybe a content table too): both split revisions moved, so a
-    // batch selection keyed by `selection_revision` cannot serve the old payload for this new publication.
-    ++selection_generation_;
-    ++content_generation_;
-    std::sort(placement_changed.begin(), placement_changed.end());
-    placement_changed.erase(std::unique(placement_changed.begin(), placement_changed.end()), placement_changed.end());
-    // Only the TOPMOST placement-changed row of a chain folds: an outer fold already re-derives everything beneath
-    // it, so folding a scheduled descendant as well would fold the same subtree twice. Membership is a binary search
-    // on the sorted vector - not a linear walk that would make a large edit batch quadratic in edited rows.
-    for (const std::uint32_t index : placement_changed) {
-        bool has_placement_ancestor = false;
-        for (std::uint32_t above = content_bake_->rows[index].links.parent; above != RowLinks::kNoParent;
-             above = content_bake_->rows[above].links.parent) {
-            if (std::binary_search(placement_changed.begin(), placement_changed.end(), above)) {
-                has_placement_ancestor = true;
-                break;
-            }
-        }
-        if (!has_placement_ancestor) {
-            (void)resolveSubtree(*content_bake_, index);
-        }
-    }
-    for (const std::uint32_t index : scan.changed) {
-        content_bake_->node_epochs[index] = content_bake_->nodes[index]->contentEpoch();
-    }
-    return true;
 }
 
 void ScenePublisher::rebuildRows() const
@@ -1167,7 +1160,7 @@ void ScenePublisher::rebuildRows() const
     row_of_node_.clear();
     row_of_node_.reserve(content_bake_->rows.size());
     for (std::size_t index = 0; index < content_bake_->rows.size(); ++index) {
-        row_of_node_.emplace(nodeKey(content_bake_->rows[index].identity), static_cast<std::uint32_t>(index));
+        (void)row_of_node_.insertOrAssign(nodeKey(content_bake_->rows[index].identity), static_cast<std::uint32_t>(index));
     }
     // The rebuild just read every node and value: pending inbox/value facts are stale by construction (a stale id for
     // a node the new table no longer holds would otherwise force a second rebuild on the next collect).
