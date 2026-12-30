@@ -400,8 +400,6 @@ src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp	return|DockPanelManager::ro
 src/fw/appfw/sdk/vine/appfw/gui/DocumentViewRegistry.hpp	brief|DocumentViewRegistry::DocumentViewRegistry
 src/fw/appfw/sdk/vine/appfw/gui/GuiApplication.hpp	return|GuiApplication::followSystemTheme
 src/fw/appfw/sdk/vine/appfw/gui/GuiApplication.hpp	return|GuiApplication::mainWindow
-src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	brief|Icon::Icon
-src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	param|Icon::Icon/1
 src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	return|Icon::QIcon
 src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	return|Icon::isNull
 src/fw/appfw/sdk/vine/appfw/gui/Icon.hpp	return|Icon::value

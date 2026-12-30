@@ -14046,6 +14046,8 @@ void SARibbonTitleIconWidget::paintEvent(QPaintEvent* event)
 	Q_UNUSED(event)
 
 	QPainter painter(this);
+	painter.setRenderHint(QPainter::Antialiasing, true);
+	painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 	// 绘制图标
 	if (!m_icon.isNull()) {
 		const int pad       = padding();

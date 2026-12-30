@@ -10,11 +10,11 @@
 #include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QPainter>
 #include <QRect>
 #include <QScreen>
-#include <QSvgRenderer>
 #include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -27,6 +27,7 @@
 #include <vine/appfw/StartupProgress.hpp>
 
 #include "Convert.hpp"
+#include "SvgIconEngine.hpp"
 #include "WindowData.hpp"
 
 VN_APPFWGUI_NS_BEGIN
@@ -163,26 +164,11 @@ QPixmap loadLogo(const std::filesystem::path& file)
     const double dpr = qApp != nullptr ? qApp->devicePixelRatio() : 1.0;
 
     if (suffix == ".svg") {
-        QSvgRenderer renderer(path);
-        if (!renderer.isValid()) {
+        const QIcon icon = detail::loadSvgIcon(path);
+        if (icon.isNull()) {
             return QPixmap();
         }
-
-        QPixmap pixmap(qRound(kLogoSize * dpr), qRound(kLogoSize * dpr));
-        pixmap.setDevicePixelRatio(dpr);
-        pixmap.fill(Qt::transparent);
-
-        // A vector logo has no single right size, so the box is what the frame knows: aspect-fit into it.
-        QSizeF size = renderer.defaultSize();
-        if (size.isEmpty()) {
-            size = QSizeF(kLogoSize, kLogoSize);
-        }
-        size.scale(QSizeF(kLogoSize, kLogoSize), Qt::KeepAspectRatio);
-
-        const QRectF target(QPointF((kLogoSize - size.width()) / 2.0, (kLogoSize - size.height()) / 2.0), size);
-        QPainter     painter(&pixmap);
-        renderer.render(&painter, target);
-        return pixmap;
+        return icon.pixmap(QSize(kLogoSize, kLogoSize), dpr);
     }
 
     QPixmap pixmap(path);

@@ -45,18 +45,14 @@ TEST(MainWindowTest, TheOpeningSizeIsStatedInsteadOfInheritedFromTheLayout)
 
 // The application button is the entry into the Backstage, and its label is UI text like everything else in this
 // layer. It used to be the one English label left ("File"), written straight into the SARibbon button.
-// The ribbon title bar draws the application mark itself (the window is frameless) from the window icon the window
-// inherits from `QApplication::setWindowIcon()`, at SARibbon's own title-bar-sized slot; the framework does not set a
-// separate title icon or size.
-TEST(MainWindowTest, TheTitleBarMarkFollowsTheWindowIconAutomatically)
+// The ribbon title bar draws the application mark itself (the window is frameless). It used to request SARibbon's
+// full-height icon; the mark now takes a 16 px icon inside SARibbon's 1 px padding each side, so the glyph sits at text
+// scale instead of filling the title band.
+TEST(MainWindowTest, TheTitleBarMarkUsesTheNativeSmallIconSize)
 {
     auto wnd = std::make_unique<guifw::MainWindow>();
     wnd->show();
     QCoreApplication::processEvents();
-
-    auto* native_window = wnd->impl<QWidget>();
-    ASSERT_NE(native_window, nullptr);
-    EXPECT_FALSE(native_window->windowIcon().isNull()) << "the main window inherits the application window icon";
 
     auto* bar = wnd->ribbonBar();
     ASSERT_NE(bar, nullptr);
@@ -75,10 +71,12 @@ TEST(MainWindowTest, TheTitleBarMarkFollowsTheWindowIconAutomatically)
         }
     }
     ASSERT_NE(title_icon, nullptr);
-    // SARibbon mirrors the window icon into its title widget and sizes it from the title bar (iconSize = bar height - 2
-    // plus 1 px padding per side). There is no 16 px framework override any more.
-    EXPECT_GT(title_icon->sizeHint().width(), 18);
-    EXPECT_EQ(title_icon->sizeHint().width(), title_icon->sizeHint().height());
+    // SARibbonTitleIconWidget::sizeHint() is iconSize + 2 * padding (padding is 1): 16 px -> 18x18 (the 16 px title mark
+    // plus 1 px padding each side).
+    EXPECT_EQ(title_icon->sizeHint(), QSize(18, 18));
+    // The title-bar layout must honour that hint instead of scaling the icon up to the full title-bar height, and the
+    // widget must have been laid out by the shown window (this failed when QSize::scale upscaled the icon to ~34 px).
+    EXPECT_EQ(title_icon->size(), QSize(18, 18));
     EXPECT_TRUE(title_icon->isVisible());
 }
 

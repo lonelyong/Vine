@@ -13,17 +13,16 @@
 #include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
 #include <QStackedWidget>
-#include <QSvgRenderer>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QToolButton>
@@ -31,6 +30,7 @@
 
 #include "Convert.hpp"
 #include "GuiText.hpp"
+#include "SvgIconEngine.hpp"
 #include "TableStyle.hpp"
 #include "WindowData.hpp"
 #include <vine/appfw/CommandManager.hpp>
@@ -128,9 +128,8 @@ void greyOut(QListWidgetItem* item)
 
 /// Fallback plugin icon, used when a plugin declares none (PluginInfo::icon).
 ///
-/// A module glyph in plain shapes, because the host renders icons with
-/// QSvgRenderer, which supports a static (Tiny) SVG subset: no scripts, no
-/// external references, no filters.
+/// A module glyph in plain shapes, because the host's SVG icon engine uses QSvgRenderer, which supports a static
+/// (Tiny) SVG subset: no scripts, no external references, no filters.
 constexpr const char* kDefaultPluginIconSvg =
     R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#5b8def" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/><path d="M10 3v3.5M14 3v3.5M10 17.5V21M14 17.5V21M3 10h3.5M3 14h3.5M17.5 10H21M17.5 14H21"/></g></svg>)SVG";
 
@@ -143,20 +142,14 @@ constexpr const char* kDefaultPluginIconSvg =
  */
 QPixmap renderSvgIcon(const QString& svg, int size)
 {
-    QSvgRenderer renderer(svg.toUtf8());
-    if (!renderer.isValid() || size <= 0) {
+    if (size <= 0) {
         return {};
     }
 
     // Render at the device pixel ratio so the icon stays crisp on a HiDPI screen.
     const qreal ratio = qGuiApp != nullptr ? qGuiApp->devicePixelRatio() : 1.0;
-    QPixmap     pixmap(QSize(size, size) * ratio);
-    pixmap.setDevicePixelRatio(ratio);
-    pixmap.fill(Qt::transparent);
-
-    QPainter painter(&pixmap);
-    renderer.render(&painter);
-    return pixmap;
+    const QIcon icon  = detail::makeSvgIcon(svg.toUtf8());
+    return icon.isNull() ? QPixmap() : icon.pixmap(QSize(size, size), ratio);
 }
 
 /**

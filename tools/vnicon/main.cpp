@@ -13,7 +13,8 @@
  * The default sizes are the standard Windows icon set (100%-200% scaling including the 20 px and
  * 40 px shell variants). The 256 px entry is stored PNG-compressed, the smaller entries as 32-bit
  * BI_RGB bitmaps (BGRA + AND mask), which is the layout Windows Explorer, the taskbar and the
- * common dialogs expect.
+ * common dialogs expect. Every entry is rendered at a supersampled resolution and downsampled with
+ * smooth filtering so small sizes (16/20/24 px) keep antialiased edges instead of a hard pixel stair.
  *
  * Each entry auto-fits the mark's ink bounding box to 98% of the square (1% transparent padding on
  * each side of its larger dimension), centred. Application-mark SVGs already use a full-bleed canvas,
@@ -47,6 +48,10 @@ constexpr double kInkFill = 0.98;
 /// Reference square size used once to measure the mark's ink bounding box in SVG coordinates.
 constexpr int kProbeSize = 512;
 
+/// Supersampling factor per axis: each icon entry is rendered at this multiple and smoothly downsampled, turning
+/// vector antialiasing into coverage-rich edges that survive the 16/20/24 px Windows slots.
+constexpr int kSupersample = 4;
+
 /// Writes one little-endian 16-bit value.
 void putLe16(QByteArray& out, int offset, std::uint16_t value)
 {
@@ -63,17 +68,23 @@ void putLe32(QByteArray& out, int offset, std::uint32_t value)
     out[offset + 3] = static_cast<char>((value >> 24) & 0xFFu);
 }
 
-/// Renders the SVG into the target rectangle of a `size` x `size` image (direct vector rasterization, not a resize
-/// of a larger image).
+/// Renders the SVG into the target rectangle of a `size` x `size` image: vector antialiasing at a supersampled
+/// resolution, then smooth downsampling to the requested icon size.
 QImage renderMark(QSvgRenderer& renderer, int size, const QRectF& target)
 {
-    QImage image(size, size, QImage::Format_ARGB32);
-    image.fill(Qt::transparent);
-    QPainter painter(&image);
-    painter.setRenderHint(QPainter::Antialiasing);
-    renderer.render(&painter, target);
-    painter.end();
-    return image;
+    const int    high_size = size * kSupersample;
+    const double factor    = static_cast<double>(kSupersample);
+    const QRectF high_target(target.x() * factor, target.y() * factor, target.width() * factor, target.height() * factor);
+
+    QImage high(high_size, high_size, QImage::Format_ARGB32_Premultiplied);
+    high.fill(Qt::transparent);
+    {
+        QPainter painter(&high);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        renderer.render(&painter, high_target);
+    }
+    return high.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32);
 }
 
 /// Measures the mark's ink bounding box in SVG user coordinates (the opaque/non-transparent drawing, excluding the

@@ -120,9 +120,10 @@ src/apps/<id>/
     file names), registered before any plugin loads;
   - the Windows executable icon `gui/res/<id>.ico` (embedded through `gui/res/app.rc`) is generated from the primary
     SVG with `tools/vnicon`, carrying the standard nine-image set (16, 20, 24, 32, 40, 48, 64, 128, 256; the 256 entry
-    PNG-compressed, the rest 32-bit DIBs). `vnicon` measures the mark's ink and fits each entry centrally to 98 % of
-    its square (1 % transparent padding per side), guaranteeing a full-size Explorer/taskbar icon (`check_icons` rejects
-    an ICO entry whose ink fills less than 97 % of its canvas);
+    PNG-compressed, the rest 32-bit DIBs). `vnicon` renders each entry from the SVG at a supersampled resolution with
+    antialiasing and smooth downsampling, measures the mark's ink and fits each entry centrally to 98 % of its square
+    (1 % transparent padding per side), guaranteeing a full-size Explorer/taskbar icon (`check_icons` rejects an ICO
+    entry whose ink fills less than 97 % of its canvas);
   - the content plugin's `VN_DECLARE_PLUGIN` identity icon is the same primary SVG: `vn_product_mark_header(target
     <Prefix>)` reads `gui/res/<id>.svg` at configure time and generates a per-product `<Prefix>.hpp` with the SVG as a
     string constant, so the plugin holds no second hand-copied artwork.
@@ -130,12 +131,12 @@ src/apps/<id>/
   256 x 256 SVG drawn as a desktop glyph, not a launcher tile: transparent background; only `<path>` / `<circle>`
   shapes, optionally grouped; flat opaque fills/strokes in the product hue with a few tonal steps; and ink filling
   about 98 % of the canvas's larger dimension (about 250 of 256 units), centred with a hairline margin, so the same SVG
-  renders full-size directly through the stock QIcon SVG engine for the window/taskbar icon and matches the executable
-  `.ico`. The main window's ribbon title mark is inherited from the application window icon and sized by SARibbon's
-  title bar, while the about page and startup frame request their own slot sizes, so artwork never carries in-app
-  optical padding. The mark sits directly on light and dark surfaces without a tile or rim. The primary mark is the
-  theme-neutral window/taskbar/executable icon; the optional `-dark.svg` is its dark-background colourway for in-app
-  identity surfaces (startup frame, about page) and may change only fill/stroke colours, never geometry.
+  renders full-size directly through the framework's vector SVG icon engine (`appfw-icons.md`) for the window/taskbar icon and matches the executable
+  `.ico`. In-app surfaces request their own slot size (the ribbon title mark uses a 16 px icon inside SARibbon's 1 px
+  padding per side), so artwork never carries in-app optical padding. The mark sits directly on light and dark surfaces
+  without a tile or rim. The primary mark is the theme-neutral
+  window/taskbar/executable icon; the optional `-dark.svg` is its dark-background colourway for in-app identity
+  surfaces (ribbon title mark, startup frame, about page) and may change only fill/stroke colours, never geometry.
   `scripts/check_icons.py` (CTest `check_icons`) enforces the flat transparent-glyph construction, the primary /
   dark pair identity, the `app.qrc` aliases, the `app.rc` line and the `.ico` size set.
 

@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QDockWidget>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPalette>
 #include <QScreen>
 #include <QSize>
@@ -24,6 +25,7 @@
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
 
+#include "ApplicationMark.hpp"
 #include "MainWindowImpl.hpp"
 #include "TextConversion.hpp"
 #include "WindowData.hpp"
@@ -82,6 +84,11 @@ namespace
 
 using itype = MainWindowImpl;
 
+/// Side of the application mark drawn in the ribbon title bar, in logical pixels: 16 px (32 px on a 2x display) inside
+/// SARibbon's 1 px padding on each side (18 px widget). The mark SVGs fill nearly all of their canvas, so this keeps the
+/// visible glyph at text scale instead of SARibbon's full-height default.
+constexpr int kTitleMarkSize = 16;
+
 MainWindow* s_current_main_window = nullptr;
 
 } // namespace
@@ -110,9 +117,21 @@ void MainWindowImpl::applyAppTheme()
         return;
     }
     setRibbonTheme(app->theme() == Theme::Dark ? SARibbonTheme::RibbonThemeDark : SARibbonTheme::RibbonThemeOffice2021Blue);
-    // The title-bar mark needs no per-window update: the window inherits the application window icon
-    // (`QApplication::setWindowIcon()`), and SARibbon mirrors the window's `windowIcon()` into its title widget,
-    // including on `windowIconChanged`.
+
+    // The ribbon title bar draws the application mark itself (the window is frameless); give it 16 px inside SARibbon's
+    // 1 px padding instead of its full-height default, and let the in-window mark follow the dark/light colourway.
+    // The shared resolver picks the readable variant: an unreadable `logo_dark` falls back to the primary mark (and
+    // then the framework's default mark) instead of leaving the title bar without an icon.
+    SARibbonBar* const             bar        = ribbonBar();
+    SARibbonTitleIconWidget* const title_icon = bar != nullptr ? bar->titleIconWidget() : nullptr;
+    if (title_icon == nullptr) {
+        return;
+    }
+    const QIcon mark = detail::themedMark(app->appInfo(), app->theme());
+    if (!mark.isNull()) {
+        title_icon->setIcon(mark);
+    }
+    title_icon->setIconSize(QSize(kTitleMarkSize, kTitleMarkSize));
 }
 
 MainWindow::MainWindow()

@@ -25,6 +25,9 @@
 
 #include <vine/logging/Log.hpp>
 
+#include "SvgIconEngine.hpp"
+#include "TextConversion.hpp"
+
 VN_APPFWGUI_NS_BEGIN
 
 namespace detail
@@ -37,19 +40,13 @@ namespace
 constexpr char kDefaultMark[]     = ":/appfw/app-mark.svg";
 constexpr char kDefaultMarkDark[] = ":/appfw/app-mark-dark.svg";
 
-/// Converts a mark path to the QString Qt's file and icon APIs take.
-QString toQPath(const std::filesystem::path& path)
-{
-    return QString::fromStdU16String(path.u16string());
-}
-
 /// Whether a declared mark path exists and can be loaded: an SVG that parses, or a raster the image reader accepts.
 bool isMarkReadable(const std::filesystem::path& path)
 {
     if (path.empty()) {
         return false;
     }
-    const QString qpath = toQPath(path);
+    const QString qpath = vn::appfw::detail::toQString(path);
     if (!QFile::exists(qpath)) {
         return false;
     }
@@ -116,7 +113,7 @@ QIcon loadMark(const std::filesystem::path& path)
     if (path.empty()) {
         return {};
     }
-    return QIcon(toQPath(path));
+    return loadIconFromPath(vn::appfw::detail::toQString(path));
 }
 
 QIcon themedMark(const AppInfo& info, Theme theme)
