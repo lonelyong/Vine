@@ -1,12 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
+#include <QAbstractItemView>
 #include <QCoreApplication>
-#include <QGridLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
@@ -28,6 +30,7 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshDocument.hpp"
+#include "MeshPanelStyle.hpp"
 #include "MeshRenderView.hpp"
 
 namespace meshstudio
@@ -40,11 +43,14 @@ namespace meshstudio
  * - It lists the model's own node tree (names, parent/child, each node's triangle entries) instead of a second document
  *   list; the tab strip already owns the open set (`G1`). The panel builds no parallel copy of the model.
  * - The panel owns no selection, visibility or selection-domain state: that state lives in the current document's
- *   view (`MeshRenderView`). The panel is only a reader/writer: clicking a row selects that node and toggling a
- *   checkbox hides or shows its subtree. These actions leave the document clean because they touch no model data.
+ *   view (`MeshRenderView`). The panel is only a reader/writer: the tree's selected rows are the view's node set
+ *   (extended selection lets the user pick several nodes at once) and toggling a checkbox hides or shows its subtree.
+ *   These actions leave the document clean because they touch no model data. It mirrors the view's
+ *   `visibilityChanged` signal into the checkboxes, so hiding through the ribbon command, pruning a hidden selection
+ *   or `showAll()` keeps the tree in step with the view.
  * - The panel owns no domain switcher and no selection/domain readout: the shared status-bar mode button and
  *   selection summary own that presentation (`SelectionDomains` + `SelectionSummary`), and the view's `1`-`2`
- *   shortcuts still switch domains. The panel only mirrors the selected node into the tree.
+ *   shortcuts still switch domains. The panel only mirrors the selected node set into the tree.
  * - Like `MeshInfoPanel` it is a header-only `Control` (no metadata, no signals), so GUI tests can include it.
  */
 class MeshStructurePanel : public vn::appfw::gui::Control {
@@ -57,38 +63,40 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     explicit MeshStructurePanel(QWidget* parent = nullptr)
       : Control(new QWidget(parent))
     {
-        auto* root   = new QVBoxLayout(impl<QWidget>());
-        auto* layout = new QGridLayout();
-        layout->setContentsMargins(8, 8, 8, 8);
-        layout->setHorizontalSpacing(12);
-        layout->setVerticalSpacing(6);
+        auto* root = new QVBoxLayout(impl<QWidget>());
+        root->setContentsMargins(8, 8, 8, 8);
+        root->setSpacing(6);
 
         tree_ = new QTreeWidget(impl<QWidget>());
         tree_->setColumnCount(2);
         tree_->setHeaderLabels({ textOf(vn::appfw::translate("meshstudio", "Node")), textOf(vn::appfw::translate("meshstudio", "Triangles")) });
+        if (QTreeWidgetItem* header_item = tree_->headerItem(); header_item != nullptr) {
+            header_item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
+        }
         tree_->setRootIsDecorated(true);
         tree_->setUniformRowHeights(true);
+        tree_->setAlternatingRowColors(true);
+        tree_->setAllColumnsShowFocus(true);
+        tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
         auto* header = tree_->header();
         header->setStretchLastSection(false); // the last column is a compact fact column, not spare working width
         header->setSectionResizeMode(0, QHeaderView::Stretch);
         header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         root->addWidget(tree_, 1);
 
-        size_label_ = new QLabel(impl<QWidget>());
-        size_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        size_label_ = panelstyle::valueLabel(impl<QWidget>());
 
         auto* readout = new QWidget(impl<QWidget>());
-        auto* grid    = new QGridLayout(readout);
-        grid->setContentsMargins(8, 0, 8, 8);
-        grid->setHorizontalSpacing(12);
-        grid->setVerticalSpacing(6);
-        grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout), 0, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(size_label_, 0, 1);
+        auto* footer  = new QVBoxLayout(readout);
+        footer->setContentsMargins(0, 0, 0, 0);
+        footer->setSpacing(2);
+        footer->addWidget(panelstyle::captionLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout));
+        footer->addWidget(size_label_);
         root->addWidget(readout, 0);
 
-        // Row click selects that model node; checkbox toggles that node's subtree visibility. Both forward the user
-        // action to the view, which owns the state (see the class note).
-        QObject::connect(tree_, &QTreeWidget::itemClicked, tree_, [this](QTreeWidgetItem* item, int) { onItemClicked(item); });
+        // The tree's selected rows mirror the view's node set; checkbox toggles that node's subtree visibility. Both
+        // forward the user action to the view, which owns the state (see the class note).
+        QObject::connect(tree_, &QTreeWidget::itemSelectionChanged, tree_, [this]() { syncSelectionToView(); });
         QObject::connect(tree_, &QTreeWidget::itemChanged, tree_, [this](QTreeWidgetItem* item, int) { onItemChanged(item); });
 
         clear();
@@ -111,6 +119,10 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         window_ = &window;
         connections_.push_back(
             documents.current_changed.connect([this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
+        // A document's view is built lazily: the host announces the view once it exists, so the panel rebinds its
+        // selection subscription even when the document became current before the view was created. The window names
+        // its host only when the first document is shown, so the connection is also retried on document changes.
+        ensureHostConnection();
         setDocument(documents.current());
     }
 
@@ -123,6 +135,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     {
         model_connection_.disconnect();
         disconnectViewConnections();
+        ensureHostConnection();
         document_ = document;
         rebuild();
     }
@@ -183,15 +196,31 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     }
 
     /**
-     * @brief Simulates clicking @p row (selects that model node).
+     * @brief Simulates clicking @p row (replaces the node selection with that model node).
      *
      * @param row Row index.
      */
     void clickRow(int row)
     {
-        if (QTreeWidgetItem* item = itemAt(row)) {
-            onItemClicked(item);
+        selectRows({ row });
+    }
+
+    /**
+     * @brief Simulates selecting a set of rows (replaces the view's node selection with those model nodes).
+     *
+     * @param rows Row indices; out-of-range entries are ignored.
+     */
+    void selectRows(const std::vector<int>& rows)
+    {
+        rebuilding_ = true;
+        tree_->clearSelection();
+        for (const int row : rows) {
+            if (QTreeWidgetItem* item = itemAt(row)) {
+                item->setSelected(true);
+            }
         }
+        rebuilding_ = false;
+        syncSelectionToView();
     }
 
     /**
@@ -225,7 +254,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
 
   private:
     /**
-     * @brief Returns the current document's view (null when headless, non-mesh, or the host is not showing it).
+     * @brief Resolves the window's current document's view (null when headless, non-mesh, or the host is not showing it).
      *
      * @return Borrowed view, or nullptr.
      */
@@ -238,6 +267,20 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return host != nullptr ? dynamic_cast<MeshRenderView*>(host->findView(*document_)) : nullptr;
     }
 
+    /// Connects to the host's current-view announcements once the window has adopted its central host.
+    void ensureHostConnection()
+    {
+        if (view_connection_.isActive() || window_ == nullptr) {
+            return;
+        }
+        auto* host = window_->centralDocumentHost();
+        if (host == nullptr) {
+            return;
+        }
+        view_connection_ = host->currentViewChanged.connect(
+          [this](vn::appfw::gui::CentralDocumentHost&, vn::appfw::gui::CurrentViewEventArgs&) { rebuild(); });
+    }
+
     /// Rebuilds rows and the size readout for the current document and rebinds view signals.
     void rebuild()
     {
@@ -245,6 +288,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         tree_->clear();
         rows_.clear();
         disconnectViewConnections();
+        ensureHostConnection();
 
         auto* mesh = dynamic_cast<MeshDocument*>(document_);
         auto* view = currentView();
@@ -257,7 +301,8 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
 
         model_connection_ = mesh->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
         if (view != nullptr) {
-            selection_connection_ = view->selectionChanged.connect([this](MeshRenderView&) { syncRowSelection(); });
+            selection_connection_   = view->selectionChanged.connect([this](MeshRenderView&) { syncRowSelection(); });
+            visibility_connection_ = view->visibilityChanged.connect([this](MeshRenderView&) { syncVisibility(); });
         }
 
         const vn::models::Model& source = *mesh->model();
@@ -265,11 +310,14 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         if (!source.nodes().empty() && source.root() < source.nodes().size()) {
             addNodeRow(nullptr, source, source.root(), on_path, view);
         }
+        // A freshly opened model shows its structure, not just the collapsed root row.
+        tree_->expandAll();
 
         const kit::ModelBounds bounds = kit::modelBounds(source);
         size_label_->setText(textOf(formatSize(bounds)));
 
         rebuilding_ = false;
+        syncVisibility();
         syncRowSelection();
     }
 
@@ -293,6 +341,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         auto*                          item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
         item->setText(0, node.name.empty() ? unnamedText() : textOf(node.name));
         item->setText(1, QString::number(static_cast<qulonglong>(nodeTriangles(model, node))));
+        item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         item->setData(0, Qt::UserRole, static_cast<uint>(index));
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
 
@@ -345,31 +394,58 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return vn::String::fromUtf8(text.toUtf8().constData());
     }
 
-    /// Mirrors the view's selected node into tree row selection (after selection/content changes).
-    void syncRowSelection()
+    /// Mirrors the view's own visibility flags into the row checkboxes (after visibility changes).
+    void syncVisibility()
     {
         const auto* view = currentView();
-        const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;
         rebuilding_      = true;
         for (QTreeWidgetItem* item : rows_) {
-            item->setSelected(node.has_value() && item->data(0, Qt::UserRole).toUInt() == *node);
+            const std::uint32_t index = item->data(0, Qt::UserRole).toUInt();
+            const Qt::CheckState state =
+              view == nullptr || view->isNodeVisible(index) ? Qt::Checked : Qt::Unchecked;
+            if (item->checkState(0) != state) {
+                item->setCheckState(0, state);
+            }
         }
         rebuilding_ = false;
+    }
+
+    /// Mirrors the view's selected node set into tree row selection (after selection/content changes).
+    void syncRowSelection()
+    {
+        const auto* view   = currentView();
+        const auto  nodes  = view != nullptr ? view->selectedNodes() : std::span<const std::uint32_t>{};
+        rebuilding_        = true;
+        for (QTreeWidgetItem* item : rows_) {
+            const std::uint32_t index = item->data(0, Qt::UserRole).toUInt();
+            item->setSelected(std::find(nodes.begin(), nodes.end(), index) != nodes.end());
+        }
+        rebuilding_ = false;
+    }
+
+    /// Forwards the tree's selected rows to the view as one replacement node selection.
+    void syncSelectionToView()
+    {
+        if (rebuilding_) {
+            return;
+        }
+        auto* view = currentView();
+        if (view == nullptr) {
+            return;
+        }
+        std::vector<std::uint32_t> nodes;
+        for (QTreeWidgetItem* item : rows_) {
+            if (item->isSelected()) {
+                nodes.push_back(item->data(0, Qt::UserRole).toUInt());
+            }
+        }
+        view->selectNodes(nodes, SelectionMode::Replace);
     }
 
     void disconnectViewConnections()
     {
         selection_connection_.disconnect();
-    }
-
-    void onItemClicked(QTreeWidgetItem* item)
-    {
-        if (rebuilding_ || item == nullptr) {
-            return;
-        }
-        if (auto* view = currentView()) {
-            view->selectNode(item->data(0, Qt::UserRole).toUInt());
-        }
+        visibility_connection_.disconnect();
     }
 
     void onItemChanged(QTreeWidgetItem* item)
@@ -416,10 +492,14 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     /// Rows in pre-order (tests and selection sync use this index).
     std::vector<QTreeWidgetItem*> rows_;
     std::vector<vn::Connection>   connections_;
+    /// Subscription to the central host's current-view changes (the view is built lazily per document).
+    vn::Connection view_connection_;
     /// Subscription to the current document's content changes (rebound when the document changes).
     vn::Connection model_connection_;
     /// Subscription to the current view's node-selection signal (rebound on rebuild).
     vn::Connection selection_connection_;
+    /// Subscription to the current view's visibility signal (rebound on rebuild).
+    vn::Connection visibility_connection_;
     /// Guards against itemChanged/itemClicked generated by the panel's own rebuild writes.
     bool rebuilding_ = false;
 };

@@ -319,6 +319,59 @@ MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, con
 MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsOptions& options);
 
 /**
+ * @brief Options for welding coincident vertices in memory.
+ */
+struct WeldOptions {
+    double tolerance{ 0.0001 }; ///< Maximum merge distance in model units; finite and non-negative; 0 = exact.
+};
+
+/**
+ * @brief Welds coincident vertices per mesh entry, preserving UV/colour seams and re-authoring smooth normals.
+ *
+ * @details
+ * - Vertices within @p options.tolerance merge greedily in source order; two vertices merge only when their
+ *   texture coordinates and colours agree exactly, so seams survive. Faces that collapse are dropped; a mesh whose
+ *   faces would all collapse refuses the whole run. The result is indexed with the same face layout.
+ *
+ * @param model   Model to transform in place.
+ * @param options Weld distance and merge rule.
+ * @return `ok` with `changed`; `ok == false` with a diagnostic for an invalid tolerance or total collapse.
+ */
+MESHSTUDIO_KIT_API OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options);
+
+/**
+ * @brief Removes vertices no face corner of an indexed mesh references.
+ *
+ * @param model Model to transform in place.
+ * @return `ok` with `changed`; a no-op reports `changed == false` and a message.
+ */
+MESHSTUDIO_KIT_API OperationResult compactVertices(vn::models::Model& model);
+
+/**
+ * @brief Reverses every face's winding and negates each mesh entry's normal channel.
+ *
+ * @param model Model to transform in place.
+ * @return `ok` with `changed`; `ok == false` when the model holds no mesh with faces.
+ */
+MESHSTUDIO_KIT_API OperationResult flipNormals(vn::models::Model& model);
+
+/**
+ * @brief Renames one node of a model.
+ *
+ * @details
+ * - The node's name is model structure, not geometry: the node array is copied and replaced, while meshes and
+ *   materials keep their shared identity, so the edit is safe on a shallow working copy (`MeshDocument::beginEdit()`).
+ * - A model that names an out-of-range node is refused; renaming a node to the name it already has answers `ok`
+ *   with `changed == false`.
+ *
+ * @param model Model to transform in place; borrowed for the call.
+ * @param node  Node index into `Model::nodes()`.
+ * @param name  New node name; may be empty (an unnamed node).
+ * @return `ok` with `changed`; `ok == false` with a diagnostic when @p node is out of range.
+ */
+MESHSTUDIO_KIT_API OperationResult renameNode(vn::models::Model& model, std::uint32_t node, const vn::String& name);
+
+/**
  * @brief One triangle of a model, as an element edit addresses it.
  *
  * @details

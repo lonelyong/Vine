@@ -96,6 +96,17 @@ target_sources(${TEST_NAME}
             # has to exist in this target.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/DeleteTrianglesCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MergeCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MeshUndoEditCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MeshRedoEditCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/HideSelectedCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ShowAllCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/SelectAllCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/InvertSelectionCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ClearSelectionCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/WeldVerticesCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/CompactVerticesCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/FlipNormalsCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/RenameNodeCommand.cpp
             # The command that states the kit's triangle-ratio domain: the case reads its declaration against the kit's
             # own constants, which is what keeps the declared interval from drifting
             # (appfw-command-constraints.md 2.10), so the same code the plugin registers is what the case reads.

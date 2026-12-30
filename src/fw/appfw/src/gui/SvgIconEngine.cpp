@@ -27,6 +27,9 @@ namespace
 /// Largest invalid bound of the margin fraction: strictly below 0.5 so the artwork keeps a non-zero area.
 constexpr double kMaxMarginExclusive = 0.5;
 
+/// Opacity of a disabled icon; the vector engine keeps each SVG's own paint but fades it like stock icon disabled mode.
+constexpr double kDisabledOpacity = 0.45;
+
 /// Pixmaps up to this physical edge use supersampling, so small taskbar and title-bar icons get finer edge coverage.
 constexpr int kSupersampleEdge   = 64;
 constexpr int kSupersampleFactor = 4;
@@ -60,8 +63,8 @@ QString makeKey(const QByteArray& source, double margin, const QString& name)
  * - Antialiasing, aspect-preserving fit and the optional margin are applied in one render path shared by paint() and
  *   scaledPixmap(); the source is re-parsed for each clone so copied icons have independent renderers, while a mutex
  *   serializes the non-const QSvgRenderer::render call when copies share an engine.
- * - QIcon::Mode and QIcon::State are drawn like the stock QSvgIconEngine: the SVG's own paints are kept rather than
- *   recoloured.
+ * - QIcon::Mode::Disabled fades the artwork (one opacity over the rendered SVG): the SVG's own paints are kept, while a
+ *   greyed command item reads as disabled instead of staying visually identical to an enabled one.
  */
 class SvgIconEngine final : public QIconEngine
 {
@@ -85,9 +88,9 @@ class SvgIconEngine final : public QIconEngine
 
     ~SvgIconEngine() override = default;
 
-    void paint(QPainter* painter, const QRect& rect, QIcon::Mode, QIcon::State) override
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override
     {
-        renderInto(painter, QRectF(rect));
+        renderInto(painter, QRectF(rect), mode);
     }
 
     QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
@@ -95,7 +98,7 @@ class SvgIconEngine final : public QIconEngine
         return scaledPixmap(size, mode, state, 1.0);
     }
 
-    QPixmap scaledPixmap(const QSize& size, QIcon::Mode, QIcon::State, qreal scale) override
+    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State, qreal scale) override
     {
         if (!isValid() || size.isEmpty() || scale <= 0.0) {
             return {};
@@ -108,7 +111,7 @@ class SvgIconEngine final : public QIconEngine
         image.fill(Qt::transparent);
         {
             QPainter painter(&image);
-            renderInto(&painter, QRectF(QPointF(0.0, 0.0), QSizeF(render_size)));
+            renderInto(&painter, QRectF(QPointF(0.0, 0.0), QSizeF(render_size)), mode);
         }
         if (factor > 1) {
             image = image.scaled(physical, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -150,7 +153,7 @@ class SvgIconEngine final : public QIconEngine
     }
 
     /// Insets @p bounds by the margin fraction on every edge and renders the SVG into the remaining area.
-    void renderInto(QPainter* painter, const QRectF& bounds)
+    void renderInto(QPainter* painter, const QRectF& bounds, const QIcon::Mode mode)
     {
         if (painter == nullptr || !isValid() || bounds.isEmpty()) {
             return;
@@ -164,6 +167,9 @@ class SvgIconEngine final : public QIconEngine
         const QPainterStateGuard         guard(painter);
         painter->setRenderHint(QPainter::Antialiasing, true);
         painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        if (mode == QIcon::Disabled) {
+            painter->setOpacity(painter->opacity() * kDisabledOpacity);
+        }
         renderer_->render(painter, target);
     }
 

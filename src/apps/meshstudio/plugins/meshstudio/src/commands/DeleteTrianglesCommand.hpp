@@ -15,8 +15,9 @@ namespace meshstudio
  *   `needs_view` and reads the model view the dispatch resolved - never a path or a document alone.
  * - The operation rebuilds each affected entry's index stream from its survivors, prunes an entry whose last
  *   triangle went, and remaps the node references; this command only announces the change once.
- * - `CommandFlags::None` until the document's undo stack lands (`M5`): the command is replace-only, which is
- *   what that stack requires, but flagging it Undoable now would promise a history entry nobody restores.
+ * - Replace-only, as the document's shallow-snapshot undo rule requires, and flagged `Undoable`: the document's
+ *   history restores the prior model structure. Availability greys the button with the selection reason before the
+ *   click when no triangle is selected.
  */
 class DeleteTrianglesCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -29,10 +30,12 @@ class DeleteTrianglesCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::None;
+        return vn::appfw::CommandFlags::Undoable;
     }
 
     vn::appfw::CommandRequirements requirements() const override;
+
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

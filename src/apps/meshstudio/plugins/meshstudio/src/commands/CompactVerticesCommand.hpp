@@ -1,0 +1,23 @@
+#pragma once
+
+#include <vine/String.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/command_export.hpp>
+
+namespace meshstudio
+{
+
+/// Drops vertices no face corner references (`compact_vertices`).
+class CompactVerticesCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+    VN_DECLARE_COMMAND(CompactVerticesCommand, u8"compact_vertices")
+
+  public:
+    vn::String group() const override;
+    vn::String description() const override;
+    vn::appfw::CommandFlags flags() const override { return vn::appfw::CommandFlags::Undoable; }
+    vn::appfw::CommandRequirements requirements() const override;
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
+};
+
+} // namespace meshstudio

@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include <vine/models/MixedMesh.hpp>
+#include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
@@ -151,6 +153,59 @@ inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh&
     return result;
 }
 
+/**
+ * @brief Copies @p source's mesh object around a staged normal channel.
+ *
+ * @details
+ * - Smooth normals must not write through a mesh an older snapshot may share (`MeshDocument` keeps shallow undo
+ *   snapshots), so the edit replaces the entry's mesh with a new object that adopts the source's immutable channels
+ *   and installs the computed normals. The concrete face layout and every other channel are preserved.
+ *
+ * @param source  Mesh to copy from; borrowed.
+ * @param normals The smooth normal channel to install.
+ * @return The replacement mesh, or null for a face-less base mesh (never called for one).
+ */
+inline vn::sptr<vn::models::Mesh> meshWithNormals(const vn::models::Mesh& source, vn::models::Vec3fArray normals)
+{
+    const auto fill = [&](vn::models::Mesh& mesh) {
+        mesh.setName(source.name());
+        (void)mesh.setPositionsBuffer(source.positionsBuffer());
+        mesh.setNormals(std::move(normals));
+        (void)mesh.setTexcoordsBuffer(source.texcoordsBuffer());
+        (void)mesh.setColorsBuffer(source.colorsBuffer());
+    };
+
+    if (dynamic_cast<const vn::models::TriangleMesh*>(&source) != nullptr) {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        fill(*mesh);
+        if (source.hasIndices()) {
+            const auto indices = source.indices();
+            mesh->setIndices({ indices.begin(), indices.end() });
+        }
+        return mesh;
+    }
+    if (dynamic_cast<const vn::models::QuadMesh*>(&source) != nullptr) {
+        auto mesh = vn::make_shared<vn::models::QuadMesh>();
+        fill(*mesh);
+        if (source.hasIndices()) {
+            const auto indices = source.indices();
+            mesh->setIndices({ indices.begin(), indices.end() });
+        }
+        return mesh;
+    }
+    if (const auto* mixed_source = dynamic_cast<const vn::models::MixedMesh*>(&source); mixed_source != nullptr) {
+        auto mesh = vn::make_shared<vn::models::MixedMesh>();
+        fill(*mesh);
+        if (source.hasIndices()) {
+            const auto indices = source.indices();
+            mesh->setIndices({ indices.begin(), indices.end() });
+        }
+        mesh->setFaceOffsets(mixed_source->faceOffsetsBuffer());
+        return mesh;
+    }
+    return {};
+}
+
 /// @return True when the flat-normal rebuild stores the same channels as @p source (so the edit is a no-op).
 inline bool sameFlatMesh(const vn::models::Mesh& source, const vn::models::TriangleMesh& candidate)
 {
@@ -200,15 +255,11 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
     // One stage, one step per mesh with faces; the local length is that count, so no fraction is computed by hand.
     vn::progress::ProgressScope scope(std::move(progress), {}, static_cast<double>(items));
 
-    // Smooth mode writes only the normal channel, so it stages the computed arrays instead of mutating shared meshes.
-    // Flat mode replaces entries wholesale; the staged entry list is installed only after a complete, unstopped run.
-    struct PendingNormals {
-        std::size_t            entry{ 0 };
-        vn::models::Vec3fArray normals;
-    };
-    std::vector<PendingNormals> smooth_pending;
-    bool                        flat_changed  = false;
-    bool                        cancelled     = false;
+    // BOTH modes replace entries wholesale with new mesh objects: a smooth edit copies the mesh around the staged
+    // normal channel instead of mutating the object an older undo snapshot may share. The staged entry list is
+    // installed only after a complete, unstopped run, so cancellation stays atomic.
+    bool changed   = false;
+    bool cancelled = false;
 
     for (std::size_t index = 0; index < entries.size(); ++index) {
         auto* mesh = vn::obj_cast<vn::models::Mesh>(entries[index].mesh.get());
@@ -222,14 +273,15 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
         if (options.smooth) {
             vn::models::Vec3fArray normals = detail::computeSmoothNormals(*mesh);
             if (!detail::sameVec3(mesh->normals(), normals)) {
-                smooth_pending.push_back(PendingNormals{ index, std::move(normals) });
+                entries[index].mesh = detail::meshWithNormals(*mesh, std::move(normals));
+                changed             = true;
             }
         }
         else {
             auto flat = detail::flatNormalMesh(*mesh);
             if (!detail::sameFlatMesh(*mesh, *flat)) {
                 entries[index].mesh = std::move(flat);
-                flat_changed        = true;
+                changed             = true;
             }
         }
         scope.next(1.0);
@@ -244,23 +296,11 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
         return result;
     }
 
-    if (options.smooth) {
-        for (PendingNormals& pending : smooth_pending) {
-            auto* mesh = vn::obj_cast<vn::models::Mesh>(entries[pending.entry].mesh.get());
-            if (mesh != nullptr) {
-                mesh->setNormals(std::move(pending.normals));
-            }
-        }
-        result.ok      = true;
-        result.changed = !smooth_pending.empty();
+    if (changed) {
+        model.setMeshes(std::move(entries));
     }
-    else {
-        if (flat_changed) {
-            model.setMeshes(std::move(entries));
-        }
-        result.ok      = true;
-        result.changed = flat_changed;
-    }
+    result.ok      = true;
+    result.changed = changed;
     if (!result.changed) {
         result.message = vn::String(u8"the normals already match the model");
     }

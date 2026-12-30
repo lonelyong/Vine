@@ -1,16 +1,17 @@
 # Mesh Studio — reloading the current document from its source
 
 > **Status**: implemented
-> **Last verified**: 2026-12-24
+> **Last verified**: 2026-12-30
 > **Scope**: how the product discards a document's edits by reading its source again: the source record the
 > document needs, the one reading rule reload shares with the shell's open flow, what a successful and a failed reload do to
-> the document, and where the action lives in the GUI. It excludes undo and the close question (`M5`), a prompt before a
-> destructive action, file watching, and importing another document (`M12`).
+> the document, and where the action lives in the GUI. Undo/redo and the close/quit question are in
+> `meshstudio-workbench.md`; this page excludes a prompt before reload, file watching, and importing another document
+> (`M12`).
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `MeshDocument.hpp`, `MeshRead.hpp`, `MeshDocumentOpeners.hpp`,
 > `ReloadDocumentCommand.cpp`, `appfw/CommandProgress.hpp`, `MeshStudioRibbon.cpp`,
 > `MeshStudioBackstage.cpp`, `MeshRenderView.hpp`, `Command.hpp`,
 > `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
-> **Backlog**: `../backlog/meshstudio.md` (`M5` shares the source record).
+> **Backlog**: `../backlog/meshstudio.md` (`M22` reload confirmation).
 
 ## 1. Overview
 
@@ -18,10 +19,10 @@
 
 A model opened from a file is edited in memory: `simplify`, `generate_normals`, `delete_triangles` and `merge`
 rewrite the document's model and mark the document dirty (`meshstudio.md` 2.3). The document can now be saved
-through the shell's formats (`appfw-document-model.md` 2.12), but there is no undo and no close question, so the
-only way back to the file's CURRENT content is to close the document and open it again, or to export a copy and
-open that. Both change what the user is working on: a new tab, a new view, a camera that resets to the whole model,
-and - for a dirty document - a close the framework will soon refuse (`M5`).
+through the shell's formats (`appfw-document-model.md` 2.12) and undone/redone through the document history
+(`meshstudio-workbench.md`), but undo only walks the edit history and cannot pick up a file that changed on disk, so
+the way back to the file's CURRENT content is still to read it again in the same document instead of closing it and
+opening a new one (a new tab, a new view, a camera that resets to the whole model).
 
 Every editor has the missing action under a name of its own: Revert in Photoshop, Blender, GIMP and FreeCAD;
 Revert File in Visual Studio Code; Reload in mesh tools. Their shape is the same:
@@ -53,12 +54,13 @@ document cannot say what to read again.
 
 ### 1.3 Non-goals
 
-- No undo (`M5`). Reload writes nothing and keeps no history.
+- No undo of a reload: reload is not an edit and clears the document's history, establishing a new baseline
+  (`meshstudio-workbench.md` 2.2).
 - No in-memory pristine copy of the model (`D1`).
 - No prompt before the action in this round (`D3`), and no file watcher that reloads by itself.
 - No "reload another document" and no "append another file" (`M12`).
-- No change to `canClose()`: the product still installs no close question (`M5`), so refusing a dirty close would
-  trap the user (`N3`).
+- No change to the close rule here: a dirty document refuses silent close through the product's installed close
+  question (`meshstudio-workbench.md` 2.4); reload itself remains a deliberate reset without a prompt (`P5` there).
 
 ### 1.4 Conclusion in one sentence
 
@@ -122,10 +124,10 @@ original.**
 
 ### 2.5 A successful reload makes the document equal to its source, in one broadcast
 
-- **What**: `MeshDocument::adoptSourceModel(model)` takes the model the source produced, recounts, clears the
-  dirty flag and triggers `changed` once. It sits beside `replaceModel()` (an edit, which marks dirty) as the
-  other way content arrives. A reload is not an edit: no history entry, and once `M5` has a history, reload clears
-  it.
+- **What**: `MeshDocument::adoptSourceModel(model)` takes the model the source produced, recounts, clears both
+  history stacks, makes the adopted content the new baseline, clears the dirty flag and triggers `changed` once. It
+  sits beside `replaceModel()` (an edit, which marks dirty and records history) as the other way content arrives. A
+  reload is not an edit: no history entry, and the existing history is cleared.
 - **Why**: `G1`, `G4` - "content now equals the source" is one fact and is announced as one; `replaceModel()` +
   `markSaved()` would publish a `changed` whose content is new while `isDirty()` still says true. The verb names
   the ORIGIN of the content rather than the action, because origin is what the flag records.
@@ -136,18 +138,17 @@ original.**
 
 - **What**: `reload_document` declares `document_types = { MeshDocument::kTypeId }` and no parameters. Its
   availability is "a mesh document", not "a dirty one": a clean document still reloads, because the file may
-  have changed. The product's Edit tab carries a `Document` group, holding one entry labelled `Reload` and
-  bound to it, placed FIRST - before the `Mesh` group. (The tab is editing only: the navigation preference is the
-  shell's, `graphics-navigation.md` 2.13.)
+  have changed. The product's Edit tab carries a `Document` group holding `Undo`, `Redo` and `Reload` (the reload
+  entry is bound to `reload_document` and sits with the document's own history actions, before the `Mesh` group;
+  `meshstudio-workbench.md` F5). (The tab is editing only: the navigation preference is the shell's,
+  `graphics-navigation.md` 2.13.)
 - **Why**: `G4`, `G6`, `G8` - a command is the one surface both front ends share, and an item bound to a command
   name inherits enablement, tooltip and the refusal reason (`meshstudio.md` 2.10). The PLACEMENT names what the
-  action changes: reload resets the content of the document being edited and chooses no file of its own, so it
-  stands on the tab that edits this document rather than behind a menu that picks a file. It gets its own group
-  because `Mesh` names mesh algorithms, and it is the tab's FIRST group because it is the way back out of an edit
-  whose result is not wanted - a user reaching for it is not reading through the algorithms to find it. The label
-  is the verb alone: the source is stated by the command's description ("the file it was opened from"), which is
-  what the tooltip shows. The Backstage keeps the file pages whose entries choose a file: the shell's `Open` page
-  (built from the model type's readable formats with a file suffix) and the product's `Export` page.
+  action changes: undo/redo and reload all act on the document being edited and choose no file of their own, so they
+  share the `Document` group rather than sitting behind a menu that picks a file. The label is the verb alone: the
+  source is stated by the command's description ("the file it was opened from"), which is what the tooltip shows.
+  The Backstage keeps the file pages whose entries choose a file: the shell's `Open` page (built from the model
+  type's readable formats with a file suffix) and the product's `Export` page.
 - **Boundary**: the GUI entry carries no logic. The refusal reasons (no document, no readable source) are the
   command's and reach the user through the binding and the result.
 
@@ -233,10 +234,10 @@ original.**
 | --- | --- | --- |
 | `Document` | `source()`, `format()`, protected `setSource()` / `markSaved()` | a source is a value; an invalid one means "nothing to write back"; the manager's `save()` / `saveAs()` write through the registered formats |
 | `DocumentSource` | `{scheme, address}`, comparable, `valid()` | the framework records it on format open; the document stores it |
-| `MeshDocument` | the content owner: `model()`, `commitChange()`, `replaceModel()`, `adoptSourceModel()`, `changed` | stores the framework-recorded source; `adoptSourceModel()` is the one "content from the source" verb |
+| `MeshDocument` | the content owner: `model()`, `beginEdit()`/`commitEdit()`, `undo()`/`redo()`, `adoptSourceModel()`, baseline dirty state, `changed` | stores the framework-recorded source; `adoptSourceModel()` is the one "content from the source" verb and clears history (`meshstudio-workbench.md` 4.1) |
 | `MeshDocumentPayload` / `openMeshDocumentPayload` | display name + model; the one payload the opener accepts | file reads go through the registered `mesh` format (`readMeshFormatPayload`), not a second payload |
 | `MeshStudioBackstage` | the product's Backstage page (`Export`); the shell's `FilePages` builds `Open` | the Export page holds the command that chooses a file |
-| `installMeshStudioRibbon` | the product's Edit tab (`Mesh` and `Document` groups) | the `Document` group carries the reload entry |
+| `installMeshStudioRibbon` | the product's Edit and View tabs (`Document`, `Mesh`, `Panels`, `View` groups) | the `Document` group carries Undo, Redo and Reload |
 | `addBackstageCommand` | one command-bound entry unless the policy hides the command | the entry owns no logic |
 
 The surface this design adds:
@@ -270,10 +271,11 @@ std::unique_ptr<vn::Object> readMeshFormatPayload(const DocumentSource& source, 
   reader's reason.
 - `C4` The source is set once, by the opener that built the document; `export` never changes it; the source is a
   runtime `DocumentSource` value, not a registration declaration.
-- `C5` Recording a source does not change `canClose()`: the product keeps no close question yet, so refusing a
-  dirty close would trap the user (`M5`).
+- `C5` Recording a source does not change `canClose()`: a dirty document refuses silent close through the base rule
+  and the product's close question (`meshstudio-workbench.md` 2.4, C7).
 - `C6` `adoptSourceModel()` is the only "content from the source" entry: one recount, clean, one `changed`
-  trigger; a reload creates no history entry and clears an existing one (`M5`).
+  trigger; a reload creates no history entry, clears both history stacks and makes the adopted content the new
+  baseline (`meshstudio-workbench.md` 2.2).
 - `C7` `reload_document` is `LongRunning` and does its file read on a worker; only the install touches the
   document, and it runs on the application thread after `resumeOnMainThread()`.
 - `C8` Progress is reported through `runOnWorker()` into the command's ambient `ProgressHost`; the command owns no
@@ -300,8 +302,9 @@ std::unique_ptr<vn::Object> readMeshFormatPayload(const DocumentSource& source, 
 - `N1` The document keeps one model: no second copy of the loaded content.
 - `N2` The model a document holds is one the opener could have produced: the same normal fill and the same
   triangle-entry refusal as an open.
-- `N3` A dirty document with a source still closes freely until `M5` adds a refusing close plus its question.
-- `N4` A reload is not an edit: it sets no dirty flag and creates no history entry.
+- `N3` A dirty document refuses silent close; the product's close question settles it, and reload itself is a
+  deliberate reset without a prompt (`meshstudio-workbench.md` P5).
+- `N4` A reload is not an edit: it sets no dirty flag, creates no history entry and clears the existing history.
 - `N5` The content a reload installs is the file's CURRENT content, not the content at open time.
 
 ## 6. Caveats and Traps
@@ -355,14 +358,14 @@ std::unique_ptr<vn::Object> readMeshFormatPayload(const DocumentSource& source, 
   the paths it runs itself (`meshstudio.md` `N11`). The residual is stated, not hidden: a third-party importer's parse
   step is not interruptible from here.
 
-### 6.6 P6 Recording a source can trap a dirty document
+### 6.6 P6 Recording a source and the close question
 
-- **How it fails**: if `canClose()` refused a dirty document while the product installs no close question, a close
-  would be refused with no dialog to settle it - the user could only save by hand, and closing an unwanted edit
-  would have no way out.
-- **How to detect it**: edit a file-opened document and close it.
-- **How to prevent it**: `C5` - the source record leaves `canClose()` alone until `M5` adds the close refusal and
-  the product's close question together.
+- **How it fails**: a dirty document cannot close silently and the source record must not trap it; the close question
+  must be installed together with the base refusal, and an unattended host must answer cancel instead of hanging.
+- **How to detect it**: edit a file-opened document and close it in a widget host (Save/Discard/Cancel appears) or
+  in a console host (close is refused with a sentence).
+- **How to prevent it**: `C5` - the refusal comes from the base rule and the product installs `MeshCloseQuestion`
+  in the same widget-host branch (`meshstudio-workbench.md` 2.4, C7).
 
 ### 6.7 P7 A fast reload shows no bar
 
@@ -381,9 +384,9 @@ std::unique_ptr<vn::Object> readMeshFormatPayload(const DocumentSource& source, 
 | --- | --- | --- | --- |
 | D1 | Keep the loaded model in memory and restore it on reload | a second answer to "what was the original" (stale after a save, and unsound while smooth normals still mutate a mesh in place), priced O(vertices) for the session (`G1`, `G10`, `G14`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
 | D2 | Close the document and open the source again | a new document, tab and view, a camera that resets, and a close a dirty document will soon refuse - and the user asked to reset this document (`G3`, `G4`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
-| D3 | Ask "discard the edits?" before running | the close path of `M5` asks a THREE-way question (save / discard / cancel), so a two-way prompt invented here would be replaced by it; the product discards without a prompt today (`meshstudio.md` `N5`), and the entry's description names the file it re-reads (`G6`, `G8`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+| D3 | Ask "discard the edits?" before running | the close path asks a THREE-way question (save / discard / cancel), so a two-way prompt invented here would be replaced by it; the product discards without a prompt today (`meshstudio-workbench.md` P5), and the entry's description names the file it re-reads (`G6`, `G8`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
 | D4 | A `--force` / `--confirm` parameter | a grammar for a presentation question, asked even when the document is clean, and it makes a script spell its intent twice (`G4`, `G8`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
-| D5 | Restore the oldest undo snapshot (the `M5` stack) | bounded, shared-mesh (so it depends on the replace-only rule), blind to a changed file, and it is undo - "take back N edits" - not reload (`G1`, `G10`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
+| D5 | Restore the oldest undo snapshot (the document history) | bounded, shared-mesh (so it depends on the replace-only rule), blind to a changed file, and it is undo - "take back N edits" - not reload (`G1`, `G10`) | `../decisions/ADR-2026-12-04-meshstudio-reload-reads-the-source.md` |
 | D6 | Keep the entry on the Backstage Open page | the Backstage is where a file is CHOSEN; reload chooses none and resets the content of the document being edited, so a user recovering from a bad edit had to leave the tab that holds the edits and pass through a page that asks a different question (`G3`, `G5`). The earlier placement is in git; this row records why it was dropped | — |
 
 ## 8. Tests and Acceptance
@@ -395,7 +398,7 @@ std::unique_ptr<vn::Object> readMeshFormatPayload(const DocumentSource& source, 
 | T3 | A failed reload answers `Failed` and leaves the model and the dirty flag unchanged | `MeshStudioTest.AFailedReloadLeavesTheDocumentAsItWas` |
 | T4 | A document without a source answers `NotApplicable` with a reason | `MeshStudioTest.ReloadWithoutASourceIsNotApplicable` |
 | T5 | Reload after `export` to another path still reads the opened path | `MeshStudioTest.ExportDoesNotMoveTheSource` |
-| T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a mesh document), and the product's Backstage Export page holds `export` only (Open is the shell's FilePages over the type's readable formats with a file suffix) | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry` |
+| T6 | The Edit tab's `Document` group carries Undo, Redo and the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a mesh document), and the product's Backstage Export page holds `export` only (Open is the shell's FilePages over the type's readable formats with a file suffix) | `MeshStudioRibbonTest.AddsTheEditAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry` |
 | T7 | The format-opened document records `file` + the path; a payload-opened document records nothing, and the type lists `file` only | `MeshStudioTest.AFileDocumentRecordsItsSource` |
 | T8 | Reload is `LongRunning` and its read leaves the application thread (the tests drive it through the dispatcher pump, which only completes if the worker's resumption is delivered) | the flags assertion plus `reloadDocument()` in `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` (and the other reload cases, which use the same driver) |
 | T9 | A command's scale keeps its install stage below the worker stage, so 100 % is not reported while the application thread is still working | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` (`meshstudio.md` `T28`) |
@@ -407,9 +410,10 @@ std::unique_ptr<vn::Object> readMeshFormatPayload(const DocumentSource& source, 
 Implemented (2026-12-04; source recording moved to the framework format flow on 2026-12-27). A format-opened
 document records `DocumentSource{u8"file", <UTF-8 path>}`, a payload-opened document records none,
 `readMeshFile()` is the one reading rule the format `read` and `reload_document` share,
-`MeshDocument::adoptSourceModel()` is the one clean install, and the Edit tab's `Document` group carries the
-command-bound reload entry (the shell's `FilePages` keeps the Open and Save pages). `MeshDocument::canClose()`
-still accepts every document, so the source record stays inert until `M5` adds the close question.
+`MeshDocument::adoptSourceModel()` is the one clean install and clears the document's undo/redo history into a new
+baseline, and the Edit tab's `Document` group carries the command-bound Undo, Redo and reload entries (the shell's
+`FilePages` keeps the Open and Save pages). `MeshDocument::canClose()` now follows the base dirty rule, and the
+product installs its close/quit question (`meshstudio-workbench.md` 2.4).
 
 Since 2026-12-05 it is `LongRunning` like the shell's open flow (F3): the read runs on a worker while the status bar
 reports the loader's fraction - or scrolls when the loader reports none - and Cancel stops the run, so the
@@ -418,11 +422,10 @@ and the install), so a large file's bar does not reach 100 % before its scene ex
 
 ### 9.2 Known gaps and backlog
 
-- Undo and the close question (`M5`) remain: the shell's save/save-as write through the registered formats and
-  clear dirty through `Document::markSaved()`, while undo keeps a bounded snapshot stack and the close question
-  asks save / discard / cancel.
-- No prompt before discarding edits (`D3`): when `M5` adds the close prompt, the one prompt seam is designed there
-  and reload reuses it.
+- Undo/redo, the saved baseline and the close/quit question are implemented (`meshstudio-workbench.md`); a reload
+  remains a non-undoable reset that clears history.
+- No prompt before reloading a dirty document (`D3`): the one shared close question exists, and reuse for reload is
+  a deferred trigger-gated item (`../backlog/meshstudio.md` M22).
 - No file watcher: reload is explicit.
 - A stop lands between read slices and between meshes, and a phase that reads nothing (assimp's post-processing, the
   normal fill) is not interruptible from here (`P5`, `meshstudio.md` `N11`).

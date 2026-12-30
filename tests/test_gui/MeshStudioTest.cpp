@@ -215,6 +215,24 @@ meshstudio::MeshDocument* openModelFile(vn::appfw::DocumentManager& documents, c
 }
 
 /**
+ * @brief Makes a real edit through the document's working-copy/commit door (renames the root node).
+ */
+bool editRootName(meshstudio::MeshDocument& document)
+{
+    meshstudio::MeshDocument::EditRequest request = document.beginEdit();
+    if (request.model == nullptr) {
+        return false;
+    }
+    auto nodes = request.model->nodes();
+    if (nodes.empty()) {
+        return false;
+    }
+    nodes[0].name = u8"edited";
+    request.model->setNodes(std::move(nodes));
+    return document.commitEdit(request, request.model);
+}
+
+/**
  * @brief 把一份 12 个三角形的盒子写成 STL：用来制造“文件在磁盘上变了”。
  */
 void writeBoxStlFile(const std::filesystem::path& path)
@@ -495,22 +513,25 @@ TEST(MeshStudioTest, AContentChangeAnnouncesItselfAndUpdatesTheCounts)
     EXPECT_EQ(document.triangleCount(), 0u);
 }
 
-// 就地编辑的答案只有一个来源：`commitMeshEdit()` 把 kit 报的四件事翻成命令状态，并且只在"真的变了"时广播一次。
-// 四个命令（simplify / generate_normals / delete_triangles / merge）共用它，所以这里验的是这条规矩本身，而不是
-// 再对着某一个命令复述一遍。
+// 就地编辑的答案只有一个来源：命令的工作副本由 `MeshDocument::beginEdit()` 取得，结果只在 `commitMeshEdit()` /
+// `commitEdit()` 接受后安装一次，并且只在"真的变了"时广播一次。四个命令共用这条路径，所以这里验的是规矩本身。
 TEST(MeshStudioTest, AModelEditAnswersAndAnnouncesFromOnePlace)
 {
     meshstudio::MeshDocument document(u8"mesh", makeTwoPartModel());
 
     int  broadcasts = 0; // 文档自己的 changed 信号
-    int  announced  = 0; // 本用例交给 helper 的 announce
+    int  announced  = 0; // 本用例交给 helper 的 post-commit 回调
     auto connection = document.changed.connect([&broadcasts](vn::appfw::ContentDocument&) { ++broadcasts; });
-    const auto announce = [&announced] { ++announced; };
+    const auto after = [&announced] { ++announced; };
+
+    meshstudio::MeshDocument::EditRequest request = document.beginEdit();
+    ASSERT_NE(request.model, nullptr);
+    const std::uint64_t revision = document.revision();
 
     meshstudio::kit::OperationResult refused;
     refused.ok      = false;
     refused.message = u8"the mesh is gone";
-    const auto failed = meshstudio::commitMeshEdit(refused, announce);
+    const auto failed = meshstudio::commitMeshEdit(document, request, refused, after);
     EXPECT_EQ(failed.status(), vn::appfw::CommandStatus::Failed);
     EXPECT_EQ(failed.message(), refused.message);
 
@@ -518,26 +539,31 @@ TEST(MeshStudioTest, AModelEditAnswersAndAnnouncesFromOnePlace)
     no_change.ok      = true;
     no_change.changed = false;
     no_change.message = u8"already at this ratio";
-    const auto unchanged = meshstudio::commitMeshEdit(document, no_change);
+    const auto unchanged = meshstudio::commitMeshEdit(document, request, no_change);
     EXPECT_EQ(unchanged.status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(unchanged.message(), no_change.message) << "没变化也把 kit 的话带回给调用者";
     EXPECT_FALSE(document.isDirty()) << "没变化不是编辑：文档保持干净";
 
     EXPECT_EQ(announced, 0) << "前三种结果都不宣布";
     EXPECT_EQ(broadcasts, 0) << "前三种结果都不广播";
+    EXPECT_EQ(document.revision(), revision) << "被拒绝/无变化的请求不改文档版本";
+
+    // A real changed edit modifies the working copy before the commit installs it.
+    auto nodes = request.model->nodes();
+    ASSERT_FALSE(nodes.empty());
+    nodes[0].name = u8"edited";
+    request.model->setNodes(std::move(nodes));
 
     meshstudio::kit::OperationResult changed;
     changed.ok      = true;
     changed.changed = true;
-    const auto edited = meshstudio::commitMeshEdit(changed, announce);
+    const auto edited = meshstudio::commitMeshEdit(document, request, changed, after);
     EXPECT_EQ(edited.status(), vn::appfw::CommandStatus::Success);
     EXPECT_EQ(announced, 1) << "一次编辑只宣布一次";
-
-    // 两参那半：宣布就是文档自己的 commitChange()——计数、脏标、广播一次。
-    const auto committed = meshstudio::commitMeshEdit(document, changed);
-    EXPECT_EQ(committed.status(), vn::appfw::CommandStatus::Success);
-    EXPECT_EQ(broadcasts, 1) << "默认的宣布就是 commitChange()，仍然一次";
+    EXPECT_EQ(broadcasts, 1) << "默认的宣布就是 commitEdit() 的一次广播";
     EXPECT_TRUE(document.isDirty());
+    EXPECT_EQ(document.revision(), revision + 1u) << "提交推进版本";
+    EXPECT_EQ(document.undoDepth(), 1u) << "提交留下一条撤销历史";
 }
 
 TEST(MeshStudioTest, TheInfoPanelFollowsAContentChange)
@@ -1110,19 +1136,19 @@ TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)
     };
 
     click(93.0, 200.0);
-    ASSERT_TRUE(view->selectedNode().has_value());
-    EXPECT_EQ(*view->selectedNode(), 1u) << "点左边只选中左子节点（根是 0）";
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u) << "点左边只选中左子节点（根是 0）";
     EXPECT_NE(parts[0]->material(), original_left) << "左边的部件换成了高亮";
     EXPECT_EQ(parts[1]->material(), original_right) << "另一个部件不受影响";
 
     click(307.0, 200.0);
-    ASSERT_TRUE(view->selectedNode().has_value());
-    EXPECT_EQ(*view->selectedNode(), 2u) << "换选只动被点中的部件";
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 2u) << "换选只动被点中的部件";
     EXPECT_EQ(parts[0]->material(), original_left);
     EXPECT_NE(parts[1]->material(), original_right);
 
     click(4.0, 4.0);
-    EXPECT_FALSE(view->selectedNode().has_value()) << "点空白 = 取消选择";
+    EXPECT_TRUE(view->selectedNodes().empty()) << "点空白 = 取消选择";
     EXPECT_EQ(parts[0]->material(), original_left);
     EXPECT_EQ(parts[1]->material(), original_right);
 }
@@ -1176,7 +1202,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     ASSERT_NE(geometry, nullptr);
     const auto original = geometry->material();
     ASSERT_FALSE(original.empty()) << "模型几何自带那份中灰材质（见 MeshRenderView::applyDefaultMaterials）";
-    EXPECT_FALSE(view->selectedNode().has_value()) << "一开始没有选中任何东西";
+    EXPECT_TRUE(view->selectedNodes().empty()) << "一开始没有选中任何东西";
 
     const auto click = [&](double x, double y) {
         vn::windowing::MouseEvent press;
@@ -1193,8 +1219,8 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     // ② 点画面正中（相机就是照原点的 ⇒ 射线命中那个立方体）：选中 + 高亮材质。
     // 选择是一个**模型节点索引**（单网格载荷被包成节点 0），不是场景指针 —— 重建后索引仍然有效。
     click(200.0, 200.0);
-    ASSERT_TRUE(view->selectedNode().has_value()) << "命中的几何属于节点 0";
-    EXPECT_EQ(*view->selectedNode(), 0u);
+    ASSERT_EQ(view->selectedNodes().size(), 1u) << "命中的几何属于节点 0";
+    EXPECT_EQ(view->selectedNodes()[0], 0u);
     ASSERT_FALSE(geometry->material().empty());
     EXPECT_NE(geometry->material(), original) << "选中要看得见：材质换成了高亮那份";
     const auto       highlight_material = geometry->material();
@@ -1204,7 +1230,7 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
     // ③ 点空白（角落）：取消选择，材质**原样**还回去。
     // 角落必须真的落空（见上面站位的余量），否则这条量到的是"点中了别的东西"。
     click(4.0, 4.0);
-    EXPECT_FALSE(view->selectedNode().has_value()) << "点空白 = 取消选择";
+    EXPECT_TRUE(view->selectedNodes().empty()) << "点空白 = 取消选择";
     EXPECT_EQ(geometry->material(), original) << "还回去的必须是原来那一份，不是一件复制品";
 
     // ④ 拖拽不选中，且**导航照旧**：按下与松开不在一处（超过松弛量）⇒ 不拾取；
@@ -1233,13 +1259,13 @@ TEST(MeshStudioTest, AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt)
         scene_view->pushEvent(release);
     }
     EXPECT_NE(camera->eye().x, eye_before.x) << "拖拽仍然是转相机（事件转发给了轨道操纵器）";
-    EXPECT_FALSE(view->selectedNode().has_value()) << "转相机不是选东西：拖拽结束不拾取";
+    EXPECT_TRUE(view->selectedNodes().empty()) << "转相机不是选东西：拖拽结束不拾取";
     EXPECT_EQ(geometry->material(), original);
 
     // ⑤ 再点一次仍然选中同一件，且用的还是那份高亮材质（视图只备一份，不每次拾取再造一件）。
     click(200.0, 200.0);
-    ASSERT_TRUE(view->selectedNode().has_value());
-    EXPECT_EQ(*view->selectedNode(), 0u);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 0u);
     ASSERT_FALSE(geometry->material().empty());
     EXPECT_EQ(geometry->material(), highlight_material) << "高亮材质是视图自己那一份，跨次拾取复用";
     EXPECT_EQ(geometry->material().resolved().base_color.r, highlight_colour.r);
@@ -1293,12 +1319,12 @@ TEST(MeshStudioTest, CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick)
 
     // A plain click first selects the whole part; Control+click then replaces that with one triangle.
     click(200.0, 200.0, vn::windowing::ModifierKey::None);
-    ASSERT_TRUE(view->selectedNode().has_value());
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
 
     click(200.0, 200.0, vn::windowing::ModifierKey::Control);
     ASSERT_EQ(view->selectedTriangles().size(), 1u);
     EXPECT_EQ(view->selectedTriangles()[0].entry, 0u);
-    EXPECT_FALSE(view->selectedNode().has_value()) << "a triangle selection clears the part selection";
+    EXPECT_TRUE(view->selectedNodes().empty()) << "a triangle selection clears the part selection";
 
     // The second Control+click must toggle the SAME triangle off: the highlight overlay is excluded from the pick.
     click(200.0, 200.0, vn::windowing::ModifierKey::Control);
@@ -1306,7 +1332,7 @@ TEST(MeshStudioTest, CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick)
 
     // And a plain click still selects the part, leaving no triangle selected.
     click(200.0, 200.0, vn::windowing::ModifierKey::None);
-    ASSERT_TRUE(view->selectedNode().has_value());
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
     EXPECT_TRUE(view->selectedTriangles().empty());
 }
 
@@ -1356,7 +1382,7 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
     EXPECT_EQ(documents.current(), second);
 
     EXPECT_FALSE(first_scene->inputRouter().isGestureRunning()) << "下屏的视图不再持有手势：松手可能落在另一页上";
-    EXPECT_FALSE(first_view->selectedNode().has_value()) << "取消不提交任何东西";
+    EXPECT_TRUE(first_view->selectedNodes().empty()) << "取消不提交任何东西";
 
     auto* second_view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(second_view, nullptr);
@@ -1370,7 +1396,7 @@ TEST(MeshStudioTest, SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding)
     vn::windowing::MouseEvent release = press(200.0, 200.0);
     release.pressed                = false;
     first_scene->pushEvent(release);
-    EXPECT_TRUE(first_view->selectedNode().has_value()) << "切换文档之后，旧视图的点击仍然有效";
+    EXPECT_EQ(first_view->selectedNodes().size(), 1u) << "切换文档之后，旧视图的点击仍然有效";
 }
 
 // 适应屏幕：视图不再自带拾取型操纵器，导航就是那个默认轨道操纵器 —— 它绑着视图的相机与场景。少了场景，
@@ -1576,8 +1602,8 @@ TEST(MeshStudioTest, SelectionIsAModelIndexAndSurvivesAContentChange)
     };
 
     view->selectNode(1);
-    ASSERT_TRUE(view->selectedNode().has_value());
-    EXPECT_EQ(*view->selectedNode(), 1u);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u);
     {
         std::vector<const vn::graphics::Geometry*> parts;
         collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
@@ -1585,19 +1611,32 @@ TEST(MeshStudioTest, SelectionIsAModelIndexAndSurvivesAContentChange)
         EXPECT_EQ(warmParts(parts), 1) << "只有选中的那个部件换成高亮";
     }
 
-    // 内容变更（重建场景）：选择是索引，所以它还活着，并且新的场景重新按它高亮。
-    model_document->commitChange();
-    EXPECT_EQ(view->selectedNode(), std::optional<std::uint32_t>(1U)) << "重建不能让选择失效";
+    // A multi-node selection highlights every selected node's leaves.
+    const std::uint32_t both_children[] = { 1u, 2u };
+    view->selectNodes(both_children, meshstudio::SelectionMode::Replace);
+    ASSERT_EQ(view->selectedNodes().size(), 2u);
     {
         std::vector<const vn::graphics::Geometry*> parts;
         collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
         ASSERT_EQ(parts.size(), 2U);
-        EXPECT_EQ(warmParts(parts), 1) << "重建后高亮仍落在同一部件上";
+        EXPECT_EQ(warmParts(parts), 2) << "两个选中节点都换成高亮";
     }
 
-    // 换成只有一个节点的模型：索引 1 不再存在 ⇒ 选择被清空（选择只指向真的画出来的东西）。
+    // 内容变更（重建场景）：选择是索引，所以它还活着，并且新的场景重新按它高亮。
+    model_document->commitChange();
+    ASSERT_EQ(view->selectedNodes().size(), 2u) << "重建不能让选择失效";
+    EXPECT_EQ(view->selectedNodes()[0], 1u);
+    EXPECT_EQ(view->selectedNodes()[1], 2u);
+    {
+        std::vector<const vn::graphics::Geometry*> parts;
+        collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
+        ASSERT_EQ(parts.size(), 2U);
+        EXPECT_EQ(warmParts(parts), 2) << "重建后高亮仍落在同一组部件上";
+    }
+
+    // 换成只有一个节点的模型：索引 1、2 不再存在 ⇒ 选择被清空（选择只指向真的画出来的东西）。
     model_document->replaceModel(makeTwoPartModel());
-    EXPECT_FALSE(view->selectedNode().has_value()) << "部件没了，选择跟着没";
+    EXPECT_TRUE(view->selectedNodes().empty()) << "部件没了，选择跟着没";
     {
         std::vector<const vn::graphics::Geometry*> parts;
         collectGeometries(*view->renderControl()->view()->scene()->root(), parts);
@@ -1735,8 +1774,8 @@ TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
     int        changed    = 0;
     const auto connection = document->changed.connect([&changed](vn::appfw::ContentDocument&) { ++changed; });
 
-    // 一次编辑（按命令的规矩标脏；几何变不变不影响脏标记这个事实）。
-    document->commitChange();
+    // 一次编辑（走工作副本/提交门：真正的内容变化才标脏）。
+    ASSERT_TRUE(editRootName(*document));
     ASSERT_TRUE(document->isDirty());
     ASSERT_EQ(changed, 1);
     changed = 0;
@@ -1800,7 +1839,7 @@ TEST(MeshStudioTest, AFailedReloadLeavesTheDocumentAsItWas)
     registerAppModelFormat();
     meshstudio::MeshDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
-    document->commitChange();
+    ASSERT_TRUE(editRootName(*document));
     ASSERT_TRUE(document->isDirty());
 
     const vn::models::Model* const before_model     = document->model();
@@ -2000,16 +2039,25 @@ TEST(MeshStudioTest, ExportCommandExportsSelectedNodeAndTriangle)
 
     const std::filesystem::path node_path =
       std::filesystem::temp_directory_path() / "vine_meshstudio_export_node.stl";
+    const std::filesystem::path nodes_path =
+      std::filesystem::temp_directory_path() / "vine_meshstudio_export_nodes.stl";
     const std::filesystem::path triangle_path =
       std::filesystem::temp_directory_path() / "vine_meshstudio_export_triangle.stl";
     std::error_code ignored;
     std::filesystem::remove(node_path, ignored);
+    std::filesystem::remove(nodes_path, ignored);
     std::filesystem::remove(triangle_path, ignored);
 
     view->selectNode(1u);
     const auto node_result = export_selected(node_path);
     EXPECT_EQ(node_result.status(), vn::appfw::CommandStatus::Success) << node_result.message().as_std_str();
     EXPECT_EQ(load_triangles(node_path), 1u) << "the selected node's subtree is one triangle";
+
+    const std::uint32_t both_children[] = { 1u, 2u };
+    view->selectNodes(both_children, meshstudio::SelectionMode::Replace);
+    const auto nodes_result = export_selected(nodes_path);
+    EXPECT_EQ(nodes_result.status(), vn::appfw::CommandStatus::Success) << nodes_result.message().as_std_str();
+    EXPECT_EQ(load_triangles(nodes_path), 2u) << "both selected node subtrees are exported";
 
     view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
     const auto triangle_result = export_selected(triangle_path);
@@ -2022,5 +2070,6 @@ TEST(MeshStudioTest, ExportCommandExportsSelectedNodeAndTriangle)
     EXPECT_EQ(empty_result.status(), vn::appfw::CommandStatus::NotApplicable);
 
     std::filesystem::remove(node_path, ignored);
+    std::filesystem::remove(nodes_path, ignored);
     std::filesystem::remove(triangle_path, ignored);
 }

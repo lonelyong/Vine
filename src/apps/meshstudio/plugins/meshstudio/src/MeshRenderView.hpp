@@ -1,12 +1,13 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -17,6 +18,9 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/Signal.hpp>
+#include <vine/geom/spatial/Aabb.hpp>
+#include <vine/math/Matrix4x4.hpp>
+#include <vine/math/Point3.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/Selection.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -35,10 +39,12 @@
 #include <vine/windowing/InputEvent.hpp>
 
 #include "MeshDocument.hpp"
+#include "MeshFraming.hpp"
 #include "MeshHighlight.hpp"
 #include "MeshPickTool.hpp"
 #include "MeshScene.hpp"
 #include "MeshSelection.hpp"
+#include "MeshVisibility.hpp"
 
 namespace meshstudio
 {
@@ -129,10 +135,10 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
         return control_;
     }
 
-    /// @return Selected model node index, or null when no node is selected.
-    std::optional<std::uint32_t> selectedNode() const
+    /// @return Selected model node indices in ascending order.
+    std::span<const std::uint32_t> selectedNodes() const noexcept
     {
-        return selection_.selectedNode();
+        return selection_.selectedNodes();
     }
 
     /// @return Active typed selection domain (Node or Triangle).
@@ -192,9 +198,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @brief Returns the active domain's localized selection summary for the status bar.
      *
      * @details
-     * - In `Node` mode a selected node reads as its model-node name; a Node-mode triangle chord (no selected node)
-     *   reads as the selected triangle count. In `Triangle` mode it reads as the selected triangle count. Empty
-     *   when nothing is selected.
+     * - In `Node` mode a single selected node reads as its model-node name, several nodes read as `%1 node(s)`, and
+     *   a Node-mode triangle chord (no selected node) reads as the selected triangle count. In `Triangle` mode it
+     *   reads as the selected triangle count. Empty when nothing is selected.
      *
      * @return Translated display summary, or an empty string.
      */
@@ -207,10 +213,18 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
         }
         switch (selection_.activeDomain()) {
         case SelectionDomain::Node: {
-            const std::optional<std::uint32_t> node = selection_.selectedNode();
-            if (node.has_value() && *node < model->nodes().size()) {
-                const vn::String& name = model->nodes()[*node].name;
-                return name.empty() ? vn::appfw::translate("meshstudio", "(unnamed node)") : name;
+            const std::span<const std::uint32_t> nodes = selection_.selectedNodes();
+            if (nodes.size() == 1u) {
+                if (nodes[0] < model->nodes().size()) {
+                    const vn::String& name = model->nodes()[nodes[0]].name;
+                    return name.empty() ? vn::appfw::translate("meshstudio", "(unnamed node)") : name;
+                }
+                return {};
+            }
+            if (!nodes.empty()) {
+                return selectionCountText(nodes.size(),
+                                          vn::appfw::translate("meshstudio", "%1 node"),
+                                          vn::appfw::translate("meshstudio", "%1 nodes"));
             }
             return selectionCountText(selection_.selectedTriangles().size(),
                                       vn::appfw::translate("meshstudio", "%1 triangle"),
@@ -246,18 +260,69 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     vn::Signal<MeshRenderView&> triangleSelectionChanged;
 
     /**
-     * @brief Selects one model node and highlights every leaf it draws.
+     * @brief Applies one selection mode to one model node and highlights every leaf it draws.
      *
      * @details
-     * - Selecting a node is a `Node`-domain act: it clears the triangle selection and selects `Node`.
-     * - A node with no scene node clears the selection instead; the node selection survives a rebuild by model index
-     *   and is dropped only when the node disappears.
+     * - Selecting a node is a `Node`-domain act: `Replace`, `Add` and `Toggle` clear the triangle selection and
+     *   select `Node`; `Remove` only removes the node from the set.
+     * - An index with no scene node is ignored (`Remove`/`Add`/`Toggle`) or clears the node set (`Replace`); node
+     *   selection survives a rebuild by model index and is dropped only when the node disappears.
      *
      * @param index Model node index.
+     * @param mode  Selection mode; defaults to replacing the node set with this node.
      */
-    void selectNode(std::uint32_t index);
+    void selectNode(std::uint32_t index, SelectionMode mode = SelectionMode::Replace);
 
-    /// Clears every selection fact (node and triangles); the active domain is kept.
+    /**
+     * @brief Applies one selection mode to a set of model nodes.
+     *
+     * @details
+     * - Indices with no scene node are dropped before the selection state sees them. `Replace` with an empty (or
+     *   entirely invalid) list clears the node set in the `Node` domain.
+     *
+     * @param indices Model node indices.
+     * @param mode    Selection mode; defaults to replacing the node set.
+     */
+    void selectNodes(std::span<const std::uint32_t> indices, SelectionMode mode = SelectionMode::Replace);
+
+    /**
+     * @brief Selects every effectively visible element of the active domain.
+     *
+     * @details
+     * - `Node` domain: every model node whose placement is effectively visible (a hidden node and its subtree are
+     *   excluded). `Triangle` domain: every triangle of every mesh entry drawn by an effectively visible node. The
+     *   selection replaces the active domain's set; the other domain stays cleared by the exclusive-group rule.
+     * - View state only: never marks the document dirty and never adds history.
+     *
+     * @return true when the active domain had at least one visible element; false when nothing was visible.
+     */
+    bool selectAll();
+
+    /**
+     * @brief Replaces the active domain's selection with its complement among the effectively visible elements.
+     *
+     * @details
+     * - The population is the same visible one `selectAll()` uses: visible nodes or the triangles drawn by visible
+     *   nodes. Anything selected outside that population (for example a hidden node) is dropped, since the result is
+     *   the visible complement.
+     * - View state only: never marks the document dirty and never adds history.
+     *
+     * @return true when the active domain had at least one visible element; false when nothing was visible.
+     */
+    bool invertSelection();
+
+    /**
+     * @brief Reports whether the active domain has at least one effectively visible element.
+     *
+     * @details
+     * - The same population `selectAll()` acts on, checked without building the full triangle list: a command item
+     *   asks this before the click to grey out Select All / Invert when nothing can be selected.
+     *
+     * @return true when the active domain has a visible node or a visible triangle.
+     */
+    bool hasVisiblePopulation() const;
+
+    /// Clears every selection fact (nodes and triangles); the active domain is kept.
     void clearSelection();
 
     /**
@@ -266,6 +331,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @details
      * - Visibility is view state and never dirties the document. Hidden node indices survive scene rebuilds and are
      *   re-applied to the new scene nodes.
+     * - A selection that addresses an element the new visibility hides is pruned: selected nodes that are no longer
+     *   effectively visible and selected triangles whose entry no visible node draws are removed (the active domain
+     *   stays unchanged). The change fires `visibilityChanged` after the state and the pruned selection are final.
      *
      * @param index   Model node index.
      * @param visible false hides the node and its subtree.
@@ -275,8 +343,17 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     /// @return Whether the node's own visibility flag is set (an ancestor may still hide it).
     bool isNodeVisible(std::uint32_t index) const
     {
-        return !hidden_.contains(index);
+        return visibility_.isVisible(index);
     }
+
+    /// @return Whether at least one node is hidden (the Show All population).
+    bool hasHiddenNodes() const noexcept
+    {
+        return visibility_.hasHidden();
+    }
+
+    /// Fires after visibility changed, including the selection pruning that hiding caused.
+    vn::Signal<MeshRenderView&> visibilityChanged;
 
     /// @return Number of model node slots in the scene table.
     std::uint32_t nodeCount() const
@@ -291,6 +368,38 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @return true when the node exists and the camera was reframed.
      */
     bool frameNode(std::uint32_t index);
+
+    /**
+     * @brief Aims the camera at the current selection: the selected nodes, or the world box of the selected triangles.
+     *
+     * @details
+     * - A node selection frames the union of the selected nodes' world boxes (the same box rule as `frameNode()`).
+     *   With no node selected, a triangle selection frames the union of its triangles in world space, applying every
+     *   node placement's accumulated transform so the camera fits what is on screen. Returns false when nothing is
+     *   selected or the selection names no valid geometry.
+     *
+     * @return true when the camera was reframed; false when there is nothing to frame.
+     */
+    bool frameSelection();
+
+    /**
+     * @brief Shows every hidden model node in the view.
+     *
+     * @details
+     * - Clears the view's hidden set and re-enables every scene node; view state only, never dirties the document.
+     */
+    void showAll();
+
+    /**
+     * @brief Returns the model node indices whose placement is effectively visible (no hidden ancestor).
+     *
+     * @details
+     * - A hidden node hides its whole subtree (the same hard gate `setNodeVisible()` applies), so the traversal stops
+     *   at a hidden node. Cyclic references are cut at the second visit.
+     *
+     * @return Visible node indices in traversal order (root first); empty when the document draws no visible node.
+     */
+    std::vector<std::uint32_t> visibleNodes() const;
 
     /// Fires when node selection changes (selection, clear or rebuild drop).
     vn::Signal<MeshRenderView&> selectionChanged;
@@ -320,6 +429,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     /// Builds the scene tables and installs the root, recipe and retained visibility on the render control.
     void buildScene();
 
+    /// Aims the camera at one world-space box; false when no view or an invalid box is available.
+    bool frameBox(const vn::geom::spatial::Aabbd& box);
+
     /// Document content changed: cancel gestures, drop old highlight state, rebuild and redraw.
     void onDocumentChanged();
 
@@ -335,12 +447,31 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @brief Handles product key chords while the view is active.
      *
      * @details
+     * - `Ctrl+A` selects every effectively visible element of the active domain.
      * - Bare 1/2 (top row or numpad) switch Node/Triangle; modified digits stay with the host.
+     * - Bare `Escape` clears a non-empty selection and keeps the active domain.
      *
      * @param event Key event.
      * @return true when consumed.
      */
     bool handleKey(const vn::windowing::KeyEvent& event);
+
+    /// @return Effectively visible node indices that exist in the scene table, ascending.
+    std::vector<std::uint32_t> visibleNodePopulation() const;
+
+    /// @return Triangles of every entry drawn by an effectively visible scene node, ascending by `TriangleRef`.
+    std::vector<kit::TriangleRef> visibleTrianglePopulation() const;
+
+    /**
+     * @brief Removes selection entries that the current visibility and scene no longer show.
+     *
+     * @details
+     * - Selected nodes not in `visibleNodePopulation()` and selected triangles whose entry no visible node draws are
+     *   removed through `SelectionMode::Remove`, so the active domain is never changed by hiding.
+     *
+     * @return What changed (empty when every selected element is still visible).
+     */
+    SelectionChange pruneHiddenSelection();
 
     /// Rebuilds every highlight from the current selection and scene tables.
     void refreshHighlights();
@@ -395,10 +526,10 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     MeshSelection selection_;
     /// View-owned highlight scene resources and apply pass.
     MeshHighlight highlight_;
+    /// View-owned visibility state (hidden model node indices), retained across scene rebuilds.
+    MeshVisibility visibility_;
     /// Camera fitted to the whole model once after first activation.
     bool fitted_ = false;
-    /// Hidden model node indices; view state retained across scene rebuilds.
-    std::unordered_set<std::uint32_t> hidden_;
     /// The view's one ordered offered selection-domain option table.
     std::vector<vn::appfw::gui::SelectionDomainOption> selection_domain_options_;
     /// Last summary announced through `selectionSummaryChanged`.
@@ -527,9 +658,22 @@ inline vn::String MeshRenderView::optionLabelForDomain(const SelectionDomain dom
     return {};
 }
 
-inline void MeshRenderView::selectNode(std::uint32_t index)
+inline void MeshRenderView::selectNode(const std::uint32_t index, const SelectionMode mode)
 {
-    applySelectionChange(selection_.selectNode(scene_.hasNode(index) ? std::optional<std::uint32_t>(index) : std::nullopt));
+    const std::uint32_t single = index;
+    selectNodes(std::span<const std::uint32_t>(&single, 1u), mode);
+}
+
+inline void MeshRenderView::selectNodes(const std::span<const std::uint32_t> indices, const SelectionMode mode)
+{
+    std::vector<std::uint32_t> accepted;
+    accepted.reserve(indices.size());
+    for (const std::uint32_t index : indices) {
+        if (scene_.hasNode(index)) {
+            accepted.push_back(index);
+        }
+    }
+    applySelectionChange(selection_.selectNodes(accepted, mode));
 }
 
 inline void MeshRenderView::clearSelection()
@@ -537,35 +681,157 @@ inline void MeshRenderView::clearSelection()
     applySelectionChange(selection_.clearAll());
 }
 
+inline std::vector<std::uint32_t> MeshRenderView::visibleNodePopulation() const
+{
+    std::vector<std::uint32_t> nodes = visibleNodes();
+    nodes.erase(std::remove_if(nodes.begin(), nodes.end(), [this](const std::uint32_t index) { return !scene_.hasNode(index); }),
+                nodes.end());
+    std::sort(nodes.begin(), nodes.end());
+    nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+    return nodes;
+}
+
+inline std::vector<kit::TriangleRef> MeshRenderView::visibleTrianglePopulation() const
+{
+    std::vector<kit::TriangleRef> triangles;
+    if (document_ == nullptr || document_->model() == nullptr) {
+        return triangles;
+    }
+    const vn::models::Model& model = *document_->model();
+    std::vector<bool>        visited_entry(model.meshes().size(), false);
+    for (const std::uint32_t node_index : visibleNodes()) {
+        if (node_index >= model.nodes().size() || !scene_.hasNode(node_index)) {
+            continue;
+        }
+        for (const std::uint32_t entry_index : model.nodes()[node_index].meshes) {
+            if (entry_index >= model.meshes().size() || visited_entry[entry_index]) {
+                continue;
+            }
+            visited_entry[entry_index] = true;
+            const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+            if (entry.mesh == nullptr) {
+                continue;
+            }
+            const auto triangle_count = static_cast<std::uint32_t>(entry.mesh->triangleCount());
+            for (std::uint32_t triangle = 0; triangle < triangle_count; ++triangle) {
+                triangles.push_back(kit::TriangleRef{ entry_index, triangle });
+            }
+        }
+    }
+    // Visible nodes arrive in traversal order, so entries can be discovered out of index order; the selection set is
+    // ordered by TriangleRef and the complement below needs both lists sorted the same way.
+    std::sort(triangles.begin(), triangles.end());
+    return triangles;
+}
+
+inline bool MeshRenderView::selectAll()
+{
+    if (selection_.activeDomain() == SelectionDomain::Node) {
+        const std::vector<std::uint32_t> population = visibleNodePopulation();
+        if (population.empty()) {
+            return false;
+        }
+        applySelectionChange(selection_.selectNodes(population, SelectionMode::Replace));
+        return true;
+    }
+    const std::vector<kit::TriangleRef> population = visibleTrianglePopulation();
+    if (population.empty()) {
+        return false;
+    }
+    applySelectionChange(selection_.selectTriangles(population, SelectionMode::Replace));
+    return true;
+}
+
+inline bool MeshRenderView::invertSelection()
+{
+    if (selection_.activeDomain() == SelectionDomain::Node) {
+        const std::vector<std::uint32_t> population = visibleNodePopulation();
+        if (population.empty()) {
+            return false;
+        }
+        const std::span<const std::uint32_t> current = selection_.selectedNodes();
+        std::vector<std::uint32_t>          complement;
+        complement.reserve(population.size());
+        std::set_difference(population.begin(), population.end(), current.begin(), current.end(),
+                            std::back_inserter(complement));
+        applySelectionChange(selection_.selectNodes(complement, SelectionMode::Replace));
+        return true;
+    }
+    const std::vector<kit::TriangleRef>   population = visibleTrianglePopulation();
+    if (population.empty()) {
+        return false;
+    }
+    const std::span<const kit::TriangleRef> current = selection_.selectedTriangles();
+    std::vector<kit::TriangleRef>           complement;
+    complement.reserve(population.size());
+    std::set_difference(population.begin(), population.end(), current.begin(), current.end(),
+                        std::back_inserter(complement));
+    applySelectionChange(selection_.selectTriangles(complement, SelectionMode::Replace));
+    return true;
+}
+
+inline bool MeshRenderView::hasVisiblePopulation() const
+{
+    if (document_ == nullptr || document_->model() == nullptr) {
+        return false;
+    }
+    const vn::models::Model& model = *document_->model();
+    if (selection_.activeDomain() == SelectionDomain::Node) {
+        for (const std::uint32_t node_index : visibleNodes()) {
+            if (scene_.hasNode(node_index)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    for (const std::uint32_t node_index : visibleNodes()) {
+        if (node_index >= model.nodes().size() || !scene_.hasNode(node_index)) {
+            continue;
+        }
+        for (const std::uint32_t entry_index : model.nodes()[node_index].meshes) {
+            if (entry_index >= model.meshes().size()) {
+                continue;
+            }
+            const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+            if (entry.mesh != nullptr && entry.mesh->triangleCount() > 0u) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 inline void MeshRenderView::setNodeVisible(std::uint32_t index, bool visible)
 {
     if (index >= scene_.nodeCount() || !scene_.hasNode(index)) {
         return;
     }
-    if (visible) {
-        hidden_.erase(index);
+    if (visibility_.isVisible(index) == visible) {
+        scene_.setNodeVisible(index, visible); // idempotent; a rebuild has already re-applied the stored flag
+        return;
+    }
+    visibility_.setVisible(index, visible);
+    scene_.setNodeVisible(index, visible);
+    const SelectionChange pruned = pruneHiddenSelection();
+    if (pruned.any()) {
+        applySelectionChange(pruned, false);
     }
     else {
-        hidden_.insert(index);
+        refreshHighlights();
     }
-    scene_.setNodeVisible(index, visible);
-    refreshHighlights();
     if (control_ != nullptr) {
         control_->renderFrame();
     }
+    visibilityChanged.trigger(*this);
 }
 
-inline bool MeshRenderView::frameNode(std::uint32_t index)
+inline bool MeshRenderView::frameBox(const vn::geom::spatial::Aabbd& box)
 {
-    if (view_ == nullptr) {
-        return false;
-    }
-    const vn::sptr<vn::graphics::Node> node = scene_.nodeForFrame(index);
-    if (node == nullptr) {
+    if (view_ == nullptr || !box.isValid()) {
         return false;
     }
     auto* manipulator = dynamic_cast<vn::graphics::OrbitCameraManipulator*>(view_->manipulator());
-    if (manipulator == nullptr || !manipulator->fitToBox(node->boundingBox())) {
+    if (manipulator == nullptr || !manipulator->fitToBox(box)) {
         return false;
     }
     if (control_ != nullptr) {
@@ -574,13 +840,114 @@ inline bool MeshRenderView::frameNode(std::uint32_t index)
     return true;
 }
 
+inline bool MeshRenderView::frameNode(std::uint32_t index)
+{
+    const vn::sptr<vn::graphics::Node> node = scene_.nodeForFrame(index);
+    if (node == nullptr) {
+        return false;
+    }
+    return frameBox(node->boundingBox());
+}
+
+inline bool MeshRenderView::frameSelection()
+{
+    const vn::models::Model* model = document_ != nullptr ? document_->model() : nullptr;
+    if (model == nullptr) {
+        return false;
+    }
+    const std::optional<vn::geom::spatial::Aabbd> box = selectionFrameBox(*model, scene_, selection_);
+    return box.has_value() && frameBox(*box);
+}
+
+inline std::vector<std::uint32_t> MeshRenderView::visibleNodes() const
+{
+    if (document_ == nullptr || document_->model() == nullptr) {
+        return {};
+    }
+    return visibility_.visibleNodes(*document_->model());
+}
+
+inline void MeshRenderView::showAll()
+{
+    const bool changed = visibility_.showAll();
+    for (std::uint32_t index = 0; index < scene_.nodeCount(); ++index) {
+        if (scene_.hasNode(index)) {
+            scene_.setNodeVisible(index, true);
+        }
+    }
+    refreshHighlights();
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+    if (changed) {
+        visibilityChanged.trigger(*this);
+    }
+}
+
+inline SelectionChange MeshRenderView::pruneHiddenSelection()
+{
+    SelectionChange change;
+    if (document_ == nullptr || document_->model() == nullptr) {
+        return change;
+    }
+    const vn::models::Model& model = *document_->model();
+    const std::vector<std::uint32_t> visible = visibleNodes();
+    std::vector<std::uint32_t> hidden_nodes;
+    for (const std::uint32_t index : selection_.selectedNodes()) {
+        if (index >= model.nodes().size() || !scene_.hasNode(index) ||
+            std::find(visible.begin(), visible.end(), index) == visible.end()) {
+            hidden_nodes.push_back(index);
+        }
+    }
+    if (!hidden_nodes.empty()) {
+        change |= selection_.selectNodes(hidden_nodes, SelectionMode::Remove);
+    }
+
+    std::vector<bool> entry_visible(model.meshes().size(), false);
+    for (const std::uint32_t node_index : visible) {
+        if (node_index >= model.nodes().size() || !scene_.hasNode(node_index)) {
+            continue;
+        }
+        for (const std::uint32_t entry_index : model.nodes()[node_index].meshes) {
+            if (entry_index < entry_visible.size()) {
+                const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+                if (entry.mesh != nullptr && entry.mesh->triangleCount() > 0u) {
+                    entry_visible[entry_index] = true;
+                }
+            }
+        }
+    }
+    std::vector<kit::TriangleRef> hidden_triangles;
+    for (const kit::TriangleRef& ref : selection_.selectedTriangles()) {
+        if (ref.entry >= entry_visible.size() || !entry_visible[ref.entry]) {
+            hidden_triangles.push_back(ref);
+        }
+    }
+    if (!hidden_triangles.empty()) {
+        change |= selection_.selectTriangles(hidden_triangles, SelectionMode::Remove);
+    }
+    return change;
+}
+
 inline bool MeshRenderView::handleKey(const vn::windowing::KeyEvent& event)
 {
     if (!event.pressed || event.repeat) {
         return false;
     }
+    if (event.code == vn::windowing::KeyCode::A &&
+        vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Control)) {
+        selectAll();
+        return true;
+    }
     if (event.modifiers != vn::windowing::ModifierKey::None) {
         return false;
+    }
+    if (event.code == vn::windowing::KeyCode::Escape) {
+        if (selection_.selectedNodes().empty() && selection_.selectedTriangles().empty()) {
+            return false;
+        }
+        clearSelection();
+        return true;
     }
     const int option_index = digitOptionIndex(event.code);
     if (option_index < 0 || static_cast<std::size_t>(option_index) >= selection_domain_options_.size()) {
@@ -675,13 +1042,19 @@ inline void MeshRenderView::buildScene()
     addLighting(*main_scene);
 
     // Retained view state: hidden node indices are re-applied to the new scene table.
-    for (const std::uint32_t index : hidden_) {
+    for (const std::uint32_t index : visibility_.hiddenNodes()) {
         if (scene_.hasNode(index)) {
             scene_.setNodeVisible(index, false);
         }
     }
-    if (const auto node = selection_.selectedNode(); node.has_value() && !scene_.hasNode(*node)) {
-        pending |= selection_.clearNodeSelection();
+    std::vector<std::uint32_t> stale_selection;
+    for (const std::uint32_t index : selection_.selectedNodes()) {
+        if (!scene_.hasNode(index)) {
+            stale_selection.push_back(index);
+        }
+    }
+    if (!stale_selection.empty()) {
+        pending |= selection_.selectNodes(stale_selection, SelectionMode::Remove);
     }
 
     // Frame-rate readout, axis gizmo and the interactive ViewCube stay recipe fields.

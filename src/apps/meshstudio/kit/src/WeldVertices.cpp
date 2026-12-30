@@ -1,0 +1,274 @@
+#include <meshstudio/kit/Operations.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <span>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "MeshEdit.hpp"
+
+namespace meshstudio::kit
+{
+
+namespace
+{
+
+struct Cell {
+    std::int64_t x{ 0 };
+    std::int64_t y{ 0 };
+    std::int64_t z{ 0 };
+    friend bool operator==(const Cell&, const Cell&) = default;
+};
+
+struct CellHash {
+    std::size_t operator()(const Cell& cell) const noexcept
+    {
+        std::size_t hash = 1469598103934665603ull;
+        for (const std::int64_t value : { cell.x, cell.y, cell.z }) {
+            hash ^= static_cast<std::size_t>(value);
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+};
+
+struct ExactKey {
+    std::uint32_t x{ 0 };
+    std::uint32_t y{ 0 };
+    std::uint32_t z{ 0 };
+    friend bool operator==(const ExactKey&, const ExactKey&) = default;
+};
+
+struct ExactHash {
+    std::size_t operator()(const ExactKey& key) const noexcept
+    {
+        std::size_t hash = 1469598103934665603ull;
+        for (const std::uint32_t value : { key.x, key.y, key.z }) {
+            hash ^= static_cast<std::size_t>(value);
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+};
+
+std::uint32_t floatBits(const float value) noexcept
+{
+    const float normalized = value == 0.0f ? 0.0f : value;
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &normalized, sizeof bits);
+    return bits;
+}
+
+Cell cellOf(const vn::math::Vec3f& p, const double tolerance) noexcept
+{
+    const auto axis = [tolerance](const float value) -> std::int64_t {
+        double scaled = static_cast<double>(value) / tolerance;
+        if (!std::isfinite(scaled)) {
+            scaled = scaled > 0.0 ? 1.0e15 : -1.0e15;
+        }
+        return static_cast<std::int64_t>(std::floor(std::clamp(scaled, -1.0e15, 1.0e15)));
+    };
+    return Cell{ axis(p.x), axis(p.y), axis(p.z) };
+}
+
+bool sameAttributes(const vn::models::Mesh& mesh, const bool has_uv, const bool has_color, const std::uint32_t a,
+                    const std::uint32_t b)
+{
+    if (has_uv) {
+        const auto uv = mesh.texcoords();
+        if (uv[a].x != uv[b].x || uv[a].y != uv[b].y) {
+            return false;
+        }
+    }
+    if (has_color) {
+        const auto c = mesh.colors();
+        if (c[a].x != c[b].x || c[a].y != c[b].y || c[a].z != c[b].z || c[a].w != c[b].w) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options)
+{
+    OperationResult result;
+    if (!(options.tolerance >= 0.0) || !std::isfinite(options.tolerance)) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = vn::String(u8"the weld tolerance must be finite and non-negative");
+        return result;
+    }
+
+    std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
+    bool                                   changed = false;
+    for (vn::models::Model::Entry& entry : entries) {
+        auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh == nullptr) {
+            continue;
+        }
+        const auto layout = detail::faceLayoutOf(*mesh);
+        if (!layout.has_value()) {
+            continue;
+        }
+        detail::FaceTopology topology;
+        if (!detail::extractFaces(*mesh, *layout, topology)) {
+            continue;
+        }
+        const auto positions = mesh->positions();
+        const auto texcoords = mesh->texcoords();
+        const auto colors    = mesh->colors();
+        const bool has_uv    = texcoords.size() == positions.size();
+        const bool has_color = colors.size() == positions.size();
+        const bool has_normals = mesh->normals().size() == positions.size();
+
+        std::vector<std::uint32_t> of_vertex(positions.size(), detail::kNoIndex);
+        std::vector<std::uint32_t> sources;
+        sources.reserve(positions.size());
+        const double tol2 = options.tolerance * options.tolerance;
+        std::unordered_map<Cell, std::vector<std::uint32_t>, CellHash>       cells;
+        std::unordered_map<ExactKey, std::vector<std::uint32_t>, ExactHash> exact;
+        cells.reserve(positions.size());
+        exact.reserve(positions.size());
+        for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
+            std::uint32_t matched = detail::kNoIndex;
+            const auto consider = [&](const std::vector<std::uint32_t>& bucket, const bool exact_only) {
+                for (const std::uint32_t candidate : bucket) {
+                    if (matched != detail::kNoIndex && candidate >= matched) {
+                        continue;
+                    }
+                    const auto& other = positions[sources[candidate]];
+                    if (!exact_only) {
+                        const double dx = static_cast<double>(positions[vertex].x) - static_cast<double>(other.x);
+                        const double dy = static_cast<double>(positions[vertex].y) - static_cast<double>(other.y);
+                        const double dz = static_cast<double>(positions[vertex].z) - static_cast<double>(other.z);
+                        if (dx * dx + dy * dy + dz * dz > tol2) {
+                            continue;
+                        }
+                    }
+                    if (sameAttributes(*mesh, has_uv, has_color, static_cast<std::uint32_t>(vertex), sources[candidate])) {
+                        matched = candidate;
+                    }
+                }
+            };
+            if (options.tolerance == 0.0) {
+                const ExactKey key{ floatBits(positions[vertex].x), floatBits(positions[vertex].y), floatBits(positions[vertex].z) };
+                if (const auto found = exact.find(key); found != exact.end()) {
+                    consider(found->second, true);
+                }
+                if (matched == detail::kNoIndex) {
+                    matched = static_cast<std::uint32_t>(sources.size());
+                    sources.push_back(static_cast<std::uint32_t>(vertex));
+                    exact[key].push_back(matched);
+                }
+            }
+            else {
+                const Cell cell = cellOf(positions[vertex], options.tolerance);
+                for (std::int64_t dx = -1; dx <= 1; ++dx) {
+                    for (std::int64_t dy = -1; dy <= 1; ++dy) {
+                        for (std::int64_t dz = -1; dz <= 1; ++dz) {
+                            if (const auto found = cells.find(Cell{ cell.x + dx, cell.y + dy, cell.z + dz }); found != cells.end()) {
+                                consider(found->second, false);
+                            }
+                        }
+                    }
+                }
+                if (matched == detail::kNoIndex) {
+                    matched = static_cast<std::uint32_t>(sources.size());
+                    sources.push_back(static_cast<std::uint32_t>(vertex));
+                    cells[cell].push_back(matched);
+                }
+            }
+            of_vertex[vertex] = matched;
+        }
+        if (sources.size() == positions.size()) {
+            continue;
+        }
+
+        const auto sizes = detail::faceSizes(*layout, topology);
+        vn::models::UInt32Array kept_corners;
+        vn::models::UInt32Array kept_offsets;
+        if (*layout == detail::FaceLayout::Mixed) {
+            kept_offsets.push_back(0u);
+        }
+        std::size_t cursor = 0u;
+        for (const std::uint32_t size : sizes) {
+            std::vector<std::uint32_t> mapped;
+            mapped.reserve(size);
+            bool degenerate = false;
+            for (std::uint32_t k = 0; k < size; ++k) {
+                const std::uint32_t welded = of_vertex[topology.corners[cursor + k]];
+                if (std::find(mapped.begin(), mapped.end(), welded) != mapped.end()) {
+                    degenerate = true;
+                }
+                mapped.push_back(welded);
+            }
+            cursor += size;
+            if (degenerate) {
+                continue;
+            }
+            kept_corners.insert(kept_corners.end(), mapped.begin(), mapped.end());
+            if (*layout == detail::FaceLayout::Mixed) {
+                kept_offsets.push_back(static_cast<std::uint32_t>(kept_corners.size()));
+            }
+        }
+        if (kept_corners.empty()) {
+            result.ok      = false;
+            result.changed = false;
+            result.message = vn::String(u8"welding would remove every face of a mesh; use a smaller tolerance");
+            return result;
+        }
+
+        std::vector<bool> used(sources.size(), false);
+        for (const std::uint32_t corner : kept_corners) {
+            used[corner] = true;
+        }
+        std::vector<std::uint32_t> remap(sources.size(), 0u);
+        vn::models::Vec3fArray new_positions;
+        vn::models::Vec2fArray new_texcoords;
+        vn::models::Vec4fArray new_colors;
+        std::uint32_t next = 0u;
+        for (std::size_t id = 0; id < sources.size(); ++id) {
+            if (!used[id]) {
+                continue;
+            }
+            remap[id] = next++;
+            const std::uint32_t source = sources[id];
+            new_positions.push_back(positions[source]);
+            if (has_uv) {
+                new_texcoords.push_back(texcoords[source]);
+            }
+            if (has_color) {
+                new_colors.push_back(colors[source]);
+            }
+        }
+        for (std::uint32_t& corner : kept_corners) {
+            corner = remap[corner];
+        }
+        auto rebuilt = detail::buildIndexedMesh(*layout, std::move(new_positions), {}, std::move(new_texcoords),
+                                                std::move(new_colors), std::move(kept_corners), std::move(kept_offsets),
+                                                mesh->name());
+        if (has_normals) {
+            smoothNormals(*rebuilt);
+        }
+        entry.mesh = std::move(rebuilt);
+        changed    = true;
+    }
+    if (!changed) {
+        result.ok      = true;
+        result.changed = false;
+        result.message = vn::String(u8"the model has no coincident vertices to weld");
+        return result;
+    }
+    model.setMeshes(std::move(entries));
+    result.ok      = true;
+    result.changed = true;
+    return result;
+}
+
+} // namespace meshstudio::kit

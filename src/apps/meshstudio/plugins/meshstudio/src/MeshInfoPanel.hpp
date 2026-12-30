@@ -3,9 +3,11 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QFont>
 #include <QGridLayout>
 #include <QLabel>
 #include <QString>
+#include <QVBoxLayout>
 #include <QWidget>
 
 #include <vine/Events.hpp>
@@ -16,17 +18,20 @@
 #include <vine/appfw/gui/Control.hpp>
 
 #include "MeshDocument.hpp"
+#include "MeshPanelStyle.hpp"
 
 namespace meshstudio
 {
 
 /**
- * @brief Mesh information panel: the current document's type, title, vertices, triangles and mesh count.
+ * @brief Mesh information panel: the current document's title, type and geometry counts.
  *
  * @details
  * - It is a `Control` (appfw's UIElement wrapper), not a bare QWidget, because a dock panel takes a UIElement. The
  *   class is header-only with no metadata or signals, so GUI suites can include and drive it without loading the
  *   plugin.
+ * - The layout has two sections: `Document` (bold title and its type) and `Geometry` (vertex, triangle and mesh-entry
+ *   counts). Captions are muted and values selectable, so the panel reads as a compact fact sheet at any dock width.
  * - It follows the current document itself through `followDocumentManager()`: the panel touches only its own
  *   widgets and owns no document or view state. A non-mesh document still shows its type and title and says so for
  *   the counts instead of pretending they are zero.
@@ -43,24 +48,48 @@ class MeshInfoPanel : public vn::appfw::gui::Control {
       : Control(new QWidget(parent))
     {
         auto* root   = impl<QWidget>();
-        auto* layout = new QGridLayout(root);
-        layout->setContentsMargins(8, 8, 8, 8);
-        layout->setHorizontalSpacing(12);
-        layout->setVerticalSpacing(6);
+        auto* layout = new QVBoxLayout(root);
+        layout->setContentsMargins(10, 10, 10, 10);
+        layout->setSpacing(8);
 
-        type_label_      = new QLabel(root);
-        title_label_     = new QLabel(root);
-        vertices_label_  = new QLabel(root);
-        triangles_label_ = new QLabel(root);
-        meshes_label_    = new QLabel(root);
+        title_label_ = panelstyle::valueLabel(root);
+        QFont title_font = title_label_->font();
+        title_font.setBold(true);
+        if (title_font.pointSizeF() > 0.0) {
+            title_font.setPointSizeF(title_font.pointSizeF() + 1.5);
+        }
+        title_label_->setFont(title_font);
 
+        type_label_      = panelstyle::valueLabel(root);
+        vertices_label_  = panelstyle::valueLabel(root);
+        triangles_label_ = panelstyle::valueLabel(root);
+        meshes_label_    = panelstyle::valueLabel(root);
+
+        layout->addWidget(panelstyle::sectionLabel(panelstyle::textOf(vn::appfw::translate("meshstudio", "Document")), root));
+        layout->addWidget(title_label_);
+
+        auto* document_grid = new QGridLayout();
+        document_grid->setContentsMargins(0, 0, 0, 0);
+        document_grid->setHorizontalSpacing(12);
+        document_grid->setVerticalSpacing(4);
+        int document_row = 0;
+        addRow(root, document_grid, document_row, vn::appfw::translate("meshstudio", "Type"), type_label_, false);
+        layout->addLayout(document_grid);
+
+        layout->addWidget(panelstyle::divider(root));
+        layout->addWidget(panelstyle::sectionLabel(QCoreApplication::translate("meshstudio", "Geometry"), root));
+
+        auto* geometry_grid = new QGridLayout();
+        geometry_grid->setContentsMargins(0, 0, 0, 0);
+        geometry_grid->setHorizontalSpacing(12);
+        geometry_grid->setVerticalSpacing(4);
         int row = 0;
-        addRow(root, layout, row, vn::appfw::translate("meshstudio", "Type"), type_label_);
-        addRow(root, layout, row, vn::appfw::translate("meshstudio", "Title"), title_label_);
-        addRow(root, layout, row, vn::appfw::translate("meshstudio", "Vertices"), vertices_label_);
-        addRow(root, layout, row, vn::appfw::translate("meshstudio", "Triangles"), triangles_label_);
-        addRow(root, layout, row, vn::appfw::translate("meshstudio", "Meshes"), meshes_label_);
-        layout->setRowStretch(row, 1);
+        addRow(root, geometry_grid, row, vn::appfw::translate("meshstudio", "Vertices"), vertices_label_, true);
+        addRow(root, geometry_grid, row, vn::appfw::translate("meshstudio", "Triangles"), triangles_label_, true);
+        addRow(root, geometry_grid, row, vn::appfw::translate("meshstudio", "Meshes"), meshes_label_, true);
+        geometry_grid->setColumnStretch(0, 1);
+        layout->addLayout(geometry_grid);
+        layout->addStretch(1);
 
         clear();
     }
@@ -151,40 +180,33 @@ class MeshInfoPanel : public vn::appfw::gui::Control {
         }
 
         const auto* mesh = dynamic_cast<const MeshDocument*>(document);
-        type_label_->setText(textOf(document->typeId()));
-        title_label_->setText(textOf(document->title()));
+        type_label_->setText(panelstyle::textOf(document->typeId()));
+        title_label_->setText(panelstyle::textOf(document->title()));
         vertices_label_->setText(mesh != nullptr ? QString::number(static_cast<qulonglong>(mesh->vertexCount())) : notAMeshText());
         triangles_label_->setText(mesh != nullptr ? QString::number(static_cast<qulonglong>(mesh->triangleCount())) : notAMeshText());
         meshes_label_->setText(mesh != nullptr ? QString::number(static_cast<qulonglong>(mesh->meshCount())) : notAMeshText());
     }
 
     /**
-     * @brief Adds one "name + value" row.
+     * @brief Adds one "caption + value" row to a form grid.
      *
-     * @param root    Parent widget for the new label.
-     * @param layout  Grid layout to add the row to.
-     * @param row     Row number; advanced after the call.
-     * @param name    Caption text.
-     * @param value   Value label.
+     * @param root        Parent widget for the caption.
+     * @param layout      Grid layout to add the row to.
+     * @param row         Row number; advanced after the call.
+     * @param name        Caption text.
+     * @param value       Value label.
+     * @param right_align true to right-align the value (numeric facts).
      */
-    static void addRow(QWidget* root, QGridLayout* layout, int& row, const vn::String& name, QLabel* value)
+    static void addRow(QWidget* root, QGridLayout* layout, int& row, const vn::String& name, QLabel* value,
+                       const bool right_align)
     {
-        auto* caption = new QLabel(textOf(name), root);
-        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        layout->addWidget(caption, row, 0, Qt::AlignRight | Qt::AlignVCenter);
-        layout->addWidget(value, row, 1);
+        auto*                 caption  = panelstyle::captionLabel(panelstyle::textOf(name), root);
+        const Qt::Alignment   alignment = right_align ? (Qt::AlignRight | Qt::AlignVCenter)
+                                                      : (Qt::AlignLeft | Qt::AlignVCenter);
+        layout->addWidget(caption, row, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        value->setAlignment(alignment);
+        layout->addWidget(value, row, 1, alignment);
         ++row;
-    }
-
-    /**
-     * @brief Converts a Vine UTF-8 string to QString.
-     *
-     * @param text UTF-8 text.
-     * @return The same text as QString.
-     */
-    static QString textOf(const vn::String& text)
-    {
-        return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
     }
 
     static QString noneText()

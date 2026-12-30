@@ -1,5 +1,9 @@
 #pragma once
 
+#include <memory>
+#include <span>
+#include <vector>
+
 #include <vine/Signal.hpp>
 #include <vine/appfw/Plugin.hpp>
 
@@ -15,6 +19,8 @@ class Application;
 namespace vn::appfw::gui
 {
 
+class DockPanel;
+class DockPanelToggles;
 class MainWindow;
 
 } // namespace vn::appfw::gui
@@ -22,15 +28,17 @@ class MainWindow;
 namespace meshstudio
 {
 
+class MeshAvailabilityRefresh;
+
 /**
- * @brief The Mesh Studio product plugin: one mesh document type, its view, two panels and the shell contributions.
+ * @brief The Mesh Studio product plugin: one mesh document type, its view, three panels and the shell contributions.
  *
  * @details
  * - It registers the `mesh` document type, its ONE content payload opener and its meshio formats; the shell's open
  *   flow turns a file into that payload and the opener builds the `MeshDocument`.
- * - It contributes the mesh view (a render-capable widget host), two right-dock panels (mesh information and the
- *   node structure), the Edit ribbon tab and the Export Backstage page. Every surface binds command names, so
- *   enablement and tooltips come from the command registry.
+ * - It contributes the mesh view (a render-capable widget host), the Structure panel on the left and the
+ *   Information and Properties panels on the right, the Edit and View ribbon tabs and the Export Backstage page.
+ *   Every surface binds command names, so enablement and tooltips come from the command registry.
  * - Capability gating: document surface and commands exist in every host; widgets, panels, ribbon and Backstage
  *   need `Widgets`, and the view additionally needs `Render`.
  * - Panels and other contributions are registrations: `load()` hands panels to the window's `DockPanelManager`
@@ -39,6 +47,7 @@ namespace meshstudio
 class MeshStudioPlugin : public vn::appfw::Plugin {
   public:
     MeshStudioPlugin();
+    ~MeshStudioPlugin() override;
 
   public:
     vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;
@@ -80,14 +89,26 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
      */
     void installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
-    /// Creates the mesh information panel and docks it on the right.
-    void installMeshInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+    /// Installs the unsaved-changes close question for dirty mesh documents; GUI hosts only.
+    void installCloseQuestion(vn::appfw::Application& app);
 
-    /// Creates the structure panel (node tree, visibility, size readout) and docks it on the right.
-    void installMeshStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+    /// Installs the window close gate that asks about dirty documents and running work before quitting.
+    void installQuitQuestion(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
-    /// Adds the product's Edit tab; does nothing in a host without a ribbon.
-    void installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+    /// Creates the mesh information panel and docks it on the right; returns the dock panel or nullptr.
+    vn::appfw::gui::DockPanel* installMeshInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+
+    /// Creates the structure panel (node tree, visibility, size readout) and docks it on the left; returns the dock
+    /// panel or nullptr.
+    vn::appfw::gui::DockPanel* installMeshStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+
+    /// Creates the properties panel (selection, name editor, transform and entries) and docks it on the right; returns
+    /// the dock panel or nullptr.
+    vn::appfw::gui::DockPanel* installMeshPropertiesPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+
+    /// Adds the product's Edit and View tabs; returns the View tab's panel-toggle owner, or nullptr.
+    std::unique_ptr<vn::appfw::gui::DockPanelToggles> installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window,
+                                                                     std::span<vn::appfw::gui::DockPanel* const> panels);
 
     /// Adds the product's Export Backstage page; leaves empty owners in a host without a Backstage.
     void installBackstage(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
@@ -111,6 +132,12 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
 
     /// Backstage page owners; the page widget belongs to the Backstage while the wrapper/actions live here.
     MeshStudioBackstage backstage_pages_;
+
+    /// View tab panel-toggle owner; must outlive the ribbon buttons it drives.
+    std::unique_ptr<vn::appfw::gui::DockPanelToggles> panel_toggles_;
+
+    /// Keeps command-item availability in step with the current view's selection/visibility (widget hosts).
+    std::unique_ptr<MeshAvailabilityRefresh> availability_refresh_;
 
     /// Connection to `Application::bootFinished()`; cancelled in `unload()` so a reloaded plugin adds its own.
     vn::Connection boot_finished_;

@@ -22,7 +22,7 @@ vn::String MergeCommand::group() const
 
 vn::String MergeCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Merge the selected node subtree into one node");
+    return vn::appfw::translate("meshstudio", "Merge the selected node subtrees into one node");
 }
 
 vn::appfw::CommandRequirements MergeCommand::requirements() const
@@ -45,7 +45,7 @@ std::vector<vn::appfw::CommandParameterSet> MergeCommand::parameterSets() const
     scope.kind          = CommandParameterKind::Choice;
     scope.choices       = { u8"selection", u8"model" };
     scope.default_value = CommandValue(u8"selection");
-    scope.description   = vn::appfw::translate("meshstudio", "Merge the selected node or the whole model");
+    scope.description   = vn::appfw::translate("meshstudio", "Merge the selected nodes or the whole model");
 
     CommandParameterSet set;
     set.is_default  = true;
@@ -76,21 +76,24 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
     std::vector<std::uint32_t> roots;
     if (selection_scope) {
         if (view == nullptr) {
-            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to merge the selected node in"));
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to merge the selected nodes in"));
         }
-        const auto node = view->selectedNode();
-        if (!node.has_value()) {
+        const std::span<const std::uint32_t> selected_nodes = view->selectedNodes();
+        if (selected_nodes.empty()) {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No node is selected"));
         }
-        roots.push_back(*node);
+        roots.assign(selected_nodes.begin(), selected_nodes.end());
     }
 
-    const kit::MergeResult merged = kit::mergeNodes(*document->model(), roots, options);
+    MeshDocument::EditRequest request = document->beginEdit();
+    if (request.model == nullptr) {
+        co_return noMeshDocument();
+    }
+    const kit::MergeResult merged = kit::mergeNodes(*request.model, roots, options);
 
-    // The merge's extra step rides on the announcement: the produced node is selected in the scene the broadcast has
-    // just rebuilt.
-    co_return commitMeshEdit(merged.result, [view, merged, document] {
-        document->commitChange();
+    // The merge's extra step rides on the commit: the produced node is selected in the scene the broadcast has just
+    // rebuilt.
+    co_return commitMeshEdit(*document, request, merged.result, [view, merged] {
         if (view != nullptr && merged.node < view->nodeCount()) {
             view->selectNode(merged.node); // show the result the merge produced
         }

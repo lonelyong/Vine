@@ -56,6 +56,42 @@ vn::appfw::CommandRequirements ReloadDocumentCommand::requirements() const
     return requirements;
 }
 
+vn::appfw::CommandAvailability ReloadDocumentCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
+    if (!answer.isAvailable()) {
+        return answer;
+    }
+    const auto* document = dynamic_cast<const MeshDocument*>(context.target.document);
+    if (document == nullptr) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "No mesh document is open");
+        return answer;
+    }
+    const vn::appfw::DocumentSource source = document->source();
+    if (!source.valid()) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "This document was not opened from a file, so there is nothing to reload");
+        return answer;
+    }
+    if (!vn::appfw::isFileSource(source)) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "This document's source cannot be read") + vn::String(u8": ") + source.scheme;
+        return answer;
+    }
+    auto* documents = context.application != nullptr ? context.application->documentManager() : nullptr;
+    if (documents != nullptr) {
+        const std::optional<vn::appfw::DocumentFormatReader> reader =
+          vn::appfw::DocumentFileFlow::readerForOpen(*documents, source, vn::String(MeshDocument::kTypeId), document->format());
+        if (!reader.has_value()) {
+            answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+            answer.detail = vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name");
+            return answer;
+        }
+    }
+    return answer;
+}
+
 vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* app       = context != nullptr ? context->application() : nullptr;

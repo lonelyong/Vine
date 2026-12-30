@@ -28,6 +28,7 @@
 #include <meshstudio/kit/GenerateNormalsOperation.hpp>
 #include <meshstudio/kit/MergeOperation.hpp>
 #include <meshstudio/kit/Operations.hpp>
+#include <meshstudio/kit/RenameNodeOperation.hpp>
 #include <meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
@@ -518,6 +519,40 @@ TEST_F(MeshOperationsTest, GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecon
     EXPECT_TRUE(second.ok);
     EXPECT_FALSE(second.changed) << "the normal channel already holds the computed smooth values";
     EXPECT_FALSE(second.message.empty());
+}
+
+TEST_F(MeshOperationsTest, GeneratingSmoothNormalsReplacesTheMeshInsteadOfMutatingASnapshot)
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0.0f, 0.0f, 0.0f }, vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
+                         vn::math::Vec3f{ 0.0f, 1.0f, 0.0f } });
+    mesh->setIndices({ 0u, 1u, 2u });
+    mesh->setNormals({ vn::math::Vec3f{ 0.0f, 0.0f, -1.0f }, vn::math::Vec3f{ 0.0f, 0.0f, -1.0f },
+                       vn::math::Vec3f{ 0.0f, 0.0f, -1.0f } });
+
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    const vn::sptr<vn::models::Mesh> snapshot = model->meshes().front().mesh;
+    ASSERT_EQ(snapshot->normals().size(), 3u);
+    ASSERT_NEAR(snapshot->normals()[0].z, -1.0f, 1.0e-6f);
+
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true });
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+
+    EXPECT_NE(model->meshes().front().mesh.get(), snapshot.get())
+      << "a smooth normal edit must replace the mesh so a shallow undo snapshot keeps the old channel";
+    ASSERT_EQ(snapshot->normals().size(), 3u);
+    EXPECT_NEAR(snapshot->normals()[0].z, -1.0f, 1.0e-6f) << "the snapshot mesh must not be written through";
+    ASSERT_EQ(model->meshes().front().mesh->normals().size(), 3u);
+    EXPECT_NEAR(model->meshes().front().mesh->normals()[0].z, 1.0f, 1.0e-6f);
 }
 
 TEST(MeshOperationsSimplifyTest, ResolutionCandidatesClampToTheGridCapForHugeTargets)
@@ -1346,6 +1381,136 @@ TEST_F(MeshOperationsTest, CancellingALoadDuringTheBuildAnswersCancelledAndRetur
     auto loaded = loader.load(input, trace.start());
     EXPECT_FALSE(loaded.ok());
     EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
+}
+
+namespace
+{
+
+vn::sptr<vn::models::Model> singleMeshModel(vn::sptr<vn::models::Mesh> mesh)
+{
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = std::move(mesh);
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0u);
+    return model;
+}
+
+} // namespace
+
+TEST_F(MeshOperationsTest, FlipNormalsReversesWindingAndNegatesNormals)
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 } });
+    mesh->setIndices({ 0u, 1u, 2u });
+    mesh->setNormals({ vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 } });
+    auto model = singleMeshModel(mesh);
+
+    const auto result = kit::flipNormals(*model);
+    ASSERT_TRUE(result.ok && result.changed);
+    const auto* flipped = vn::obj_cast<vn::models::TriangleMesh>(model->meshes()[0].mesh.get());
+    ASSERT_NE(flipped, nullptr);
+    ASSERT_EQ(flipped->indices().size(), 3u);
+    EXPECT_EQ(flipped->indices()[0], 2u);
+    EXPECT_EQ(flipped->indices()[1], 1u);
+    EXPECT_EQ(flipped->indices()[2], 0u);
+    EXPECT_NEAR(flipped->normals()[0].z, -1.0f, 1.0e-6f);
+}
+
+TEST_F(MeshOperationsTest, CompactVerticesDropsUnusedVerticesAndRemapsIndices)
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                         vn::math::Vec3f{ 9, 9, 9 } });
+    mesh->setIndices({ 0u, 1u, 2u });
+    auto model = singleMeshModel(mesh);
+
+    const auto result = kit::compactVertices(*model);
+    ASSERT_TRUE(result.ok && result.changed);
+    const auto* compacted = vn::obj_cast<vn::models::Mesh>(model->meshes()[0].mesh.get());
+    ASSERT_NE(compacted, nullptr);
+    EXPECT_EQ(compacted->vertexCount(), 3u);
+    EXPECT_EQ(compacted->triangleCount(), 1u);
+    const auto again = kit::compactVertices(*model);
+    EXPECT_TRUE(again.ok && !again.changed);
+}
+
+TEST_F(MeshOperationsTest, WeldVerticesMergesCoincidentPositionsButKeepsUvSeams)
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                         vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 } });
+    mesh->setIndices({ 0u, 1u, 2u, 3u, 4u, 5u });
+    mesh->setTexcoords({ vn::math::Vec2f{ 0, 0 }, vn::math::Vec2f{ 1, 0 }, vn::math::Vec2f{ 0, 1 },
+                         vn::math::Vec2f{ 0, 0 }, vn::math::Vec2f{ 1, 0 }, vn::math::Vec2f{ 0, 1 } });
+    mesh->setNormals({ vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 },
+                       vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 } });
+    auto model = singleMeshModel(mesh);
+
+    kit::WeldOptions options;
+    options.tolerance = 1.0e-5;
+    const auto result = kit::weldVertices(*model, options);
+    ASSERT_TRUE(result.ok && result.changed) << result.message.as_std_str();
+    const auto* welded = vn::obj_cast<vn::models::Mesh>(model->meshes()[0].mesh.get());
+    ASSERT_NE(welded, nullptr);
+    EXPECT_EQ(welded->vertexCount(), 3u);
+    EXPECT_EQ(welded->triangleCount(), 2u);
+    EXPECT_EQ(welded->normals().size(), 3u);
+
+    const auto again = kit::weldVertices(*model, options);
+    EXPECT_TRUE(again.ok && !again.changed);
+}
+
+TEST_F(MeshOperationsTest, WeldVerticesRefusesAToleranceThatRemovesEveryFace)
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 0.1f, 0, 0 }, vn::math::Vec3f{ 0, 0.1f, 0 } });
+    mesh->setIndices({ 0u, 1u, 2u });
+    auto model = singleMeshModel(mesh);
+    const auto before = model->meshes()[0].mesh;
+    kit::WeldOptions options;
+    options.tolerance = 100.0;
+    const auto result = kit::weldVertices(*model, options);
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(model->meshes()[0].mesh.get(), before.get()) << "a refused weld leaves the model untouched";
+}
+
+TEST_F(MeshOperationsTest, RenameNodeChangesTheNodeNameAndReportsNoOpAndRefusal)
+{
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.name     = u8"root";
+    root.children = { 1u };
+    vn::models::Model::Node child;
+    child.name   = u8"child";
+    child.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = vn::make_shared<vn::models::TriangleMesh>();
+    model->setNodes({ root, child });
+    model->setMeshes({ entry });
+    model->setRoot(0u);
+
+    const auto* mesh_before = model->meshes()[0].mesh.get();
+    const auto renamed = kit::renameNode(*model, 1u, vn::String(u8"renamed"));
+    ASSERT_TRUE(renamed.ok && renamed.changed);
+    EXPECT_EQ(model->nodes()[1].name, vn::String(u8"renamed"));
+    EXPECT_EQ(model->meshes()[0].mesh.get(), mesh_before) << "the rename keeps the shared mesh identity";
+
+    const auto again = kit::renameNode(*model, 1u, vn::String(u8"renamed"));
+    EXPECT_TRUE(again.ok && !again.changed);
+
+    const auto out_of_range = kit::renameNode(*model, 9u, vn::String(u8"x"));
+    EXPECT_FALSE(out_of_range.ok);
+    EXPECT_FALSE(out_of_range.changed);
+
+    kit::RenameNodeOperation operation(0u, vn::String(u8"custom"));
+    EXPECT_EQ(operation.name(), vn::String(u8"rename_node"));
+    const auto result = operation.apply(*model);
+    ASSERT_TRUE(result.ok && result.changed);
+    EXPECT_EQ(model->nodes()[0].name, vn::String(u8"custom"));
 }
 
 // MeshStudio is a mesh product: STEP/IGES/BREP are BrepStudio's formats, so the kit does not claim those suffixes

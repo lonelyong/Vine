@@ -10,15 +10,15 @@ namespace meshstudio
 {
 
 /**
- * @brief Flattens the selected node subtree, or the whole model, into one node (`merge`).
+ * @brief Flattens the selected node subtrees, or the whole model, into one node (`merge`).
  *
  * @details
  * - `--scope model` flattens the root and needs no view; `--scope selection` (the default) flattens the node
  *   subtree the view has selected, so it declares `needs_view` and refuses without one.
  * - The operation bakes each placement's transform into the vertices, groups triangles by material identity,
  *   and writes one entry per material. This command announces the change once and selects the merged node.
- * - `CommandFlags::None` until the document's undo stack lands (`M5`), for the same reason as deleting
- *   triangles: the operation is replace-only, but no history entry restores it yet.
+ * - Replace-only, as the document's shallow-snapshot undo rule requires, and flagged `Undoable`: the document's
+ *   history restores the prior model structure.
  */
 class MergeCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -31,7 +31,7 @@ class MergeCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::None;
+        return vn::appfw::CommandFlags::Undoable;
     }
 
     vn::appfw::CommandRequirements requirements() const override;

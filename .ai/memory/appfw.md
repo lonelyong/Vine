@@ -483,7 +483,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - The state of a `setCommand()` item (button, menu item, Backstage) is **derived**: enabled follows
   `isCommandEnabled()` plus the `NeedsDocument` / `NeedsView` requirement on the dispatch target, the tooltip
   follows the description and the checked state comes from `setCheckedProvider()`; the implementation exists
-  in one place, `src/gui/CommandBinding.hpp`. `setEnabled()` on a bound item is only a temporary effect.
+  in one place, `src/gui/CommandBinding.hpp`. `setEnabled()` on a bound item is only a temporary effect. A greyed
+  ribbon item visibly dims: `SvgIconEngine` fades SVG artwork for `QIcon::Disabled`, and `RibbonButton` restores the
+  application palette's disabled `ButtonText` colour because the ribbon stylesheet otherwise flattens disabled onto
+  the active colour.
 - A command started from the UI (`executeCommandFromUi`) closes the window's Backstage before dispatch, so the
   command's own form/picker is not left under the overlay. Navigation rows and page bodies do not; a command that
   opens the Backstage (About) runs after the close and wins.

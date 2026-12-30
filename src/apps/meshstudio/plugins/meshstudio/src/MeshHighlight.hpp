@@ -45,8 +45,8 @@ struct MeshHighlightContext {
  * @brief Applies the current node and triangle selection to the scene and owns all highlight scene resources.
  *
  * @details
- * - One display rule for node and triangle selection: a selected node switches each of its geometry leaves to a
- *   cached `MaterialInstance` over its base material (preserving culling and alpha); selected triangles get one
+ * - One display rule for node and triangle selection: every selected node switches each of its geometry leaves to
+ *   a cached `MaterialInstance` over its base material (preserving culling and alpha); selected triangles get one
  *   overlay `Geometry` per placement sharing the leaf's vertex channels.
  * - The class owns every scene mutation the highlight needs: base-binding restoration, overlay nodes, the per-leaf
  *   binding cache and the shared highlight material. The view only supplies the scene facts and calls `apply()`;
@@ -163,8 +163,8 @@ inline void MeshHighlight::apply(const MeshHighlightContext& context)
 
     appendTriangleOverlays(context);
 
-    if (const auto node = context.selection->selectedNode(); node.has_value()) {
-        applyHighlight(context, *node);
+    for (const std::uint32_t node : context.selection->selectedNodes()) {
+        applyHighlight(context, node);
     }
 }
 

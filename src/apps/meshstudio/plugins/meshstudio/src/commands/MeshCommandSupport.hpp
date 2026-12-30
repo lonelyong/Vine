@@ -30,6 +30,21 @@ inline MeshDocument* targetMeshDocument(vn::appfw::CommandExecutionContext* cont
 }
 
 /**
+ * @brief Reads a resolved command target's presentation as a `MeshRenderView`, or nullptr.
+ *
+ * @details
+ * - The availability override (`Command::availability()`) receives the target without an execution context; this
+ *   overload lets a command ask the same question before the click that its body asks at dispatch.
+ *
+ * @param target Resolved command target; borrowed.
+ * @return The mesh view, or nullptr when the target has no view or another kind of view.
+ */
+inline MeshRenderView* targetMeshView(const vn::appfw::CommandTarget& target)
+{
+    return dynamic_cast<MeshRenderView*>(vn::appfw::gui::targetView(target));
+}
+
+/**
  * @brief The execution's resolved target view as a `MeshRenderView`, or nullptr.
  *
  * @details
@@ -42,7 +57,7 @@ inline MeshDocument* targetMeshDocument(vn::appfw::CommandExecutionContext* cont
  */
 inline MeshRenderView* targetMeshView(vn::appfw::CommandExecutionContext* context)
 {
-    return context != nullptr ? dynamic_cast<MeshRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
+    return context != nullptr ? targetMeshView(context->target()) : nullptr;
 }
 
 /**
@@ -57,28 +72,42 @@ inline vn::appfw::CommandResult noMeshDocument()
 }
 
 /**
- * @brief Answers an in-place edit's outcome and announces a changed model exactly once.
+ * @brief The refusal for an edit whose working copy was superseded before it could be committed.
+ *
+ * @return A `Failed` result naming the stale edit.
+ */
+inline vn::appfw::CommandResult staleMeshEditRefusal()
+{
+    return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                    vn::appfw::translate("meshstudio", "The document changed while the edit was running"));
+}
+
+/**
+ * @brief Answers an in-place edit's outcome and installs a changed working copy through the document's commit door.
  *
  * @details
  * - This is the ONE reading of `kit::OperationResult` as a command answer: a refusal is `Failed`, `ok` with nothing
- *   done is `Success` carrying the kit's message, and a changed model is `Success` after its one announcement
- *   (`meshstudio.md` 2.5). Four commands transform the model in place (`simplify`, `generate_normals`,
- *   `delete_triangles`, `merge`), so a copy of this mapping in each is a second answer waiting to drift (`G1`, `G5`).
- * - The announcement is the caller's, so a command that has extra work to do WITH the announced model - keep the bar
- *   below 100 % while the view rebuilds its scene, select the node a merge produced - passes its own @p announce
- *   instead of copying the mapping.
+ *   done is `Success` carrying the kit's message, and a changed model is `Success` after
+ *   `MeshDocument::commitEdit()` installs the working copy against its revision, pushes the prior snapshot and
+ *   announces `changed` exactly once (`meshstudio.md` 2.5). A stale working copy answers `Failed` and leaves the
+ *   document untouched.
+ * - Every editing command applies its kit operation to the isolated working copy from
+ *   `MeshDocument::beginEdit()`; while the copy is being prepared, the document is not mutated. A cancelled, refused
+ *   or no-op operation simply drops it.
  * - A no-op announces NOTHING: `changed == false` means the document stays clean, so marking it dirty would claim an
- *   edit that did not happen (`meshstudio.md` 2.5).
+ *   edit that did not happen.
  *
- * @tparam Announce Callable announcing the edit; invoked once, only when the operation changed the model.
+ * @tparam After Optional post-commit action (for example selecting the node a merge produced); invoked once, only
+ *               when a changed working copy was committed.
+ * @param document The document that owns the content, revision and history.
+ * @param request  The edit request whose working copy the operation transformed.
  * @param result   What the kit operation reported.
- * @param announce How this command announces the change: the announcement IS the commit, so a custom one calls
- *                 `document.commitChange()` itself (around a progress scope, followed by a selection) and still
- *                 broadcasts exactly once (`meshstudio.md` C7).
+ * @param after    Callable run after a successful commit; defaults to none.
  * @return The command's answer for @p result.
  */
-template <typename Announce>
-vn::appfw::CommandResult commitMeshEdit(const kit::OperationResult& result, Announce announce)
+template <typename After>
+vn::appfw::CommandResult commitMeshEdit(MeshDocument& document, const MeshDocument::EditRequest& request,
+                                        const kit::OperationResult& result, After after)
 {
     if (!result.ok) {
         return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
@@ -86,25 +115,25 @@ vn::appfw::CommandResult commitMeshEdit(const kit::OperationResult& result, Anno
     if (!result.changed) {
         return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
     }
-
-    announce();
+    if (!document.commitEdit(request, request.model)) {
+        return staleMeshEditRefusal();
+    }
+    after();
     return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
 /**
- * @brief Answers an in-place edit's outcome, announcing a changed model through `MeshDocument::commitChange()`.
+ * @brief Answers an in-place edit's outcome and installs a changed working copy through the document's commit door.
  *
- * @details
- * - The document's own verb is the default announcement, so the ordinary command never says how a change is
- *   announced: `commitChange()` recounts, marks dirty and triggers `changed` once (`meshstudio.md` 2.3).
- *
- * @param document The document the operation transformed in place; notified when it changed.
+ * @param document The document that owns the content, revision and history.
+ * @param request  The edit request whose working copy the operation transformed.
  * @param result   What the kit operation reported.
  * @return The command's answer for @p result.
  */
-inline vn::appfw::CommandResult commitMeshEdit(MeshDocument& document, const kit::OperationResult& result)
+inline vn::appfw::CommandResult commitMeshEdit(MeshDocument& document, const MeshDocument::EditRequest& request,
+                                               const kit::OperationResult& result)
 {
-    return commitMeshEdit(result, [&document] { document.commitChange(); });
+    return commitMeshEdit(document, request, result, [] {});
 }
 
 } // namespace meshstudio

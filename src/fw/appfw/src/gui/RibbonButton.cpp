@@ -5,7 +5,9 @@
 #include <utility>
 
 #include <QAction>
+#include <QApplication>
 #include <QIcon>
+#include <QPalette>
 #include <QSize>
 #include <QToolButton>
 #include <SARibbon.h>
@@ -119,6 +121,16 @@ RibbonButton::RibbonButton()
             // shown as a window (`Control::setVisible` keeps the request until the button is attached).
             setVisible(shown);
             btn->setEnabled(enabled);
+
+            // The ribbon stylesheet resolves a single colour for the button text without a :disabled rule, which makes a
+            // greyed command read like an enabled one. Put the application palette's disabled text colour back on the
+            // disabled group so a command item visibly dims with its icon (`SvgIconEngine` fades `Disabled` too).
+            const QColor disabled_text = QApplication::palette().color(QPalette::Disabled, QPalette::ButtonText);
+            if (btn->palette().color(QPalette::Disabled, QPalette::ButtonText) != disabled_text) {
+                QPalette palette = btn->palette();
+                palette.setColor(QPalette::Disabled, QPalette::ButtonText, disabled_text);
+                btn->setPalette(palette);
+            }
 
             const QString desired = vn::appfw::detail::toQString(tip);
             if (btn->toolTip() != desired) {

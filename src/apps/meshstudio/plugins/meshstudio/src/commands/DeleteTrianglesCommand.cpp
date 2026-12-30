@@ -31,6 +31,25 @@ vn::appfw::CommandRequirements DeleteTrianglesCommand::requirements() const
     return requirements;
 }
 
+vn::appfw::CommandAvailability DeleteTrianglesCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
+    if (!answer.isAvailable()) {
+        return answer;
+    }
+    auto* view = targetMeshView(context.target);
+    if (view == nullptr) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from");
+        return answer;
+    }
+    if (view->selectedTriangles().empty()) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "No triangle is selected");
+    }
+    return answer;
+}
+
 vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* view = targetMeshView(context);
@@ -48,8 +67,12 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
         co_return noMeshDocument();
     }
 
+    MeshDocument::EditRequest request = document->beginEdit();
+    if (request.model == nullptr) {
+        co_return noMeshDocument();
+    }
     // The view clears its triangle selection in the rebuild this announces: the ordinals renumbered.
-    co_return commitMeshEdit(*document, kit::deleteTriangles(*document->model(), selected));
+    co_return commitMeshEdit(*document, request, kit::deleteTriangles(*request.model, selected));
 }
 
 } // namespace meshstudio

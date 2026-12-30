@@ -125,6 +125,28 @@ TEST(IconTest, PaintHonoursTheMarginAndRestoresTheCallerPainterState)
     EXPECT_TRUE(isOpaqueRed(rendered, 40, 40)) << "the inset artwork is drawn at the painter's offset";
 }
 
+TEST(IconTest, DisabledModeFadesTheSvgArtwork)
+{
+    const guifw::Icon icon = guifw::Icon::fromSvg(redSquareSvg());
+    ASSERT_FALSE(icon.isNull());
+
+    const QImage normal = icon.value().pixmap(QSize(32, 32), QIcon::Normal, QIcon::Off).toImage().convertToFormat(QImage::Format_ARGB32);
+    const QImage disabled = icon.value().pixmap(QSize(32, 32), QIcon::Disabled, QIcon::Off).toImage().convertToFormat(QImage::Format_ARGB32);
+    ASSERT_EQ(qAlpha(normal.pixel(16, 16)), 255);
+    const int disabled_alpha = qAlpha(disabled.pixel(16, 16));
+    EXPECT_GT(disabled_alpha, 0);
+    EXPECT_LT(disabled_alpha, 200) << "a disabled icon must fade so a greyed command differs from an enabled one";
+
+    // paint() honours the same mode and still keeps the caller's painter state.
+    QImage painted(32, 32, QImage::Format_ARGB32_Premultiplied);
+    painted.fill(Qt::transparent);
+    QPainter painter(&painted);
+    icon.value().paint(&painter, QRect(0, 0, 32, 32), Qt::AlignCenter, QIcon::Disabled, QIcon::Off);
+    EXPECT_TRUE(painter.isActive());
+    painter.end();
+    EXPECT_LT(qAlpha(painted.pixel(16, 16)), 200);
+}
+
 TEST(IconTest, InvalidInlineSvgStillAnswersANullIcon)
 {
     EXPECT_TRUE(guifw::Icon::fromSvg(vn::String()).isNull());

@@ -2,9 +2,9 @@
 
 > **Status**: current (mesh-only: the `mesh` document type registers meshio formats, has one content payload/opener,
 > and the shell's format flow reads meshio files; simplify, generate_normals, export and the standalone CLI file actions
-> (`convert`, `simplify`, `generate-normals`) work; node/triangle selection, triangle deletion and node merging work; the GUI carries editing and reload on
-> an Edit ribbon tab and file operations on the shell's Backstage; B-rep formats and views belong to BrepStudio)
-> **Last verified**: 2026-12-27
+> (`convert`, `simplify`, `generate-normals`) work; multi-node/triangle selection with select-all/invert/clear, node rename, triangle deletion and node merging work; the GUI carries editing and selection on
+> an Edit ribbon tab, view actions on a View tab and file operations on the shell's Backstage; B-rep formats and views belong to BrepStudio)
+> **Last verified**: 2026-12-30
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
 > `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `mesh` type's
@@ -86,7 +86,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   (`apps::productConfig`, `apps::runGuiFrontEnd` / `apps::runCliFrontEnd`), so its `main` states only what that front
   end is; the composition contract is `apps-product-template.md` and MeshStudio is its reference implementation. The
   plugin uses every extension point that contract lists (one `mesh` document type with one content payload/opener,
-  one view, two dock panels with `meshstudio.dock.*` ids, one tab, its `Export` Backstage page (the shell's
+  one view, three dock panels with `meshstudio.dock.*` ids, one tab, its `Export` Backstage page (the shell's
   `FilePages` builds `Open` from the mesh type's registration) and the mesh commands) and edits no shell code to do
   it. The GUI target also ships the product application mark: a transparent regular-hexagon mesh glyph split into six
   alternating teal triangles with vertex nodes and one contrasting lime triangle (`gui/res/meshstudio.svg`, one
@@ -132,7 +132,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   they wrote. `--encoding text` is refused for a format whose
   `MeshFormatInfo::has_encoding` is false: the exporter would ignore the value, and a parameter that silently does
   nothing is not a value the domain has (`G4`). `--scope selected` derives a temporary `models::Model` through
-  `models::ModelSubset` (`models-subset.md`) from the view selection: the selected node subtree or selected
+  `models::ModelSubset` (`models-subset.md`) from the view selection: every selected node's subtree or the selected
   triangles; an empty selection is refused. The derived model is never installed into the document.
 - **Why**: `G4`, `G6` — a document holds a format-agnostic model, so the target format is a property of the export
   request, not of the document or of the operation that produced it. `export` is not `save`: it writes a NEW file and
@@ -215,9 +215,15 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 ### 2.10 The product puts its editing commands on an Edit tab and its file commands on Backstage
 
-- **What**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with two groups: `Document`
-  (`reload_document`, first) and `Mesh` (`simplify`, `generate_normals`, `delete_triangles`, `merge`,
-  `frame_selection`).
+- **What**: `installMeshStudioRibbon()` adds two product tabs after the shell's Render tab: **Edit**, grouped by
+  task: `Document` (`undo_edit` / `redo_edit` / `reload_document`), `Select` (`select_all` / `invert_selection` /
+  `clear_selection`), `Modify` (`delete_triangles` / `merge`), `Refine` (`simplify` / `generate_normals`) and
+  `Cleanup` (`weld_vertices` / `compact_vertices` / `flip_normals`); and **View**, whose `Panels` group carries one
+  `DockPanelToggles` toggle per docked product panel (Structure on the left; Information and Properties on the right)
+  and whose `Navigate` (`frame_selection`) and `Visibility` (`hide_selected`, `show_all`) groups keep framing
+  separate from visibility (`meshstudio-workbench.md` 2.5, F5). Every ribbon button carries a product icon from
+  `res/icons/`. The Properties panel mirrors the selection through the headless `MeshProperties.hpp` snapshot and
+  shares `MeshPanelStyle.hpp` with the other two panels (`meshstudio-workbench.md` 2.7, F10).
   `installMeshStudioBackstage()` adds ONE page to the shell's Backstage - `Export` (role `Export`, `export`) - with a
   command-bound entry; the page carries provider `meshstudio` and is withdrawn in the plugin's `unload()`. The `Open`
   page beside it are the shell's (`app_shell::FilePages`): they are built from the mesh type's readable/writable
@@ -226,19 +232,20 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 - **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button or a Backstage
   entry that binds the name inherits the enabled state, the tooltip and the refusal reason, so neither surface has a
   second copy of "can this run now". `G5` — the presentation lives in the product plugin, next to the commands it
-  names. A tab names what it edits and a group names the kind of edit it holds: `Mesh` is the algorithms, and
-  `Document` is the action that resets this document's content to its source, which is an edit of this document
-  rather than a file operation (`meshstudio-reload.md` 2.6). A button that CHOOSES a file is a file operation, which
-  is what the Backstage is for (`.ai/design/appfw-backstage.md` roles `Open`/`Export`). Nothing about the camera is
-  here: "turntable or trackball" is an application PREFERENCE (`graphics-navigation.md` 2.13) that the shell states
-  in the configuration window, so a product with a 3D area contributes no camera control (`appfw-app-hosts.md` 2.17).
+  names. A tab names what it acts on and a group names the kind of action it holds: `Document` is the open document's
+  history and reset, `Select` builds the working set, `Modify` acts on the selection, `Refine` changes the surface,
+  `Cleanup` repairs topology, and the product-owned `View` tab carries only view state (panel layout, framing,
+  visibility). A button that CHOOSES a file is a file operation, which is what the Backstage
+  is for (`.ai/design/appfw-backstage.md` roles `Open`/`Export`). Nothing about the camera metaphor is here:
+  "turntable or trackball" is an application PREFERENCE (`graphics-navigation.md` 2.13) that the shell states in the
+  configuration window, so a product with a 3D area contributes no camera control (`appfw-app-hosts.md` 2.17).
 - **Boundary**: the plugin declares `app_shell` as a dependency, so the shell's tabs and Backstage exist before the
   product contributes to them; a host without a main window (the console) builds neither and reaches the same
   commands through `CommandManager`. A host whose shell builds no Backstage gets no pages (the installer returns
-  empty owners) rather than a second navigation surface. Product tabs are editing only: a view concern (a camera
-  metaphor) belongs to the shell, and a document concern stays with this plugin. The product's pages own
-  no commands: `removePages("meshstudio")` leaves the shell's pages alone. The icons are the product's own
-  resources (`res/res.qrc`, prefix `/meshstudio/icons`).
+  empty owners) rather than a second navigation surface. Product tabs keep the content/view split: a document
+  concern stays with this plugin, and view state stays out of the document. The product's pages own no commands:
+  `removePages("meshstudio")` leaves the shell's pages alone. The icons are the product's own resources
+  (`res/res.qrc`, prefix `/meshstudio/icons`; panel pictures in `MeshPanelIcons.hpp`).
 
 ### 2.11 The algorithms are a library; a command is only an entry point
 
@@ -270,14 +277,21 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 ### 2.12 Selection and visibility are view state addressed by a model index
 
-- **What**: `MeshRenderView` holds `selectedNode()` (a `models::Model` node index, or none) and the set of hidden
-  node indices. A click maps the hit geometry to the model node that draws it and selects that node; the view
-  highlights every leaf that node draws, and re-applies the highlight after a rebuild. The structure panel reads and
-  writes the same state. `graphics::SceneBuild::nodes` is the table that makes the mapping possible: one scene
-  node per model node, by the model's own index.
+- **What**: `MeshRenderView` holds an ordered set of selected model node indices (`selectedNodes()`, one or more),
+  an ordered set of selected triangles and the active domain; both sets live in the headless `MeshSelection`.
+  Visibility is a separate headless `MeshVisibility` holding the hidden model node indices and walking effective
+  visibility, and `MeshFraming::selectionFrameBox()` computes the world box of the current selection from the model,
+  built scene and selection. A click maps the hit geometry to the model node that draws it and replaces the node
+  selection; a modified click in Node mode uses the triangle chord. The view highlights every leaf every selected
+  node draws, and re-applies the highlight after a rebuild. The structure panel reads and writes the same selection
+  state through an extended-selection tree, and multi-node commands (merge, hide, frame, selected export) act on the
+  whole set. `graphics::SceneBuild::nodes` is the table that makes the mapping possible: one scene node per model node,
+  by the model's own index.
 - **Why**: `G4`, `G11`, `G12` — the scene is rebuilt on every content change, so a scene-node pointer held as "the
-  selection" would dangle; the model index survives, and the view re-resolves it (clearing it when that node is
-  gone). `G13` — clicking, hiding and framing are "how the model is looked at", not "what the model is": the
+  selection" would dangle; the model index survives, and the view re-resolves and prunes the set when a node is gone.
+  `G1`, `G5` — selection, visibility, framing and the property snapshot are separate headless subject modules, so
+  multi-node selection and its rules are testable without a camera, scene backend or widget and commands never keep a
+  second copy. `G13` — clicking, hiding and framing are "how the model is looked at", not "what the model is": the
   document stays clean and no undo entry is spent on them.
 - **Boundary**: no selection state enters `graphics`, `models` or the document. Domain-agnostic mechanics live in
   `appfw` (`appfw-selection.md`): `SelectionMode`, the shared modifier mapping, `SelectionDomainLayout`/
@@ -289,15 +303,20 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   `Triangle`. `Replace`/`Add`/`Toggle` clear the other group and activate their domain, `Remove` only deletes from its
   domain, and the explicit `selectTriangleChord()` keeps `Node` active for Control-click; the domain is switchable by
   keys `1`-`2`, the shared status mode button/menu (`appfw-selection.md` 2.11), or the `SelectionDomains`
-  ability's `setActiveSelectionDomain(id)`. `MeshRenderView` derives `SelectionDomains` with one ordered option
+  ability's `setActiveSelectionDomain(id)`. Both domains have batch setters (`selectNodes()` / `selectTriangles()`);
+  `select_all` and `invert_selection` replace the active domain with its effectively visible population or complement
+  (visible nodes, or every triangle of entries drawn by visible nodes), `clear_selection` clears both sets keeping the
+  domain, and `Ctrl+A` selects all visible elements of the active domain (`meshstudio-workbench.md` F12).
+  `MeshRenderView` derives `SelectionDomains` with one ordered option
   table `node`/`triangle` (labels `Node`, `Triangle` and product picker icons from
   `:/meshstudio/icons/select_*.svg`) and `SelectionSummary` for the status bar's left-side selection-summary readout
-  (node name or a short count-and-noun triangle phrase such as `2 triangles` / `2三角形` with no total, from a
-  singular/plural `%1` translation template); keys read that table, and the typed state uses `activeDomain()` /
-  `setActiveDomain(SelectionDomain)`. The structure panel's combo and readouts are retired and the shared
-  `app_shell` selection mode action (right side) and summary readout (left side) mirror the current view's active id
-  and summary across document open/switch/close. The
-  typed state and selection remain `MeshSelection`/`MeshRenderView` product state.
+  (a single node's name, `%1 node(s)` for several nodes, or a short count-and-noun triangle phrase such as
+  `2 triangles` / `2三角形` with no total, from singular/plural `%1` translation templates); keys read that table, and
+  the typed state uses `activeDomain()` / `setActiveDomain(SelectionDomain)`. The structure panel's combo and readouts
+  are retired and the shared `app_shell` selection mode action (right side) and summary readout (left side) mirror
+  the current view's active id and summary across document open/switch/close. The typed state and selection remain
+  `MeshSelection`/`MeshVisibility`/`MeshFraming`/`MeshRenderView` product state; `MeshProperties` reads it for the
+  snapshot (`meshstudio-workbench.md` 2.6, 2.7, F10).
 
 ### 2.13 The structure panel reads the model's own node tree
 
@@ -305,10 +324,14 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the node's name, the
   triangles that node itself draws, and a visibility checkbox — plus the model's box-size readout in the source's
   units (`kit::modelBounds`). It carries no selection-domain or selected-item readout: the view's `SelectionDomains`
-  + `SelectionSummary` abilities and the shared status mode button/summary own that presentation. Clicking a row
-  selects the node, toggling a checkbox hides or shows it, and the panel mirrors the view's node selection into row
-  selection on `changed` and the view's `selectionChanged` signal; mirroring changes row selection flags only, never
-  tree expansion or the dock pane's extent (`appfw-dock-panels.md` 2.10).
+  + `SelectionSummary` abilities and the shared status mode button/summary own that presentation. The tree uses
+  extended selection: the selected rows are the view's node set (`selectNodes(..., Replace)`), clicking a row replaces
+  the selection with that node, and the panel mirrors the view's node set into row selection on `changed` and the
+  view's `selectionChanged` signal; mirroring changes row selection flags only. The tree expands its rows on rebuild,
+  alternates row colours and right-aligns the triangle counts, and the size readout sits in a caption/value footer;
+  `follow()` also binds `CentralDocumentHost::currentViewChanged` so a lazily built view still reaches the panel
+  (`meshstudio-workbench.md` 2.7). Dock extent stays the docking library's (`appfw-dock-panels.md` 2.10). Toggling a
+  checkbox hides or shows that node's subtree.
 - **Why**: `G1` — the open set already has its UI (the tab strip) and the structure already has its owner (the
   model's node tree), so a second list of documents or a scene-derived node list would be a copy. `G11`, `G12` —
   the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()`.
@@ -343,8 +366,9 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 - **What**: `kit::Operation` (`Operation.hpp`, which also holds `OperationResult`) is one configured algorithm: a
   `name()` and a `const apply(Model&)`. The built-ins are one class per header — `SimplifyOperation`,
-  `GenerateNormalsOperation`, `DeleteTrianglesOperation`, `MergeOperation` — each holding its options value (and a
-  COPY of the references the two set-taking operations use) and applying the free function.
+  `GenerateNormalsOperation`, `DeleteTrianglesOperation`, `MergeOperation`, `WeldVerticesOperation`,
+  `CompactVerticesOperation`, `FlipNormalsOperation`, `RenameNodeOperation` — each holding its options value (and a
+  COPY of the references/names the set-taking operations use) and applying the free function.
   `kit::runOperations()` applies a list in order and stops at the first refusal. The free functions remain the
   algorithms and the non-polymorphic entry point.
 - **Why**: `G3`, `G4`, `G9` — the kit is the product's SDK, and a consumer that is C++ rather than a command line
@@ -525,7 +549,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   BrepStudio's registered
   `brep` type; if only MeshStudio is installed, the suffix is not claimable by the `mesh` type.
 
-### 2.22 The product plugin is layered by subject: document, selection, scene, highlight, view
+### 2.22 The product plugin is layered by subject: document, selection, visibility, scene, highlight, view
 
 - **What**: the meshstudio plugin keeps one owner per subject, all header-only product code:
   - **Data**: `MeshDocument` is the only content owner (model plus counts, change broadcast); `MeshRead` owns the
@@ -534,28 +558,34 @@ that model with a format chosen at export time, and the CLI's standalone file ac
     `MeshDocumentOpeners.hpp` exposes the one document door `openMeshDocument()`, through which the one payload
     opener passes (`singleMeshModel()` wraps a memory mesh into the one model shape). There is no separate payload
     header: the payload ships in the kit as `MeshDocumentPayload`.
-  - **Interaction**: `MeshSelection` owns the complete headless selection state (`SelectionDomain` `Node`/
-    `Triangle`, node, `SelectionSet<TriangleRef>`), composing the shared `appfw::SelectionDomainState`/
-    `SelectionMode`/`SelectionChange` mechanics (`appfw-selection.md`); `MeshPickTool` owns click/key routing.
-    `MeshRenderView` only installs the tool, resolves a hit through the scene placement table, forwards selection
-    operations, and turns `SelectionChange` into its public signals, highlight refresh and frame request.
+  - **View state**: `MeshSelection` owns the complete headless selection state (`SelectionDomain` `Node`/
+    `Triangle`, the ordered `SelectionSet<std::uint32_t>` node set, `SelectionSet<TriangleRef>` triangles),
+    composing the shared `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange` mechanics
+    (`appfw-selection.md`); `MeshVisibility` owns the hidden node set and effective visibility traversal;
+    `MeshFraming::selectionFrameBox()` computes the world box of the current selection; `MeshProperties` extracts the
+    selection/node/entry snapshot. `MeshPickTool` owns click/key routing. `MeshRenderView` only installs the tool,
+    resolves a hit through the scene placement table, forwards selection operations, and turns `SelectionChange` into
+    its public signals, highlight refresh and frame request.
   - **Rendering**: `MeshScene` builds the single generic scene root from `graphics::sceneFromModel()`, its model
     node table and `{geometry, node, entry}` placements, and applies the neutral material; `MeshHighlight` owns
     every scene mutation of highlighting (node bindings, triangle overlays, restore) and its caches.
   - **Editing**: `MeshCommandSupport.hpp` owns the command-side target casts (`targetMeshDocument()`,
     `targetMeshView()`), the standard no-document refusal (`noMeshDocument()`) and the one
     `OperationResult` -> command-answer mapping `commitMeshEdit()`; commands keep only their declaration,
-    parameters and kit call. Each command is a thin entry point over `meshstudio::Kit`.
+    parameters and kit call. Each command is a thin entry point over `meshstudio::Kit`; `RenameNodeCommand` is the
+    metadata edit (node-structure working copy) and dispatches from both the console and the Properties panel.
 - **Why**: `G1`, `G5`, `G11`, `G12` - before this split one 1,800-line view owned scene construction, material
   policy, selection state, domain transitions, highlight overlays and signal interpretation, while document creation
   and format reading each repeated the acceptance and payload steps. One subject per type makes a change land in one
   file, makes the headless rules testable without Qt or a render backend, and makes the view a presentation adapter
   rather than a second state owner.
-- **Boundary**: these are product-internal headers, not framework types (`G8`); `MeshSelection` is headless and
-  knows neither Qt nor graphics, `MeshHighlight`/`MeshScene` know graphics scene facts but not documents or
-  widgets, and only `MeshRenderView` touches the render control and emits view signals. Selection mechanics come
-  from `appfw::Selection.hpp`; MeshStudio owns no B-rep element domains, display map or edge scene
+- **Boundary**: these are product-internal headers, not framework types (`G8`); `MeshSelection` and `MeshVisibility`
+  are headless and know neither Qt nor graphics, `MeshFraming` reads `MeshScene` but no camera or render control,
+  `MeshHighlight`/`MeshScene` know graphics scene facts but not documents or widgets, and only `MeshRenderView`
+  touches the render control and emits view signals. Selection mechanics come from `appfw::Selection.hpp`;
+  MeshStudio owns no B-rep element domains, display map or edge scene
   (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). `MeshRenderView`'s typed selection API is
+  `selectedNodes()`/`selectNode(index, mode)`/`selectNodes(indices, mode)`,
   `activeDomain()`/`setActiveDomain(SelectionDomain)`, `selectTriangle(entry, triangle, SelectionMode)` and
   `clearSelection()`, which clears every selection fact and keeps the active domain; its `SelectionDomains` ability
   supplies the ordered `node`/`triangle` options, string-id active getter/setter and the one active-domain event
@@ -571,20 +601,26 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | F2 | Open a document | `open_document type=mesh input=file:<path>` opens a mesh file through the `mesh` type's registered formats as the current `mesh` document | in place |
 | F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
 | F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
-| F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|selected]` serializes the current document or its selection | in place |
+| F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|visible\|selected]` serializes the current document, its visible nodes or its selection (`meshstudio-workbench.md` F9) | in place |
 | F6 | Standalone file actions | `convert <input> <output> [--format] [--encoding]`, `simplify <input> <output> [--ratio] [--format] [--encoding]` and `generate-normals <input> <output> [--mode] [--format] [--encoding]` are explicit declared `CliProductAction`s (not commands) composing load → (one operation) → export with framework parsing/help/result/lifecycle (`appfw-cli.md`) | in place |
-| F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
+| F7 | Content-change broadcast | `commitChange()` pushes the previous snapshot, recounts, derives dirty from the saved baseline and triggers `changed`; view rebuilds, panel refreshes (`meshstudio-workbench.md` F2) | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each session command | in place |
-| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the mesh type's readable formats with a file suffix | in place |
-| F10 | Structure panel | the current document's node tree with per-node visibility and row-selection mirror, and the model's size readout | in place |
-| F11 | Frame the selection | `frame_selection` aims the camera at the selected node's world box | in place |
+| F9 | Edit/View ribbon tabs and file Backstage | the product adds an Edit tab (`Document`: Undo/Redo/Reload; `Select`: Select All/Invert/Clear; `Modify`: Delete Triangles/Merge Nodes; `Refine`: Simplify/Generate Normals; `Cleanup`: Weld Vertices/Compact Vertices/Flip Normals) and a View tab (`Panels` toggles; `Navigate`: Frame; `Visibility`: Hide/Show All), every button with a product icon, plus its `Export` Backstage page (`Export…`); the shell's `FilePages` builds `Open` from the mesh type's readable formats with a file suffix (`meshstudio-workbench.md` F5) | in place |
+| F10 | Structure panel | the current document's node tree (expanded on rebuild) with per-node visibility, multi-row selection mirror and right-aligned triangle counts, plus the model's size footer | in place |
+| F11 | Frame the selection | `frame_selection` aims the camera at the selected nodes' union or selected triangles' world box (`meshstudio-workbench.md` F4) | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
-| F13 | Merge nodes | `merge --scope selection\|model` flattens the selected node subtree or the whole model into one node with one entry per material | in place |
-| F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
+| F13 | Merge nodes | `merge --scope selection\|model` flattens the selected node subtrees or the whole model into one node with one entry per material | in place |
+| F14 | Composable operations | `kit::Operation` and its concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
 | F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
 | F16 | Opening progress | `open_document` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `MeshDocumentPayload` | landed |
 | F17 | Files launched with the process | the GUI opens each positional file by running `open_document` once (type `mesh`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
 | F18 | Plugin mesh payload | `meshstudio::kit::MeshDocumentPayload` + the `mesh` type's only opener and `content` callback: a plugin hands over a `Model` and gets the ordinary mesh document, or takes the `Model` of one to write its own format | landed; revision 6 consolidated it as the one payload |
+| F19 | Weld vertices | `weld_vertices [--tolerance]` welds coincident vertices preserving UV/colour seams and re-authoring smooth normals (`meshstudio-workbench.md` F6) | in place |
+| F20 | Compact vertices | `compact_vertices` drops unreferenced vertices of indexed triangle/quad/mixed entries (`meshstudio-workbench.md` F7) | in place |
+| F21 | Flip normals | `flip_normals` reverses face winding and negates the normal channel (`meshstudio-workbench.md` F8) | in place |
+| F22 | Rename node | `rename_node` (and the Properties panel's Name field) renames a node on a working copy; undoable (`meshstudio-workbench.md` F11) | in place |
+| F23 | Selection commands | `select_all`, `invert_selection` and `clear_selection` act on the active domain's visible population; `Ctrl+A` selects all visible; view state only (`meshstudio-workbench.md` F12) | in place |
+| F24 | Live command availability | undo/redo/reload/selection/frame/hide/show-all commands grey out with their refusal reason before the click; hiding prunes hidden selection and mirrors the Structure checkboxes (`meshstudio-workbench.md` F13) | in place |
 
 ### 3.2 F1 Console front end
 
@@ -623,10 +659,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 ### 3.5 F5 Export the current model
 
-- **Behaviour**: `export <output> [--format] [--encoding] [--scope all|selected]` serializes the current document's
-  model. The format is `--format`, else the output extension; `--encoding text` picks a text variant where the format
-  offers both. `--scope selected` exports the selected node subtree or selected triangles through
-  `models::ModelSubset`; an empty selection is refused with `NotApplicable`.
+- **Behaviour**: `export <output> [--format] [--encoding] [--scope all|visible|selected]` serializes the current
+  document's model. The format is `--format`, else the output extension; `--encoding text` picks a text variant where
+  the format offers both. `--scope selected` exports every selected node's subtree or the selected triangles through
+  `models::ModelSubset`; `--scope visible` exports the nodes not hidden by the view (hidden subtrees excluded) through
+  the same subset builder; an empty selection or no visible geometry is refused with `NotApplicable`.
 - **Constraints**: `C4`, `C10`.
 - **Requirements**: `R6`.
 - **Acceptance**: `T8`, `T38`.
@@ -678,8 +715,12 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 ### 3.9 F9 Edit ribbon tab and file Backstage
 
-- **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with two groups:
-  `Document` (`Reload`) first, then `Mesh` (`Simplify`, `Normals`, `Delete`, `Merge`, `Frame`).
+- **Behaviour**: `installMeshStudioRibbon()` adds the Edit and View tabs after the shell's Render tab: Edit carries
+  `Document` (`Undo`, `Redo`, divider, `Reload`), `Select` (`Select All`, `Invert`, `Clear`), `Modify`
+  (`Delete Triangles`, `Merge Nodes`), `Refine` (`Simplify`, `Generate Normals`) and `Cleanup` (`Weld Vertices`,
+  `Compact Vertices`, `Flip Normals`); View carries `Panels` (dock-panel toggles), `Navigate` (`Frame`) and
+  `Visibility` (`Hide`, `Show All`). Every ribbon button carries an icon from `res/icons/` (`res.qrc`), and the
+  Backstage entry reads `Export…`. The details are in `meshstudio-workbench.md` F5 / 2.5.
   `installMeshStudioBackstage()` adds the `Export` page to the shell's Backstage; the `Open` and `Save` pages beside
   it are the shell's `FilePages`, built from the mesh type's readable and writable formats with a file suffix (and
   its inline-SVG icon). Every button
@@ -700,20 +741,27 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   source's units (three numbers, or `— (empty)`). Selection domain and selected-item state are not shown here; they
   live in the view's `SelectionDomains`/`SelectionSummary` abilities and the shared status bar mode button/summary
   (`appfw-selection.md` 2.11). The node-name column takes the remaining tree width while the Triangles column sizes to
-  its content (the last section is not stretched). `follow()` binds it to the document manager's current document; a
-  content change rebuilds the rows and the size readout, and the view's selection change updates row selection mirror.
+  its content (the last section is not stretched), and counts are right-aligned; rows are expanded on rebuild and
+  alternate row colours are enabled. The tree uses extended selection: the selected rows are the view's node set,
+  mirrored in both directions, while a click replaces the set with that row. `follow()` binds it to the document
+  manager's current document and to the host's `currentViewChanged`; a content change rebuilds the rows and the size
+  readout, and the view's selection change updates the row-selection mirror. The panel style is
+  `MeshPanelStyle.hpp` (`meshstudio-workbench.md` 2.7).
 - **Constraints**: `C12`, `C13`.
 - **Requirements**: `R14`, `R15`.
 - **Acceptance**: `T17`, `T18`, `MeshSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`,
+  `MeshStudioStructureTest.ThePanelAndViewCarryAMultiNodeSelectionSet`,
   `MeshStudioStructureTest.ThePanelTrianglesColumnFitsItsContent`.
 
 ### 3.11 F11 Frame the selection
 
-- **Behaviour**: `frame_selection` reads the selection from the resolved view and aims the camera at that node's
-  world box (`Node::boundingBox()` fed to `OrbitCameraManipulator::fitToBox`, the same rule `fitToScreen()` uses
-  for the scene). It declares `needs_view` beside the mesh document type, refuses with `NotApplicable` when the
-  target view is not a mesh view, when nothing is selected, or when the index outlived its node, and answers
-  `Success` otherwise.
+- **Behaviour**: `frame_selection` reads the selection from the resolved view and frames it: a non-empty node set
+  uses the union of the selected nodes' world boxes (`Node::boundingBox()` fed to
+  `OrbitCameraManipulator::fitToBox`), and with no node selected a triangle selection frames the union of its triangles
+  transformed by every placement's accumulated node transform (`meshstudio-workbench.md` 2.5, F4, `MeshFraming.hpp`).
+  It declares `needs_view` beside the mesh document type, refuses with `NotApplicable` when the target view is not a
+  mesh view, when nothing is selected, or when the selection outlived its scene content, and answers `Success`
+  otherwise.
 - **Constraints**: `C14`.
 - **Requirements**: `R16`.
 - **Acceptance**: `T19`, `T20`.
@@ -733,7 +781,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 ### 3.13 F13 Merge nodes
 
 - **Behaviour**: `merge` declares a `Choice` parameter `scope` (`selection` default, `model`). `selection`
-  flattens the selected node subtree and needs a view; `model` flattens the root. `kit::mergeNodes()` bakes
+  flattens the selected node set's subtrees and needs a view; `model` flattens the root. `kit::mergeNodes()` bakes
   each placement's transform, groups triangles by material identity, compacts each group's vertices, prunes
   entries no surviving node references, and answers the merged node's index; the command selects it when a view
   is present.
@@ -744,9 +792,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 ### 3.14 F14 Composable operations
 
-- **Behaviour**: `kit::SimplifyOperation`, `kit::GenerateNormalsOperation`, `kit::DeleteTrianglesOperation` and
-  `kit::MergeOperation` each hold their parameters (a constructor, `options()`, and typed setters such as
-  `setRatio()` and `setSmooth()`), and `apply(Model&)` runs the corresponding free function. A caller composes a
+- **Behaviour**: `kit::SimplifyOperation`, `kit::GenerateNormalsOperation`, `kit::DeleteTrianglesOperation`,
+  `kit::MergeOperation` and the cleanup/rename operations (`WeldVerticesOperation`, `CompactVerticesOperation`,
+  `FlipNormalsOperation`, `RenameNodeOperation`) each hold their parameters (a constructor, `options()` or typed
+  accessors such as `setRatio()`, `setSmooth()`, `setTolerance()`, `setNode()`), and `apply(Model&)` runs the
+  corresponding free function. A caller composes a
   sequence with `kit::runOperations(Model&, std::span<const Operation* const>)`, which applies the steps in order,
   stops at the first `ok == false`, prefixes the message with the step's name and ORs `changed`. The standalone file actions call the same free operations (`simplify()`, `generateNormals()`) through the kit helpers, not a second algorithm.
 - **Constraints**: `C15`.
@@ -813,6 +863,33 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 - **Acceptance**: `T33`.
 - **Caveats**: `N15`.
 
+### 3.19 F22 Rename node
+
+- **Behaviour**: `kit::renameNode(model, node, name)` and `RenameNodeOperation` copy the node array, set one node's
+  name and replace the array while sharing meshes/materials; an out-of-range node is refused and an unchanged name
+  answers `changed == false`. `rename_node` declares required `node` (Integer >= 0) and `name` (String, min length 1),
+  runs on a working copy through `commitMeshEdit()`, and declares `Undoable`. The Properties panel's single-node Name
+  field dispatches `rename_node` synchronously; an empty/unchanged value is ignored and a refusal restores the field
+  (`meshstudio-workbench.md` F11).
+- **Constraints**: `meshstudio-workbench.md` `C15`.
+- **Requirements**: `meshstudio-workbench.md` `R19`.
+- **Acceptance**: `MeshOperationsTest.RenameNodeChangesTheNodeNameAndReportsNoOpAndRefusal`,
+  `MeshStudioWorkbenchTest.PropertiesPanelRenamesTheSelectedNodeThroughTheUndoableCommand`.
+
+### 3.20 F23 Selection commands
+
+- **Behaviour**: `select_all`, `invert_selection` and `clear_selection` are view-state commands on the Edit tab's
+  `Select` group (`meshstudio-workbench.md` F12). `MeshRenderView::selectAll()` / `invertSelection()` compute the
+  active domain's effectively visible population — visible model nodes, or every triangle of every entry drawn by a
+  visible node — and replace that domain's selection with the population or its complement; hidden nodes and their
+  subtrees are excluded. `MeshSelection::selectTriangles()` provides the batch replacement, `clear_selection` clears
+  both node and triangle sets while keeping the active domain, and `Ctrl+A` in the view selects all visible elements.
+  All three declare `needs_view` and no `Undoable`; a missing view, empty visible population or empty selection
+  answers `NotApplicable` with a reason, and the document stays clean with no history entry.
+- **Constraints**: `meshstudio-workbench.md` `C16`.
+- **Requirements**: `R24`, `meshstudio-workbench.md` `R20`.
+- **Acceptance**: `T44`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain`.
+
 ## 4. Public Interface
 
 ### 4.1 Algorithm kit (`meshstudio/kit/`, in `meshstudio::Kit`)
@@ -835,14 +912,18 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |
 | `simplify` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | vertex clustering, deterministic; a cancelled run leaves the model untouched |
-| `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; a run that changes nothing reports `changed == false`; cancellation stages the result and leaves the model untouched |
+| `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; smooth replaces the entry's mesh object; a run that changes nothing reports `changed == false`; cancellation leaves the model untouched |
+| `weldVertices` | `Model&` + `WeldOptions` -> `OperationResult` | merges near-coincident vertices per entry; UV/colour seams preserved, normals re-authored, total collapse refused |
+| `compactVertices` | `Model&` -> `OperationResult` | drops unreferenced vertices of indexed meshes, remapping indices and preserving layout/channels |
+| `flipNormals` | `Model&` -> `OperationResult` | reverses face winding and negates normals for triangle/quad/mixed entries |
+| `renameNode` | `Model&` + node index + name -> `OperationResult` | copies/replaces the node array with the new name; keeps shared meshes/materials; refuses out-of-range node and no-ops on the same name |
 | `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
 | `TriangleRef` | entry index + triangle ordinal | the triangle address |
 | `deleteTriangles` | `Model&` + refs -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries |
 | `MergeOptions` / `MergeResult` | scope / merged node index | `MergeScope::Selection` or `Model` |
 | `mergeNodes` | `Model&` + roots + options -> `MergeResult` | flatten, bake, group by material |
 | `Operation` | one configured algorithm: `name()`, `apply(Model&, vn::progress::ProgressRange)` (virtual) and `apply(Model&)` (convenience); no model, no run state | `Operation.hpp`; copy disabled; vtable append-only |
-| `SimplifyOperation` / `GenerateNormalsOperation` / `DeleteTrianglesOperation` / `MergeOperation` | one operation per header; options + accessors; `apply()` calls the function | `SimplifyOperation.hpp`, `GenerateNormalsOperation.hpp`, `DeleteTrianglesOperation.hpp`, `MergeOperation.hpp` |
+| `SimplifyOperation` / `GenerateNormalsOperation` / `DeleteTrianglesOperation` / `MergeOperation` / `WeldVerticesOperation` / `CompactVerticesOperation` / `FlipNormalsOperation` / `RenameNodeOperation` | one operation per header; options + accessors; `apply()` calls the function | `kit/sdk/meshstudio/kit/*Operation.hpp` |
 | `runOperations` | `Model&` + `std::span<const Operation* const>` (+ a `ProgressRange`) -> `OperationResult` | in order; stops at the first refusal; `changed` ORed; the chain is one monotonic progress scale; no broadcast |
 | `convert` / `simplifyFile` / `generateNormalsFile` | load, optional one operation, export; diagnostic on failure | `convert` is format conversion only (load [0, 0.9], export rest); processing actions use load [0, 0.1], operation [0.1, 0.9], export [0.9, 1.0] |
 | `formatNames` | one name per writable format, from meshio | the `--format` choices |
@@ -856,34 +937,45 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `open_document` (app_shell) | `open_document`, group `Document`, the shell's one open flow: `type` optional `String`, `input` optional `Source`, `format` optional `String` (named only) | no target requirement; the file suffix (or the shell's `OpenDocumentForm` file picker) selects the `mesh` type and format, and the launched-file flow dispatches `{type: mesh, input: sourceText(fileSource(path))}` |
-| `ReloadDocumentCommand` | `reload_document`, group `Document`, `document_types = {"mesh"}` | re-reads the document's source into the same document; `meshstudio-reload.md` |
-| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
-| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}` | `--mode smooth\|flat` |
-| `ExportCommand` | `export`, group `Mesh`, `document_types = {"mesh"}` | serialization, not save |
-| `FrameSelectionCommand` | `frame_selection`, group `Mesh`, `needs_view = true` | frames the node the view has selected |
-| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"mesh"}`, `needs_view = true` | removes the view's triangle selection |
-| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope` | `selection` needs a view; `model` flattens the root |
+| `ReloadDocumentCommand` | `reload_document`, group `Document`, `document_types = {"mesh"}` | re-reads the document's source into the same document; clears history; dynamic availability refuses a source-less or unreadable document before the click (`meshstudio-reload.md`) |
+| `MeshUndoEditCommand` / `MeshRedoEditCommand` | `undo_edit` / `redo_edit`, group `Document`, `document_types = {"mesh"}` | restore the document's previous/undone snapshot; `NotApplicable` on an empty stack, reported before the click by `availability()` (`meshstudio-workbench.md` F2, F13) |
+| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--ratio` in (0, 1]; computes on a working copy on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
+| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}`, `Undoable` | `--mode smooth\|flat`; edits a working copy |
+| `FrameSelectionCommand` | `frame_selection`, group `View`, `needs_view = true` | frames the selected node set or selected triangles; availability greys it when nothing is selected |
+| `ExportCommand` | `export`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope` (`all` / `visible` / `selected`) | serialization, not save; `visible` reads the view's effective visibility; `selected` covers every selected node subtree or selected triangles |
+| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"mesh"}`, `needs_view = true`, `Undoable` | removes the view's triangle selection from a working copy; availability greys it until a triangle is selected |
+| `RenameNodeCommand` | `rename_node`, group `Mesh`, `document_types = {"mesh"}`, `Undoable` | required `node` (Integer >= 0) and `name` (non-empty String); working-copy metadata edit (`meshstudio-workbench.md` F11) |
+| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope`, `Undoable` | `selection` needs a view and merges every selected node subtree; `model` flattens the root |
+| `HideSelectedCommand` / `ShowAllCommand` | `hide_selected` / `show_all`, group `View`, `needs_view = true` | view-only visibility actions; `hide_selected` hides every selected node (pruning hidden selection), `show_all` refuses when nothing is hidden; availability reports both before the click (`meshstudio-workbench.md` F4, F13) |
+| `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view = true` | view-only selection commands over the active domain's visible population; clear keeps the active domain; availability greys empty populations/selection before the click (`meshstudio-workbench.md` F12, F13) |
+| `MeshAvailabilityRefresh` | refreshes bound command items on current-view selection/domain/visibility changes and `currentViewChanged` | owned by `MeshStudioPlugin`; calls `CommandManager::notifyAvailabilityChanged()` (`meshstudio-workbench.md` 2.8) |
+| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `Undoable` | working-copy cleanup edits (`meshstudio-workbench.md` F6-F8) |
 
 ### 4.3 Document and view
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `MeshDocument` | mutable model, counts, `commitChange()`, `replaceModel`, `adoptSourceModel`, dirty state | the one mesh content owner; no topology-map sidecar or slot revision; `MeshDocument.hpp` beside the plugin's sources (the kit does not know a document) |
+| `MeshDocument` | mutable model, counts, revision, `beginEdit()`/`commitEdit()` working-copy edits, bounded `undo()`/`redo()` history, saved baseline dirty state, `replaceModel`, `adoptSourceModel` | the one mesh content owner; no topology-map sidecar; `MeshDocument.hpp` beside the plugin's sources (the kit does not know a document); details in `meshstudio-workbench.md` 4.1 |
 | `openMeshDocument` / `singleMeshModel` | `(display_name, model)` or a memory mesh -> `MeshDocument` through the one acceptance door | the one payload opener calls `openMeshDocument()`, which applies `prepareModelForViewer()` once; `MeshDocumentOpeners.hpp` |
 | `readMeshFormatPayload` | `(source, progress)` -> `MeshDocumentPayload` | the single format-`read` implementation for meshio; `MeshRead.hpp` |
-| `MeshSelection` / `SelectionChange` | headless selection state: active `SelectionDomain` (`Node`/`Triangle`), node, `SelectionSet<TriangleRef>`; composes `appfw::SelectionDomainState`/`SelectionChange` (`appfw-selection.md`) | every mutator returns domain-exact changed facts; `MeshSelection.hpp`; no Qt or graphics dependency |
+| `MeshSelection` / `SelectionChange` | headless selection state: active `SelectionDomain` (`Node`/`Triangle`), ordered `SelectionSet<std::uint32_t>` node set, ordered `SelectionSet<TriangleRef>`; batch `selectNodes()` / `selectTriangles()` with the shared modes; composes `appfw::SelectionDomainState`/`SelectionChange` (`appfw-selection.md`) | every mutator returns domain-exact changed facts; `MeshSelection.hpp`; no Qt or graphics dependency |
+| `MeshVisibility` | headless hidden-node set and effective visibility walk (`visibleNodes(Model)`, hidden subtree excluded) | view state only; `MeshVisibility.hpp`; no Qt/scene dependency |
+| `selectionFrameBox` | `(model, scene, selection)` -> world box of the selected node set union or selected triangles, or none | `MeshFraming.hpp`; no camera/render control |
+| `MeshProperties` / `describeSelection` | headless `MeshPropertiesView` snapshot (kind None/Nodes/Triangles, node list with index/name/transform/entries, triangle count) | `MeshProperties.hpp`; feeds the Properties panel |
 | `MeshScene` / `MeshHighlight` | single generic scene builder (root, node table, `{geometry, node, entry}` placements, neutral material) and highlight pass (node material bindings, triangle overlays, restore) | product rendering internals split out of the view; `MeshScene.hpp`, `MeshHighlight.hpp` |
 | `MeshDocumentPayload` + `openMeshDocumentPayload` | a plugin's `Model` and its display name; the only payload opener refuses a null model, applies `prepareModelForViewer()` and builds the `MeshDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `mesh` type's `content` callback returns |
-| `MeshRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state owned by `MeshSelection`; survives a rebuild, cleared when the node is gone; `clearSelection()` clears node and triangles and keeps the active domain |
+| `MeshRenderView::selectedNodes` / `selectNode` / `selectNodes` / `clearSelection` | ordered model node index set; `selectNode(index, mode)` and `selectNodes(indices, mode)` apply `SelectionMode` | selection is view state owned by `MeshSelection`; survives a rebuild, stale indices are pruned; `clearSelection()` clears nodes and triangles and keeps the active domain |
 | `MeshRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a sorted `(entry, triangle)` set, or empty; `selectTriangle(entry, triangle, SelectionMode)` | view state owned by `MeshSelection`; cleared on every content change |
-| `MeshRenderView::triangleSelectionChanged` | `Signal<MeshRenderView&>` | the triangle selection changed |
-| `MeshRenderView::activeDomain` / `setActiveDomain` | one typed active `SelectionDomain` (`Node`/`Triangle`); the `SelectionDomains` ability exposes the ordered `node`/`triangle` options, `activeSelectionDomain()`/`setActiveSelectionDomain(const String&)`, and `activeSelectionDomainChanged`; `SelectionSummary` exposes the translated current selection summary and its event | keys `1`-`2` and the shared status mode button/menu switch domains; exclusive groups (`appfw-selection.md`); the older product signal and panel combo/readouts are retired |
-| `MeshRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
-| `MeshRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
+| `MeshRenderView::selectAll` / `invertSelection` / `hasVisiblePopulation` | replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty; the predicate checks the same population without building the triangle list | view state only; visible nodes / triangles of entries drawn by visible nodes (`meshstudio-workbench.md` F12, F13) |
+| `MeshRenderView::selectionChanged` / `triangleSelectionChanged` / `visibilityChanged` | `Signal<MeshRenderView&>` | selection or triangle selection changed; visibility changed after hiding/pruning/show-all (the Structure panel and `MeshAvailabilityRefresh` subscribe) |
+| `MeshRenderView::activeDomain` / `setActiveDomain` | one typed active `SelectionDomain` (`Node`/`Triangle`); the `SelectionDomains` ability exposes the ordered `node`/`triangle` options, `activeSelectionDomain()`/`setActiveSelectionDomain(const String&)`, and `activeSelectionDomainChanged`; `SelectionSummary` exposes the translated current selection summary and its event | keys `1`-`2` and the shared status mode button/menu switch domains, `Ctrl+A` selects all visible; exclusive groups (`appfw-selection.md`); the older product signal and panel combo/readouts are retired |
+| `MeshRenderView::setNodeVisible` / `isNodeVisible` / `hasHiddenNodes` / `showAll` | hide or show a node's subtree (pruning hidden selection with `SelectionMode::Remove`), report own visibility or hidden state, show every hidden node (delegates to `MeshVisibility`) | view state; never dirties the document; `visibilityChanged` fires after state/pruning is final |
+| `MeshRenderView::frameNode` / `frameSelection` | frame one node's world box; frame the selected node set's union or the selected triangles' world box | `frame_selection` calls `frameSelection()`; `Escape` clears a non-empty selection |
 | `MeshRenderView::selectionChanged` | `Signal<MeshRenderView&>` | the panel follows the selection through it |
-| `MeshRenderView` | rebuilds its scene on `changed`; wires `MeshPickTool`, `MeshScene`, `MeshSelection` and `MeshHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
-| `MeshCommandSupport.hpp` | `targetMeshDocument` / `targetMeshView` / `noMeshDocument` / `commitMeshEdit` | one command-side target and outcome vocabulary (`2.22`) |
-| `MeshInfoPanel` | re-reads counts on `changed` | follows the current document |
+| `MeshRenderView` | rebuilds its scene on `changed`; wires `MeshPickTool`, `MeshScene`, `MeshSelection`, `MeshVisibility`, `MeshFraming` and `MeshHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
+| `MeshCommandSupport.hpp` | `targetMeshDocument` / `targetMeshView` / `noMeshDocument` / `commitMeshEdit(document, request, result[, after])` / `staleMeshEditRefusal` | one command-side target, working-copy commit and outcome vocabulary (`2.22`, `meshstudio-workbench.md` F1) |
+| `MeshCloseQuestion` | `closeQuestion()` / `askToQuit()` for the product's dirty-document Save/Discard/Cancel question | installed by the plugin in widget hosts; cleared on unload (`meshstudio-workbench.md` F3) |
+| `MeshInfoPanel` | `Document` (title, type) and `Geometry` (vertices/triangles/meshes) sections with muted captions and right-aligned counts; re-reads on `changed` | follows the current document; shares `MeshPanelStyle.hpp` |
 
 ### 4.4 Console front end
 
@@ -896,10 +988,13 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.render`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
-| `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
-| `MeshStructurePanel` | the current document's node tree, per-node visibility and row-selection mirror, and the model's size readout | a `Control`; resolves the current view through the window, owns no state; no domain switcher or selection/domain readout (retired) |
-| `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
+| `installMeshStudioRibbon` | adds the Edit (Document/Select/Modify/Refine/Cleanup) and View (Panels/Navigate/Visibility) tabs after `vine.tab.render`; returns the View tab's `DockPanelToggles` owner | called from the plugin's `load()`; panel pictures in `MeshPanelIcons.hpp`, button icons in `res/icons/`; the camera preference is the shell's |
+| `MeshCloseQuestion` | product wording over `vn::apps::CloseQuestion`; close and quit ask the same save/discard/cancel question | `MeshCloseQuestion.hpp` |
+| `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound `Export…` entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
+| `MeshStructurePanel` | the current document's node tree (expanded on rebuild, extended selection, right-aligned counts), per-node visibility mirroring `visibilityChanged`, multi-row selection mirror, and the size footer | a `Control`; resolves the current view through the window and rebinds on `CentralDocumentHost::currentViewChanged`, owns no state; no domain switcher or selection/domain readout (retired) |
+| `MeshPropertiesPanel` / `describeSelection` | the current selection, single-node name editor/transform grid/divider-separated entries or per-node multi-node summary, and entry mesh/material/count/channel facts in a scrollable section sheet (scrolls to top on selection change, explains an empty document, no clear button on the name field) | `MeshProperties.hpp` headless snapshot; panel is a thin Control dispatching `rename_node` and following the current view (`meshstudio-workbench.md` F10, F11); right dock `meshstudio.dock.properties` |
+| `MeshPanelStyle.hpp` | shared palette-driven panel style helpers | used by `MeshInfoPanel`, `MeshStructurePanel` and `MeshPropertiesPanel` |
+| `res/res.qrc` | the product's icons at `:/meshstudio/icons` (including `select_all`, `invert_selection`, `clear_selection`) | a product-owned prefix, so app_shell's `/icons` cannot collide |
 | `gui/res/app.qrc` / `gui/res/app.rc` | the one theme-neutral application mark at `:/app/meshstudio.svg`, and the Windows executable icon `meshstudio.ico` | compiled into the GUI executable, available before plugins load; every surface uses the same mark |
 
 ## 5. Constraints, Requirements and Invariants
@@ -919,8 +1014,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   are explicit standalone CLI product actions (not commands), because a file job has no document to act on.
 - `C6` `open_document` opens through the type's registered format and opener, so "what a file becomes"
   has one answer.
-- `C7` A successful in-place change calls `MeshDocument::commitChange()` exactly once; that call is the only
-  broadcaster of "the document changed".
+- `C7` A successful edit commits its working copy through `MeshDocument::commitEdit()` (or a replace-only
+  `commitChange()`); one accepted content change announces `changed` exactly once. The working-copy protocol,
+  revision check and snapshot rules are `meshstudio-workbench.md` C1-C6.
 - `C8` `meshstudio/kit/Operations.hpp` includes base-module headers only (meshio, models, progress, io) and states no
   GUI or document type; the library it ships in therefore links no `vn::Appfw`, no `vn::Graphics`, no `vn::Brep` and
   no `vn::BrepIO`, so a suite or a tool drives the mesh algorithms without a window, a document, a scene or a B-rep
@@ -929,13 +1025,15 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   and leaves a mesh untouched when its grid cannot remove a triangle without destroying it.
 - `C10` A path the command WRITES is declared `CommandParameterKind::File` with `require_existing = false`: the token
   needs no pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
-- `C11` The product's ribbon contribution is placed by id after `vine.tab.render` and the plugin declares
-  `app_shell` as a dependency; a command button binds a command name and carries no logic of its own.
-- `C12` A selection is a model node index held by the view, never a scene-node pointer: the view re-resolves it
-  after every rebuild and clears it when that node is gone (`SceneBuild::nodes` is the table it resolves through).
+- `C11` The product's Edit and View tabs are placed by id after `vine.tab.render` and the plugin declares
+  `app_shell` as a dependency; a command button binds a command name and carries no logic of its own; view actions
+  never dirty the document (`meshstudio-workbench.md` C8, C10).
+- `C12` A selection is an ordered set of model node indices (and/or triangle addresses) held by the view, never a
+  scene-node pointer: the view re-resolves it after every rebuild and prunes indices that are gone
+  (`SceneBuild::nodes` is the table it resolves through).
 - `C13` Selecting, hiding and framing never dirty the document: they change what is looked at, not the model.
 - `C14` `frame_selection` declares `needs_view` and answers `NotApplicable` when the target view is not a model
-  view, when nothing is selected, or when the selected index has no scene node.
+  view, when nothing is selected, or when the selected node or triangle has no scene geometry.
 - `C15` An `Operation` owns configuration only: `apply(Model&)` is `const`, the class holds no model and no per-run
   state, and its implementation calls the free function rather than restating it. A query (`modelBounds`), a
   per-`Mesh` helper (`smoothNormals`) and I/O (`loadModel` / `exportModel` / `convert`) are not operations.
@@ -964,6 +1062,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C21` MeshStudio's kit, plugin and document carry no B-rep state: no `vn::Brep`/`vn::BrepIO` link dependency, no
   `brep::TopologyMap` sidecar or slot revision, and `MeshDocument`/`MeshDocumentPayload` carry the generic
   `models::Model` alone.
+- `C22` Selection/visibility/history-dependent commands answer the same `NotApplicable` status and detail from
+  `availability()` as their body refusal, read live state without mutating it, and are refreshed through
+  `CommandManager::notifyAvailabilityChanged()` without polling.
+- `C23` Hiding prunes hidden selection with `SelectionMode::Remove` (active domain retained), keeps triangles whose
+  entry is still drawn by a visible node, announces `visibilityChanged` after state/pruning, and keeps each row's
+  checkbox on its own visibility flag (`N8`).
 
 ### 5.2 Requirements
 
@@ -977,8 +1081,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   cancelled normals run leaves the model untouched and a second smooth run reports no change (`T39`).
 - `R6` `export` writes the current model in the chosen format; `convert a.obj b.stl` writes a real STL and reports
   `output` and `format`.
-- `R7` A content change marks the document dirty and triggers `changed` once; the view rebuilds and the panel
-  re-reads the counts.
+- `R7` An accepted edit commits its working copy, derives dirty from the saved baseline and triggers `changed` once;
+  the view rebuilds and the panel re-reads the counts.
 - `R8` A new session operation is one operation function plus one command class; a standalone CLI product action is
   listed explicitly in the front end's `CliActions` table and is not a command.
 - `R9` The `--format` choices equal the exporter's names, and `formatFromName(formatNames()[i])` round-trips.
@@ -990,11 +1094,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R13` The GUI shows an Edit tab whose processing buttons are greyed out (with the refusal reason) while no mesh
   document is current.
 - `R14` The structure panel lists the current document's nodes in pre-order with each node's own triangle count,
-  shows the model's box size in the source's units, mirrors/switches the active selection domain, and reports the active
-  domain's selection.
-- `R15` Clicking a row selects that node in the view (highlighting every leaf it draws); toggling a row's checkbox
-  hides or shows the node's subtree.
-- `R16` `frame_selection` puts the camera in front of the selected node's world box, and keeps it still on refusal.
+  shows the model's box size in the source's units, mirrors the view's node set with extended selection, and reports
+  the active domain's selection through the shared summary.
+- `R15` The structure panel's selected rows match the view's node set; clicking a row replaces it with that node,
+  several selected rows replace it with that set, and toggling a row's checkbox hides or shows the node's subtree.
+- `R16` `frame_selection` puts the camera in front of the selected node set's union world box or the selected
+  triangles' world box, and keeps it still on refusal.
 - `R17` A caller with no command layer composes steps: `kit::runOperations` applies an ordered list to one model,
   stops at the first refusal, and its message names the step that refused.
 - `R18` `simplify` reports a monotonic fraction in [0, 1] and stops early when the range's cancellation is
@@ -1014,6 +1119,13 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   and MeshStudio's `mesh` type registers no format with those suffixes; BrepStudio owns those formats.
 - `R23` MeshStudio's plugin and kit link no `vn::Brep`/`vn::BrepIO`, and its document/payload values carry only the
   mesh model (no topology-map sidecar, revision or element selection).
+- `R24` `select_all` / `invert_selection` / `clear_selection` act on the active domain's visible population, refuse
+  `NotApplicable` without a view or applicable population/selection, keep the active domain on clear, and leave the
+  document clean with no history entry (`meshstudio-workbench.md` F12).
+- `R25` `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`, `clear_selection`,
+  `delete_triangles`, `frame_selection`, `hide_selected` and `show_all` report `NotApplicable` with a detail before
+  the click when their live state is empty; hiding prunes hidden selection and the Structure checkboxes mirror
+  Hide/Show All and direct view calls (`meshstudio-workbench.md` F13, R21, R22).
 
 ### 5.3 Invariants
 
@@ -1023,9 +1135,10 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `N3` `NotApplicable` is not a failure: the CLI maps it to exit 3, distinct from success and failure.
 - `N4` Interactive sequences are the REPL (it re-resolves the current document per line); a standalone file action
   applies at most one operation to explicit files and never composes a session chain.
-- `N5` A dirty viewer document may still close: the product installs no close question and keeps no undo history, so
-  a refusing `canClose()` would trap the user (`../backlog/meshstudio.md` M5); its content can be written through the
-  shell's save/save-as formats or kept by an explicit export.
+- `N5` A dirty mesh document refuses silent close (`canClose() == false`); the product's installed close question
+  asks Save / Discard / Cancel (and the window close gate asks the same before quitting), while a headless host
+  answers cancel. Saving updates the dirty baseline; undo back to the saved content is clean; reload clears history
+  (`meshstudio-workbench.md` 2.4, F2, F3).
 - `N6` After simplification a mesh's texture coordinates and colours are its representative corner's: a cluster is
   a cell of space, not a place on the surface the mapping was authored for, so the mapping is not re-parameterised.
 - `N7` A smooth normal is derived from the triangles that exist after the last geometry change; a reduced mesh
@@ -1194,11 +1307,11 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert` refuses processing switches; `simplify` and `generate-normals` are separate actions that write their output | `meshstudio_cli_convert` (refusal cases), `meshstudio_cli_process_actions` |
 | T15 | Each action's usage/help names its own options: `convert` has format/encoding only, `simplify` adds ratio, `generate-normals` adds mode | `meshstudio_cli_convert_usage`, `meshstudio_cli_simplify_usage`, `meshstudio_cli_generate_normals_usage` |
-| T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the mesh type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
+| T16 | The Edit and View tabs exist after the shell's Render tab; Edit carries `Document` / `Select` / `Modify` / `Refine` / `Cleanup` groups, View carries `Panels` toggles plus `Navigate` and `Visibility` commands, every ribbon button has an icon, and the camera preference is the application's; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the mesh type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.EveryRibbonButtonCarriesAPicture`, `MeshStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and mirrors the view selection; the Triangles column fits its content while the node column takes the remaining width; the view's selection summary carries the selected-item state for the status bar | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioStructureTest.ThePanelTrianglesColumnFitsItsContent` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioTest.HidingANodeIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its node disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
-| T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
+| T20 | `frame_selection` refuses without a selection and frames a node's box or a triangle selection's world box | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox`, `MeshStudioWorkbenchTest.FrameSelectionFramesASelectedTriangleInWorldSpace`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
 | T21 | An operation applies the same algorithm its function runs, with its parameters settable | `MeshOperationsOperationTest.AnOperationRunsTheSameAlgorithmItsFunctionRuns`, `MeshOperationsOperationTest.ANormalsOperationKeepsItsSettingBetweenRuns` |
 | T22 | A set-taking operation keeps the references after the caller drops them | `MeshOperationsOperationTest.ADeleteOperationKeepsTheReferencesAfterTheCallerDropsThem` |
 | T23 | A chain applies in order, stops at the first refusal and names it; an empty list is an unchanged success | `MeshOperationsOperationTest.RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange`, `MeshOperationsOperationTest.RunOperationsStopsAtTheFirstRefusalAndNamesTheStep`, `MeshOperationsOperationTest.AnEmptyOperationListIsAnUnchangedSuccess` |
@@ -1216,10 +1329,14 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T35 | `MeshScene` builds one generic root from `sceneFromModel()`, maps leaves to `(node, entry)` placements, applies the neutral material, addresses node visibility/framing by model index and clears cleanly | `MeshSceneTest.BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel`, `MeshSceneTest.VisibilityAndFramingAddressModelNodesById` |
 | T36 | MeshStudio selection state has Node/Triangle exclusive domains, applies the shared selection modes with one change value, keeps `Remove` pure and keeps Node active for the triangle chord | `MeshSelectionTest.NodeAndTriangleDomainsStayExclusive`, `MeshSelectionTest.RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain` |
 | T37 | triangle selection/highlight and the structure panel's node selection/visibility mirror and keys 1-2 work without B-rep element domains | `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSelectionTest.*` |
-| T38 | `export --scope selected` writes only the selected node subtree or selected triangles and refuses an empty selection | `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle` |
+| T38 | `export --scope selected` writes every selected node subtree or the selected triangles and refuses an empty selection | `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle` |
 | T39 | `generate_normals` reports `changed == false` when smooth normals already match and leaves every mesh untouched on cancellation | `MeshOperationsTest.GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun`, `MeshOperationsContextTest.CancellingNormalsMidRunLeavesTheModelUntouched` |
 | T40 | the clustering resolution search clamps candidates into the legal grid cap instead of collapsing a huge target to resolution 2 | `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets` |
 | T41 | node vocabulary and one-payload door: the view's Node/Triangle domains/summary and structure-panel mirror, node selection/highlight and the single `MeshDocumentPayload` opener work without the retired payload types | `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSceneTest.*`, `MeshSelectionTest.*`, `MeshStudioTest.ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor` |
+| T42 | multi-node selection is an ordered set mirrored by the structure panel; frame, hide, merge and selected export act on every selected node; visibility/framing are headless modules | `MeshSelectionTest.NodesFormADeterministicSetWithTheSharedModes`, `MeshStudioStructureTest.ThePanelAndViewCarryAMultiNodeSelectionSet`, `MeshStudioStructureTest.FrameAndHideActOnEverySelectedNode`, `MeshStudioStructureTest.MergeCommandFlattensSeveralSelectedNodesIntoOne`, `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`, `MeshVisibilityTest.*`, `MeshFramingTest.*` |
+| T43 | node rename is a working-copy undoable edit preserving mesh identity, and the Properties panel dispatches it and restores on refusal | `MeshOperationsTest.RenameNodeChangesTheNodeNameAndReportsNoOpAndRefusal`, `MeshStudioWorkbenchTest.PropertiesPanelRenamesTheSelectedNodeThroughTheUndoableCommand` |
+| T44 | selection commands cover the visible active-domain population (nodes or triangles), exclude hidden subtrees, invert within it, clear while keeping the domain, bind `Ctrl+A`, and leave the document clean | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
+| T45 | selection/visibility/history-dependent commands grey out with their refusal before the click, re-ask on view selection/domain/visibility changes, and hiding prunes hidden selection while mirroring the Structure checkboxes | `MeshStudioWorkbenchTest.CommandsGreyOutWhenTheirSelectionVisibilityOrHistoryIsEmpty`, `MeshStudioWorkbenchTest.TheAvailabilityRefreshAnnouncesViewStateChanges`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
 
 ## 9. Status and Evolution
 
@@ -1227,10 +1344,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 `open_document` (the shell's flow over the registered formats), `simplify`, `generate_normals`, `export`
 and the standalone file actions (`convert`, `simplify`, `generate-normals`) all work. Processing commands act on the current document, announce a change once, and stay silent
-(no dirty flag) when nothing changed. The GUI has a product-owned Edit tab beside the shell's View tab for editing
-commands - including `reload_document` in its `Document` group - and the shell's Open/Save pages plus the product's
-Export page on the Backstage, and the console front end is installed as `meshstudio-cli`. The camera's metaphor is not here: the shell states it as an
-application preference (`graphics-navigation.md` 2.13).
+(no dirty flag) when nothing changed. The GUI has product-owned Edit (`Document`: Undo/Redo/Reload; `Select`: Select
+All/Invert/Clear; `Modify`: Delete Triangles/Merge Nodes; `Refine`: Simplify/Generate Normals; `Cleanup`: Weld
+Vertices/Compact Vertices/Flip Normals) and View (`Panels` toggles; `Navigate`: Frame; `Visibility`: Hide/Show All)
+tabs beside the shell's Render tab, and the shell's Open/Save pages plus the product's `Export…` page on the
+Backstage, and the console front end is installed as `meshstudio-cli`. The
+camera's metaphor is not here: the shell states it as an application preference (`graphics-navigation.md` 2.13).
 The standalone file actions are not `CommandManager` commands: `convert` changes format/encoding only, and
 `simplify`/`generate-normals` each apply one operation before the host exists; the kit honours
 progress/cancellation when a caller supplies a range. A C++ consumer composes longer sequences through
@@ -1238,11 +1357,22 @@ progress/cancellation when a caller supplies a range. A C++ consumer composes lo
 The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `MeshDocument` is the plugin's own
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
 compiled image. The GUI reads the model's
-structure: a Structure panel lists the current document's nodes with per-node visibility, the selection-domain
-mirror only, shows the model's size, and selection is view state addressed by model index
-(§2.12, §2.13); the shared status mode button/menu and selection summary present domain and selection state;
-`frame_selection` aims the camera at the selected node. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
-node subtrees; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
+structure: a Structure panel lists the current document's nodes with per-node visibility, an extended multi-row
+selection mirror and the model's size; selection is an ordered model-node set plus a triangle set held as view state
+and addressed by model indices (`MeshSelection`, `MeshVisibility`, `MeshFraming`; §2.12, §2.13). The shared status
+mode button/menu and selection summary present domain and selection state; `frame_selection` aims the camera at the
+selected nodes' union or the triangle selection, `hide_selected` hides every selected node, `Escape` clears a
+non-empty selection, and `select_all` / `invert_selection` / `clear_selection` (plus `Ctrl+A`) shape the visible
+active-domain selection. Hiding a node prunes hidden selection and fires `visibilityChanged` so the Structure
+checkboxes follow every visibility path; selection/visibility/history-dependent commands override `availability()` and
+the plugin's `MeshAvailabilityRefresh` re-asks the ribbon's bound items on view state changes, greying actionless
+buttons with their reason before the click. The Structure, Information and Properties panels share
+`MeshPanelStyle.hpp`; the Properties panel presents the selection through the headless `MeshProperties` snapshot as a
+scrollable sheet (returning to the top on selection change and explaining an empty document) and renames a single
+selected node through the undoable `rename_node` command (`MeshStudioWorkbenchTest.*`). The Edit tab
+also selects and deletes triangles (Ctrl+click) and merges selected node subtrees; both operations rewrite the
+model's own arrays through the working-copy protocol and are specified in `meshstudio-editing.md` and
+`meshstudio-workbench.md`. The ribbon reaches every declared parameter through the framework's
 generated form (§2.14), so a GUI run and a CLI run send the same values. Progress and cancellation are the
 `vn::progress::ProgressRange` seam (§2.16, F15), landed with `simplify` as the reference implementation: the command
 is `LongRunning`, hops to a worker, hands the worker stage's range to the kit and maps a stop request it reads back
@@ -1257,10 +1387,12 @@ B-rep module; STEP/IGES/BREP opening, saving and B-rep display belong to BrepStu
 `ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
 The product plugin is layered by subject (`2.22`): `MeshDocument`/`MeshRead`/`MeshDocumentOpeners.hpp` own data and
-one document door, `MeshSelection` owns all headless selection state and domain rules, `MeshScene`/`MeshHighlight`
-own scene building and highlight resources, `MeshPickTool` owns click/key routing, and `MeshRenderView` only wires
-the render control, its `SelectionDomains` option table and public signals; `MeshCommandSupport.hpp` gives commands
-one target/refusal/commit vocabulary.
+one document door, `MeshSelection`/`MeshVisibility`/`MeshFraming`/`MeshProperties` own the headless view-state and
+property rules, `MeshScene`/`MeshHighlight` own scene building and highlight resources, `MeshPickTool` owns
+click/key routing, and `MeshRenderView` only wires the render control, its `SelectionDomains` option table and
+public signals; `MeshCommandSupport.hpp` gives commands one target/refusal/commit vocabulary. The Properties panel's
+name editor dispatches `rename_node` through the application's command manager, so the panel has no write path of
+its own.
 
 ### 9.2 Known gaps
 
@@ -1274,15 +1406,17 @@ one target/refusal/commit vocabulary.
   M4).
 - Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
 - `export` writes a new file and does not update the document's source; its optional `scope` parameter defaults to
-  `all`, so existing invocations are unchanged. The shell's `save_document` /
-  `save_document_as` write through the registered formats and record the source. There is no undo and no close
-  question yet, so a dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5). The workbench
-  decision (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of
-  shallow models in `MeshDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
-  command replaces entries instead of mutating a mesh a snapshot shares.
-- Element editing is in place: triangle selection/deletion and node merging are specified in
-  `meshstudio-editing.md`; undo and a close question are still `M5`, so an edit is not undoable yet and a dirty
-  document still closes freely (`N5`).
+  `all`, so existing invocations are unchanged. The shell's `save_document` / `save_document_as` write through the
+  registered formats and record the source. Edit safety is in place (`meshstudio-workbench.md`): `MeshDocument` owns
+  a bounded shallow-snapshot undo/redo history and a saved baseline, commands edit an isolated working copy and commit
+  against the document revision, a dirty document refuses silent close through the product's shared Save/Discard/Cancel
+  question and quit gate, and `reload_document` clears the history into a new clean baseline. Reload itself is still
+  unconfirmed and not undoable (workbench P5).
+- Element editing is in place: triangle selection/deletion, multi-node selection, selection commands and node
+  merging are specified in `meshstudio-editing.md` and `meshstudio-workbench.md`; every content edit (including
+  cleanup and `rename_node`) commits through the working-copy protocol with `CommandFlags::Undoable`. The Properties
+  panel, node rename and selection commands are implemented; box selection, grow/shrink selection, transform editing
+  (`M15`) and material editing (`M23`) remain open.
 - Reload from the document's source is implemented (`meshstudio-reload.md`): a format-opened document records
   `DocumentSource{u8"file", <path>}` (recorded by the framework), `reload_document` resolves the readable format
   through the document source and re-reads it through the same `read` the open flow uses, and an in-memory payload
@@ -1352,6 +1486,13 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
 
 - MeshStudio standalone file actions (2026-12-27, `ADR-2026-12-27-convert-is-format-conversion-not-processing.md`, `MESHSTUDIO_KIT_ABI_VERSION` 7u): `convert` is format/encoding conversion only; `simplify` and `generate-normals` are separate CLI file actions, `MeshFileOptions` replaces `ConvertOptions`, and `simplifyFile()` / `generateNormalsFile()` own the load -> one operation -> export orchestration.
 
+- Workbench availability/visibility polish (2026-12-30): `MeshRenderView` gained `hasVisiblePopulation()`,
+  `hasHiddenNodes()` and `visibilityChanged`, hiding prunes hidden selection and fires the signal, the Structure
+  panel mirrors visibility, the ten selection/visibility/history commands override `availability()`,
+  `MeshAvailabilityRefresh.hpp` announces view state changes to the command manager, and the Properties panel drops
+  its clear button, resets scroll on selection change, separates entry blocks and explains an empty document. These
+  are additive; `MESHSTUDIO_KIT_ABI_VERSION` stays 7.
+
 ## 10. References
 
 - Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/` including `cli/CliActions.*`, `plugins/meshstudio/`).
@@ -1362,11 +1503,16 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
 - Backstage contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`.
 - Algorithm kit and commands: `src/apps/meshstudio/kit/sdk/meshstudio/kit/Operation.hpp`,
   `.../Operations.hpp`, `.../SimplifyOperation.hpp`, `.../GenerateNormalsOperation.hpp`,
-  `.../DeleteTrianglesOperation.hpp`, `.../MergeOperation.hpp`, `src/apps/meshstudio/kit/src/`,
-  `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
-- Workbench: `src/apps/meshstudio/plugins/meshstudio/src/MeshStructurePanel.hpp`, `MeshRenderView.hpp`,
-  `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
-  and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
+  `.../DeleteTrianglesOperation.hpp`, `.../MergeOperation.hpp`, `.../WeldVerticesOperation.hpp`,
+  `.../CompactVerticesOperation.hpp`, `.../FlipNormalsOperation.hpp`, `.../RenameNodeOperation.hpp`,
+  `src/apps/meshstudio/kit/src/`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
+- Workbench and view state: `src/apps/meshstudio/plugins/meshstudio/src/MeshStructurePanel.hpp`,
+  `MeshRenderView.hpp`, `MeshSelection.hpp`, `MeshVisibility.hpp`, `MeshFraming.hpp`, `MeshProperties.hpp`,
+  `MeshPanelStyle.hpp`, `MeshInfoPanel.hpp`, `MeshPropertiesPanel.hpp`, `MeshAvailabilityRefresh.hpp`,
+  `commands/FrameSelectionCommand.cpp`, `commands/RenameNodeCommand.cpp`,
+  `commands/SelectAllCommand.cpp`, `commands/InvertSelectionCommand.cpp`, `commands/ClearSelectionCommand.cpp`;
+  the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`) and the framing rule is
+  `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
 - Selected export subset: `src/base/models/sdk/vine/models/ModelSubset.hpp`; design in `models-subset.md`.
 - Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
@@ -1377,13 +1523,16 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `.ai/decisions/ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`,
   `.ai/decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.
+- Workbench mechanisms: `meshstudio-workbench.md` (working-copy edit/commit, undo/redo history and baseline,
+  close/quit question, ribbon tabs and view/selection commands, live command availability, shared panel style).
 - Editing design: `meshstudio-editing.md`; decision
   `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
 - Operation objects: `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
 - Progress and cancellation: `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md`.
 - Mesh document vocabulary and one payload: `../decisions/ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`.
 - Strict operation result and atomic cancellation: `../decisions/ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`.
-- Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification, undo
-  and a refusing close).
+- Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification, derived
+  adjacency, weld/compact vertices, append, stable element ids, transform/section, multi-node selection and reload
+  confirmation).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node
   table and the box framing).

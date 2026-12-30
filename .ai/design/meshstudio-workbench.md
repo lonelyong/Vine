@@ -1,0 +1,711 @@
+# Mesh Studio — the workbench framework: edit transactions, history and view actions
+
+> **Status**: current
+> **Last verified**: 2026-12-30
+> **Scope**: the product mechanisms that make MeshStudio safe and predictable to edit: the working-copy edit request and
+> revision-checked commit, the document-owned undo/redo history and dirty baseline, the close/quit question wiring,
+> the View tab's panel toggles and view-only commands, the multi-node selection set and its select-all / invert /
+> clear commands, the export visible scope, the workbench operations built on that protocol (weld, compact vertices,
+> flip normals, node rename), the shared panel presentation style, and the Properties panel over a headless property
+> snapshot with an inline node-name editor. It excludes box selection, transform and material editing and B-rep
+> features.
+> **Sources**: `MeshDocument.hpp`, `MeshCommandSupport.hpp`, `MeshRenderView.hpp`, `MeshSelection.hpp`,
+> `MeshVisibility.hpp`, `MeshFraming.hpp`, `MeshProperties.hpp`, `MeshPanelStyle.hpp`, `MeshPropertiesPanel.hpp`,
+> `MeshStructurePanel.hpp`, `MeshStudioRibbon.cpp`, `MeshStudioPlugin.cpp`, `MeshAvailabilityRefresh.hpp`,
+> `MeshCloseQuestion.cpp`, `GenerateNormals.cpp`, `RenameNode.cpp`, `tests/test_gui/MeshStudioWorkbenchTest.cpp`,
+> `tests/test_gui/MeshStudioStructureTest.cpp`, `tests/test_gui/MeshSelectionTest.cpp`, `tests/test_gui/MeshVisibilityTest.cpp`,
+> `tests/test_gui/MeshFramingTest.cpp`, `tests/test_gui/MeshStudioRibbonTest.cpp`,
+> `tests/test_meshstudio/MeshOperationsTest.cpp`.
+> **Backlog**: `../backlog/meshstudio.md` (`M4`, `M10`, `M12`, `M13`, `M15`, `M16`, `M19`, `M22`).
+
+## 1. Overview
+
+### 1.1 Problem and background
+
+MeshStudio already had document commands that transformed the open model in place (`simplify`,
+`generate_normals`, `delete_triangles`, `merge`), but the session around them was missing: no undo, no dirty-close
+question, no way to reopen a closed dock panel, and no view command to frame a triangle selection. Commands also
+mutated the live document model directly from their bodies (even on a worker for `simplify`), so cancellation,
+concurrency and history all depended on every algorithm voluntarily leaving the model untouched.
+
+The workbench direction (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`) already settled the
+vocabulary: a document owns its content, selection and visibility are view state, and undo belongs to the document.
+This page states the mechanisms that make that direction real before adding more algorithms.
+
+### 1.2 Goals
+
+- Every edit command computes on an isolated working copy and commits through one revision-checked door.
+- The document owns bounded undo/redo history and derives dirty from a saved baseline instead of a sticky flag.
+- Saving updates the baseline; reload/adoption clears history; undo back to the baseline is clean again.
+- A dirty document refuses silent close, and the product asks save / discard / cancel through the shared
+  `ProductSession` question; quitting asks the same question through the window close gate.
+- The View tab and its panel toggles give every view action and closed panel a way back; view and selection commands
+  never dirty the document.
+- Framing, clearing, selecting all, inverting and clearing selection work for both node and triangle selections over
+  the effectively visible population, and all panels present the document's data through one palette-driven style.
+- Selection-, visibility- and history-dependent command items reflect the live view and document before the click:
+  actionless commands grey out with their reason instead of failing after the click.
+
+### 1.3 Non-goals
+
+- No repair algorithms or transforms in this round; only the three structural cleanup operations (weld, compact,
+  flip normals), which exercise the edit protocol end to end. Hole filling, degenerate cleanup and transforms are
+  later features.
+- No box/rubber-band selection or grow/shrink selection; the explicit selection commands (select all, invert, clear)
+  are in place and multi-node selection is a set reachable from the structure panel and the view API. No transform or
+  material editing.
+- No reload confirmation or undoable reload; reload clears history and establishes a new baseline.
+- No change to the mesh-only product boundary (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
+
+### 1.4 One-paragraph conclusion
+
+An edit is a working copy taken with its document revision (`beginEdit()`), transformed by a kit operation, and
+installed only by `commitEdit()` when the revision still matches; the document then pushes its previous shallow
+snapshot on a bounded undo stack, derives dirty against the saved baseline and announces `changed` once. Close and
+quit ask the product's `CloseQuestion`, view-only commands (frame node/triangles, hide selected, show all, panel
+toggles) live in a View tab, and selection commands (select all, invert, clear) shape the working set in the active
+domain without touching the document. Hiding a node prunes it (and any selected triangle no visible node draws) from
+the selection and announces `visibilityChanged`, so the Structure checkboxes mirror every visibility path; the same
+view signals drive live command availability, greying ribbon items whose selection, visibility or history is empty.
+
+## 2. Design Points
+
+### 2.1 One edit door: working copy and revision-checked commit
+
+- **What**: `MeshDocument::beginEdit()` returns an `EditRequest { model, revision }`. `model` is a structure copy of
+  the current content sharing mesh and material objects; the command applies a kit operation to it and hands it back
+  through `commitEdit(request, edited)`. The commit is accepted only while `request.revision == revision()`; a stale
+  request returns false and leaves content, history, dirty and revision unchanged. An accepted commit replaces the
+  model, increments the revision and runs the document's normal history and broadcast path.
+- **Why**: `G1`, `G2`, `G4` - the command cannot forget to snapshot, cannot half-install a failed or cancelled run, and
+  cannot overwrite newer work; the document is the one owner of content, revision, history and dirty. `G10` - the copy
+  is O(#nodes + #entries) because meshes and materials are shared.
+- **Boundary**: the copy is shallow, so the operation contract is replace-only: an operation replaces entries or
+  creates a new mesh, never writes through a mesh object an older snapshot shares. `generateNormals` smooth mode
+  therefore copies the mesh around the new normal channel (`meshWithNormals()`) instead of calling `setNormals()` on
+  the shared object.
+
+### 2.2 The document owns bounded history and derives dirty from a baseline
+
+- **What**: `MeshDocument` keeps a current snapshot (structure copy), a baseline snapshot (the content a save would
+  write), a bounded undo stack (`kMaxHistoryDepth = 64`) and a redo stack. `commitChange()` pushes the previous
+  current snapshot on undo, trims the oldest beyond the bound, clears redo, advances the revision and snapshots the
+  new content; `undo()`/`redo()` move snapshots across the stacks, advance the revision and announce once. After every
+  transition dirty is `!sameStructure(model, baseline)`; `markSaved()` replaces the baseline; `adoptSourceModel()`
+  clears both stacks and makes the adopted content the new baseline.
+- **Why**: `G4`, `G11` - undo back to what was saved is clean and undoing past it is dirty again, with no sticky flag
+  that drifts. `G14` - a snapshot is structure-only (nodes/entries shared with meshes), so a click-sized edit pays
+  O(#entries), not O(vertices). `G2` - history travels with the document that is restored, not with the framework.
+- **Boundary**: equality compares structure and mesh/material identities, not mesh bytes; an operation that mutates a
+  shared mesh in place would therefore also corrupt the baseline and older snapshots. This is why the replace-only
+  rule is a hard contract and the smooth-normal path is pinned by a kit test. A direct `commitChange()` outside
+  `commitEdit()` remains available for tests and direct holders but follows the same replace-only rule.
+
+### 2.3 One result mapping for every edit command
+
+- **What**: `commitMeshEdit(document, request, result[, after])` in `commands/MeshCommandSupport.hpp` maps
+  `OperationResult` to the command answer: `ok == false` -> `Failed`, `changed == false` -> `Success` with the kit's
+  message (no dirty, no history), changed -> commit the working copy (stale -> `Failed` with one sentence) -> optional
+  post-commit action. Every edit command (`simplify`, `generate_normals`, `delete_triangles`, `merge`, the cleanup
+  operations and `rename_node`) takes a working copy, runs its kit operation on it, and commits through this helper;
+  all declare `CommandFlags::Undoable`.
+- **What (worker path)**: a `LongRunning` edit (`simplify`) captures the working copy on the application thread, runs
+  the kit on the worker without touching the document, resumes on the application thread, checks cancellation, and
+  commits the copy inside the install stage.
+- **Why**: `G1`, `G5` - the answer, commit and announcement rule has one home; commands contain only declaration,
+  parameters and the kit call. `G10`, `G11` - cancellation is simply dropping the working copy, and a background edit
+  cannot mutate a document the user is looking at.
+- **Boundary**: a no-op does not commit and leaves the document clean; the stale refusal is one product sentence
+  shared through `staleMeshEditRefusal()`.
+
+### 2.4 Close and quit ask through the shared ProductSession question
+
+- **What**: `MeshDocument` inherits the base `Document::canClose()` (`!isDirty()`), so a dirty document refuses a
+  silent close. `MeshCloseQuestion` supplies the product's translated wording and builds one `vn::apps::CloseQuestion`
+  over `makeCloseQuestion()`; the plugin registers it with `DocumentManager::setCloseQuestion()` in a widget host and
+  installs the window close gate with `askToQuit()` so the last window's close asks about dirty documents and busy
+  commands first. Unload clears both callbacks.
+- **Why**: `G2`, `G6`, `G7` - the framework owns the close order (gate, `canClose()`, question, re-asked gate), the
+  shared policy owns Save/Discard/Cancel and the save-as flow, and the product owns only wording and installation.
+  `G4` - a headless host cannot ask, so the question answers cancel and the document stays open rather than being
+  discarded silently.
+- **Boundary**: reload is not yet prompted; it remains a deliberate reset that clears the history. The question does
+  not replace `canClose()`: a document that can silently close (clean) is never asked.
+
+### 2.5 View actions are view state on their own tab
+
+- **What**: `installMeshStudioRibbon()` adds an Edit tab and a View tab after the shell's Render tab. The Edit tab
+  groups by task, left to right: `Document` (Undo, Redo, a divider, Reload), `Select` (Select All, Invert, Clear),
+  `Modify` (Delete Triangles, Merge Nodes), `Refine` (Simplify, Generate Normals) and `Cleanup` (Weld Vertices,
+  Compact Vertices, Flip Normals). The View tab's `Panels` group holds one `DockPanelToggles` per docked product
+  panel (Structure on the left; Information and Properties on the right, each with an icon from `MeshPanelIcons.hpp`);
+  its `Navigate` group holds `frame_selection` and its `Visibility` group holds `hide_selected` and `show_all`
+  (framing and visibility are separate concerns). Every ribbon button carries an icon from `res/icons/`.
+  The node selection is a set: `MeshRenderView::frameSelection()` frames the union of every selected node's world box
+  or, when no node is selected, the world-space box of the selected triangles (applying every node placement's
+  transform); `hide_selected` hides every selected node; `Escape` clears a non-empty selection without changing the
+  active domain; `showAll()` clears the hidden set and restores every scene node. `select_all` replaces the active
+  domain's selection with the effectively visible population (every visible node, or every triangle of the entries
+  drawn by visible nodes); `invert_selection` replaces it with that population's complement; `clear_selection` clears
+  both node and triangle selections and keeps the active domain. `Ctrl+A` in the view selects all visible elements of
+  the active domain. Node visibility is the headless `MeshVisibility` state, the selection frame box is computed by
+  the headless `MeshFraming` helper, and the available/selected population is derived by the view from those tables.
+  Hiding a node prunes selected nodes that are no longer effectively visible and selected triangles whose entry no
+  visible node draws (`SelectionMode::Remove`, so the active domain stays unchanged) and then fires
+  `visibilityChanged`; `showAll()` fires it when it clears a non-empty hidden set. The Structure panel listens to that
+  signal, so a Hide/Show All command or a direct view call wakes its checkboxes even when the user did not click that
+  row. All these commands declare no `Undoable` flag and never dirty the document.
+- **Why**: `G6`, `G12` - editing commands, selection commands and view concerns are separated by tab and task group,
+  and an action that only changes what is looked at cannot enter the undo stack (`G13`, `G14`). `G11` - a closed
+  dock panel is always recoverable through the toggle, a triangle selection can be framed directly instead of
+  through the node that owns it, and selection commands make the working set reachable without picking every row.
+- **Boundary**: the shell's Render tab still owns shading and render switches; the camera metaphor remains an
+  application preference. The View tab is built even when no dock panel was docked (the view command group remains)
+  and a tab/group whose commands are all hidden is omitted (except the panel toggles, which belong to the panels, not
+  to the command policy).
+
+### 2.6 View state lives in headless subject modules, not in the render view
+
+- **What**: every headless fact the view presents has one owner: `MeshSelection` holds the ordered node and triangle
+  sets plus the active domain, `MeshVisibility` holds the hidden node set and walks effective visibility over a
+  `Model`, `MeshFraming::selectionFrameBox()` computes the world box of a selection from the model, built scene and
+  selection, and `MeshProperties::describeSelection()` extracts the selection/view snapshot for the Properties panel.
+  `MeshRenderView` keeps only render-control wiring, camera/framing requests, picking and its public signals.
+- **Why**: `G1`, `G5`, `G11`, `G12` - one owner per state means a multi-node selection or visibility rule changes in
+  one header and is testable without a camera or render backend; the view stays a thin adapter and commands/panels
+  never hold a second copy of selection, visibility or property facts. `G13` - these are view-derived facts, not
+  model content; the document stays clean.
+- **Boundary**: `MeshSelection` and `MeshVisibility` know model indices and `models::Model` only (no Qt, no graphics
+  scene), `MeshFraming` reads the built `MeshScene` tables but no camera or render control, and none of them writes a
+  document or scene node. The document keeps content only (`N4`).
+
+### 2.7 Panels share one presentation style and follow the lazily built view
+
+- **What**: `MeshPanelStyle.hpp` holds the one set of panel presentation helpers (panel margins, bold section
+  labels, muted captions, selectable wrapping values, subtle dividers). `MeshInfoPanel` renders `Document` and
+  `Geometry` sections with the title as the heading and right-aligned counts; `MeshStructurePanel` expands its node
+  tree on rebuild, aligns triangle counts right, shows the size readout as a caption/value footer and mirrors the
+  view's `visibilityChanged` signal into its checkboxes (a child under a hidden parent keeps its own flag, `N8`);
+  `MeshPropertiesPanel` is a scrollable sheet with a `Selection` header, an inline `Name` editor for a single node
+  (no clear affordance, because an empty name is not a rename), a monospaced 4x4 `Transform` grid and `Entries` blocks
+  (mesh, material, counts, channel facts, divider-separated) or a per-node summary for several nodes; it returns to
+  the top when the selection identity changes and explains an empty document instead of showing a blank sheet.
+  Structure docks left; Information and Properties dock right. Both interactive panels subscribe to
+  `CentralDocumentHost::currentViewChanged` beside the document-manager change (connecting once the window has adopted
+  its host, which happens with the first shown document), so a view built lazily after its document becomes current
+  still binds its selection/visibility signals.
+- **Why**: `G1`, `G6`, `G12` - one presentation vocabulary keeps the three panels reading as one family and keeps
+  them usable in a narrow dock; `G11` - a scrollable properties sheet does not clip long entry lists or keep an old
+  scroll offset across a selection change, and a lazily built view never leaves the panels showing stale selection or
+  unchecked rows.
+- **Boundary**: panels still own no selection, visibility or document state; they render the headless snapshots
+  (`MeshProperties`, `MeshVisibility`, the model and the view) and never write the document. Dock extents stay the
+  docking library's (`appfw-dock-panels.md` 2.10).
+
+### 2.8 Ribbon items ask live command availability before the click
+
+- **What**: commands whose action depends on live state override `Command::availability()`: `undo_edit`,
+  `redo_edit`, `reload_document`, `select_all`, `invert_selection`, `clear_selection`, `delete_triangles`,
+  `frame_selection`, `hide_selected` and `show_all` return `NotApplicable` with the same sentence their body uses when
+  the history, source, selection or visible population is empty (`show_all` also refuses in its body when nothing is
+  hidden). `MeshRenderView::hasVisiblePopulation()` and `hasHiddenNodes()` expose the two cheap predicates the
+  overrides read without building a triangle list. `MeshAvailabilityRefresh` (owned by the plugin beside the panels)
+  binds the central document host's current mesh view and announces `CommandManager::notifyAvailabilityChanged()`
+  when its selection, active selection domain or visibility changes, or when
+  `CentralDocumentHost::currentViewChanged` installs/switches a view; the plugin resolves the host from the window or
+  the `GuiApplication` central host (the window adopts its host only on the first shown document), re-creates the
+  helper on load and tears it down on unload. Bound ribbon buttons re-ask through the framework and grey with the
+  reason appended to their tooltip; no polling and no widget-held shadow state, and a greyed item visibly dims both
+  icon and label (the vector icon engine fades `QIcon::Disabled` and `RibbonButton` restores the application disabled
+  text colour after the ribbon stylesheet).
+- **Why**: `G4`, `G6`, `G11` - an item that looks runnable but always refuses wastes a click and hides the reason;
+  the framework's own signed availability channel (`appfw-app-hosts.md` R24) already carries the query and the
+  refresh, so the product states only which live facts each command reads. `G1` - the predicate and the refusal share
+  one home (the view helpers and the same translated detail); a greyed item and a dispatch refusal cannot disagree.
+- **Boundary**: `availability()` only reads state and never mutates; direct programmatic calls still get the body's
+  refusal when they skip the item query (the status is the same `NotApplicable`). Parameterized commands such as
+  `merge` (`--scope model` can run without a view) keep their scope-dependent guards in the body; only the fixed
+  ribbon verbs join the dynamic check.
+
+## 3. Features
+
+### 3.1 Feature Index
+
+| # | Feature | Behaviour | Status |
+|---|---|---|---|
+| F1 | Edit request and revision commit | Commands edit an isolated working copy and commit only against the matching document revision; stale requests are refused | in place |
+| F2 | Document undo/redo and dirty baseline | Bounded shallow-snapshot history; undo/redo announce once, revert/raise dirty against the saved baseline, and clear on reload | in place |
+| F3 | Dirty close and quit question | Dirty documents refuse silent close; widget hosts ask save/discard/cancel for close and quit | in place |
+| F4 | Selection framing and view commands | Frame the selected node set or triangle set in world space, Escape clears selection, hide all selected nodes and show all | in place |
+| F5 | Ribbon tabs, task groups and panel toggles | Product Edit tab grouped Document/Select/Modify/Refine/Cleanup and View tab with Panels/Navigate/Visibility toggles and commands, every button carrying a product icon | in place |
+| F6 | Weld vertices | `weld_vertices [--tolerance]` merges near-coincident vertices per entry, preserving UV/colour seams and re-authoring smooth normals | in place |
+| F7 | Compact vertices | `compact_vertices` drops unreferenced vertices of indexed triangle/quad/mixed entries and remaps indices | in place |
+| F8 | Flip normals | `flip_normals` reverses every face's winding and negates the normal channel | in place |
+| F9 | Export visible scope | `export ... --scope visible` writes the nodes no view-hidden ancestor hides; needs a view and visible geometry | in place |
+| F10 | Properties panel | scrollable dock panel with shared section style showing the selection set, single-node name editor/transform grid/entries or a per-node multi-node summary, and each entry's mesh/material/counts/channels | in place |
+| F11 | Node rename | `kit::renameNode` / `rename_node`, an undoable node-structure edit, edited from the Properties panel and callable from the console | in place |
+| F12 | Selection commands | `select_all` / `invert_selection` / `clear_selection` act on the active domain's effectively visible population; `Ctrl+A` selects all visible; view state only | in place |
+| F13 | Live command availability | selection/visibility/history-dependent ribbon commands grey out with their refusal reason before the click; the ribbon re-asks when the view's selection, domain, visibility or current view changes | in place |
+
+### 3.2 F1 Edit request and revision commit
+
+- **Behaviour**: `beginEdit()` returns a working copy with the current revision; `commitEdit()` installs it only when
+  the revision still matches, otherwise it returns false and changes nothing. Commands run kit operations on the copy
+  and map results through `commitMeshEdit()`; a cancelled or refused run drops the copy.
+- **Constraints**: `C1`, `C2`, `C3`.
+- **Requirements**: `R1`, `R2`, `R3`.
+- **Acceptance**: `T1`, `T2`, `T3`.
+
+### 3.3 F2 Document undo/redo and dirty baseline
+
+- **Behaviour**: every accepted edit pushes the previous snapshot on a bounded undo stack (64), clears redo and
+  advances the revision; `undo_edit`/`redo_edit` restore snapshots and announce once; dirty follows equality with the
+  saved baseline; `markSaved()` updates the baseline; `adoptSourceModel()` clears history and sets the new baseline.
+- **Constraints**: `C4`, `C5`, `C6`.
+- **Requirements**: `R4`, `R5`, `R6`.
+- **Acceptance**: `T4`, `T5`, `T6`, `T7`.
+
+### 3.4 F3 Dirty close and quit question
+
+- **Behaviour**: a dirty `MeshDocument` reports `canClose() == false`; the plugin installs `MeshCloseQuestion` on the
+  document manager and a window close gate asking `askToQuit()`; an unattended ask answers cancel; unload clears the
+  callbacks.
+- **Constraints**: `C7`.
+- **Requirements**: `R7`, `R8`.
+- **Acceptance**: `T8`, `T9`.
+
+### 3.5 F4 Selection framing and view commands
+
+- **Behaviour**: `frame_selection` frames the union of the selected node set's world boxes, or with no node selected
+  the union world box of the selected triangles; it refuses with `NotApplicable` when nothing is selected or the
+  selection names no valid geometry. `Escape` clears a non-empty node or triangle selection and keeps the active
+  domain. `hide_selected` hides every selected node; hiding prunes every selected node that is no longer effectively
+  visible and every selected triangle whose entry no visible node draws, keeping the active domain, and fires
+  `visibilityChanged`; `show_all` clears a non-empty hidden set, restores every scene node and fires the same signal.
+  The Structure panel mirrors those own flags into its checkboxes. None of them dirties the document.
+- **Constraints**: `C8`, `C9`, `C18`.
+- **Requirements**: `R9`, `R10`, `R11`, `R22`.
+- **Acceptance**: `T10`, `T11`, `T12`, `T13`, `T25`.
+
+### 3.6 F5 Ribbon tabs, task groups and panel toggles
+
+- **Behaviour**: the ribbon installer adds the Edit tab and the View tab after the shell's Render tab. Edit tab groups
+  by task, left to right: `Document` (Undo, Redo, divider, Reload), `Select` (Select All, Invert, Clear), `Modify`
+  (Delete Triangles, Merge Nodes), `Refine` (Simplify, Generate Normals) and `Cleanup` (Weld Vertices, Compact
+  Vertices, Flip Normals). View tab groups: `Panels` (one toggle per docked panel, Structure/Information/Properties),
+  `Navigate` (Frame) and `Visibility` (Hide, Show All). Every ribbon button carries a product icon from
+  `res/icons/`; the Backstage Export entry reads `Export…`. Commands hidden by the product policy get no button; empty
+  groups and tabs are omitted; panel toggles follow panel on-screen state. Structure docks left (navigation) and
+  Information and Properties dock right (readout and properties).
+- **Constraints**: `C10`.
+- **Requirements**: `R12`, `R13`.
+- **Acceptance**: `T14`, `T15`.
+
+### 3.7 F6-F8 Cleanup operations
+
+- **Behaviour**: `kit::weldVertices`, `kit::compactVertices` and `kit::flipNormals` transform one working copy each
+  and are exposed as `weld_vertices` (with `--tolerance`, default 0.0001, non-negative), `compact_vertices` and
+  `flip_normals`; all three declare `CommandFlags::Undoable`. Weld merges vertices within tolerance only when their
+  texture coordinates and colours agree, drops collapsed faces and refuses a tolerance that would remove every face;
+  compact preserves the triangle/quad/mixed face layout and channels; flip reverses each face's corner order and
+  negates valid normals. Each is also an `Operation` subclass (`WeldVerticesOperation`, `CompactVerticesOperation`,
+  `FlipNormalsOperation`).
+- **Constraints**: `C11`, `C12`.
+- **Requirements**: `R14`, `R15`, `R16`.
+- **Acceptance**: `T17`, `T18`, `T19`.
+
+### 3.8 F9 Export visible scope
+
+- **Behaviour**: `export --scope visible` builds a temporary model from the entries of every effectively visible node
+  (`MeshRenderView::visibleNodes()`: hidden nodes hide their whole subtree), writes it through the same exporter and
+  never changes the document. Without a view it answers `NotApplicable`; with nothing visible it answers
+  `NotApplicable` with a reason.
+- **Constraints**: `C13`.
+- **Requirements**: `R17`.
+- **Acceptance**: `T20`.
+
+### 3.9 F10 Properties panel
+
+- **Behaviour**: `MeshPropertiesPanel` is a right-docked panel (id `meshstudio.dock.properties`, icon
+  `kPropertiesPanelIcon`, toggle in the View tab's `Panels` group) that mirrors the current selection through a
+  headless `MeshPropertiesView` (`describeSelection()` in `MeshProperties.hpp`). Its scrollable sheet starts with a
+  `Selection` header and, for a single selected node, an editable `Name` field (Escape restores the shown name; no
+  clear button because an empty name is rejected), a monospaced 4x4 `Transform` grid, and an `Entries` section with
+  one divider-separated block per entry: mesh name, material name or `(no material)`, vertex/triangle counts, and
+  channel facts for normals, UVs and colours. For several selected nodes it shows the count and one
+  name/entry/triangle summary per node without the single-node editor; for a triangle selection it shows the
+  selection summary and asks the user to select a node for details; otherwise (including no document) it shows the
+  empty prompt, which names opening a mesh document when there is none. The sheet returns to the top when the
+  selection identity changes and keeps its scroll offset across a content refresh of the same selection. It follows
+  document changes, the host's current-view change and view selection signals, and owns no selection or document state.
+- **Constraints**: `C14`.
+- **Requirements**: `R18`.
+- **Acceptance**: `T21`.
+
+### 3.10 F11 Node rename
+
+- **Behaviour**: `kit::renameNode(model, node, name)` copies the node array, sets the node's name and replaces the
+  array, keeping meshes and materials shared; it refuses an out-of-range index and reports `changed == false` when the
+  name already matches. `RenameNodeOperation` wraps it as a configured operation. `rename_node` takes required
+  parameters `node` (non-negative int) and `name` (non-empty string), edits a working copy through `beginEdit()` /
+  `commitMeshEdit()` and declares `CommandFlags::Undoable`; it is not placed on the ribbon. The Properties panel's
+  `Name` field dispatches `rename_node` synchronously through the application's command manager when editing finishes,
+  trims the typed text, ignores an empty or unchanged name, and restores the field from the document when the command
+  refuses. Undo restores the old node name and dirty state.
+- **Constraints**: `C15`.
+- **Requirements**: `R19`.
+- **Acceptance**: `T22`.
+
+### 3.11 F12 Selection commands
+
+- **Behaviour**: `select_all`, `invert_selection` and `clear_selection` declare the mesh document type and
+  `needs_view` and never declare `Undoable`. `MeshRenderView::selectAll()` and `invertSelection()` compute the active
+  domain's effectively visible population — every visible model node, or every triangle of every entry drawn by one —
+  and replace that domain's selection with the population or its complement; hidden nodes and their subtrees are
+  excluded. `clear_selection` clears both node and triangle selections while keeping the active domain, matching
+  `Escape`. A missing view, an empty visible population or (for clearing) an empty selection answers `NotApplicable`
+  with a reason, and the command's `availability()` reports the same refusal before the click so Select All, Invert
+  and Clear grey out when they cannot act. `Ctrl+A` in the view runs `selectAll()`, and
+  `MeshSelection::selectTriangles()` provides the batch replacement the triangle domain needs. The Edit tab's
+  `Select` group carries Select All, Invert and Clear.
+- **Constraints**: `C16`, `C17`.
+- **Requirements**: `R20`, `R21`.
+- **Acceptance**: `T24`, `T25`.
+
+### 3.12 F13 Live command availability
+
+- **Behaviour**: `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`, `clear_selection`,
+  `delete_triangles`, `frame_selection`, `hide_selected` and `show_all` override `availability()` to inspect the live
+  document/view: history (`canUndo`/`canRedo`), reloadable source, non-empty visible population, any selection, a
+  selected node, a selected triangle, or any hidden node. `show_all` also refuses in its body when nothing is hidden.
+  Each refusal is `NotApplicable` with the same translated detail its body uses. `MeshAvailabilityRefresh` is owned
+  by the plugin (created after the ribbon/pages and reset on unload); it subscribes to the current view's
+  `selectionChanged`, `triangleSelectionChanged`, `activeSelectionDomainChanged` and `visibilityChanged` plus
+  `CentralDocumentHost::currentViewChanged`, and calls `CommandManager::notifyAvailabilityChanged()` once per event.
+  `CommandBinding` then greys/enables every bound button and entry and appends the detail to the tooltip.
+- **Constraints**: `C17`.
+- **Requirements**: `R21`.
+- **Acceptance**: `T25`.
+
+## 4. Public Interface
+
+### 4.1 Document and commands
+
+| Interface | Contract | Notes |
+|---|---|---|
+| `MeshDocument::revision()` | Monotonic content revision; advances on commit, undo, redo, replace, adoption | `MeshDocument.hpp` |
+| `MeshDocument::beginEdit()` | Returns `EditRequest{model, revision}` with a shallow structure copy | O(#nodes + #entries) |
+| `MeshDocument::commitEdit(request, edited)` | Installs only while revision matches; pushes history, updates dirty, one `changed` | false = stale, nothing changed |
+| `MeshDocument::canUndo` / `canRedo` / `undoDepth` / `redoDepth` / `undo` / `redo` | Bounded history access and transitions | `kMaxHistoryDepth = 64u` |
+| `MeshCommandSupport::commitMeshEdit(document, request, result[, after])` | Maps `OperationResult` to command status and commits a changed working copy | one result mapping |
+| `MeshCommandSupport::staleMeshEditRefusal()` | The shared `Failed` result for a superseded edit | translated product sentence |
+| `meshstudio::closeQuestion()` / `askToQuit()` | Product question wired to `vn::apps::CloseQuestion` and shared quit order | `MeshCloseQuestion.hpp` |
+| `MeshUndoEditCommand` / `MeshRedoEditCommand` | Commands `undo_edit` / `redo_edit`, group `Document` | `NotApplicable` on empty stack |
+| `HideSelectedCommand` / `ShowAllCommand` | Commands `hide_selected` / `show_all`, group `View`, `needs_view` | view state only |
+| `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | Commands `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view`; visible-population selection or clear-keeping-domain | view state only (`F12`) |
+| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | Commands `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `Undoable` | working-copy cleanup edits (`meshstudio::Kit` operations in `Operations.hpp`) |
+| `WeldVerticesOperation` / `CompactVerticesOperation` / `FlipNormalsOperation` | Kit `Operation` subclasses wrapping the three cleanup functions | `kit/sdk/meshstudio/kit/*Operation.hpp` |
+| `RenameNodeCommand` | Command `rename_node`, group `Mesh`, `Undoable`; required `node` (int) and `name` (non-empty string); edits a working copy | `RenameNodeCommand.hpp`; dispatch also used by the Properties panel |
+| `kit::renameNode` / `RenameNodeOperation` | Copy-and-replace the node array with the new name, keeping shared meshes/materials; refuses out-of-range node, no-op when unchanged | `Operations.hpp`, `RenameNodeOperation.hpp` |
+
+### 4.2 View and ribbon
+
+| Interface | Contract | Notes |
+|---|---|---|
+| `MeshRenderView::selectedNodes()` / `selectNode(index, mode)` / `selectNodes(indices, mode)` | Ordered model-node set; unknown scene indices are dropped; `Replace` with an empty list clears the node set in the Node domain | view state owned by `MeshSelection`; survives a rebuild, stale indices are removed |
+| `MeshSelection::selectedNodes()` / `selectNode` / `selectNodes` / `clearNodeSelection` | Headless ordered `SelectionSet<std::uint32_t>` with `Replace`/`Add`/`Toggle`/`Remove`; Node/Triangle exclusive domains | `MeshSelection.hpp`; no Qt/graphics dependency |
+| `MeshSelection::selectTriangles(triangles, mode)` / `selectedTriangles()` | Batch triangle replacement plus the same `Replace`/`Add`/`Toggle`/`Remove` modes; sorted `TriangleRef` set | mirrors `selectNodes()`; clears the node group for non-`Remove` modes |
+| `MeshVisibility::setVisible` / `isVisible` / `showAll` / `visibleNodes` | Hidden model-node set and effective visibility walk (hidden subtree excluded) | `MeshVisibility.hpp`; headless, no scene/UI dependency |
+| `selectionFrameBox(model, scene, selection)` | World box of the selected node set (union of scene node boxes), or selected triangles' world box when no node is selected | `MeshFraming.hpp`; no camera or render control |
+| `MeshRenderView::frameSelection()` | Frames the selected nodes' union world box or the selected triangles' world box; false when nothing valid to frame | `MeshRenderView.hpp` |
+| `MeshRenderView::setNodeVisible(index, visible)` / `isNodeVisible` / `hasHiddenNodes` / `visibilityChanged` | Sets a node's own flag, hides/shows its scene subtree, prunes hidden selection through `SelectionMode::Remove` (active domain retained), fires `visibilityChanged` once after the final state | `MeshRenderView.hpp`; `showAll()` also fires the signal when it clears a non-empty hidden set |
+| `MeshRenderView::showAll()` / `visibleNodes()` | Clears hidden set and shows every scene node; returns effectively visible model node indices (delegates to `MeshVisibility`) | view state only; hidden subtrees excluded |
+| `MeshRenderView::hasVisiblePopulation()` | Tests whether the active domain has any effectively visible node/triangle without building the triangle list | used by `select_all`/`invert_selection` availability |
+| `MeshRenderView::selectAll()` / `invertSelection()` | Replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty | view state only; visible nodes / triangles of entries drawn by visible nodes |
+| Command `availability()` overrides | `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`, `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `show_all` answer `NotApplicable` with detail when their live state is empty | `commands/*Command.{hpp,cpp}`; same reason/status as the body refusal |
+| `MeshAvailabilityRefresh` | Binds the central document host's current mesh view and calls `CommandManager::notifyAvailabilityChanged()` on selection, active-domain or visibility changes and on `currentViewChanged` | `MeshAvailabilityRefresh.hpp`; owned by `MeshStudioPlugin` until unload |
+| `ExportCommand` `scope` | `all` \| `visible` \| `selected`; `visible` derives a temporary subset from the current view; `selected` includes every selected node's subtree or the selected triangles | `ExportCommand.cpp` |
+| `describeSelection(document, view)` | Returns `MeshPropertiesView` (`kind` None/Nodes/Triangles, `nodes` with index/name/transform/entries, triangle count) | `MeshProperties.hpp`; headless, no Qt |
+| `MeshPropertiesPanel` | Right-docked scrollable Control rendering `MeshPropertiesView` with section labels, monospaced transform grid, divider-separated entry blocks, selection/document/current-view signals, scroll-to-top on selection change and a single-node name editor dispatching `rename_node` (Escape restores) | `MeshPropertiesPanel.hpp`; icon `kPropertiesPanelIcon`; no clear button, empty-document prompt |
+| `MeshInfoPanel` / `MeshStructurePanel` | Document/geometry sections and expanded node tree with self-visibility checkboxes, size footer and `visibilityChanged` mirror; both follow the current document and rebind on `CentralDocumentHost::currentViewChanged` | `MeshInfoPanel.hpp`, `MeshStructurePanel.hpp` |
+| `MeshPanelStyle.hpp` | Shared palette-driven panel margins, section labels, captions, wrapping value labels and dividers | used by the three panels |
+| `MeshRenderView` keys | `Ctrl+A` selects all effectively visible elements of the active domain; `1`/`2` switch domain; `Escape` clears a non-empty selection | `MeshHighlight`/`MeshPickTool` unchanged |
+| `installMeshStudioRibbon(window, policy, panels)` | Adds Edit and View tabs; returns the `DockPanelToggles` owner or null | `MeshStudioRibbon.hpp` |
+| `kInfoPanelIcon` / `kStructurePanelIcon` / `kPropertiesPanelIcon` | Panel picture resource paths | `MeshPanelIcons.hpp` |
+
+## 5. Constraints, Requirements and Invariants
+
+### 5.1 Constraints
+
+- `C1` An edit command runs its kit operation on the working copy from `MeshDocument::beginEdit()`, never directly on
+  the document's model.
+- `C2` A stale `EditRequest` is refused; the document's content, revision, history and dirty state do not change.
+- `C3` A cancelled, refused or no-op operation commits nothing and consumes no history entry.
+- `C4` Operations replace entries or create new mesh objects; they never mutate a mesh object a snapshot shares.
+- `C5` Undo depth is bounded by `MeshDocument::kMaxHistoryDepth`; the oldest entries are dropped.
+- `C6` `adoptSourceModel()` clears both history stacks and sets the adopted content as baseline; `markSaved()` only
+  replaces the baseline and never announces.
+- `C7` The product installs its close question and window close gate only in a widget host and clears both on unload.
+- `C8` View commands and view state changes never call `commitChange()` and never enter history.
+- `C9` `frame_selection` accepts a node set or triangle selection and refuses with `NotApplicable` when there is none.
+- `C10` Ribbon tabs are added after `vine.tab.render` / the Edit tab; hidden commands yield no button and empty
+  groups/tabs are omitted.
+- `C11` Cleanup operations replace entries and never mutate a shared mesh; each is atomic on refusal/cancellation
+  and preserves the concrete face layout.
+- `C12` Weld never merges vertices with different texture coordinates or colours, and refuses a tolerance that would
+  collapse every face; compact removes only unreferenced vertices; flip reverses winding and negates normals together.
+- `C13` The visible export reads view visibility only and derives a temporary `ModelSubset`; hidden nodes and their
+  subtrees are excluded; it never installs the subset or dirties the document.
+- `C14` The properties snapshot is derived from the document model and view selection only; the panel renders
+  translated labels and owns no state beyond its widget and signal connections. Its name editor is offered only for
+  a single selected node and dispatches `rename_node`, restoring the field when the command refuses.
+- `C15` Node rename replaces the node array through `beginEdit()`/`commitMeshEdit()` without mutating or copying mesh
+  and material objects; `rename_node` and the panel editor are one write path, and an empty or unchanged name is not
+  an edit.
+- `C16` Selection commands operate on the active domain's effectively visible population (visible nodes, or triangles
+  of entries drawn by visible nodes), replace only the active domain's selection, keep the active domain on clear, and
+  never commit, dirty or spend history.
+- `C17` A command's dynamic availability and its body give the same `NotApplicable` answer and detail for the same
+  live state; availability reads state only and never mutates the document or view; bound ribbon items are refreshed
+  through `notifyAvailabilityChanged()` without polling.
+- `C18` Hiding prunes selection with `SelectionMode::Remove` (never switching the active domain), keeps triangles whose
+  entry is still drawn by a visible node, and fires `visibilityChanged` after the state is final; a row's checkbox
+  always states its own visibility flag (`N8` in `meshstudio.md`).
+
+### 5.2 Requirements
+
+- `R1` Every accepted edit advances the document revision once and triggers `changed` exactly once.
+- `R2` A working copy captured before a later commit, undo, redo or adoption is refused on commit.
+- `R3` `simplify` computes on the worker without touching the document and commits on the application thread inside
+  the install stage; cancellation leaves the document unchanged.
+- `R4` Undo restores the prior model including mesh objects shared by snapshots; redo restores the undone state.
+- `R5` Undoing back to the saved baseline clears dirty; undoing past it or redoing away from it marks dirty; saving
+  makes the current content the baseline.
+- `R6` A reload clears undo/redo history and leaves the document clean with the adopted model as baseline.
+- `R7` A dirty mesh document answers `canClose() == false`; clean, saved or undone-back-to-baseline documents answer
+  true.
+- `R8` The product close question resolves Save through the manager's save flow, Discard to allow, Cancel to refuse;
+  quit checks busy commands first and dirty documents through the same question.
+- `R9` `frame_selection` on a selected node set frames the union of their world boxes; with only triangles selected
+  it frames the world box of their union and refuses when nothing valid is selected.
+- `R10` `Escape` clears a non-empty selection and leaves the active selection domain unchanged; `hide_selected` and
+  `show_all` change view visibility only.
+- `R11` The View tab offers panel toggles that follow collapse/restore plus Navigate (Frame) and Visibility
+  (Hide/Show All) groups; the Edit tab orders Document, Select, Modify, Refine and Cleanup task groups.
+- `R12` Every mutating content command declares `CommandFlags::Undoable`.
+- `R13` The smooth-normal operation replaces the entry's mesh object, leaving an older snapshot's normal channel
+  unchanged.
+- `R14` `weld_vertices` merges coincident vertices with matching UV/colour, reports `changed == false` when nothing
+  merges, and refuses an invalid tolerance or total face collapse without touching the model.
+- `R15` `compact_vertices` drops unreferenced vertices, remaps indices and preserves channels and face layout; a
+  model with no unused vertex answers `changed == false`.
+- `R16` `flip_normals` reverses each face's winding and negates valid normals on triangle/quad/mixed entries; a model
+  with no faces refuses.
+- `R17` `export --scope visible` writes only the effectively visible nodes, refuses without a view or visible geometry,
+  and leaves the document clean and its source unchanged.
+- `R18` The Properties panel follows document and selection changes: a selected node shows its name, transform and
+  entry mesh/material/count/channel facts, a multi-node selection shows the count and one summary per node, a triangle
+  selection shows its count, and clearing selection shows the empty prompt.
+- `R19` `rename_node` changes a node's name on a working copy, is undoable, refuses an out-of-range node and reports
+  `changed == false` on an unchanged name; the Properties panel dispatches it for a single selected node and restores
+  the field when the call is refused or the typed name is empty.
+- `R20` `select_all` and `invert_selection` operate on the active domain's visible population (hidden nodes and their
+  subtrees excluded); `clear_selection` clears both domains and keeps the active domain; `Ctrl+A` selects all
+  visible; all three refuse with `NotApplicable` without a view or applicable population/selection and leave the
+  document clean and history empty.
+- `R21` `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`, `clear_selection`,
+  `delete_triangles`, `frame_selection`, `hide_selected` and `show_all` answer unavailable with a reason when their
+  live state is empty (`canUndo`/`canRedo`, no source, empty visible population, empty selection, no selected node or
+  triangle, no hidden node); `MeshAvailabilityRefresh` announces view selection/domain/visibility and current-view
+  changes to `CommandManager::notifyAvailabilityChanged()`.
+- `R22` Hiding a node prunes it (and its selected descendants, and selected triangles on entries no visible node draws)
+  from the selection without changing the active domain, fires `visibilityChanged`, and the Structure panel's
+  checkboxes follow both Hide/Show All commands and direct view calls; `hide_selected` snapshots the selected node
+  list before hiding mutates it.
+
+### 5.3 Invariants
+
+- `N1` Dirty is derived from structure equality with the baseline; no boolean is toggled independently of content.
+- `N2` Every installed content change announces `changed` exactly once, after the content and dirty flag are
+  consistent.
+- `N3` Snapshots are shallow: nodes and entries are copied; meshes and materials are shared.
+- `N4` View state (selection, visibility, camera, highlight) is owned only by the view and panels, never the document.
+- `N5` A closed dock panel remains restorable through the View tab's toggle.
+- `N6` Node selection is an ordered set of model indices; a single-node selection is a one-element set and the
+  structure panel's extended selection is its multi-row mirror.
+- `N7` A bound command item has no private enabled state: it greys and explains itself from `Command::availability()`
+  and the framework's availability announcement; the command's own body still guards direct calls with the same
+  refusal.
+
+## 6. Caveats and Traps
+
+### 6.1 P1 Mutating a shared mesh in place corrupts history
+
+- **How it fails**: an operation calls `mesh->setNormals()` or rewrites a buffer on a mesh that a snapshot or the
+  baseline shares; undo restores the mutated bytes and dirty may read clean after an edit.
+- **How to detect it**: keep a mesh handle before an edit, run the edit, compare the old handle's channels; the kit
+  case `GeneratingSmoothNormalsReplacesTheMeshInsteadOfMutatingASnapshot` pins the smooth-normal path.
+- **How to prevent it**: replace the entry's mesh object in every operation; keep the replace-only rule in the
+  operation contract and review new algorithms for in-place writes.
+
+### 6.2 P2 A direct commitChange() skips the working-copy rule
+
+- **How it fails**: code mutates `document->model()` directly and calls `commitChange()`, bypassing the revision check
+  and risking in-place mesh writes.
+- **How to detect it**: command code calls `commitChange()` instead of `commitEdit()`; a stale-request test has no
+  command to exercise.
+- **How to prevent it**: commands use `beginEdit()`/`commitEdit()` through `commitMeshEdit()`; direct `commitChange()`
+  is reserved for tests and replace-only callers.
+
+### 6.3 P3 Unattended close/question
+
+- **How it fails**: a script or server host closes a dirty document with no one to answer; silently discarding loses
+  work, and blocking on a dialog hangs.
+- **How to detect it**: `UserIO::isInteractive()` is false in a headless run; the shared question returns `Cancel`.
+- **How to prevent it**: keep `canClose()` refusing dirty content and let the shared question answer cancel when no
+  user is present; a headless caller that really wants to discard closes explicitly after saving or uses the console's
+  own discard spelling.
+
+### 6.4 P4 View commands must stay dirty-free
+
+- **How it fails**: a view or selection action calls `commitChange()` to refresh panels, marking the document dirty
+  and spending an undo entry.
+- **How to detect it**: after framing, hiding, showing all, selecting all, inverting or clearing the selection,
+  `isDirty()` becomes true or history depth grows.
+- **How to prevent it**: view and selection actions refresh highlights and request a frame only; panels follow the
+  view signal, not a content change; the workbench and ribbon cases assert the document stays clean.
+
+### 6.5 P5 Reload still discards edits without a prompt
+
+- **How it fails**: a dirty document reloads and its history clears; the only recovery is the source file itself.
+- **How to detect it**: edit, reload, check `canUndo() == false`.
+- **How to prevent it**: documented gap; a reload confirmation using the shared close question is deferred rather
+  than inventing a second prompt; `export` or save before reload until then.
+
+### 6.6 P6 A live command fact nobody announces leaves the ribbon stale
+
+- **How it fails**: a command's `availability()` reads selection, visibility or history, but the mutation path changes
+  that fact without `notifyAvailabilityChanged()`; the bound button keeps its last enabled/tooltip state until some
+  unrelated command runs.
+- **How to detect it**: change the fact through every path (view API, panel, command, document close/open) and inspect
+  the button state or count `availability_changed` notifications.
+- **How to prevent it**: the owner of the fact announces once per change; `MeshAvailabilityRefresh` binds every view
+  signal a command reads and the host's `currentViewChanged`; new selection/visibility mutators fire their product
+  signal after the state is final. `CommandBinding` already refreshes on document current changes and command
+  execution.
+
+## 7. Rejected Options
+
+| # | Option | Reason | ADR |
+|---|---|---|---|
+| D1 | A framework-owned undo stack | `G2`: the document owns content and history; other products own their own snapshot model | `ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` |
+| D2 | Commands mutating the live document and snapshotting at the start of the body | `G10`, `G11`: a failed/cancelled run needs rollback discipline, and a worker would touch live document state; working copies make cancellation and staleness free | `ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` |
+| D3 | Deep-copying the whole model per snapshot | `G14`: snapshots would cost O(vertices) per click; structure snapshots plus replace-only operations cost O(#entries) | `ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` |
+| D4 | A product-specific quit dialog or framework quit question | `G2`, `G7`: the framework owns the close/quit order and the shared `ProductSession` owns the policy and save-as flow | `ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` |
+
+## 8. Tests and Acceptance
+
+| # | Criterion | Test case / command |
+|---|---|---|
+| T1 | Accepted edits advance revision and announce once; stale requests are refused without touching document or history | `MeshStudioWorkbenchTest.UndoRedoRestoresTheModelAndDirtyFollowsTheSavedBaseline`, `MeshStudioWorkbenchTest.AStaleEditIsRefusedAndLeavesTheDocumentUntouched`, `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
+| T2 | Smooth normals replace the mesh object and leave a shared snapshot unchanged | `MeshOperationsTest.GeneratingSmoothNormalsReplacesTheMeshInsteadOfMutatingASnapshot` |
+| T3 | Bounded history keeps at most `kMaxHistoryDepth` snapshots | `MeshStudioWorkbenchTest.BoundedHistoryDropsTheOldestSnapshots` |
+| T4 | Undo/redo restore model content and the original mesh pointer; dirty follows the baseline across save | `MeshStudioWorkbenchTest.UndoRedoRestoresTheModelAndDirtyFollowsTheSavedBaseline` |
+| T5 | Reload/adoption clears history and makes the adopted content baseline | `MeshStudioWorkbenchTest.AdoptingTheSourceClearsHistoryAndTheBaseline`, `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` |
+| T6 | `undo_edit`/`redo_edit` map empty history to `NotApplicable` and restore/redo with `Success` | `MeshStudioWorkbenchTest.UndoRedoCommandsMapEmptyHistoryToNotApplicable` |
+| T7 | `canClose()` follows dirty: false while dirty, true on clean/saved/undone baseline | `MeshStudioWorkbenchTest.DirtyDocumentsRefuseSilentClose` |
+| T8 | The product close question and quit gate compile and wire through `ProductSession` | build of `vn_plugin_meshstudio`, `MeshStudioPlugin::installCloseQuestion` / `installQuitQuestion` |
+| T9 | Failed reload leaves model, dirty flag and source unchanged | `MeshStudioTest.AFailedReloadLeavesTheDocumentAsItWas` |
+| T10 | Frame selection frames a selected triangle in world space without dirtying the document | `MeshStudioWorkbenchTest.FrameSelectionFramesASelectedTriangleInWorldSpace` |
+| T11 | Escape clears node and triangle selections and keeps the active domain | `MeshStudioWorkbenchTest.EscapeClearsTheSelectionWithoutTouchingTheDocument` |
+| T12 | Hide selected and show all change visibility only; hiding prunes the hidden selection and refreshes the Structure checkboxes | `MeshStudioWorkbenchTest.HideSelectedAndShowAllAreViewCommandsThatLeaveTheDocumentClean`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
+| T13 | Node framing still works, frames the union of several selected nodes and refuses without a selection | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioStructureTest.FrameAndHideActOnEverySelectedNode`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox` |
+| T14 | Edit and View tabs, task-group order and labels, hidden-command/empty-group rules | `MeshStudioRibbonTest.AddsTheEditAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
+| T15 | View tab panel toggles follow panel collapse/restore, every panel picture resolves, and every ribbon button carries an icon | `MeshStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `MeshStudioRibbonTest.EveryPanelPictureResolves`, `MeshStudioRibbonTest.EveryRibbonButtonCarriesAPicture` |
+| T16 | The worker-run `simplify` command computes on a working copy, commits once and undoes back to the pre-edit model | `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit` |
+| T17 | Weld merges matching duplicates, keeps UV seams, refuses total collapse and is a no-op on already welded input | `MeshOperationsTest.WeldVerticesMergesCoincidentPositionsButKeepsUvSeams`, `MeshOperationsTest.WeldVerticesRefusesAToleranceThatRemovesEveryFace` |
+| T18 | Compact drops unused vertices, remaps indices and is a no-op when none are unused | `MeshOperationsTest.CompactVerticesDropsUnusedVerticesAndRemapsIndices` |
+| T19 | Flip reverses winding and negates normals; cleanup commands commit through the workbench and undo | `MeshOperationsTest.FlipNormalsReversesWindingAndNegatesNormals`, `MeshStudioWorkbenchTest.CleanupCommandsCommitThroughTheWorkbenchAndUndo` |
+| T20 | Visible export writes only unhidden nodes and leaves the document clean | `MeshStudioWorkbenchTest.ExportVisibleScopeExportsOnlyUnhiddenNodes` |
+| T21 | Properties extraction yields node/entry facts and the panel mirrors single-node, multi-node, triangle and empty selection states, explains an empty document, and offers no clear button on the name field | `MeshStudioWorkbenchTest.PropertiesPanelMirrorsSelectionAndShowsNodeEntries` |
+| T22 | `rename_node` changes a node name on a working copy, is undoable, keeps mesh identity, refuses an out-of-range node and no-ops on the same name; the panel dispatches it and restores on refusal | `MeshOperationsTest.RenameNodeChangesTheNodeNameAndReportsNoOpAndRefusal`, `MeshStudioWorkbenchTest.PropertiesPanelRenamesTheSelectedNodeThroughTheUndoableCommand` |
+| T23 | Node selection is an ordered set mirrored by the structure panel; frame, hide, merge and export act on every selected node; visibility and framing rules are headless-tested | `MeshSelectionTest.NodesFormADeterministicSetWithTheSharedModes`, `MeshStudioStructureTest.ThePanelAndViewCarryAMultiNodeSelectionSet`, `MeshStudioStructureTest.FrameAndHideActOnEverySelectedNode`, `MeshStudioStructureTest.MergeCommandFlattensSeveralSelectedNodesIntoOne`, `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`, `MeshVisibilityTest.*`, `MeshFramingTest.*` |
+| T24 | Selection commands cover the visible active-domain population, exclude hidden subtrees, invert against that population, clear while keeping the domain, bind `Ctrl+A`, and never dirty or spend history | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
+| T25 | Live command availability greys selection/visibility/history-dependent commands with reasons, enables on state changes, refreshes the ribbon on view selection/domain/visibility changes, and hiding prunes selection and mirrors the checkboxes | `MeshStudioWorkbenchTest.CommandsGreyOutWhenTheirSelectionVisibilityOrHistoryIsEmpty`, `MeshStudioWorkbenchTest.TheAvailabilityRefreshAnnouncesViewStateChanges`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
+
+## 9. Status and Evolution
+
+### 9.1 Current Status
+
+Landed: `MeshDocument` working-copy edit requests with revision-checked commit, bounded undo/redo with baseline dirty
+tracking, copy-on-write smooth normals, command result mapping through `commitMeshEdit()`, `undo_edit`/`redo_edit`
+commands, `MeshCloseQuestion` wired into the plugin (close and quit), multi-node selection (`MeshSelection` ordered
+node set, structure-panel extended selection, headless `MeshVisibility`/`MeshFraming`), triangle-aware
+`frame_selection` over the selected node set or triangles, Escape clear, `hide_selected`/`show_all` with selection
+pruning and a visibility signal mirrored into the Structure panel, `select_all`/`invert_selection`/`clear_selection`
+and `Ctrl+A`, the product Edit and View tabs with their task groups and panel toggles, live command availability
+through `Command::availability()` and `MeshAvailabilityRefresh`, the refreshed icon set, the shared panel style with
+the scrollable Properties sheet, and the undoable `rename_node` command.
+
+### 9.2 Known Gaps and Backlog
+
+- Further cleanup/repair operations (degenerate/duplicate faces, hole filling, boundary/non-manifold detection) and
+  transforms are not part of this round.
+- Reload is not confirmed and is not undoable; it clears history by design (P5). A reload prompt would reuse the one
+  shared close question (`../backlog/meshstudio.md` — a trigger-gated item when the product needs it).
+- Box/rubber-band selection and grow/shrink selection remain backlog (`M20`); transform editing needs `M15`;
+  material/attribute editing is `M23`; stable element ids are `M13`; derived adjacency is `M10`. Multi-node
+  selection, selection commands, the Properties panel and node rename are implemented (`F10`, `F11`, `F12`).
+- Save/Save As still writes through the shell's synchronous format write; export remains synchronous.
+
+### 9.3 Compatibility and Migration
+
+Product-internal APIs changed: `MeshDocument` gained `EditRequest`/`beginEdit()`/`commitEdit()`/`revision()` and
+history methods, and `commitMeshEdit()` now takes an `EditRequest`. `MeshStudioRibbon`'s installer returns the panel
+toggle owner and accepts the docked panels. `MeshDocument::canClose()` now recommends the base dirty rule instead of
+always allowing; the product's close question answers the resulting refusal. `MeshRenderView` replaced `selectedNode()`
+with `selectedNodes()` and `selectNodes()` (single-node callers pass `selectNode`), and `MeshPropertiesView` now holds
+a node list (`nodes`, `singleNode()`, `node()`). `rename_node` is a new additive command and `kit::renameNode` /
+`RenameNodeOperation` are additive kit symbols; the kit ABI stays 7. Kit ABI is unchanged; the smooth-normal
+behaviour change keeps the same signature but replaces the mesh object. Selection additions: `MeshSelection::selectTriangles()`
+and `MeshRenderView::selectAll()` / `invertSelection()` are additive, and `select_all`, `invert_selection`,
+`clear_selection` are new additive commands. `MeshPanelStyle.hpp` is a product-internal header; the panel layout and
+current-view subscriptions change no public API outside the plugin. `MeshRenderView` adds `hasVisiblePopulation()`,
+`hasHiddenNodes()` and the `visibilityChanged` signal; hiding now prunes hidden selection; the listed commands
+override `availability()` with the same refusals their bodies already answered; `MeshAvailabilityRefresh.hpp` is a
+product-internal helper owned by the plugin; the Properties `Name` field drops its clear affordance and the sheet
+scrolls to the top on selection change. The kit ABI stays 7.
+
+## 10. References
+
+### 10.1 Code
+
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshDocument.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/MeshCommandSupport.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/Mesh{Undo,Redo}EditCommand.{hpp,cpp}`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/RenameNodeCommand.{hpp,cpp}`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshCloseQuestion.{hpp,cpp}`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp`, `MeshVisibility.hpp`, `MeshFraming.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshProperties.hpp`, `MeshPanelStyle.hpp`, `MeshPropertiesPanel.hpp`,
+  `MeshInfoPanel.hpp`, `MeshStructurePanel.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/{FrameSelectionCommand,HideSelectedCommand,ShowAllCommand,SelectAllCommand,InvertSelectionCommand,ClearSelectionCommand}.{hpp,cpp}`
+- `src/apps/meshstudio/plugins/meshstudio/res/icons/*.svg`, `res/res.qrc`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.{hpp,cpp}`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshAvailabilityRefresh.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshPanelIcons.hpp`
+- `src/apps/meshstudio/kit/src/GenerateNormals.cpp`, `RenameNode.cpp`, `RenameNodeOperation.cpp`
+
+### 10.2 Documents and ADRs
+
+- `meshstudio.md` 2.3 / 2.5 / 2.10 / 2.12 / 2.14 / 2.15 / 2.22 / 9.2
+- `meshstudio-editing.md` 2.1 / 2.4 / 2.5 / 9.2
+- `meshstudio-reload.md` 2.2 / 2.5 / 2.6 / 9.2
+- `appfw-close-and-quit.md` 2.2 / 2.14 / 2.15
+- `ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`
+- `ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`
+
+### 10.3 External Sources
+
+- Blender's operator/undo session model and MeshLab's filter-plus-layer workbench, as read in
+  `ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md`.

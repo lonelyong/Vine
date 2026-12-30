@@ -16,7 +16,8 @@ namespace meshstudio
  * - It serializes the document's in-memory model; it does not read a file. The FORMAT belongs to this
  *   request (the document holds a format-agnostic model), so the caller picks STL, OBJ, PLY, glTF and so
  *   on here.
- * - `scope` chooses the whole model or the current view selection (a selected node subtree or selected triangles);
+ * - `scope` chooses the whole model, the visible nodes, or the current view selection (every selected node subtree or
+ *   the selected triangles);
  *   an empty selection is refused because there is nothing to write.
  * - Export is not save: it writes a NEW file and leaves the document's source and dirty state alone.
  */

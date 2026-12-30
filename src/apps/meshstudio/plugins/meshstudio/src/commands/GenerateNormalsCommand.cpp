@@ -62,7 +62,11 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    co_return commitMeshEdit(*document, kit::generateNormals(*document->model(), options));
+    MeshDocument::EditRequest request = document->beginEdit();
+    if (request.model == nullptr) {
+        co_return noMeshDocument();
+    }
+    co_return commitMeshEdit(*document, request, kit::generateNormals(*request.model, options));
 }
 
 } // namespace meshstudio

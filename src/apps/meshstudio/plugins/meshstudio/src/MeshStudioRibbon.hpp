@@ -1,5 +1,8 @@
 #pragma once
 
+#include <memory>
+#include <span>
+
 namespace vn::appfw
 {
 
@@ -10,6 +13,8 @@ struct CommandPolicy;
 namespace vn::appfw::gui
 {
 
+class DockPanel;
+class DockPanelToggles;
 class MainWindow;
 
 } // namespace vn::appfw::gui
@@ -18,33 +23,33 @@ namespace meshstudio
 {
 
 /**
- * @brief Adds the product's ribbon contribution: its Edit tab.
+ * @brief Installs MeshStudio's Edit tab and View tab (with one toggle per dock panel).
  *
  * @details
- * - The Edit tab holds command buttons, not code: a button names a command (`simplify`, `generate_normals`,
- *   `frame_selection`, `reload_document`) and `CommandManager` then answers whether it can run now, what to say
- *   about it and what a click does. A processing button is therefore greyed out with its reason while no model
- *   document is open, without this function knowing what a document is.
- * - The `Mesh` group names mesh algorithms and holds nothing else; `reload_document` is the content's origin rather
- *   than an algorithm, so it stands in its own `Document` group at the head of the tab - a user reaching for it is
- *   undoing an edit, not looking through the algorithms (`meshstudio-reload.md` 2.6).
- * - NOTHING ABOUT THE CAMERA IS HERE. A navigation metaphor is an application PREFERENCE
- *   (`CameraManipulator::preferredMode()`), stated once by the shell's `Navigation` group; a product that has a 3D
- *   area contributes no camera control, because the preference is not its document's fact (`appfw-app-hosts.md`
- *   2.17).
- * - File commands that choose a FILE are not here: the shell's `FilePages` carries Open/Save and this product's
- *   Backstage page carries `export` (see MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather
- *   than how a document got there.
- * - The Edit tab is placed after the shell's render page (`vine.tab.render`), so content work lands before the Plugins
- *   and Help tabs; the placement falls back to the end of the block if that anchor does not exist.
- * - Nothing is built in a host without widgets: the caller only calls this once it has a main window, and the
- *   plugin declares `app_shell` as a dependency so the shell's tabs exist first.
+ * - The Edit tab holds command buttons, not code: a button names a command (`undo_edit`, `redo_edit`,
+ *   `reload_document`, `select_all`, `invert_selection`, `clear_selection`, `delete_triangles`, `merge`, `simplify`,
+ *   `generate_normals`, `weld_vertices`, `compact_vertices`, `flip_normals`) and `CommandManager` answers whether it
+ *   can run now, what to say about it and what a click does. Selection/visibility/history-dependent commands override
+ *   `availability()` and the plugin's `MeshAvailabilityRefresh` announces view state changes, so a button without a
+ *   runnable action is greyed with its reason instead of failing after the click. The task groups read left to right: `Document`
+ *   (history, divider, reload), `Select` (selection commands), `Modify` (selection edits), `Refine` (surface
+ *   algorithms) and `Cleanup` (topology repairs).
+ * - The View tab is the product's own view surface: a `Panels` group with `DockPanelToggles` for the docking panels
+ *   (closing a panel hides it; the toggle is the way back), a `Navigate` group for `frame_selection` and a
+ *   `Visibility` group for `hide_selected` and `show_all`. Nothing about shading or the camera metaphor is here: the
+ *   shell's Render page owns rendering switches and the application preference owns navigation mode.
+ * - File commands that choose a file are not here: the shell's `FilePages` carries Open/Save and this product's
+ *   Backstage page carries `export` (see MeshStudioBackstage.hpp).
  * - The product's command policy decides the command surface: a command it does not show gets no button, a command
  *   group left with no entry is not added, and a tab left with no group is not added (`AppConfig::commands`).
  *
- * @param window Main window whose ribbon receives the contribution.
- * @param policy Product command policy (see AppConfig::commands).
+ * @param window Host main window; borrowed.
+ * @param policy Product command policy deciding which command entries are shown.
+ * @param panels Docked product panels, in ribbon order; borrowed, and expected to outlive the returned owner.
+ * @return The View tab's toggle owner, or nullptr when no panel toggle was added.
  */
-void installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy);
+std::unique_ptr<vn::appfw::gui::DockPanelToggles>
+installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy,
+                        std::span<vn::appfw::gui::DockPanel* const> panels = {});
 
 } // namespace meshstudio

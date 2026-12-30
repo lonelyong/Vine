@@ -40,6 +40,7 @@
 #include "MeshStructurePanel.hpp"
 #include "commands/DeleteTrianglesCommand.hpp"
 #include "commands/FrameSelectionCommand.hpp"
+#include "commands/HideSelectedCommand.hpp"
 #include "commands/MergeCommand.hpp"
 
 namespace
@@ -210,8 +211,8 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndMirrorsSelection)
 
     // 点一行 = 选中那个模型节点：视图是持有者，面板跟上。
     panel.clickRow(1);
-    ASSERT_TRUE(view->selectedNode().has_value());
-    EXPECT_EQ(*view->selectedNode(), 1u);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u);
     EXPECT_TRUE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(2));
     EXPECT_EQ(summaryText(*view), QStringLiteral("left"));
@@ -418,8 +419,8 @@ TEST(MeshStudioStructureTest, MergeTheSelectedNodeAndSelectTheMergedNode)
     EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success) << ran.message().as_std_str();
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(document->triangleCount(), 2u) << "the merge keeps every triangle";
-    ASSERT_TRUE(view->selectedNode().has_value()) << "the merged node becomes the selection";
-    EXPECT_EQ(*view->selectedNode(), 0u);
+    ASSERT_EQ(view->selectedNodes().size(), 1u) << "the merged node becomes the selection";
+    EXPECT_EQ(view->selectedNodes()[0], 0u);
 
     // One node is left, and both source entries carried no material, so they are one group.
     ASSERT_EQ(document->model()->nodes().size(), 1u);
@@ -433,6 +434,199 @@ TEST(MeshStudioStructureTest, MergeTheSelectedNodeAndSelectTheMergedNode)
     // A headless run cannot answer the `selection` scope.
     const auto headless = commands.executeCommandAndWait(vn::String(u8"merge"));
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
+}
+
+TEST(MeshStudioStructureTest, ThePanelAndViewCarryAMultiNodeSelectionSet)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(panel.rowCount(), 3);
+
+    // The tree's extended selection mirrors into the view's node set; the summary counts several nodes.
+    panel.selectRows({ 1, 2 });
+    ASSERT_EQ(view->selectedNodes().size(), 2u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u);
+    EXPECT_EQ(view->selectedNodes()[1], 2u);
+    EXPECT_TRUE(panel.rowSelected(1) && panel.rowSelected(2));
+    EXPECT_FALSE(panel.rowSelected(0));
+    EXPECT_EQ(summaryText(*view), QStringLiteral("2 nodes"));
+
+    // Selecting in the view mirrors the row set back; replacing with one row drops the other.
+    const std::uint32_t both[] = { 1u, 2u, 99u };
+    view->selectNodes(both, meshstudio::SelectionMode::Replace);
+    EXPECT_EQ(view->selectedNodes().size(), 2u) << "an unknown node index is ignored";
+    EXPECT_TRUE(panel.rowSelected(1) && panel.rowSelected(2));
+    panel.clickRow(1);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u);
+    EXPECT_FALSE(panel.rowSelected(2));
+
+    // Clearing the tree selection clears the view's node set in the Node domain.
+    panel.selectRows({});
+    EXPECT_TRUE(view->selectedNodes().empty());
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(summaryText(*view), QString());
+}
+
+TEST(MeshStudioStructureTest, MergeCommandFlattensSeveralSelectedNodesIntoOne)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+
+    auto* document = dynamic_cast<meshstudio::MeshDocument*>(documents.current());
+    ASSERT_NE(document, nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::MergeCommand>(vn::String(u8"merge")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+
+    const std::uint32_t children[] = { 1u, 2u };
+    view->selectNodes(children, meshstudio::SelectionMode::Replace);
+    const auto ran = commands.executeCommandAndWait(vn::String(u8"merge"), target);
+    EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success) << ran.message().as_std_str();
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_EQ(document->triangleCount(), 2u) << "both selected subtrees are merged";
+
+    // The root survives as the merged node's parent; the merged node becomes the new selection.
+    ASSERT_EQ(document->model()->nodes().size(), 2u);
+    EXPECT_EQ(document->model()->root(), 0u);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u);
+    ASSERT_EQ(document->model()->nodes()[0].children.size(), 1u);
+    EXPECT_EQ(document->model()->nodes()[0].children[0], 1u);
+    EXPECT_EQ(document->model()->nodes()[1].name, vn::String(u8"merged"));
+    EXPECT_EQ(document->model()->meshes().size(), 1u);
+}
+
+TEST(MeshStudioStructureTest, FrameAndHideActOnEverySelectedNode)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    const auto scene_view = view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    const auto camera = scene_view->camera();
+    ASSERT_NE(camera, nullptr);
+    camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+    camera->setPerspective(30.0, 0.1, 100.0);
+    camera->setAspect(1.0);
+    scene_view->resize(400, 400, 1.0);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::FrameSelectionCommand>(vn::String(u8"frame_selection")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::HideSelectedCommand>(vn::String(u8"hide_selected")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+
+    const std::uint32_t children[] = { 1u, 2u };
+    view->selectNodes(children, meshstudio::SelectionMode::Replace);
+    const auto framed = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
+    EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success) << framed.message().as_std_str();
+    EXPECT_NEAR(camera->target().x, 0.0, 1.0e-6) << "the two child boxes are centred on the model root";
+
+    const auto hidden = commands.executeCommandAndWait(vn::String(u8"hide_selected"), target);
+    EXPECT_EQ(hidden.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_FALSE(view->isNodeVisible(1u));
+    EXPECT_FALSE(view->isNodeVisible(2u));
+    EXPECT_FALSE(documents.current()->isDirty()) << "framing and hiding are view state";
+}
+
+TEST(MeshStudioStructureTest, HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(panel.rowCount(), 3);
+
+    // Hiding through the view (or the Hide ribbon command) unchecks the row and drops the node from the selection.
+    view->selectNode(2u);
+    ASSERT_TRUE(panel.rowSelected(2));
+    view->setNodeVisible(2u, false);
+    EXPECT_FALSE(panel.rowChecked(2));
+    EXPECT_TRUE(view->selectedNodes().empty()) << "a hidden node is no longer selected";
+
+    view->showAll();
+    EXPECT_TRUE(panel.rowChecked(2)) << "Show All re-checks the row through the change signal";
+
+    // A triangle on an entry drawn only by the hidden node is pruned; the active domain stays Triangle.
+    ASSERT_TRUE(view->setActiveSelectionDomain(u8"triangle"));
+    view->selectTriangle(1u, 0u, meshstudio::SelectionMode::Replace);
+    ASSERT_EQ(view->selectedTriangles().size(), 1u);
+    view->setNodeVisible(2u, false);
+    EXPECT_TRUE(view->selectedTriangles().empty());
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
+    view->showAll();
+
+    // A hidden ancestor hides its subtree: the children keep their own checked flags (N8), the selection is pruned.
+    view->selectNode(1u);
+    view->setNodeVisible(0u, false);
+    EXPECT_FALSE(panel.rowChecked(0));
+    EXPECT_TRUE(panel.rowChecked(1));
+    EXPECT_TRUE(panel.rowChecked(2));
+    EXPECT_TRUE(view->selectedNodes().empty());
+    EXPECT_TRUE(view->visibleNodes().empty());
+    view->showAll();
+
+    // Hide multi-node selection through the command: the loop snapshots the set before hiding prunes it.
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::HideSelectedCommand>(vn::String(u8"hide_selected")));
+    const std::uint32_t children[] = { 1u, 2u };
+    view->selectNodes(children, meshstudio::SelectionMode::Replace);
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+    const auto hidden = commands.executeCommandAndWait(vn::String(u8"hide_selected"), target);
+    EXPECT_EQ(hidden.status(), vn::appfw::CommandStatus::Success) << hidden.message().as_std_str();
+    EXPECT_FALSE(panel.rowChecked(1));
+    EXPECT_FALSE(panel.rowChecked(2));
+    EXPECT_TRUE(view->selectedNodes().empty());
+    EXPECT_FALSE(documents.current()->isDirty());
 }
 
 TEST(SelectionDomainsTest, MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent)

@@ -52,10 +52,6 @@
         <translation>正在简化</translation>
     </message>
     <message>
-        <source>Title</source>
-        <translation>标题</translation>
-    </message>
-    <message>
         <source>Triangles</source>
         <translation>三角形数</translation>
     </message>
@@ -124,10 +120,6 @@
         <translation>简化</translation>
     </message>
     <message>
-        <source>Normals</source>
-        <translation>法线</translation>
-    </message>
-    <message>
         <source>Size</source>
         <translation>尺寸</translation>
     </message>
@@ -140,16 +132,8 @@
         <translation>对准</translation>
     </message>
     <message>
-        <source>Frame the selected node in the view</source>
-        <translation>把选中的节点对准到画面</translation>
-    </message>
-    <message>
         <source>No 3D view to frame the selection in</source>
         <translation>没有可以取景的 3D 视图</translation>
-    </message>
-    <message>
-        <source>The selected node is not in the scene</source>
-        <translation>选中的节点已不在场景里</translation>
     </message>
     <message>
         <source>Nothing is selected</source>
@@ -158,14 +142,6 @@
     <message>
         <source>— (empty)</source>
         <translation>—（空模型）</translation>
-    </message>
-    <message>
-        <source>Delete</source>
-        <translation>删除</translation>
-    </message>
-    <message>
-        <source>Merge</source>
-        <translation>合并</translation>
     </message>
     <message>
         <source>Delete the selected triangles</source>
@@ -212,12 +188,16 @@
         <translation>%1三角形</translation>
     </message>
     <message>
-        <source>(unnamed node)</source>
-        <translation>（未命名节点）</translation>
+        <source>%1 node</source>
+        <translation>%1 个节点</translation>
     </message>
     <message>
-        <source>Export the whole model or the current selection</source>
-        <translation>导出整个模型或当前选择</translation>
+        <source>%1 nodes</source>
+        <translation>%1 个节点</translation>
+    </message>
+    <message>
+        <source>(unnamed node)</source>
+        <translation>（未命名节点）</translation>
     </message>
     <message>
         <source>No 3D view to take the selection from</source>
@@ -228,19 +208,35 @@
         <translation>选择中没有网格几何</translation>
     </message>
     <message>
+        <source>Export the whole model, the visible nodes or the current selection</source>
+        <translation>导出整个模型、可见节点或当前选择</translation>
+    </message>
+    <message>
+        <source>No 3D view to take visibility from</source>
+        <translation>没有可用于读取可见性的 3D 视图</translation>
+    </message>
+    <message>
+        <source>No visible geometry to export</source>
+        <translation>没有可导出的可见几何</translation>
+    </message>
+    <message>
+        <source>The visible geometry contains no mesh</source>
+        <translation>可见几何中没有网格</translation>
+    </message>
+    <message>
         <source>Unknown export scope</source>
         <translation>未知的导出范围</translation>
     </message>
     <message>
-        <source>Merge the selected node subtree into one node</source>
+        <source>Merge the selected node subtrees into one node</source>
         <translation>把选中的节点子树合并成一个节点</translation>
     </message>
     <message>
-        <source>Merge the selected node or the whole model</source>
+        <source>Merge the selected nodes or the whole model</source>
         <translation>合并选中的节点或整个模型</translation>
     </message>
     <message>
-        <source>No 3D view to merge the selected node in</source>
+        <source>No 3D view to merge the selected nodes in</source>
         <translation>没有可合并选中节点的 3D 视图</translation>
     </message>
     <message>
@@ -250,6 +246,318 @@
     <message>
         <source>No mesh document is open</source>
         <translation>没有打开的网格文档</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>Undo the last edit</source>
+        <translation>撤销上一步编辑</translation>
+    </message>
+    <message>
+        <source>Redo the last undone edit</source>
+        <translation>重做上一步撤销的编辑</translation>
+    </message>
+    <message>
+        <source>Nothing to undo</source>
+        <translation>没有可撤销的操作</translation>
+    </message>
+    <message>
+        <source>Nothing to redo</source>
+        <translation>没有可重做的操作</translation>
+    </message>
+    <message>
+        <source>The document changed while the edit was running</source>
+        <translation>编辑进行期间文档已发生变化</translation>
+    </message>
+    <message>
+        <source>Frame the selected node or triangles in the view</source>
+        <translation>把选中的节点或三角形对准到画面</translation>
+    </message>
+    <message>
+        <source>The selection is not in the scene</source>
+        <translation>选中的内容已不在场景里</translation>
+    </message>
+    <message>
+        <source>View</source>
+        <translation>视图</translation>
+    </message>
+    <message>
+        <source>Refine</source>
+        <translation>优化</translation>
+    </message>
+    <message>
+        <source>Cleanup</source>
+        <translation>清理</translation>
+    </message>
+    <message>
+        <source>Modify</source>
+        <translation>修改</translation>
+    </message>
+    <message>
+        <source>Navigate</source>
+        <translation>定位</translation>
+    </message>
+    <message>
+        <source>Visibility</source>
+        <translation>可见性</translation>
+    </message>
+    <message>
+        <source>Panels</source>
+        <translation>面板</translation>
+    </message>
+    <message>
+        <source>Hide</source>
+        <translation>隐藏</translation>
+    </message>
+    <message>
+        <source>Show All</source>
+        <translation>全部显示</translation>
+    </message>
+    <message>
+        <source>Hide the selected nodes</source>
+        <translation>隐藏选中的节点</translation>
+    </message>
+    <message>
+        <source>Show all hidden nodes</source>
+        <translation>显示所有隐藏的节点</translation>
+    </message>
+    <message>
+        <source>Nothing is hidden</source>
+        <translation>没有隐藏的节点</translation>
+    </message>
+    <message>
+        <source>No 3D view to hide the selected node in</source>
+        <translation>没有可隐藏选中节点的 3D 视图</translation>
+    </message>
+    <message>
+        <source>No 3D view to show nodes in</source>
+        <translation>没有可显示节点的 3D 视图</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; could not be saved, so it stays open.</source>
+        <translation>“%1”保存失败，因此文档保持打开。</translation>
+    </message>
+    <message>
+        <source>This document cannot be saved to a file.</source>
+        <translation>这份文档无法保存到文件。</translation>
+    </message>
+    <message>
+        <source>No writable format for the chosen file name (writable: </source>
+        <translation>所选文件名没有可写格式（可写：</translation>
+    </message>
+    <message>
+        <source>Save the document as</source>
+        <translation>文档另存为</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>未保存的更改</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; has unsaved changes.</source>
+        <translation>“%1”有未保存的更改。</translation>
+    </message>
+    <message>
+        <source>Do you want to save them before closing?</source>
+        <translation>关闭前要保存吗？</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>丢弃</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>A command is still running; wait for it to finish before quitting.</source>
+        <translation>仍有命令在运行，请等待其完成后再退出。</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is still running; wait for it to finish before quitting.</source>
+        <translation>“%1”仍在运行，请等待其完成后再退出。</translation>
+    </message>
+    <message>
+        <source>Flip Normals</source>
+        <translation>翻转法线</translation>
+    </message>
+    <message>
+        <source>Weld coincident vertices</source>
+        <translation>焊接重合顶点</translation>
+    </message>
+    <message>
+        <source>Remove vertices no triangle uses</source>
+        <translation>移除未被三角形使用的顶点</translation>
+    </message>
+    <message>
+        <source>Flip triangle winding and normals</source>
+        <translation>翻转三角形绕序与法线</translation>
+    </message>
+    <message>
+        <source>Maximum distance between vertices to merge</source>
+        <translation>可合并顶点之间的最大距离</translation>
+    </message>
+    <message>
+        <source>Properties</source>
+        <translation>属性</translation>
+    </message>
+    <message>
+        <source>Selection</source>
+        <translation>选择</translation>
+    </message>
+    <message>
+        <source>Transform</source>
+        <translation>变换</translation>
+    </message>
+    <message>
+        <source>Entries</source>
+        <translation>网格条目</translation>
+    </message>
+    <message>
+        <source>(unnamed mesh)</source>
+        <translation>（未命名网格）</translation>
+    </message>
+    <message>
+        <source>(no material)</source>
+        <translation>（无材质）</translation>
+    </message>
+    <message>
+        <source>Channels</source>
+        <translation>通道</translation>
+    </message>
+    <message>
+        <source>normals</source>
+        <translation>法线</translation>
+    </message>
+    <message>
+        <source>colors</source>
+        <translation>颜色</translation>
+    </message>
+    <message>
+        <source>— (no selection)</source>
+        <translation>—（未选择）</translation>
+    </message>
+    <message>
+        <source>Open a mesh document to inspect its properties.</source>
+        <translation>打开一个网格文档以查看其属性。</translation>
+    </message>
+    <message>
+        <source>Select a node to inspect its transform and entries.</source>
+        <translation>选择一个节点以查看其变换与网格条目。</translation>
+    </message>
+    <message>
+        <source>Select a node or triangles in the view.</source>
+        <translation>在视图中选择节点或三角形。</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>名称</translation>
+    </message>
+    <message>
+        <source>Rename a node of the model</source>
+        <translation>重命名模型节点</translation>
+    </message>
+    <message>
+        <source>Node index</source>
+        <translation>节点索引</translation>
+    </message>
+    <message>
+        <source>Index of the node to rename</source>
+        <translation>要重命名的节点索引</translation>
+    </message>
+    <message>
+        <source>New name</source>
+        <translation>新名称</translation>
+    </message>
+    <message>
+        <source>New name of the node</source>
+        <translation>节点的新名称</translation>
+    </message>
+    <message>
+        <source>rename_node needs a node index and a name</source>
+        <translation>rename_node 需要节点索引和名称</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <translation>选择</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation>全选</translation>
+    </message>
+    <message>
+        <source>Invert</source>
+        <translation>反选</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>清除</translation>
+    </message>
+    <message>
+        <source>Delete Triangles</source>
+        <translation>删除三角形</translation>
+    </message>
+    <message>
+        <source>Merge Nodes</source>
+        <translation>合并节点</translation>
+    </message>
+    <message>
+        <source>Generate Normals</source>
+        <translation>生成法线</translation>
+    </message>
+    <message>
+        <source>Weld Vertices</source>
+        <translation>焊接顶点</translation>
+    </message>
+    <message>
+        <source>Compact Vertices</source>
+        <translation>压缩顶点</translation>
+    </message>
+    <message>
+        <source>Select all visible nodes or triangles</source>
+        <translation>选择所有可见的节点或三角形</translation>
+    </message>
+    <message>
+        <source>No 3D view to select in</source>
+        <translation>没有可用于选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Nothing visible to select</source>
+        <translation>没有可选择的可见内容</translation>
+    </message>
+    <message>
+        <source>Invert the selection in the active domain</source>
+        <translation>在当前选择域中反选</translation>
+    </message>
+    <message>
+        <source>No 3D view to invert the selection in</source>
+        <translation>没有可用于反选选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Clear the current selection</source>
+        <translation>清除当前选择</translation>
+    </message>
+    <message>
+        <source>No 3D view to clear the selection in</source>
+        <translation>没有可用于清除选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Geometry</source>
+        <translation>几何</translation>
+    </message>
+    <message>
+        <source>Export…</source>
+        <translation>导出…</translation>
     </message>
 </context>
 </TS>

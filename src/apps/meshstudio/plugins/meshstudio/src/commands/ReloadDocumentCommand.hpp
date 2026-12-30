@@ -16,7 +16,8 @@ namespace meshstudio
  *   document and the file (`meshstudio-reload.md` 2.6 / `C1`).
  * - Availability is "a mesh document", not "a dirty one": a clean document still reloads, because the file may have
  *   changed outside the application (`N5`). A document with no source - one opened from memory - answers
- *   `NotApplicable` and says so.
+ *   `NotApplicable` and says so; the dynamic availability check greys the Reload button with the same reason before
+ *   the click, and also when the source has no readable format.
  * - It reads first and installs second (`readMeshFormatPayload()`, then `MeshDocument::adoptSourceModel()`), so a failed
  *   read leaves the model, the dirty flag and the source exactly as they were (`C3`).
  * - It is `LongRunning`, like the shell's open flow: the format `read` is the slow half, so it runs on a worker
@@ -43,6 +44,8 @@ class ReloadDocumentCommand : public vn::appfw::Command
     }
 
     vn::appfw::CommandRequirements requirements() const override;
+
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

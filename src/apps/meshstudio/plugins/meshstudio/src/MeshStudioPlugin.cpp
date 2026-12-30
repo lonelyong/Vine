@@ -16,9 +16,12 @@
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
-#include <vine/appfw/gui/GuiOptions.hpp>
-#include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
+#include <vine/appfw/gui/DockPanelToggles.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/gui/GuiOptions.hpp>
+#include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/async/DetachedTask.hpp>
@@ -26,16 +29,20 @@
 #include <vine/logging/Log.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 
+#include "MeshAvailabilityRefresh.hpp"
+#include "MeshCloseQuestion.hpp"
 #include "LaunchedFiles.hpp"
 #include "MeshDocument.hpp"
-#include "MeshStudioMark.hpp"
 #include "MeshDocumentOpeners.hpp"
 #include "MeshInfoPanel.hpp"
+#include "MeshPropertiesPanel.hpp"
+#include "MeshRead.hpp"
 #include "MeshRenderView.hpp"
 #include "MeshStructurePanel.hpp"
 #include "MeshStudioBackstage.hpp"
+#include "MeshStudioMark.hpp"
 #include "MeshStudioRibbon.hpp"
-#include "MeshRead.hpp"
+#include "MeshPanelIcons.hpp"
 
 namespace meshstudio
 {
@@ -62,10 +69,12 @@ vn::String resourceSvg(const QString& path)
 } // namespace
 
 /// Dock-panel identities keyed by `DockPanelManager::findPanel()` and persisted layout slots; they carry the product id.
-constexpr const char8_t* kMeshInfoPanelId      = u8"meshstudio.dock.info";
-constexpr const char8_t* kMeshStructurePanelId = u8"meshstudio.dock.structure";
+constexpr const char8_t* kMeshInfoPanelId       = u8"meshstudio.dock.info";
+constexpr const char8_t* kMeshStructurePanelId  = u8"meshstudio.dock.structure";
+constexpr const char8_t* kMeshPropertiesPanelId = u8"meshstudio.dock.properties";
 
 MeshStudioPlugin::MeshStudioPlugin() = default;
+MeshStudioPlugin::~MeshStudioPlugin() = default;
 
 vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* context)
 {
@@ -82,8 +91,9 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
 
     // A capability is a fact about the process, not a test on the objects it happened to build
     // (appfw-app-hosts.md 2.4). The document surface and commands exist in every host; the view additionally
-    // needs a render backend, and panels/ribbon/Backstage need widgets.
+    // needs a render backend, and panels/ribbon/Backstage/close questions need widgets.
     if (app->hasCapability(vn::appfw::HostCapability::Widgets)) {
+        installCloseQuestion(*app);
         if (app->hasCapability(vn::appfw::HostCapability::Render)) {
             registerView(*app);
         }
@@ -104,7 +114,13 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     // that names this instance's state.
     boot_finished_.disconnect();
 
+    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+        if (auto* documents = app->documentManager(); documents != nullptr) {
+            documents->setCloseQuestion({});
+        }
+    }
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
+        wnd->setCloseGate({});
         removeMeshStudioBackstage(*wnd, backstage_pages_);
     }
     else {
@@ -112,6 +128,27 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         backstage_pages_.export_page.reset();
         backstage_pages_.export_item.reset();
     }
+    panel_toggles_.reset();
+    availability_refresh_.reset();
+}
+
+void MeshStudioPlugin::installCloseQuestion(vn::appfw::Application& app)
+{
+    auto* documents = app.documentManager();
+    if (documents == nullptr) {
+        return;
+    }
+    documents->setCloseQuestion([](vn::appfw::Document& document) { return closeQuestion().resolve(document); });
+}
+
+void MeshStudioPlugin::installQuitQuestion(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+{
+    auto* documents = app.documentManager();
+    auto* commands  = app.commandManager();
+    if (documents == nullptr || commands == nullptr) {
+        return;
+    }
+    window.setCloseGate([documents, commands] { return askToQuit(*documents, *commands); });
 }
 
 void MeshStudioPlugin::subscribeLaunchedFiles(vn::appfw::Application& app)
@@ -225,21 +262,48 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
 
 void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
-    // The product's whole widget contribution, in one place: two docking panels, one ribbon tab and the file pages.
-    // The order is not arbitrary - the ribbon and the pages bind command names, and the commands were registered with
-    // the document surface above, before this runs (apps-product-template.md 2.11).
-    installMeshInfoPanel(app, window);
-    installMeshStructurePanel(app, window);
-    installRibbon(app, window);
+    // The product's whole widget contribution, in one place: three docking panels, the Edit and View ribbon tabs, the
+    // file page and the quit gate. The order is not arbitrary - the ribbon and the pages bind command names, and the
+    // commands were registered with the document surface above, before this runs (apps-product-template.md 2.11).
+    installQuitQuestion(app, window);
+    // Structure is the navigation panel (left); Information is the readout (right), matching the other products.
+    std::vector<vn::appfw::gui::DockPanel*> panels;
+    if (auto* structure = installMeshStructurePanel(app, window); structure != nullptr) {
+        panels.push_back(structure);
+    }
+    if (auto* info = installMeshInfoPanel(app, window); info != nullptr) {
+        panels.push_back(info);
+    }
+    if (auto* properties = installMeshPropertiesPanel(app, window); properties != nullptr) {
+        panels.push_back(properties);
+    }
+    panel_toggles_ = installRibbon(app, window, panels);
     installBackstage(app, window);
+
+    // Bound command items ask their commands whether they can run now; announce each selection/domain/visibility or
+    // current-view change once so commands that read the live view stay greyed or enabled before the click. The
+    // window adopts the GuiApplication's central host only when the first document is shown, so resolve that host
+    // from the application until the window names it.
+    if (auto* commands = app.commandManager(); commands != nullptr) {
+        auto* host = window.centralDocumentHost();
+        if (host == nullptr) {
+            if (auto* gui = dynamic_cast<vn::appfw::gui::GuiApplication*>(&app); gui != nullptr) {
+                host = gui->centralDocumentHost();
+            }
+        }
+        if (host != nullptr) {
+            availability_refresh_ = std::make_unique<MeshAvailabilityRefresh>(*commands, *host);
+        }
+    }
 }
 
-void MeshStudioPlugin::installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+std::unique_ptr<vn::appfw::gui::DockPanelToggles>
+MeshStudioPlugin::installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window,
+                                std::span<vn::appfw::gui::DockPanel* const> panels)
 {
-    // The ribbon belongs to app_shell, which this plugin depends on; a host that built no ribbon leaves the tab
-    // uninstalled, exactly like a host with no dock manager leaves the panels. The tab is editing only: the camera
-    // preference is the shell's `Navigation` group, not this product's.
-    installMeshStudioRibbon(window, app.commandPolicy());
+    // The ribbon belongs to app_shell, which this plugin depends on; a host that built no ribbon leaves the tabs
+    // uninstalled, exactly like a host with no dock manager leaves the panels.
+    return installMeshStudioRibbon(window, app.commandPolicy(), panels);
 }
 
 void MeshStudioPlugin::installBackstage(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
@@ -247,49 +311,75 @@ void MeshStudioPlugin::installBackstage(vn::appfw::Application& app, vn::appfw::
     backstage_pages_ = installMeshStudioBackstage(window, app.commandPolicy());
 }
 
-void MeshStudioPlugin::installMeshInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+vn::appfw::gui::DockPanel* MeshStudioPlugin::installMeshInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
         VN_LOGW("meshstudio: the main window has no dock panel manager; the info panel is not installed");
-        return;
+        return nullptr;
     }
 
     auto* panel = new MeshInfoPanel();
     // The id is claimed by the registration itself: a duplicate is refused, and the panel cannot be renamed afterwards
     // (DockPanel::setId), so the identity findById() answers is the one registration was given.
-    if (docks->createPanel(kMeshInfoPanelId, vn::appfw::translate("meshstudio", "Information"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+    auto* dock = docks->createPanel(kMeshInfoPanelId, vn::appfw::translate("meshstudio", "Information"), panel, vn::appfw::gui::DockAreas::Right);
+    if (dock == nullptr) {
         // If docking did not take ownership, delete the panel rather than leak an unowned widget.
         delete panel;
-        return;
+        return nullptr;
     }
+    dock->setIcon(vn::appfw::gui::Icon(kInfoPanelIcon));
 
     if (auto* documents = app.documentManager(); documents != nullptr) {
         panel->followDocumentManager(*documents);
     }
+    return dock;
 }
 
-void MeshStudioPlugin::installMeshStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+vn::appfw::gui::DockPanel* MeshStudioPlugin::installMeshStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
         VN_LOGW("meshstudio: the main window has no dock panel manager; the structure panel is not installed");
-        return;
+        return nullptr;
     }
 
     auto* documents = app.documentManager();
     if (documents == nullptr) {
-        return;
+        return nullptr;
     }
 
     auto* panel = new MeshStructurePanel();
-    if (docks->createPanel(kMeshStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+    auto* dock = docks->createPanel(kMeshStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Left);
+    if (dock == nullptr) {
         delete panel; // Not adopted means no owner remains (see installMeshInfoPanel).
-        return;
+        return nullptr;
     }
+    dock->setIcon(vn::appfw::gui::Icon(kStructurePanelIcon));
 
     // The panel finds the current document's view through the window: selection and visibility are view state.
     panel->follow(*documents, window);
+    return dock;
+}
+
+vn::appfw::gui::DockPanel* MeshStudioPlugin::installMeshPropertiesPanel(vn::appfw::Application& app,
+                                                                          vn::appfw::gui::MainWindow& window)
+{
+    auto* docks = window.dockPanelManager();
+    auto* documents = app.documentManager();
+    if (docks == nullptr || documents == nullptr) {
+        return nullptr;
+    }
+    auto* panel = new MeshPropertiesPanel();
+    auto* dock = docks->createPanel(kMeshPropertiesPanelId, vn::appfw::translate("meshstudio", "Properties"),
+                                    panel, vn::appfw::gui::DockAreas::Right);
+    if (dock == nullptr) {
+        delete panel;
+        return nullptr;
+    }
+    dock->setIcon(vn::appfw::gui::Icon(kPropertiesPanelIcon));
+    panel->follow(*documents, window);
+    return dock;
 }
 
 } // namespace meshstudio

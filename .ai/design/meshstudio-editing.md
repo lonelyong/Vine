@@ -2,12 +2,13 @@
 
 > **Status**: current (the editing commands are implemented; the operation layer, the view selection and the
 > delete/merge commands are in place)
-> **Last verified**: 2026-12-26
+> **Last verified**: 2026-12-30
 > **Scope**: how the product addresses and changes the CURRENT model's parts and triangles: the element
 > address, triangle selection and its highlight, triangle deletion, and flattening selected parts into one
 > part. It also states the two lower-layer adaptations those need (a leaf-to-entry row in `SceneBuild`, and
-> channel adoption on `models::Mesh`). It excludes undo/save (backlog `M5`), neighbour-based algorithms
-> (edge collapse, grow selection), vertex/edge editing and importing another document.
+> channel adoption on `models::Mesh`). Undo/redo, the working-copy edit protocol and close protection are stated in
+> `meshstudio-workbench.md`; this page excludes neighbour-based algorithms (edge collapse, grow selection),
+> vertex/edge editing and importing another document.
 > **Sources**: `Model.hpp`, `Mesh.hpp`, `TriangleMesh.hpp`, `SceneBuild.hpp`, `RayIntersection.hpp`,
 > `Primitive.hpp`, `StateNode.hpp`, `Geometry.hpp`, `MeshExporter.cpp`, `MeshLoader.cpp`,
 > `MeshDocument.hpp`, `MeshSelection.hpp`, `MeshHighlight.hpp`, `MeshScene.hpp`, `MeshRenderView.hpp`,
@@ -90,19 +91,27 @@ adopt published vertex channels.**
 
 ### 2.2 Element selection is view state addressed by (entry, triangle)
 
-- **What**: the headless `MeshSelection` owns a deterministic `appfw::SelectionSet<TriangleRef { entry index,
-  triangle ordinal }>` beside the `Node` node singleton and the active `SelectionDomain`; it composes the shared
-  `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange` mechanics (`appfw-selection.md`). `MeshRenderView`
-  exposes that state through typed APIs/signals and `MeshPickTool` routes clicks/keys to it. A plain click selects
-  the node it hits; a modified click in Node mode is the explicit `selectTriangleChord()` shortcut (clears the node
-  selection, edits the triangle set, keeps Node active). Ctrl rather than Alt for the chord: the common Linux
-  desktops bind Alt+left to moving the window, so an Alt chord is not reliably delivered to the application. The pick
-  tool receives the click's `ModifierKey` from the input event (the router interprets no modifier,
-  `graphics-interaction.md` 2.8); the view maps it with the shared `appfw::selectionModeFor()` (none=Replace, Shift=Add,
-  Ctrl=Toggle, Ctrl+Shift=Remove). The domain layout makes `Node` and `Triangle` two exclusive groups, so selecting in
-  one clears the other and `Remove` only deletes from its domain. The view has active domain `SelectionDomain`
-  (`Node` or `Triangle`, keys `1`-`2`): in Triangle domain a plain click replaces the triangle set and modified clicks
-  apply the mode; Node domain keeps the explicit triangle chord.
+- **What**: the headless `MeshSelection` owns a deterministic `appfw::SelectionSet<std::uint32_t>` node set and a
+  deterministic `appfw::SelectionSet<TriangleRef { entry index, triangle ordinal }>` triangle set beside the active
+  `SelectionDomain`; it composes the shared `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange` mechanics
+  (`appfw-selection.md`). `MeshRenderView` exposes that state through typed APIs/signals
+  (`selectedNodes()`, `selectNode(index, mode)`, `selectNodes(indices, mode)`,
+  `selectedTriangles()`, `selectTriangle()`, `selectTriangles()`) and `MeshPickTool` routes clicks/keys to it. Both
+  domains are ordered sets with the same `Replace`/`Add`/`Toggle`/`Remove` modes, so a batch triangle selection is a
+  `selectTriangles()` call rather than a loop from outside. The structure panel's extended selection is the multi-row
+  mirror of the node set, and a single-node selection is a one-element set. A plain click selects the node it hits
+  (replacing the set); a modified click in Node mode is
+  the explicit `selectTriangleChord()` shortcut (clears the node selection, edits the triangle set, keeps Node active).
+  Ctrl rather than Alt for the chord: the common Linux desktops bind Alt+left to moving the window, so an Alt chord
+  is not reliably delivered to the application. The pick tool receives the click's `ModifierKey` from the input event
+  (the router interprets no modifier, `graphics-interaction.md` 2.8); the view maps it with the shared
+  `appfw::selectionModeFor()` (none=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). The domain layout makes
+  `Node` and `Triangle` two exclusive groups, so selecting in one clears the other and `Remove` only deletes from its
+  domain. The view has active domain `SelectionDomain` (`Node` or `Triangle`, keys `1`-`2`): in Triangle domain a
+  plain click replaces the triangle set and modified clicks apply the mode; Node domain keeps the explicit triangle
+  chord. The selection commands (`select_all`, `invert_selection`, `clear_selection`; `meshstudio-workbench.md` F12)
+  work on the active domain's effectively visible population — visible nodes, or every triangle of the entries drawn
+  by visible nodes — and `Ctrl+A` in the view selects all visible elements of the active domain.
 - **Why**: `G13`, `G11` - clicking is "how the model is looked at", not "what the model is"; keeping it in the
   view leaves the document clean and costs no undo entry. `G4` - an entry index plus an ordinal is the model's own
   address, so a command can act on it without a scene pointer; the shared framework mode/domain mechanics give
@@ -154,9 +163,9 @@ adopt published vertex channels.**
 
 ### 2.5 Merging parts is flattening, and materials become entries
 
-- **What**: `mergeNodes(model, roots)` walks every selected subtree, collecting each `(entry, world
-  transform)` placement (a node referenced twice contributes twice). It drops a root whose ancestor is also
-  selected, so a subtree is never baked twice. Each placement is baked: positions by the world transform,
+- **What**: `mergeNodes(model, roots)` walks every selected subtree in @p roots (the view passes every selected node
+  index), collecting each `(entry, world transform)` placement (a node referenced twice contributes twice). It drops
+  a root whose ancestor is also selected, so a subtree is never baked twice. Each placement is baked: positions by the world transform,
   normals by its inverse-transpose, and the winding swaps when the linear part's determinant is negative.
   Triangles are grouped by material identity (`Material*`, with null as its own group). The result is one
   node, with an identity transform, added under the selected roots' nearest common ancestor, holding one
@@ -230,9 +239,9 @@ adopt published vertex channels.**
 ### 3.4 F3 Merge parts
 
 - **Behaviour**: `merge` (group `Mesh`, `document_types = { "mesh" }`) declares a `Choice` parameter
-  `scope` (`selection` default, `model`). `model` flattens the root; `selection` flattens the selected node's
-  subtree and needs the view, answering `NotApplicable` without a selected part. After a successful merge
-  the view selects the merged node when a view is present.
+  `scope` (`selection` default, `model`). `model` flattens the root; `selection` flattens all selected nodes'
+  subtrees and needs the view, answering `NotApplicable` without a selected node. After a successful merge the view
+  selects the merged node when a view is present.
 - **Constraints**: `C4`, `C6`.
 - **Requirements**: `R6`, `R7`, `R9`.
 - **Acceptance**: `T6`, `T7`, `T9`.
@@ -252,8 +261,8 @@ the names below are the surface this design fixed and the implementation landed.
 | `RayIntersectionResult` | hit geometry, `triangleIndex`, `primitiveIndex` | the pick input |
 | `SceneBuild` | built scene tree plus `nodes` (model node to scene node) | grows `leaf_entries` |
 | `MeshDocument` | `model()`, `commitChange()`, `changed` | the one content broadcaster |
-| `MeshSelection` | node/triangle selection state and active `SelectionDomain` (`Node`/`Triangle`); composes `appfw::SelectionDomainState`/`SelectionChange` | the headless owner of mesh selection and domain layout; no topology pairing or B-rep domains |
-| `MeshRenderView` | `selectNode()`, `selectedNode()`, `selectionChanged`; triangle/element methods forward to `MeshSelection` | view adapter for render control, picking signals and panel/command state |
+| `MeshSelection` | node/triangle selection state and active `SelectionDomain` (`Node`/`Triangle`), with ordered node and triangle sets; `selectTriangles(triangles, mode)` mirrors `selectNodes()`; composes `appfw::SelectionDomainState`/`SelectionChange` | the headless owner of mesh selection and domain layout; no topology pairing or B-rep domains |
+| `MeshRenderView` | `selectedNodes()`, `selectNode(index, mode)`, `selectNodes(indices, mode)`, `selectedTriangles()`, `selectTriangle()`, `clearTriangleSelection()`, `selectAll()`, `invertSelection()`, `selectionChanged` | view adapter for render control, picking signals and panel/command state |
 | `MeshHighlight` | applies point/element selection to scene leaves through cached `MaterialInstance` bindings and overlays | owns highlight overlays and base-binding restore; never mutates model buffers |
 
 New surface (landed), spelling fixed by the implementation:
@@ -282,6 +291,8 @@ bool setColorsBuffer(sptr<const Buffer<float>> values);
 using TriangleSelection = std::vector<TriangleRef>;
 std::span<const TriangleRef> selectedTriangles() const;
 void selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode = SelectionMode::Replace);
+bool selectAll();      // every effectively visible element of the active domain
+bool invertSelection(); // complement within that visible population
 void clearTriangleSelection();
 vn::Signal<MeshRenderView&> triangleSelectionChanged;
 ```
@@ -319,7 +330,7 @@ vn::Signal<MeshRenderView&> triangleSelectionChanged;
   rebuild the change causes.
 - `R6` `merge --scope model` preserves the model's world-space box and total triangle count (within float
   error) and keeps each triangle under its material's entry.
-- `R7` `merge --scope selection` bakes the selected subtree and answers `NotApplicable` when the target
+- `R7` `merge --scope selection` bakes all selected subtrees and answers `NotApplicable` when the target
   view is not a model view or nothing is selected.
 - `R8` A document produced or edited by the product carries a normal channel on every drawable mesh; the
   opener's rule is the model: no smooth draw without location 1.
@@ -402,9 +413,10 @@ vn::Signal<MeshRenderView&> triangleSelectionChanged;
   it as a bug.
 - **How to detect it**: delete every triangle of a mesh and see the vertex count unchanged while the
   triangle count is zero.
-- **How to prevent it**: state that vertices stay until a compaction (`M11`), and keep the triangle count
-  as the readout of what changed; `delete_triangles` removes the entry when its last triangle goes, so an
-  emptied part disappears instead of leaving a vertex-only entry.
+- **How to prevent it**: state that vertices stay until an explicit vertex compaction (`compact_vertices`, whose
+  `meshstudio-workbench.md` F7 removes unreferenced vertices), and keep the triangle count as the readout of what
+  changed; `delete_triangles` removes the entry when its last triangle goes, so an emptied part disappears instead of
+  leaving a vertex-only entry.
 
 ### 6.8 P8 A merge refuses a subtree that shares a node with an outside part
 
@@ -449,6 +461,7 @@ vn::Signal<MeshRenderView&> triangleSelectionChanged;
 | T7 | Merging does not change a node that shares an entry with the merged but unselected subtree | operation test |
 | T8 | `delete_triangles` consumes the view's selection, announces one change, and the view's selection is empty after the rebuild | GUI test |
 | T9 | `merge --scope model` keeps every triangle; `--scope selection` refuses without a selected part | operation and command test |
+| T10 | Batch triangle selection has the shared modes; select-all/invert operate on the visible active-domain population, exclude hidden nodes' triangles, clear keeps the active domain, and `Ctrl+A` selects all visible | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
 
 ## 9. Status and Evolution
 
@@ -462,17 +475,24 @@ channel-adopt setters on `Mesh`.
 
 ### 9.2 Known gaps and backlog
 
-- Undo/save is `M5`; the editing operations follow its replace-only rule but do not implement it, so a delete or
-  a merge is not undoable yet.
-- Not designed: multi-node selection, rubber-band triangle selection, vertex/edge editing, hole filling,
-  grow/shrink selection (needs derived adjacency), automatic welding and vertex compaction, stable element
-  ids, and importing another document (append).
+- Undo/redo, dirty close questioning and the working-copy commit protocol are in place (`meshstudio-workbench.md`);
+  `delete_triangles` and `merge` commit through `commitMeshEdit()` and declare `CommandFlags::Undoable`.
+- Multi-node selection is implemented (`MeshSelection` holds an ordered node set, the structure panel mirrors it with
+  extended selection, and merge/hide/frame/selected-export act on every selected node), and the select-all, invert
+  and clear selection commands operate on the visible active-domain population (`meshstudio-workbench.md` F12).
+  Still open: rubber-band/box selection and grow/shrink selection (`M20`, the latter needs derived adjacency `M10`),
+  vertex/edge editing, hole filling, transforms (`M15`), material editing (`M23`), stable element ids (`M13`), and
+  importing another document (`M12`) — all remain trigger-gated in `../backlog/meshstudio.md`.
 
 ### 9.3 Compatibility and migration
 
 Everything here is in-tree product code, and `meshstudio::Kit` states no compatibility promise. The two
 lower-layer additions - `SceneBuild::leaf_entries` and the channel-adopt setters - are framework API; they landed
-with the batch that had a consumer, and every consumer rebuilds with the tree.
+with the batch that had a consumer, and every consumer rebuilds with the tree. Selection API migration:
+`MeshSelection`/`MeshRenderView` replaced the single selected node with `selectedNodes()`/`selectNodes()` (single-node
+callers use `selectNode(index, mode)`); `MeshVisibility` and `MeshFraming` are headless additions. `MeshSelection::selectTriangles()`
+and `MeshRenderView::selectAll()` / `invertSelection()` are additive selection APIs; `select_all`,
+`invert_selection` and `clear_selection` are new commands.
 
 ## 10. References
 
@@ -485,11 +505,11 @@ with the batch that had a consumer, and every consumer rebuilds with the tree.
 - Product: `src/apps/meshstudio/plugins/meshstudio/src/MeshDocument.hpp`, `MeshSelection.hpp`,
   `MeshHighlight.hpp`, `MeshScene.hpp`, `MeshRenderView.hpp`,
   `src/apps/meshstudio/kit/src/`.
-- Product design: `meshstudio.md` (2.12, 2.14, 9.2); workbench and undo direction:
-  `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` (4).
+- Product design: `meshstudio.md` (2.12, 2.14, 9.2); workbench mechanisms: `meshstudio-workbench.md`; workbench and
+  undo direction: `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` (4).
 - Decision: `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
-- Open work: `../backlog/meshstudio.md` (derived adjacency, welding/compaction, importing another document,
-  stable element ids, undo/save).
+- Open work: `../backlog/meshstudio.md` (derived adjacency, box selection, importing another document,
+  stable element ids and reload confirmation).
 - External practice: MeshLab's face selection plus filter plugins and layer flattening; Blender's operators
   with `poll()` and a session undo stack; vcglib's half-edge mesh (read as an architecture, rejected as a
   document representation here).

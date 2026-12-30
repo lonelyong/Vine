@@ -37,7 +37,7 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
 # vn::Logging: VN_LOGW for the "opener refused" paths.
 # No B-rep, ImageIO or System dependency here: MeshStudio is a mesh product and the plugin imports no B-rep reader
 # or viewer module.
-target_link_libraries(${MESHSTUDIO_TARGET} PRIVATE meshstudio::Kit vn::Appfw vn::Geom vn::Models vn::Graphics
+target_link_libraries(${MESHSTUDIO_TARGET} PRIVATE meshstudio::Kit ProductSession vn::Appfw vn::Geom vn::Models vn::Graphics
     vn::Logging vn::MeshIO Qt6::Core Qt6::Gui Qt6::Widgets)
 
 # The plugin's own UI text: res/translations/meshstudio_<locale>.ts, compiled into :/i18n/meshstudio_<locale>.qm.

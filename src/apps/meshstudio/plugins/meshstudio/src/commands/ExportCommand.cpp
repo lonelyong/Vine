@@ -100,9 +100,9 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
         CommandParameter scope;
         scope.name          = u8"scope";
         scope.kind          = CommandParameterKind::Choice;
-        scope.choices       = { u8"all", u8"selected" };
+        scope.choices       = { u8"all", u8"visible", u8"selected" };
         scope.default_value = CommandValue(u8"all");
-        scope.description   = vn::appfw::translate("meshstudio", "Export the whole model or the current selection");
+        scope.description   = vn::appfw::translate("meshstudio", "Export the whole model, the visible nodes or the current selection");
         set.parameters.push_back(std::move(scope));
 
         sets.push_back(std::move(set));
@@ -156,10 +156,13 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
               vn::appfw::CommandStatus::NotApplicable,
               vn::appfw::translate("meshstudio", "No 3D view to take the selection from"));
         }
-        vn::models::ModelSubset subset(*document->model());
-        bool                    has_selection = false;
-        if (const auto node = view->selectedNode(); node.has_value()) {
-            subset.includeSubtree(*node);
+        vn::models::ModelSubset            subset(*document->model());
+        bool                               has_selection = false;
+        const std::span<const std::uint32_t> selected_nodes = view->selectedNodes();
+        if (!selected_nodes.empty()) {
+            for (const std::uint32_t node : selected_nodes) {
+                subset.includeSubtree(node);
+            }
             subset.includeAllEntries();
             has_selection = true;
         }
@@ -180,6 +183,36 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
             co_return vn::appfw::CommandResult(
               vn::appfw::CommandStatus::NotApplicable,
               vn::appfw::translate("meshstudio", "The selection contains no mesh geometry"));
+        }
+        export_model = vn::make_shared<vn::models::Model>(std::move(*built));
+    }
+    else if (scope.as_std_u8str() == u8"visible") {
+        MeshRenderView* view = targetMeshView(context);
+        if (view == nullptr) {
+            co_return vn::appfw::CommandResult(
+              vn::appfw::CommandStatus::NotApplicable,
+              vn::appfw::translate("meshstudio", "No 3D view to take visibility from"));
+        }
+        vn::models::ModelSubset subset(*document->model());
+        const std::vector<std::uint32_t> visible = view->visibleNodes();
+        bool                             has_entries = false;
+        for (const std::uint32_t node_index : visible) {
+            const vn::models::Model::Node& node = document->model()->nodes()[node_index];
+            for (const std::uint32_t entry_index : node.meshes) {
+                subset.includeNodeEntry(node_index, entry_index);
+                has_entries = true;
+            }
+        }
+        if (!has_entries) {
+            co_return vn::appfw::CommandResult(
+              vn::appfw::CommandStatus::NotApplicable,
+              vn::appfw::translate("meshstudio", "No visible geometry to export"));
+        }
+        std::optional<vn::models::Model> built = subset.build();
+        if (!built.has_value()) {
+            co_return vn::appfw::CommandResult(
+              vn::appfw::CommandStatus::NotApplicable,
+              vn::appfw::translate("meshstudio", "The visible geometry contains no mesh"));
         }
         export_model = vn::make_shared<vn::models::Model>(std::move(*built));
     }

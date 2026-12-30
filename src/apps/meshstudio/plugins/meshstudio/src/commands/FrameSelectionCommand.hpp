@@ -10,12 +10,15 @@ namespace meshstudio
 {
 
 /**
- * @brief Frames the node the view has selected (`frame_selection`).
+ * @brief Frames the view's selection (`frame_selection`).
  *
  * @details
- * - The selection is VIEW state addressed by model index (`MeshRenderView::selectedNode()`), so this command
- *   declares `needs_view` and reads the view the dispatch resolved - never the document. It refuses with
- *   `NotApplicable` when the target view is not a model view, or when nothing is selected.
+ * - The selection is VIEW state addressed by model index or triangle refs, so this command declares `needs_view`
+ *   and reads the view the dispatch resolved - never the document. A selected node set frames its union world box;
+ *   with no
+ *   node selected a triangle selection frames that selection's world box. It refuses with `NotApplicable` when the
+ *   target view is not a model view, or when nothing is selected; availability reports the empty-selection refusal
+ *   before the click.
  * - The framing rule itself belongs to the manipulator (`OrbitCameraManipulator::fitToBox`); this command only
  *   decides which box the user means.
  */
@@ -39,6 +42,8 @@ class FrameSelectionCommand : public vn::appfw::Command {
     }
 
     vn::appfw::CommandRequirements requirements() const override;
+
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

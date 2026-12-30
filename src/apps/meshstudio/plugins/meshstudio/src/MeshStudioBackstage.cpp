@@ -38,7 +38,7 @@ MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& windo
     export_page->setRole(vn::appfw::gui::BackstagePageRole::Export);
     export_page->setProvider(vn::String(kProvider));
     export_page->setIcon(vn::appfw::gui::Icon(u8":/meshstudio/icons/export.svg"));
-    if (auto* item = vn::appfw::gui::addBackstageCommand(*export_page, vn::appfw::translate("meshstudio", "Export"),
+    if (auto* item = vn::appfw::gui::addBackstageCommand(*export_page, vn::appfw::translate("meshstudio", "Export…"),
                                                          u8":/meshstudio/icons/export.svg", u8"export", policy)) {
         pages.export_item.reset(item);
         pages.export_page = std::move(export_page);

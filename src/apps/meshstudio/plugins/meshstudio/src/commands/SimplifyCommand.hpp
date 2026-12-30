@@ -35,7 +35,7 @@ class SimplifyCommand : public vn::appfw::Command
     {
         // The manager builds the ambient progress host for this run, which is what the body reports into and what makes
         // the task visible in the status bar and the task list (appfw-progress.md F5).
-        return vn::appfw::CommandFlags::LongRunning;
+        return vn::appfw::CommandFlags::LongRunning | vn::appfw::CommandFlags::Undoable;
     }
 
     vn::appfw::CommandRequirements requirements() const override;

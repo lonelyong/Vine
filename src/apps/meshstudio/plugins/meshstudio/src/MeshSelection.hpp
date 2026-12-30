@@ -3,7 +3,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -21,7 +20,7 @@ using vn::appfw::SelectionMode;
  * @brief Which selection set a click or selection action targets.
  *
  * @details
- * - `Node` is the model's structural-node domain (one selected node in this product) and `Triangle` is the
+ * - `Node` is the model's structural-node domain (one or more selected nodes in this product) and `Triangle` is the
  *   triangle-address domain `(entry, triangle)`. MeshStudio is a mesh product; B-rep element domains belong to
  *   BrepStudio and are not part of this enum.
  */
@@ -66,9 +65,11 @@ inline constexpr bool hasTriangleSelectionChange(const SelectionChange& change) 
  * @brief The view's complete headless selection state: domain sets and the active domain.
  *
  * @details
- * - One owner for everything a click, chord, structure-panel row or selection command changes. The framework
+ * - One owner for everything a click, chord, structure-panel row set or selection command changes. The framework
  *   `SelectionDomainState` applies the product layout once: `Node` and `Triangle` are exclusive groups, so
  *   selecting or activating a domain clears the other group.
+ * - Both domains are ordered sets: node indices and `(entry, triangle)` addresses are kept ascending, so enumeration
+ *   is deterministic and independent of click order. A single-node selection is simply a one-element node set.
  * - `Replace`/`Add`/`Toggle` address a domain and clear the other group; `Remove` is a pure deletion from its
  *   domain and never switches the active domain. The `Node`-mode triangle chord (`selectTriangleChord`) is a
  *   product shortcut: it clears the node selection but deliberately keeps the active domain unchanged so a
@@ -86,10 +87,10 @@ class MeshSelection {
         return domains_.activeDomain();
     }
 
-    /// @return The selected model node index, or null when no node is selected.
-    std::optional<std::uint32_t> selectedNode() const noexcept
+    /// @return The selected model node indices in ascending order.
+    std::span<const std::uint32_t> selectedNodes() const noexcept
     {
-        return selected_node_;
+        return selected_nodes_.values();
     }
 
     /// @return The selected triangles in ascending `(entry, triangle)` order.
@@ -110,22 +111,66 @@ class MeshSelection {
     }
 
     /**
-     * @brief Selects one model node, or clears the node selection with an empty optional.
+     * @brief Applies one selection mode to a single model node.
      *
      * @details
-     * - A node selection is a `Node`-domain act: it clears the triangle selection and makes `Node` active.
+     * - `Replace`, `Add` and `Toggle` address the `Node` domain: they clear the triangle selection and make `Node`
+     *   active. `Remove` only removes the node from its set and leaves the active domain untouched.
      *
-     * @param index Model node index, or null to clear.
+     * @param index Model node index.
+     * @param mode  Selection mode; defaults to replacing the node set.
      * @return What changed.
      */
-    SelectionChange selectNode(std::optional<std::uint32_t> index)
+    SelectionChange selectNode(std::uint32_t index, SelectionMode mode = SelectionMode::Replace)
+    {
+        const std::uint32_t single = index;
+        return selectNodes(std::span<const std::uint32_t>(&single, 1u), mode);
+    }
+
+    /**
+     * @brief Applies one selection mode to a set of model node indices.
+     *
+     * @details
+     * - `Replace` makes the sorted unique @p indices the complete node set; `Add` and `Toggle` modify the set item
+     *   by item; `Remove` deletes them. As with `selectNode`, all modes other than `Remove` address the `Node`
+     *   domain, clearing the triangle selection and activating `Node`.
+     * - Duplicate indices in @p indices collapse to one key; `Toggle` applies once per occurrence in order.
+     *
+     * @param indices Model node indices.
+     * @param mode    Selection mode; defaults to replacing the node set.
+     * @return What changed.
+     */
+    SelectionChange selectNodes(std::span<const std::uint32_t> indices, SelectionMode mode = SelectionMode::Replace)
     {
         SelectionChange change = domains_.prepareSelection(
-          SelectionDomain::Node, SelectionMode::Replace, [this](const SelectionDomain other) {
-              return clearDomainStorage(other);
-          });
-        if (selected_node_ != index) {
-            selected_node_ = index;
+          SelectionDomain::Node, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
+        bool changed = false;
+        switch (mode) {
+            case SelectionMode::Replace: {
+                std::vector<std::uint32_t> next(indices.begin(), indices.end());
+                changed = selected_nodes_.assign(std::move(next));
+                break;
+            }
+            case SelectionMode::Add:
+                for (const std::uint32_t index : indices) {
+                    const bool inserted = selected_nodes_.insert(index);
+                    changed             = changed || inserted;
+                }
+                break;
+            case SelectionMode::Remove:
+                for (const std::uint32_t index : indices) {
+                    const bool erased = selected_nodes_.erase(index);
+                    changed           = changed || erased;
+                }
+                break;
+            case SelectionMode::Toggle:
+                for (const std::uint32_t index : indices) {
+                    const bool toggled = selected_nodes_.apply(SelectionMode::Toggle, index);
+                    changed            = changed || toggled;
+                }
+                break;
+        }
+        if (changed) {
             change.markDomainChanged(SelectionDomain::Node);
         }
         return change;
@@ -135,8 +180,7 @@ class MeshSelection {
     SelectionChange clearNodeSelection()
     {
         SelectionChange change;
-        if (selected_node_.has_value()) {
-            selected_node_.reset();
+        if (selected_nodes_.clear()) {
             change.markDomainChanged(SelectionDomain::Node);
         }
         return change;
@@ -156,9 +200,54 @@ class MeshSelection {
      */
     SelectionChange selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode = SelectionMode::Replace)
     {
+        const kit::TriangleRef single{ entry, triangle };
+        return selectTriangles(std::span<const kit::TriangleRef>(&single, 1u), mode);
+    }
+
+    /**
+     * @brief Applies one selection mode to a set of triangles.
+     *
+     * @details
+     * - Mirrors `selectNodes()`: `Replace` makes the sorted unique @p triangles the complete triangle set, `Add`
+     *   and `Toggle` modify the set item by item and `Remove` deletes them. Every mode other than `Remove` addresses
+     *   the `Triangle` domain, clearing the node selection and activating `Triangle`.
+     * - Duplicate references collapse to one key; `Toggle` applies once per occurrence in order.
+     *
+     * @param triangles Triangle addresses `(entry index, triangle ordinal)`.
+     * @param mode      Selection mode; defaults to replacing the triangle set.
+     * @return What changed.
+     */
+    SelectionChange selectTriangles(std::span<const kit::TriangleRef> triangles, SelectionMode mode = SelectionMode::Replace)
+    {
         SelectionChange change = domains_.prepareSelection(
           SelectionDomain::Triangle, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
-        if (selected_triangles_.apply(mode, kit::TriangleRef{ entry, triangle })) {
+        bool changed = false;
+        switch (mode) {
+            case SelectionMode::Replace: {
+                std::vector<kit::TriangleRef> next(triangles.begin(), triangles.end());
+                changed = selected_triangles_.assign(std::move(next));
+                break;
+            }
+            case SelectionMode::Add:
+                for (const kit::TriangleRef& triangle : triangles) {
+                    const bool inserted = selected_triangles_.insert(triangle);
+                    changed             = changed || inserted;
+                }
+                break;
+            case SelectionMode::Remove:
+                for (const kit::TriangleRef& triangle : triangles) {
+                    const bool erased = selected_triangles_.erase(triangle);
+                    changed           = changed || erased;
+                }
+                break;
+            case SelectionMode::Toggle:
+                for (const kit::TriangleRef& triangle : triangles) {
+                    const bool toggled = selected_triangles_.apply(SelectionMode::Toggle, triangle);
+                    changed            = changed || toggled;
+                }
+                break;
+        }
+        if (changed) {
             change.markDomainChanged(SelectionDomain::Triangle);
         }
         return change;
@@ -203,7 +292,7 @@ class MeshSelection {
         return change;
     }
 
-    /// Clears every selection fact (node and triangles); the active domain is kept.
+    /// Clears every selection fact (nodes and triangles); the active domain is kept.
     SelectionChange clearAll()
     {
         SelectionChange change;
@@ -221,18 +310,14 @@ class MeshSelection {
     {
         switch (domain) {
         case SelectionDomain::Node:
-            if (!selected_node_.has_value()) {
-                return false;
-            }
-            selected_node_.reset();
-            return true;
+            return selected_nodes_.clear();
         case SelectionDomain::Triangle:
             return selected_triangles_.clear();
         }
         return false;
     }
 
-    std::optional<std::uint32_t>              selected_node_;
+    vn::appfw::SelectionSet<std::uint32_t>    selected_nodes_;
     vn::appfw::SelectionSet<kit::TriangleRef> selected_triangles_;
     vn::appfw::SelectionDomainState<SelectionDomain, SelectionGroup, kSelectionDomainCount> domains_{
         kMeshSelectionDomainLayout, SelectionDomain::Node
