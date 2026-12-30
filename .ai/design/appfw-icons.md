@@ -55,9 +55,11 @@ aspect-preserving fit and an optional margin expressed as a fraction of the icon
 
 - **What**: `paint()` draws the renderer into the target rect, `scaledPixmap()` creates a physical `size * scale` pixmap with
   `devicePixelRatio = scale`, and `QIcon::pixmap()` therefore gets a freshly rasterized image at the requested scale instead
-  of an upscaled fixed bitmap. Every render sets `Antialiasing`, `SmoothPixmapTransform` and `Qt::KeepAspectRatio`; `paint()`
-  wraps the painter in `QPainterStateGuard` so the caller's hints and state are restored. A mutex serializes the non-const
-  `QSvgRenderer::render` call across `QIcon` copies that share an engine.
+  of an upscaled fixed bitmap. Pixmaps with a physical edge up to 64 px render at 4x and downsample smoothly first,
+  giving small taskbar/title-bar icons the same coverage as `tools/vnicon`. Every render sets `Antialiasing`,
+  `SmoothPixmapTransform` and `Qt::KeepAspectRatio`; `paint()` wraps the painter in `QPainterStateGuard` so the
+  caller's hints and state are restored. A mutex serializes the non-const `QSvgRenderer::render` call across `QIcon`
+  copies that share an engine.
 - **Why**: a QIcon is asked for 16, 24, 32, 64, 256 px and for 1x/2x displays; re-rasterizing from the vector is the only
   way to keep edges crisp and the icon's aspect ratio correct (`G4`, `G11`).
 - **Boundary**: `Mode`/`State` are accepted and drawn identically to the stock `QSvgIconEngine` (the SVG paints are kept);

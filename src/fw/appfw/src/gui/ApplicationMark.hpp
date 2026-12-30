@@ -66,14 +66,15 @@ QIcon themedMark(const AppInfo& info, Theme theme);
 QIcon windowMark(const AppInfo& info);
 
 /**
- * @brief Installs @p icon on @p window as a large native HICON on Windows; a no-op on other platforms.
+ * @brief Installs @p icon on @p window as native HICONs on Windows; a no-op on other platforms.
  *
  * @details
  * - Qt 6.10 derives the window's HICON from `GetSystemMetrics(SM_CXICON)`, which can be smaller than the DPI-scaled
- *   slot the Windows 11 taskbar and Alt+Tab ask for; installing one 256 px HICON lets the shell scale it down to the
- *   exact size of the slot instead of drawing a second-class miniature.
- * - The HICON is rendered from the vector mark at 256 px and sent with `WM_SETICON` for `ICON_BIG` and `ICON_SMALL`;
- *   it is retained for the process lifetime because Windows does not copy the handle.
+ *   slot the Windows 11 taskbar and Alt+Tab ask for.
+ * - The large HICON is rendered from the vector mark at 256 px for Alt+Tab/task view; the small HICON (taskbar and
+ *   title bar) is rendered at the window's DPI-scaled 16 px system-metric edge, so Windows draws it 1:1 instead of
+ *   downscaling a 256 px image with poor filtering. Both are sent with `WM_SETICON` for `ICON_BIG` and `ICON_SMALL`
+ *   and retained for the process lifetime because Windows does not copy the handles.
  *
  * @param window Top-level window whose native handle receives the icon; null is ignored.
  * @param icon   Window icon to rasterize; a null icon leaves the window unchanged.

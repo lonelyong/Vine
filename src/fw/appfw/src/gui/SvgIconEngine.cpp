@@ -9,6 +9,7 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QIconEngine>
+#include <QImage>
 #include <QPainter>
 #include <QPainterStateGuard>
 #include <QPixmap>
@@ -25,6 +26,10 @@ namespace
 
 /// Largest invalid bound of the margin fraction: strictly below 0.5 so the artwork keeps a non-zero area.
 constexpr double kMaxMarginExclusive = 0.5;
+
+/// Pixmaps up to this physical edge use supersampling, so small taskbar and title-bar icons get finer edge coverage.
+constexpr int kSupersampleEdge   = 64;
+constexpr int kSupersampleFactor = 4;
 
 bool isValidMargin(double margin)
 {
@@ -96,13 +101,20 @@ class SvgIconEngine final : public QIconEngine
             return {};
         }
         const QSize physical(qMax(1, qRound(size.width() * scale)), qMax(1, qRound(size.height() * scale)));
-        QPixmap     pixmap(physical);
-        pixmap.setDevicePixelRatio(scale);
-        pixmap.fill(Qt::transparent);
+        const int   factor = std::max(physical.width(), physical.height()) <= kSupersampleEdge ? kSupersampleFactor : 1;
+        const QSize render_size = physical * factor;
+
+        QImage image(render_size, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
         {
-            QPainter painter(&pixmap);
-            renderInto(&painter, QRectF(QPointF(0.0, 0.0), QSizeF(size)));
+            QPainter painter(&image);
+            renderInto(&painter, QRectF(QPointF(0.0, 0.0), QSizeF(render_size)));
         }
+        if (factor > 1) {
+            image = image.scaled(physical, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+        QPixmap pixmap = QPixmap::fromImage(image);
+        pixmap.setDevicePixelRatio(scale);
         return pixmap;
     }
 

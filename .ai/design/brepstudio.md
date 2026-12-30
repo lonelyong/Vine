@@ -572,9 +572,10 @@ flowchart LR
   `brepstudio::Kit` library into the product package and one content plugin `brepstudio`; a headless kit suite, a
   GUI shell test seam and the CLI process tests are available without a display where the framework supports them.
   Resources and translations use `brepstudio` prefix/context. The GUI front end compiles the application mark: a
-  transparent solid Penrose triangle built from three extruded beams, with flat planar faces in three blue tonal
-  steps (light `#9CCBFF`, medium `#4C98FF`, deep `#17499F`) showing the lit, side and end faces of a B-rep solid and
-  keeping the triangular through-opening legible down to 16 px — no tile background, gradients or stroke lines
+  transparent isometric cube with flat planar faces in three brighter blue tonal steps (light `#A8D5FF`, medium
+  `#5AA3FF`, deep `#1C55B8`), its edges and corners rounded through rounded-corner face paths over an opaque
+  low-contrast bevel border (`#7FBAFF`) so abutting faces leave no transparent raster seam and keeping the cube
+  legible down to 16 px — no tile background, gradients or stroke lines
   (`gui/res/brepstudio.svg`, one theme-neutral mark used by the window/taskbar/executable icon and the in-app
   surfaces with no dark colourway, multi-size `brepstudio.ico` generated with `tools/vnicon` and embedded through
   `gui/res/app.rc`, Qt resources in `gui/res/app.qrc` under `/app`); `ProductIdentity` declares it and the plugin

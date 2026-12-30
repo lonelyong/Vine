@@ -1,5 +1,6 @@
 #include "ApplicationMark.hpp"
 
+#include <algorithm>
 #include <mutex>
 #include <set>
 #include <string>
@@ -19,6 +20,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QPixmap>
+#include <QSize>
 #include <QString>
 #include <QSvgRenderer>
 #include <QWidget>
@@ -132,20 +134,36 @@ void applyNativeWindowIcon(QWidget* window, const QIcon& icon)
     if (window == nullptr || icon.isNull()) {
         return;
     }
-    const QImage image = icon.pixmap(QSize(256, 256)).toImage().convertToFormat(QImage::Format_ARGB32);
-    if (image.isNull()) {
-        return;
-    }
-    const HICON hicon = image.toHICON();
-    if (hicon == nullptr) {
-        return;
-    }
-    // Windows stores the HICON pointer without copying it; keep every applied handle alive for the process lifetime.
-    static std::vector<HICON> retained;
-    retained.push_back(hicon);
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
-    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hicon));
-    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hicon));
+    if (hwnd == nullptr) {
+        return;
+    }
+
+    const auto make_hicon = [](const QIcon& source, int edge) -> HICON {
+        const QImage image = source.pixmap(QSize(edge, edge)).toImage().convertToFormat(QImage::Format_ARGB32);
+        return image.isNull() ? nullptr : image.toHICON();
+    };
+
+    const HICON big_icon = make_hicon(icon, 256);
+    if (big_icon == nullptr) {
+        return;
+    }
+    // The taskbar and title bar draw ICON_SMALL; render it at the window's DPI-scaled 16 px system metric so Windows
+    // shows the vector mark 1:1 instead of downscaling a 256 px bitmap with poor small-size filtering.
+    const qreal dpr        = window->devicePixelRatioF() > 0.0 ? window->devicePixelRatioF() : 1.0;
+    const int   small_edge = std::max(1, qRound(16.0 * dpr));
+    const HICON small_icon = make_hicon(icon, small_edge);
+
+    // Windows stores the HICON pointers without copying them; keep every applied handle alive for the process lifetime.
+    static std::vector<HICON> retained;
+    retained.push_back(big_icon);
+    HICON applied_small = big_icon;
+    if (small_icon != nullptr) {
+        retained.push_back(small_icon);
+        applied_small = small_icon;
+    }
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(big_icon));
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(applied_small));
 #else
     (void)window;
     (void)icon;
