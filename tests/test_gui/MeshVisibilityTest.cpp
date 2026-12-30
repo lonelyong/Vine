@@ -60,6 +60,27 @@ TEST(MeshVisibilityTest, HiddenNodesExcludeTheirWholeSubtreeUntilShowAll)
     EXPECT_FALSE(visibility.showAll()) << "nothing hidden is a no-op";
 }
 
+TEST(MeshVisibilityTest, ANodeReferencedByTwoParentsIsListedOnce)
+{
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.children = { 1u, 2u };
+    vn::models::Model::Node first;
+    first.children = { 3u };
+    vn::models::Model::Node second;
+    second.children = { 3u };
+    vn::models::Model::Node shared;
+    model->setNodes({ root, first, second, shared });
+    model->setRoot(0u);
+
+    MeshVisibility visibility;
+    EXPECT_EQ(visibleList(visibility, *model), (std::vector<std::uint32_t>{ 0u, 1u, 3u, 2u }));
+
+    visibility.setVisible(1u, false);
+    EXPECT_EQ(visibleList(visibility, *model), (std::vector<std::uint32_t>{ 0u, 2u, 3u }))
+      << "the shared node is still visible through the other parent";
+}
+
 TEST(MeshVisibilityTest, AnEmptyOrMalformedModelHasNoVisibleNodes)
 {
     MeshVisibility visibility;

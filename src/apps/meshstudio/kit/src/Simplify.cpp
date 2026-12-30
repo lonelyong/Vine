@@ -52,6 +52,67 @@ struct CornersHash {
 };
 
 /**
+ * @brief The drawn-vertex mask and the box those vertices span, computed once per mesh.
+ *
+ * @details
+ * - Only vertices a valid triangle names take part in clustering: a vertex triangle deletion left behind (or a
+ *   stray far outlier in a malformed source) must not stretch the grid, pull a cell's average or supply the
+ *   representative texture coordinate of a cell whose real vertices sit elsewhere.
+ */
+struct MeshExtent {
+    std::vector<bool> drawn;
+    std::size_t       drawn_vertices{ 0 };
+    vn::math::Vec3d   minimum{};
+    vn::math::Vec3d   maximum{};
+    bool              has_vertices{ false };
+};
+
+/**
+ * @brief Collects the vertices triangles of @p mesh name and the box they span.
+ *
+ * @param mesh  Mesh to inspect; borrowed.
+ * @param out   Filled with the drawn-vertex mask and its box.
+ */
+inline void buildMeshExtent(const vn::models::Mesh& mesh, MeshExtent& out)
+{
+    out = {};
+    const auto positions = mesh.positions();
+    out.drawn.assign(positions.size(), false);
+    const std::size_t triangles = mesh.triangleCount();
+    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners.has_value()) {
+            continue;
+        }
+        for (const std::uint32_t corner : *corners) {
+            if (corner >= positions.size()) {
+                continue;
+            }
+            const vn::math::Vec3f& position = positions[corner];
+            if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
+                continue; // A non-finite corner cannot be placed in a cell; leave it unreferenced.
+            }
+            if (!out.drawn[corner]) {
+                out.drawn[corner] = true;
+                ++out.drawn_vertices;
+            }
+            const vn::math::Vec3d value = widen(position);
+            if (!out.has_vertices) {
+                out.minimum      = value;
+                out.maximum      = value;
+                out.has_vertices = true;
+            }
+            else {
+                out.minimum = vn::math::Vec3d(std::min(out.minimum.x, value.x), std::min(out.minimum.y, value.y),
+                                              std::min(out.minimum.z, value.z));
+                out.maximum = vn::math::Vec3d(std::max(out.maximum.x, value.x), std::max(out.maximum.y, value.y),
+                                              std::max(out.maximum.z, value.z));
+            }
+        }
+    }
+}
+
+/**
  * @brief The box a clustering grid divides, and how many cells per axis it uses.
  */
 struct ClusterGrid {
@@ -61,31 +122,21 @@ struct ClusterGrid {
 };
 
 /**
- * @brief The grid that spans @p mesh's vertices at @p resolution cells per axis.
+ * @brief The grid that spans @p extent at @p resolution cells per axis.
  *
- * @param mesh       The mesh whose vertices the grid spans.
+ * @param extent     Box of the drawn vertices.
  * @param resolution Cells per axis; clamped to the resolution bounds.
  * @return The grid.
  */
-inline ClusterGrid makeGrid(const vn::models::Mesh& mesh, std::size_t resolution)
+inline ClusterGrid makeGrid(const MeshExtent& extent, std::size_t resolution)
 {
     ClusterGrid grid;
     grid.resolution = std::clamp(resolution, kMinClusterResolution, kMaxClusterResolution);
-
-    const auto positions = mesh.positions();
-    if (positions.empty()) {
+    if (!extent.has_vertices) {
         return grid;
     }
-
-    vn::math::Vec3d minimum = widen(positions.front());
-    vn::math::Vec3d maximum = minimum;
-    for (const vn::math::Vec3f& position : positions) {
-        const vn::math::Vec3d value = widen(position);
-        minimum                     = vn::math::Vec3d(std::min(minimum.x, value.x), std::min(minimum.y, value.y), std::min(minimum.z, value.z));
-        maximum                     = vn::math::Vec3d(std::max(maximum.x, value.x), std::max(maximum.y, value.y), std::max(maximum.z, value.z));
-    }
-    grid.origin = minimum;
-    grid.extent = maximum - minimum;
+    grid.origin = extent.minimum;
+    grid.extent = extent.maximum - extent.minimum;
     return grid;
 }
 
@@ -99,12 +150,15 @@ inline ClusterGrid makeGrid(const vn::models::Mesh& mesh, std::size_t resolution
 inline std::uint64_t cellKey(const ClusterGrid& grid, const vn::math::Vec3f& position)
 {
     const auto axis = [&grid](double value, double origin, double extent) -> std::size_t {
-        if (!(extent > 0.0)) {
-            return 0u; // A flat axis has one layer of cells, and every vertex of it is one layer deep.
+        if (!(extent > 0.0) || !std::isfinite(extent) || !std::isfinite(value) || !std::isfinite(origin)) {
+            return 0u; // A flat or non-finite axis has one layer of cells instead of an undefined cast.
         }
         const double normalized = std::clamp((value - origin) / extent, 0.0, 1.0);
-        const double scaled     = normalized * static_cast<double>(grid.resolution);
-        const auto   index      = static_cast<std::size_t>(scaled);
+        if (!std::isfinite(normalized)) {
+            return 0u;
+        }
+        const double scaled = normalized * static_cast<double>(grid.resolution);
+        const auto   index  = static_cast<std::size_t>(scaled);
         return index < grid.resolution ? index : grid.resolution - 1u;
     };
     const std::uint64_t x = axis(position.x, grid.origin.x, grid.extent.x);
@@ -114,11 +168,12 @@ inline std::uint64_t cellKey(const ClusterGrid& grid, const vn::math::Vec3f& pos
 }
 
 /**
- * @brief The cluster every vertex falls into, numbered in first-seen order.
+ * @brief The cluster every drawn vertex falls into, numbered in first-seen order.
  *
  * @details
  * - `first_vertex` is the vertex each cluster takes its non-positional attributes from: a texture coordinate is a
  *   place ON the surface rather than a point in space, so it cannot be averaged the way a position can.
+ * - A vertex no triangle names keeps `kNoIndex` and joins no cluster.
  */
 struct ClusterAssignment {
     std::vector<std::uint32_t> of_vertex;
@@ -127,21 +182,25 @@ struct ClusterAssignment {
 };
 
 /**
- * @brief Assigns every vertex of @p mesh to a cell of @p grid.
+ * @brief Assigns every drawn vertex of @p mesh to a cell of @p grid.
  *
- * @param mesh The mesh whose vertices are assigned.
- * @param grid The grid the assignment is made in.
- * @return The cluster of every vertex, numbered in first-seen order.
+ * @param mesh   The mesh whose vertices are assigned.
+ * @param grid   The grid the assignment is made in.
+ * @param extent The drawn-vertex mask of @p mesh.
+ * @return The cluster of every drawn vertex, numbered in first-seen order.
  */
-inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const ClusterGrid& grid)
+inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const ClusterGrid& grid, const MeshExtent& extent)
 {
     ClusterAssignment assignment;
     const auto        positions = mesh.positions();
-    assignment.of_vertex.resize(positions.size(), 0u);
+    assignment.of_vertex.assign(positions.size(), kNoIndex);
 
     std::unordered_map<std::uint64_t, std::uint32_t> cluster_of_cell;
-    cluster_of_cell.reserve(positions.size());
+    cluster_of_cell.reserve(extent.drawn_vertices);
     for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
+        if (!extent.drawn[vertex]) {
+            continue;
+        }
         const std::uint64_t key   = cellKey(grid, positions[vertex]);
         const auto [entry, first] = cluster_of_cell.try_emplace(key, static_cast<std::uint32_t>(assignment.count));
         if (first) {
@@ -157,7 +216,7 @@ inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const Clus
  * @brief Appends the triangles @p assignment keeps: collapsed ones (two corners in one cluster) and repeats are dropped.
  *
  * @param mesh       The mesh the triangles come from.
- * @param assignment The cluster of every vertex.
+ * @param assignment The cluster of every drawn vertex.
  * @param triangles  Output: the kept triangles, appended in source order.
  */
 inline void appendClusteredTriangles(const vn::models::Mesh& mesh, const ClusterAssignment& assignment, std::vector<Corners>& triangles)
@@ -174,6 +233,9 @@ inline void appendClusteredTriangles(const vn::models::Mesh& mesh, const Cluster
         }
         const Corners mapped{ assignment.of_vertex[(*corners)[0]], assignment.of_vertex[(*corners)[1]],
                               assignment.of_vertex[(*corners)[2]] };
+        if (mapped[0] == kNoIndex || mapped[1] == kNoIndex || mapped[2] == kNoIndex) {
+            continue;
+        }
         if (mapped[0] == mapped[1] || mapped[1] == mapped[2] || mapped[0] == mapped[2]) {
             continue; // Its three corners share a cluster: no area is left to draw.
         }
@@ -189,12 +251,13 @@ inline void appendClusteredTriangles(const vn::models::Mesh& mesh, const Cluster
  *
  * @param mesh       The mesh to cluster.
  * @param resolution Cells per axis.
+ * @param extent     The drawn-vertex mask and box of @p mesh.
  * @return The number of triangles the clustered mesh keeps.
  */
-inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::size_t resolution)
+inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::size_t resolution, const MeshExtent& extent)
 {
-    const ClusterGrid       grid       = makeGrid(mesh, resolution);
-    const ClusterAssignment assignment = assignClusters(mesh, grid);
+    const ClusterGrid       grid       = makeGrid(extent, resolution);
+    const ClusterAssignment assignment = assignClusters(mesh, grid, extent);
     std::vector<Corners>    triangles;
     appendClusteredTriangles(mesh, assignment, triangles);
     return triangles.size();
@@ -210,10 +273,12 @@ inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::si
  *
  * @param mesh             The mesh to cluster.
  * @param target           The triangle budget the caller asked for.
+ * @param extent           The drawn-vertex mask and box of @p mesh.
  * @param after_measurement Called after each candidate was measured; false means "stop the run".
  * @return The resolution to cluster at, or std::nullopt when the run was told to stop.
  */
-inline std::optional<std::size_t> chooseResolution(const vn::models::Mesh& mesh, std::size_t target, const std::function<bool()>& after_measurement)
+inline std::optional<std::size_t> chooseResolution(const vn::models::Mesh& mesh, std::size_t target, const MeshExtent& extent,
+                                                   const std::function<bool()>& after_measurement)
 {
     // The candidates are clamped into the legal grid window before the search, so a target above the cap's
     // capacity still measures the finest legal grid instead of skipping every candidate and collapsing to resolution 2.
@@ -227,8 +292,8 @@ inline std::optional<std::size_t> chooseResolution(const vn::models::Mesh& mesh,
         if (resolution == measured && best_resolution.has_value()) {
             continue; // The clamp can make two candidates equal.
         }
-        measured                = resolution;
-        const std::size_t count = countClusteredTriangles(mesh, resolution);
+        measured                   = resolution;
+        const std::size_t count    = countClusteredTriangles(mesh, resolution, extent);
         const std::size_t distance = count > target ? count - target : target - count;
         if (!best_resolution.has_value() || distance < best_distance || (distance == best_distance && count > best_count)) {
             best_resolution = resolution;
@@ -254,8 +319,12 @@ struct ClusteredMesh {
 /**
  * @brief Clusters @p mesh's geometry: positions are averaged per cell, one cluster becoming one vertex.
  *
+ * @details
+ * - Only clusters a surviving triangle names keep a vertex, so the result stores no unreferenced vertex even when
+ *   the source had unreferenced vertices or a cluster's faces all collapsed. Clusters stay in first-seen order.
+ *
  * @param mesh       The mesh to cluster.
- * @param assignment The cluster of every vertex.
+ * @param assignment The cluster of every drawn vertex.
  * @return The clustered geometry.
  */
 inline ClusteredMesh clusterTriangles(const vn::models::Mesh& mesh, const ClusterAssignment& assignment)
@@ -267,18 +336,37 @@ inline ClusteredMesh clusterTriangles(const vn::models::Mesh& mesh, const Cluste
 
     for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
         const std::uint32_t cluster = assignment.of_vertex[vertex];
+        if (cluster == kNoIndex) {
+            continue;
+        }
         sums[cluster] += widen(positions[vertex]);
         ++counts[cluster];
     }
 
-    clustered.positions.reserve(assignment.count);
-    for (std::size_t cluster = 0; cluster < assignment.count; ++cluster) {
-        const vn::math::Vec3d mean = counts[cluster] > 0 ? sums[cluster] / static_cast<double>(counts[cluster]) : vn::math::Vec3d{};
-        clustered.positions.push_back(narrow(mean));
-    }
-    clustered.representatives = assignment.first_vertex;
-
     appendClusteredTriangles(mesh, assignment, clustered.triangles);
+
+    std::vector<bool> used(assignment.count, false);
+    for (const Corners& corners : clustered.triangles) {
+        for (const std::uint32_t corner : corners) {
+            used[corner] = true;
+        }
+    }
+    std::vector<std::uint32_t> remap(assignment.count, kNoIndex);
+    for (std::size_t cluster = 0; cluster < assignment.count; ++cluster) {
+        if (!used[cluster]) {
+            continue;
+        }
+        remap[cluster] = static_cast<std::uint32_t>(clustered.positions.size());
+        const vn::math::Vec3d mean =
+          counts[cluster] > 0 ? sums[cluster] / static_cast<double>(counts[cluster]) : vn::math::Vec3d{};
+        clustered.positions.push_back(narrow(mean));
+        clustered.representatives.push_back(assignment.first_vertex[cluster]);
+    }
+    for (Corners& corners : clustered.triangles) {
+        for (std::uint32_t& corner : corners) {
+            corner = remap[corner];
+        }
+    }
     return clustered;
 }
 
@@ -350,9 +438,10 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
 
     // The run's work: a mesh the ratio leaves untouched is no work at all, and a mesh that IS processed costs its
-    // triangles once per pass - up to three resolution measurements, the clustering and the rebuild. The weights make
-    // the fraction follow the actual cost (a big mesh moves the bar more than a small one).
-    constexpr std::size_t kPassesPerMesh = 5;
+    // triangles once per pass - the drawn-vertex extent scan, up to three resolution measurements, the clustering and
+    // the rebuild. The weights make the fraction follow the actual cost (a big mesh moves the bar more than a small
+    // one).
+    constexpr std::size_t kPassesPerMesh = 6;
     std::size_t           total_work     = 0;
     for (const vn::models::Model::Entry& entry : entries) {
         const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
@@ -395,20 +484,35 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
             break;
         }
 
+        // The extent scan and drawn-vertex mask are the first pass; unreferenced vertices are deliberately absent
+        // from the grid, the cell averages and the cluster representatives.
+        detail::MeshExtent extent;
+        detail::buildMeshExtent(*mesh, extent);
+        advance(triangles);
+        if (scope.isCancelled()) {
+            cancelled = true;
+            break;
+        }
+        if (!extent.has_vertices) {
+            continue; // Every triangle names an invalid corner: there is no drawn vertex to cluster.
+        }
+
         // Each measurement, the clustering and the rebuild are one pass; the callback is where the run observes both
         // the fraction and the stop request, so a huge mesh does not run to its end after the user pressed Cancel.
         const auto measured = [&advance, &scope, triangles] {
             advance(triangles);
             return !scope.isCancelled();
         };
-        const std::optional<std::size_t> resolution = detail::chooseResolution(*mesh, std::max<std::size_t>(target, 1u), measured);
+        const std::optional<std::size_t> resolution =
+          detail::chooseResolution(*mesh, std::max<std::size_t>(target, 1u), extent, measured);
         if (!resolution.has_value()) {
             cancelled = true;
             break;
         }
 
-        const detail::ClusterGrid grid      = detail::makeGrid(*mesh, *resolution);
-        detail::ClusteredMesh     clustered = detail::clusterTriangles(*mesh, detail::assignClusters(*mesh, grid));
+        const detail::ClusterGrid grid       = detail::makeGrid(extent, *resolution);
+        const detail::ClusterAssignment assignment = detail::assignClusters(*mesh, grid, extent);
+        detail::ClusteredMesh          clustered = detail::clusterTriangles(*mesh, assignment);
         advance(triangles);
         if (scope.isCancelled()) {
             cancelled = true;

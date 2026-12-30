@@ -218,9 +218,10 @@ MESHSTUDIO_KIT_API vn::io::IoError exportModel(const vn::models::Model& model, c
  * @brief Measures a model's world-space extent (see `ModelBounds`).
  *
  * @details
- * - Every node's transform is applied on the way down and every entry's vertices are boxed, so the result is the
- *   extent of what the model draws. A cyclic node reference is cut at the second visit instead of recursing
- *   forever, the same rule `graphics::sceneFromModel()` applies to a malformed file.
+ * - Every node's transform is applied on the way down and every entry's drawn vertices are boxed: only triangle
+ *   corners and line segment ends count, so vertices stored without a topology reference do not stretch the box.
+ *   A cyclic node reference is cut at the second visit instead of recursing forever, the same rule
+ *   `graphics::sceneFromModel()` applies to a malformed file.
  *
  * @param model Model to measure; borrowed for the call.
  * @return The box, `empty` when the model draws nothing.
@@ -248,10 +249,12 @@ MESHSTUDIO_KIT_API void smoothNormals(vn::models::Mesh& mesh);
  * @brief Simplifies a model in memory by clustering its vertices into a grid of cells.
  *
  * @details
- * - Every mesh with faces is reduced independently: its vertices are clustered into one cell of a grid that
- *   spans its bounding box, each cell becomes one vertex (the average of the vertices in it), and triangles that
- *   collapse onto a cell are dropped. The grid's resolution is the one whose triangle count lands closest to
- *   `ratio * triangleCount()`, so the ratio is a target the geometry can actually reach.
+ * - Every mesh with faces is reduced independently: the vertices its valid triangles name are clustered into one
+ *   cell of a grid that spans their box, each cell becomes one vertex (the average of the vertices in it), and
+ *   triangles that collapse onto a cell are dropped. Stored vertices no triangle names are ignored while clustering
+ *   and do not survive a reduction, so the reduced mesh stores only the vertices its surviving triangles use. The
+ *   grid's resolution is the one whose triangle count lands closest to `ratio * triangleCount()`, so the ratio is a
+ *   target the geometry can actually reach.
  * - The approach is deliberately the robust one: a vertex clustering cannot produce a non-manifold result or a
  *   self-intersection that was not there before, which a greedy edge collapse can, and it is deterministic -
  *   the same input and ratio always produce the same mesh. The resolution search clamps its candidate grid to the
@@ -296,9 +299,9 @@ MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const Simp
  *   faces visibly flat. A source channel whose length disagrees with the positions is dropped from the result
  *   (the mesh consumers' own channel rule); a quad or mixed mesh is normalized to its triangle soup.
  * - A model with no mesh stating faces is a genuine refusal, not an empty success: there is nothing to author.
- * - Progress is reported per mesh (one item per mesh with faces); cancellation is polled between meshes, and the
- *   result is staged until the whole run completes. A cancelled run returns `ok` with `changed == false` and leaves
- *   the model untouched.
+ * - Progress is weighted by the triangle count of the meshes with faces; cancellation is polled between meshes and
+ *   after the last report, and the result is staged until the whole run completes. A cancelled run returns `ok` with
+ *   `changed == false` and leaves the model untouched.
  *
  * @param model    Model to transform in place; borrowed for the call.
  * @param options  Smoothing choice.

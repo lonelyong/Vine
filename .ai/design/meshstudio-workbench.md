@@ -1,7 +1,7 @@
 # Mesh Studio — the workbench framework: edit transactions, history and view actions
 
 > **Status**: current
-> **Last verified**: 2026-12-30
+> **Last verified**: 2026-12-31
 > **Scope**: the product mechanisms that make MeshStudio safe and predictable to edit: the working-copy edit request and
 > revision-checked commit, the document-owned undo/redo history and dirty baseline, the close/quit question wiring,
 > the View tab's panel toggles and view-only commands, the multi-node selection set and its select-all / invert /
@@ -59,9 +59,10 @@ This page states the mechanisms that make that direction real before adding more
 
 ### 1.4 One-paragraph conclusion
 
-An edit is a working copy taken with its document revision (`beginEdit()`), transformed by a kit operation, and
-installed only by `commitEdit()` when the revision still matches; the document then pushes its previous shallow
-snapshot on a bounded undo stack, derives dirty against the saved baseline and announces `changed` once. Close and
+An edit is a working copy taken with its document revision and owner (`beginEdit()`), transformed by a kit operation,
+and installed only by `commitEdit()` when the same document still owns that revision and both models exist; the
+document then pushes its previous shallow snapshot on a bounded undo stack, derives dirty against the saved baseline
+and announces `changed` once. Close and
 quit ask the product's `CloseQuestion`, view-only commands (frame node/triangles, hide selected, show all, panel
 toggles) live in a View tab, and selection commands (select all, invert, clear) shape the working set in the active
 domain without touching the document. Hiding a node prunes it (and any selected triangle no visible node draws) from
@@ -72,11 +73,13 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 2.1 One edit door: working copy and revision-checked commit
 
-- **What**: `MeshDocument::beginEdit()` returns an `EditRequest { model, revision }`. `model` is a structure copy of
-  the current content sharing mesh and material objects; the command applies a kit operation to it and hands it back
-  through `commitEdit(request, edited)`. The commit is accepted only while `request.revision == revision()`; a stale
-  request returns false and leaves content, history, dirty and revision unchanged. An accepted commit replaces the
-  model, increments the revision and runs the document's normal history and broadcast path.
+- **What**: `MeshDocument::beginEdit()` returns an `EditRequest { model, revision, owner }`. `model` is a structure
+  copy of the current content sharing mesh and material objects, and `owner` names the issuing document; the command
+  applies a kit operation to it and hands it back through `commitEdit(request, edited)`. The commit is accepted only
+  when the request belongs to this document, carries a working copy, names a non-null edited model and
+  `request.revision == revision()`; a refused or stale request returns false and leaves content, history, dirty and
+  revision unchanged. An accepted commit replaces the model, increments the revision and runs the document's normal
+  history and broadcast path.
 - **Why**: `G1`, `G2`, `G4` - the command cannot forget to snapshot, cannot half-install a failed or cancelled run, and
   cannot overwrite newer work; the document is the one owner of content, revision, history and dirty. `G10` - the copy
   is O(#nodes + #entries) because meshes and materials are shared.
@@ -249,8 +252,9 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 3.2 F1 Edit request and revision commit
 
-- **Behaviour**: `beginEdit()` returns a working copy with the current revision; `commitEdit()` installs it only when
-  the revision still matches, otherwise it returns false and changes nothing. Commands run kit operations on the copy
+- **Behaviour**: `beginEdit()` returns a working copy, the current revision and the issuing document pointer;
+  `commitEdit()` installs it only when the same document still owns that revision and both the request's copy and the
+  edited model are non-null, otherwise it returns false and changes nothing. Commands run kit operations on the copy
   and map results through `commitMeshEdit()`; a cancelled or refused run drops the copy.
 - **Constraints**: `C1`, `C2`, `C3`.
 - **Requirements**: `R1`, `R2`, `R3`.
@@ -258,9 +262,10 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 3.3 F2 Document undo/redo and dirty baseline
 
-- **Behaviour**: every accepted edit pushes the previous snapshot on a bounded undo stack (64), clears redo and
-  advances the revision; `undo_edit`/`redo_edit` restore snapshots and announce once; dirty follows equality with the
-  saved baseline; `markSaved()` updates the baseline; `adoptSourceModel()` clears history and sets the new baseline.
+- **Behaviour**: every accepted edit pushes the previous snapshot on a bounded undo stack (64), clears the redo branch
+  and advances the revision; `undo_edit`/`redo_edit` restore snapshots and announce once; a new committed edit after
+  undo discards the redo snapshots; dirty follows equality with the saved baseline; `markSaved()` updates the
+  baseline; `adoptSourceModel()` clears both history stacks and sets the new baseline.
 - **Constraints**: `C4`, `C5`, `C6`.
 - **Requirements**: `R4`, `R5`, `R6`.
 - **Acceptance**: `T4`, `T5`, `T6`, `T7`.
@@ -394,8 +399,8 @@ view signals drive live command availability, greying ribbon items whose selecti
 | Interface | Contract | Notes |
 |---|---|---|
 | `MeshDocument::revision()` | Monotonic content revision; advances on commit, undo, redo, replace, adoption | `MeshDocument.hpp` |
-| `MeshDocument::beginEdit()` | Returns `EditRequest{model, revision}` with a shallow structure copy | O(#nodes + #entries) |
-| `MeshDocument::commitEdit(request, edited)` | Installs only while revision matches; pushes history, updates dirty, one `changed` | false = stale, nothing changed |
+| `MeshDocument::beginEdit()` | Returns `EditRequest{model, revision, owner}` with a shallow structure copy | O(#nodes + #entries); `owner` is the issuing document |
+| `MeshDocument::commitEdit(request, edited)` | Installs only for its owner while the revision matches and both models exist; pushes history, updates dirty, one `changed` | false = refused/stale, nothing changed |
 | `MeshDocument::canUndo` / `canRedo` / `undoDepth` / `redoDepth` / `undo` / `redo` | Bounded history access and transitions | `kMaxHistoryDepth = 64u` |
 | `MeshCommandSupport::commitMeshEdit(document, request, result[, after])` | Maps `OperationResult` to command status and commits a changed working copy | one result mapping |
 | `MeshCommandSupport::staleMeshEditRefusal()` | The shared `Failed` result for a superseded edit | translated product sentence |
@@ -439,7 +444,8 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 - `C1` An edit command runs its kit operation on the working copy from `MeshDocument::beginEdit()`, never directly on
   the document's model.
-- `C2` A stale `EditRequest` is refused; the document's content, revision, history and dirty state do not change.
+- `C2` A stale, foreign or model-less `EditRequest` is refused; the document's content, revision, history and dirty
+  state do not change.
 - `C3` A cancelled, refused or no-op operation commits nothing and consumes no history entry.
 - `C4` Operations replace entries or create new mesh objects; they never mutate a mesh object a snapshot shares.
 - `C5` Undo depth is bounded by `MeshDocument::kMaxHistoryDepth`; the oldest entries are dropped.
@@ -475,7 +481,8 @@ view signals drive live command availability, greying ribbon items whose selecti
 ### 5.2 Requirements
 
 - `R1` Every accepted edit advances the document revision once and triggers `changed` exactly once.
-- `R2` A working copy captured before a later commit, undo, redo or adoption is refused on commit.
+- `R2` A working copy captured before a later commit, undo, redo or adoption, issued by another document, or taken
+  from an empty document / paired with a null edited model is refused on commit.
 - `R3` `simplify` computes on the worker without touching the document and commits on the application thread inside
   the install stage; cancellation leaves the document unchanged.
 - `R4` Undo restores the prior model including mesh objects shared by snapshots; redo restores the undone state.
@@ -607,11 +614,11 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 | # | Criterion | Test case / command |
 |---|---|---|
-| T1 | Accepted edits advance revision and announce once; stale requests are refused without touching document or history | `MeshStudioWorkbenchTest.UndoRedoRestoresTheModelAndDirtyFollowsTheSavedBaseline`, `MeshStudioWorkbenchTest.AStaleEditIsRefusedAndLeavesTheDocumentUntouched`, `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
+| T1 | Accepted edits advance revision and announce once; stale, foreign and model-less requests are refused without touching document or history | `MeshStudioWorkbenchTest.UndoRedoRestoresTheModelAndDirtyFollowsTheSavedBaseline`, `MeshStudioWorkbenchTest.AStaleEditIsRefusedAndLeavesTheDocumentUntouched`, `MeshStudioWorkbenchTest.AnEditRequestIsBoundToItsDocumentAndRefusesMissingModels`, `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
 | T2 | Smooth normals replace the mesh object and leave a shared snapshot unchanged | `MeshOperationsTest.GeneratingSmoothNormalsReplacesTheMeshInsteadOfMutatingASnapshot` |
 | T3 | Bounded history keeps at most `kMaxHistoryDepth` snapshots | `MeshStudioWorkbenchTest.BoundedHistoryDropsTheOldestSnapshots` |
-| T4 | Undo/redo restore model content and the original mesh pointer; dirty follows the baseline across save | `MeshStudioWorkbenchTest.UndoRedoRestoresTheModelAndDirtyFollowsTheSavedBaseline` |
-| T5 | Reload/adoption clears history and makes the adopted content baseline | `MeshStudioWorkbenchTest.AdoptingTheSourceClearsHistoryAndTheBaseline`, `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` |
+| T4 | Undo/redo restore model content and the original mesh pointer across several edits, new edits clear redo, and dirty follows the baseline across save | `MeshStudioWorkbenchTest.UndoRedoRestoresTheModelAndDirtyFollowsTheSavedBaseline`, `MeshStudioWorkbenchTest.UndoRedoRestoresMultipleEditsAndNewEditClearsRedo` |
+| T5 | Reload/adoption clears both undo and redo history and makes the adopted content baseline | `MeshStudioWorkbenchTest.AdoptingTheSourceClearsHistoryAndTheBaseline`, `MeshStudioWorkbenchTest.AdoptingTheSourceClearsRedoHistoryToo`, `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` |
 | T6 | `undo_edit`/`redo_edit` map empty history to `NotApplicable` and restore/redo with `Success` | `MeshStudioWorkbenchTest.UndoRedoCommandsMapEmptyHistoryToNotApplicable` |
 | T7 | `canClose()` follows dirty: false while dirty, true on clean/saved/undone baseline | `MeshStudioWorkbenchTest.DirtyDocumentsRefuseSilentClose` |
 | T8 | The product close question and quit gate compile and wire through `ProductSession` | build of `vn_plugin_meshstudio`, `MeshStudioPlugin::installCloseQuestion` / `installQuitQuestion` |
@@ -674,7 +681,8 @@ current-view subscriptions change no public API outside the plugin. `MeshRenderV
 `hasHiddenNodes()` and the `visibilityChanged` signal; hiding now prunes hidden selection; the listed commands
 override `availability()` with the same refusals their bodies already answered; `MeshAvailabilityRefresh.hpp` is a
 product-internal helper owned by the plugin; the Properties `Name` field drops its clear affordance and the sheet
-scrolls to the top on selection change. The kit ABI stays 7.
+scrolls to the top on selection change. `MeshDocument::EditRequest` adds the issuing `owner` field, and
+`commitEdit()` refuses a foreign, empty-document or null-edit request without changing state. The kit ABI stays 7.
 
 ## 10. References
 

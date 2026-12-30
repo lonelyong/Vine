@@ -75,20 +75,16 @@ Cell cellOf(const vn::math::Vec3f& p, const double tolerance) noexcept
     return Cell{ axis(p.x), axis(p.y), axis(p.z) };
 }
 
-bool sameAttributes(const vn::models::Mesh& mesh, const bool has_uv, const bool has_color, const std::uint32_t a,
+bool sameAttributes(const std::span<const vn::math::Vec2f> uv, const bool has_uv,
+                    const std::span<const vn::math::Vec4f> colors, const bool has_color, const std::uint32_t a,
                     const std::uint32_t b)
 {
-    if (has_uv) {
-        const auto uv = mesh.texcoords();
-        if (uv[a].x != uv[b].x || uv[a].y != uv[b].y) {
-            return false;
-        }
+    if (has_uv && (uv[a].x != uv[b].x || uv[a].y != uv[b].y)) {
+        return false;
     }
-    if (has_color) {
-        const auto c = mesh.colors();
-        if (c[a].x != c[b].x || c[a].y != c[b].y || c[a].z != c[b].z || c[a].w != c[b].w) {
-            return false;
-        }
+    if (has_color && (colors[a].x != colors[b].x || colors[a].y != colors[b].y || colors[a].z != colors[b].z ||
+                      colors[a].w != colors[b].w)) {
+        return false;
     }
     return true;
 }
@@ -120,11 +116,11 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
         if (!detail::extractFaces(*mesh, *layout, topology)) {
             continue;
         }
-        const auto positions = mesh->positions();
-        const auto texcoords = mesh->texcoords();
-        const auto colors    = mesh->colors();
-        const bool has_uv    = texcoords.size() == positions.size();
-        const bool has_color = colors.size() == positions.size();
+        const auto positions   = mesh->positions();
+        const auto texcoords   = mesh->texcoords();
+        const auto colors      = mesh->colors();
+        const bool has_uv      = texcoords.size() == positions.size();
+        const bool has_color   = colors.size() == positions.size();
         const bool has_normals = mesh->normals().size() == positions.size();
 
         std::vector<std::uint32_t> of_vertex(positions.size(), detail::kNoIndex);
@@ -139,20 +135,22 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
             std::uint32_t matched = detail::kNoIndex;
             const auto consider = [&](const std::vector<std::uint32_t>& bucket, const bool exact_only) {
                 for (const std::uint32_t candidate : bucket) {
-                    if (matched != detail::kNoIndex && candidate >= matched) {
-                        continue;
+                    if (candidate >= matched) {
+                        break; // Buckets receive source ids in ascending order.
                     }
                     const auto& other = positions[sources[candidate]];
                     if (!exact_only) {
                         const double dx = static_cast<double>(positions[vertex].x) - static_cast<double>(other.x);
                         const double dy = static_cast<double>(positions[vertex].y) - static_cast<double>(other.y);
                         const double dz = static_cast<double>(positions[vertex].z) - static_cast<double>(other.z);
-                        if (dx * dx + dy * dy + dz * dz > tol2) {
+                        // Negated comparison: a NaN distance must fail the test rather than pass as "not greater".
+                        if (!(dx * dx + dy * dy + dz * dz <= tol2)) {
                             continue;
                         }
                     }
-                    if (sameAttributes(*mesh, has_uv, has_color, static_cast<std::uint32_t>(vertex), sources[candidate])) {
+                    if (sameAttributes(texcoords, has_uv, colors, has_color, static_cast<std::uint32_t>(vertex), sources[candidate])) {
                         matched = candidate;
+                        break; // The bucket is ascending, so this is its smallest matching candidate.
                     }
                 }
             };
@@ -190,16 +188,21 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
             continue;
         }
 
-        const auto sizes = detail::faceSizes(*layout, topology);
+        const auto              sizes = detail::faceSizes(*layout, topology);
         vn::models::UInt32Array kept_corners;
         vn::models::UInt32Array kept_offsets;
+        kept_corners.reserve(topology.corners.size());
+        kept_offsets.reserve(sizes.size() + 1u);
         if (*layout == detail::FaceLayout::Mixed) {
             kept_offsets.push_back(0u);
         }
-        std::size_t cursor = 0u;
+        std::vector<std::uint32_t> mapped;
+        std::size_t                cursor = 0u;
         for (const std::uint32_t size : sizes) {
-            std::vector<std::uint32_t> mapped;
-            mapped.reserve(size);
+            mapped.clear();
+            if (mapped.capacity() < size) {
+                mapped.reserve(size);
+            }
             bool degenerate = false;
             for (std::uint32_t k = 0; k < size; ++k) {
                 const std::uint32_t welded = of_vertex[topology.corners[cursor + k]];

@@ -4,7 +4,7 @@
 > and the shell's format flow reads meshio files; simplify, generate_normals, export and the standalone CLI file actions
 > (`convert`, `simplify`, `generate-normals`) work; multi-node/triangle selection with select-all/invert/clear, node rename, triangle deletion and node merging work; the GUI carries editing and selection on
 > an Edit ribbon tab, view actions on a View tab and file operations on the shell's Backstage; B-rep formats and views belong to BrepStudio)
-> **Last verified**: 2026-12-30
+> **Last verified**: 2026-12-31
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
 > `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `mesh` type's
@@ -201,9 +201,12 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 ### 2.9 Simplification is vertex clustering, not edge collapse
 
-- **What**: `kit::simplify` clusters a mesh's vertices into the cells of a grid spanning its bounding box; each
-  occupied cell becomes one vertex (the average of the vertices in it), collapsed and repeated triangles are
-  dropped, and the grid resolution is the one whose triangle count lands closest to `ratio * triangleCount()`.
+- **What**: `kit::simplify` clusters the vertices a mesh's valid triangles name into the cells of a grid spanning
+  their box; each occupied cell becomes one vertex (the average of the vertices in it), collapsed and repeated
+  triangles are dropped, the result stores only the vertices its surviving triangles use, and the grid resolution is
+  the one whose triangle count lands closest to `ratio * triangleCount()`. Stored vertices no triangle names are
+  ignored while clustering and do not survive a reduction, so a deleted-triangle leftover or a stray far vertex
+  cannot stretch the grid or steer a cell's average or attributes.
 - **Why**: `G10`, `G11` — a clustering pass is linear, deterministic (same input and ratio, same mesh), cannot
   flip a triangle or create a non-manifold edge, and needs no priority queue or half-edge structure. A greedy edge
   collapse reaches a closer ratio but needs a topology with adjacency, a validity check per candidate and a
@@ -211,7 +214,9 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   a prerequisite.
 - **Boundary**: the ratio is a TARGET the grid can only approximate; a mesh too small for the grid is left
   untouched and the result says `changed == false`. The source's normal channel is re-authored on the reduced
-  triangles when it had one (the old normals describe triangles that no longer exist).
+  triangles when it had one (the old normals describe triangles that no longer exist). `kit::modelBounds` likewise
+  boxes only vertices the topology draws (triangle corners and line segment ends), never stored unreferenced ones,
+  so the Structure panel's size readout matches the picture.
 
 ### 2.10 The product puts its editing commands on an Edit tab and its file commands on Backstage
 
@@ -910,7 +915,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `loadModel` | path (+ a `ProgressRange`) -> `Result<sptr<Model>>`, scaling disabled; a meshio format goes through `MeshLoader` (byte progress + cancellation forwarded); a B-rep suffix is unclaimed and answers `IoError::Unsupported` | one mesh loader; a stopped read answers `IoError::Cancelled`; no `Brep`/`BrepIO` dependency |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
-| `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |
+| `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms, boxes only topology-referenced triangle/segment vertices; read-only, cyclic references cut |
 | `simplify` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | vertex clustering, deterministic; a cancelled run leaves the model untouched |
 | `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; smooth replaces the entry's mesh object; a run that changes nothing reports `changed == false`; cancellation leaves the model untouched |
 | `weldVertices` | `Model&` + `WeldOptions` -> `OperationResult` | merges near-coincident vertices per entry; UV/colour seams preserved, normals re-authored, total collapse refused |
@@ -1302,8 +1307,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T8 | The format defaults to the extension; the option wins; an unknown extension is refused; a text encoding for a binary-only format is refused | `MeshOperationsTest.DefaultsTheFormatFromTheOutputExtension`, `MeshOperationsTest.ResolvesTheFormatFromTheOptionOrTheExtension`, `MeshOperationsTest.RefusesAnUnknownOutputFormat`, `meshstudio_cli_convert` (refusal case) |
 | T9 | The `--format` choices are the exporter's vocabulary | `MeshOperationsVocabularyTest.TheFormatChoicesAreTheExporterVocabulary` |
 | T10 | Flat normals give one vertex per corner with that face's normal | `MeshOperationsTest.FlatNormalsGiveEveryCornerItsOwnFaceNormal` |
-| T11 | Simplification lowers the triangle count, stays in the source's box and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIsDeterministic` |
-| T12 | A ratio outside (0, 1] is refused and a mesh the grid cannot reduce answers `changed == false` | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing`, `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets` |
+| T11 | Simplification lowers the triangle count, stays in the source's box, ignores unreferenced stored vertices, compacts its result and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIgnoresUnreferencedVerticesAndCompactsTheResult`, `MeshOperationsTest.SimplificationIsDeterministic` |
+| T12 | A ratio outside (0, 1] is refused, a mesh the grid cannot reduce answers `changed == false`, and model bounds count only drawn vertices | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing`, `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets`, `MeshOperationsBoundsTest.BoundsIgnoreUnreferencedStoredVertices` |
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert` refuses processing switches; `simplify` and `generate-normals` are separate actions that write their output | `meshstudio_cli_convert` (refusal cases), `meshstudio_cli_process_actions` |
 | T15 | Each action's usage/help names its own options: `convert` has format/encoding only, `simplify` adds ratio, `generate-normals` adds mode | `meshstudio_cli_convert_usage`, `meshstudio_cli_simplify_usage`, `meshstudio_cli_generate_normals_usage` |
@@ -1317,7 +1322,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T23 | A chain applies in order, stops at the first refusal and names it; an empty list is an unchanged success | `MeshOperationsOperationTest.RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange`, `MeshOperationsOperationTest.RunOperationsStopsAtTheFirstRefusalAndNamesTheStep`, `MeshOperationsOperationTest.AnEmptyOperationListIsAnUnchangedSuccess` |
 | T24 | The navigation preference reaches a document view's manipulator: the picture opens in it, a change reaches a live picture at once, and neither dirties the document | `MeshStudioTest.TheNavigationPreferenceReachesTheViewsManipulator` |
 | T25 | `simplify` reports a monotonic fraction that reaches 1.0 and stops early when the context's token is requested, leaving the model untouched | `MeshOperationsContextTest.SimplifyReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.CancellingSimplifyLeavesTheModelUntouched`, `MeshOperationsContextTest.AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel` |
-| T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`, `MeshOperationsContextTest.CancellingNormalsMidRunLeavesTheModelUntouched`; the command half is not automated (the plugin is not loaded by `test_gui`) |
+| T26 | a chain is one monotonic scale across its steps, and triangle-weighted normals report monotonic progress and observe cancellation | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.GenerateNormalsReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`, `MeshOperationsContextTest.CancellingNormalsMidRunLeavesTheModelUntouched`; the command half is not automated (the plugin is not loaded by `test_gui`) |
 | T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped before the read, during it or during the build | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel`, `MeshOperationsTest.CancellingALoadMidReadStopsBeforeTheWholeFileIsRead`, `MeshOperationsTest.CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
 | T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
 | T29 | an in-place edit's outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
@@ -1337,6 +1342,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T43 | node rename is a working-copy undoable edit preserving mesh identity, and the Properties panel dispatches it and restores on refusal | `MeshOperationsTest.RenameNodeChangesTheNodeNameAndReportsNoOpAndRefusal`, `MeshStudioWorkbenchTest.PropertiesPanelRenamesTheSelectedNodeThroughTheUndoableCommand` |
 | T44 | selection commands cover the visible active-domain population (nodes or triangles), exclude hidden subtrees, invert within it, clear while keeping the domain, bind `Ctrl+A`, and leave the document clean | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
 | T45 | selection/visibility/history-dependent commands grey out with their refusal before the click, re-ask on view selection/domain/visibility changes, and hiding prunes hidden selection while mirroring the Structure checkboxes | `MeshStudioWorkbenchTest.CommandsGreyOutWhenTheirSelectionVisibilityOrHistoryIsEmpty`, `MeshStudioWorkbenchTest.TheAvailabilityRefreshAnnouncesViewStateChanges`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
+| T46 | cleanup algorithms preserve quad and mixed face layouts, channels and collapsed-face rules; merge bakes every placement of a shared node | `MeshOperationsTest.CompactVerticesPreservesQuadLayoutAndChannels`, `MeshOperationsTest.WeldVerticesPreservesMixedLayoutAndDropsCollapsedFaces`, `MeshOperationsEditTest.MergingTheWholeModelBakesEveryPlacementOfASharedNode` |
 
 ## 9. Status and Evolution
 
@@ -1492,6 +1498,13 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `MeshAvailabilityRefresh.hpp` announces view state changes to the command manager, and the Properties panel drops
   its clear button, resets scroll on selection change, separates entry blocks and explains an empty document. These
   are additive; `MESHSTUDIO_KIT_ABI_VERSION` stays 7.
+
+- Algorithm and history hardening (2026-12-31): `kit::simplify` ignores vertices no triangle references and compacts
+  the reduced mesh; `kit::modelBounds` measures only topology-referenced triangle/segment vertices; `generateNormals`
+  reports triangle-weighted progress; merge avoids per-placement reserve reallocations and per-material remap tables,
+  and `MeshVisibility::visibleNodes` lists shared DAG nodes once. `MeshDocument::EditRequest` carries its issuing
+  `owner`, and `commitEdit()` refuses foreign, empty-document or null-edit requests. Signatures and the kit ABI stay
+  7; the behavior changes are confined to the product's algorithms and document protocol.
 
 ## 10. References
 

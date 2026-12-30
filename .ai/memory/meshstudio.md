@@ -30,6 +30,16 @@
   `OperationResult::implemented`, renames `NormalsOptions` to `GenerateNormalsOptions`, makes in-place cancellation
   atomic and names the payload `MeshDocumentPayload`, and revision 7 moves `ConvertOptions` to `MeshFileOptions` and
   adds `simplifyFile()` / `generateNormalsFile()` while `convert()` stays format-only.
+- **Algorithm and history hardening (2026-12-31)**: `kit::simplify` clusters only vertices valid triangles name
+  (unreferenced vertices never stretch the grid or steer cell averages/attributes) and compacts the result to the
+  clusters surviving triangles use. `kit::modelBounds` boxes only triangle corners and line segment ends (drawn
+  vertices), ignoring stored unreferenced ones; local bounds are cached per entry. `generateNormals` progress is
+  weighted by triangle count. `mergeNodes` avoids per-placement exact reserve (geometric growth), reuses one remap
+  table across material groups (global ids are disjoint per group), uses traversal stamps for effective roots and
+  `invert()` for normal/attachment matrices; empty groups are skipped. `MeshVisibility::visibleNodes` lists shared
+  DAG nodes once. `MeshDocument::EditRequest` carries `owner`; `commitEdit()` refuses foreign, empty-document or
+  null-edit requests; the multi-edit/redo branch and redo-clearing adoption cases are pinned in `test_gui` and the
+  new cleanup/bounds/merge cases in `test_meshstudio`.
 - **Strict operation contracts** (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`):
   `OperationResult` carries `ok`, `changed`, `message` (two-valued outcome, no placeholder third state); a no-op is
   `ok == true, changed == false` (simplify no-reduction, normals already matching) and cancellation is all-or-nothing
@@ -89,10 +99,11 @@
   maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping. The processing file
   helpers share the same postcondition: `MeshOperationsTest.CancellingASimplificationFileJobWritesNothing` covers the
   stop inside the operation band (`meshstudio.md` C16 / T32).
-- **Workbench framework (2026-12-30, `meshstudio-workbench.md`)**: edits run on an isolated working copy from
-  `MeshDocument::beginEdit()` (structure copy sharing meshes/materials) and install only through
-  `commitEdit(request, model)`, which checks `request.revision == document.revision()` (stale -> false, nothing
-  changes), pushes the prior snapshot, clears redo and announces once. A direct `commitChange()` bumps revision too;
+- **Workbench framework (2026-12-30, harden 2026-12-31, `meshstudio-workbench.md`)**: edits run on an isolated
+  working copy from `MeshDocument::beginEdit()` (structure copy sharing meshes/materials) and install only through
+  `commitEdit(request, model)`, which requires `request.owner == this` and `request.revision == document.revision()`
+  with non-null request/edited models (foreign/stale/null -> false, nothing changes), pushes the prior snapshot,
+  clears redo and announces once. A direct `commitChange()` bumps revision too;
   commands use the working-copy path. History is document-owned, shallow, bounded (`kMaxHistoryDepth = 64`); dirty is
   derived from structure equality with the saved baseline (`markSaved` updates it; `adoptSourceModel` clears both
   stacks and makes the adopted content baseline). The replace-only rule is load-bearing: `generateNormals` smooth

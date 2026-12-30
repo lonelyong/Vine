@@ -81,19 +81,17 @@ inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry
         bake.any_colors = true;
     }
 
-    const double determinant = relative.determinant();
-    const bool   invertible  = std::abs(determinant) > 1.0e-12;
+    const double          determinant = relative.determinant();
+    vn::math::Mat4d       inverse     = relative;
+    const bool            invertible  = inverse.invert();
     if (has_normals && !invertible) {
         bake.normals_ok = false;
     }
-    const vn::math::Mat4d normal_matrix = invertible ? relative.inverted().transposed() : vn::math::Mat4d{};
+    const vn::math::Mat4d normal_matrix = inverse.transposed();
 
     const auto base = static_cast<std::uint32_t>(bake.positions.size());
-    bake.positions.reserve(bake.positions.size() + positions.size());
-    bake.normals.reserve(bake.normals.size() + positions.size());
-    bake.texcoords.reserve(bake.texcoords.size() + positions.size());
-    bake.colors.reserve(bake.colors.size() + positions.size());
-
+    // Vectors grow geometrically instead of reserving an exact capacity per placement: a model with many placements
+    // would otherwise reallocate (and copy) its whole baked arrays once per node.
     for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
         const vn::math::Vec3f     source = positions[vertex];
         const vn::math::Point3d   placed = relative * vn::math::Point3d(source.x, source.y, source.z);
@@ -124,7 +122,6 @@ inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry
     if (group.name.empty()) {
         group.name = mesh.name();
     }
-    group.corners.reserve(group.corners.size() + mesh.triangleCount() * 3u);
 
     const std::size_t triangles = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
@@ -175,37 +172,43 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     std::sort(wanted.begin(), wanted.end());
     wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
 
-    const auto subtree_contains = [&](std::uint32_t start, std::uint32_t target) {
-        std::vector<bool> visited(count, false);
-        std::vector<std::uint32_t> stack{ start };
+    // A wanted root is dropped when another wanted root reaches it. One traversal stamp per wanted root avoids the
+    // pairwise search and its per-pair visited table; the table itself stays O(#nodes + #wanted) in memory.
+    std::vector<std::uint32_t> wanted_at(count, detail::kNoIndex);
+    for (std::size_t index = 0; index < wanted.size(); ++index) {
+        wanted_at[wanted[index]] = static_cast<std::uint32_t>(index);
+    }
+    std::vector<bool>          inside_another(wanted.size(), false);
+    std::vector<std::uint32_t> visited_stamp(count, 0u);
+    std::vector<std::uint32_t> stack;
+    std::uint32_t              stamp = 0u;
+    for (std::size_t wanted_index = 0; wanted_index < wanted.size(); ++wanted_index) {
+        const std::uint32_t start = wanted[wanted_index];
+        if (++stamp == 0u) {
+            std::fill(visited_stamp.begin(), visited_stamp.end(), 0u);
+            stamp = 1u;
+        }
+        stack.clear();
+        stack.push_back(start);
         while (!stack.empty()) {
             const std::uint32_t index = stack.back();
             stack.pop_back();
-            if (index >= count || visited[index]) {
+            if (index >= count || visited_stamp[index] == stamp) {
                 continue;
             }
-            if (index == target) {
-                return true;
+            visited_stamp[index] = stamp;
+            if (index != start && wanted_at[index] != detail::kNoIndex) {
+                inside_another[wanted_at[index]] = true;
             }
-            visited[index] = true;
             for (const std::uint32_t child : nodes[index].children) {
                 stack.push_back(child);
             }
         }
-        return false;
-    };
-
+    }
     std::vector<std::uint32_t> effective;
-    for (const std::uint32_t root : wanted) {
-        bool inside_another = false;
-        for (const std::uint32_t other : wanted) {
-            if (other != root && subtree_contains(other, root)) {
-                inside_another = true;
-                break;
-            }
-        }
-        if (!inside_another) {
-            effective.push_back(root);
+    for (std::size_t index = 0; index < wanted.size(); ++index) {
+        if (!inside_another[index]) {
+            effective.push_back(wanted[index]);
         }
     }
     if (effective.empty()) {
@@ -309,12 +312,15 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
 
     std::uint32_t lca = model.root();
     {
-        const std::vector<std::uint32_t> head = ancestor_chain(effective.front());
-        for (const std::uint32_t candidate : head) {
+        std::vector<std::vector<std::uint32_t>> chains;
+        chains.reserve(effective.size());
+        for (const std::uint32_t root : effective) {
+            chains.push_back(ancestor_chain(root));
+        }
+        for (const std::uint32_t candidate : chains.front()) {
             bool common = true;
-            for (const std::uint32_t root : effective) {
-                const std::vector<std::uint32_t> chain = ancestor_chain(root);
-                if (std::find(chain.begin(), chain.end(), candidate) == chain.end()) {
+            for (std::size_t index = 1; index < chains.size(); ++index) {
+                if (std::find(chains[index].begin(), chains[index].end(), candidate) == chains[index].end()) {
                     common = false;
                     break;
                 }
@@ -337,15 +343,14 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     if (attachment < count && !seen[attachment]) {
         attachment = detail::kNoIndex;
     }
-    vn::math::Mat4d attach_world{};
+    vn::math::Mat4d attach_inverse{};
     if (attachment < count) {
-        attach_world = world[attachment];
-        if (std::abs(attach_world.determinant()) <= 1.0e-12) {
-            attachment   = detail::kNoIndex;
-            attach_world = vn::math::Mat4d{};
+        attach_inverse = world[attachment];
+        if (!attach_inverse.invert()) {
+            attachment     = detail::kNoIndex;
+            attach_inverse = vn::math::Mat4d{};
         }
     }
-    const vn::math::Mat4d attach_inverse = attach_world.inverted();
 
     // A single node with nothing to bake is content-identical: report it and leave the model alone.
     if (effective.size() == 1) {
@@ -394,7 +399,14 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
         }
     }
 
-    if (bake.groups.empty() || bake.positions.empty()) {
+    bool has_triangles = false;
+    for (const detail::MergeGroup& group : bake.groups) {
+        if (!group.corners.empty()) {
+            has_triangles = true;
+            break;
+        }
+    }
+    if (!has_triangles || bake.positions.empty()) {
         out.result.ok      = true;
         out.result.changed = false;
         out.result.message = vn::String(u8"the selection draws no triangle");
@@ -408,13 +420,18 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
 
     std::vector<vn::models::Model::Entry> merged_entries;
     merged_entries.reserve(bake.groups.size());
+    // Each placement's global vertices belong to the one material group its entries use, so one remap table can be
+    // filled by every group without clearing it: a group only writes the ids it owns.
+    std::vector<std::uint32_t> remap(bake.positions.size(), detail::kNoIndex);
     for (const detail::MergeGroup& group : bake.groups) {
-        std::vector<std::uint32_t> remap(bake.positions.size(), detail::kNoIndex);
-        vn::models::Vec3fArray     positions;
-        vn::models::UInt32Array    indices;
-        vn::models::Vec3fArray     normals;
-        vn::models::Vec2fArray     texcoords;
-        vn::models::Vec4fArray     colors;
+        if (group.corners.empty()) {
+            continue;
+        }
+        vn::models::Vec3fArray  positions;
+        vn::models::UInt32Array indices;
+        vn::models::Vec3fArray  normals;
+        vn::models::Vec2fArray  texcoords;
+        vn::models::Vec4fArray  colors;
         positions.reserve(group.corners.size());
         indices.reserve(group.corners.size());
         if (carry_normals) {

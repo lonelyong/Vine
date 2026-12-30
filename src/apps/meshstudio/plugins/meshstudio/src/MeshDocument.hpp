@@ -49,12 +49,13 @@ class MeshDocument : public vn::appfw::ContentDocument {
      *
      * @details
      * - `model` is a structure copy sharing mesh and material objects with the document's content. An operation runs
-     *   on it without touching the document; `commitEdit()` accepts the result only while the document revision is
-     *   still `revision`.
+     *   on it without touching the document; `commitEdit()` accepts the result only for the document that issued the
+     *   request, while its revision is still `revision`, and while the working copy exists.
      */
     struct EditRequest {
         vn::sptr<vn::models::Model> model;    ///< Working copy; null for an empty document.
         std::uint64_t               revision{ 0 }; ///< Document revision the working copy was taken from.
+        const MeshDocument*         owner{ nullptr }; ///< Document that issued the request; borrowed.
     };
 
   public:
@@ -195,6 +196,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
     {
         EditRequest request;
         request.revision = revision_;
+        request.owner    = this;
         if (model_ != nullptr) {
             request.model = copyStructure(*model_);
         }
@@ -202,21 +204,22 @@ class MeshDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief Installs the result of a working-copy edit when the document is still at @p request's revision.
+     * @brief Installs the result of a working-copy edit when the document still owns the request and its revision.
      *
      * @details
-     * - Refuses a stale request (another edit, undo, redo or reload moved the document on) and leaves the document,
-     *   history and dirty state untouched.
+     * - Refuses a request issued by another document, an empty document request, a null edited model, or a stale
+     *   request (another edit, undo, redo or reload moved the revision on) and leaves the document, history and dirty
+     *   state untouched.
      * - On success installs @p edited, pushes the prior snapshot on the undo stack, clears redo, advances the
      *   revision, recounts, derives dirty from the saved baseline and triggers `changed` exactly once.
      *
      * @param request The edit request the working copy was taken from; borrowed.
      * @param edited  The edited model to install (normally `request.model` after the operation).
-     * @return true when the edit was installed; false when the request is stale.
+     * @return true when the edit was installed; false when the request is refused or stale.
      */
     bool commitEdit(const EditRequest& request, vn::sptr<vn::models::Model> edited)
     {
-        if (request.revision != revision_) {
+        if (request.owner != this || request.model == nullptr || edited == nullptr || request.revision != revision_) {
             return false;
         }
         model_ = std::move(edited);

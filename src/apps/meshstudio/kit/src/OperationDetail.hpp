@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Mesh.hpp>
@@ -80,16 +81,15 @@ inline vn::math::Vec3f narrow(const vn::math::Vec3d& value)
 /**
  * @brief The area vector of one triangle: its unnormalised normal, whose length is twice the triangle's area.
  *
- * @param mesh    The mesh the corners index into.
- * @param corners The three corner indices of one triangle.
+ * @param positions The mesh's positions the corners index into.
+ * @param corners   The three corner indices of one triangle.
  * @return The area vector in double precision.
  */
-inline vn::math::Vec3d areaVector(const vn::models::Mesh& mesh, const Corners& corners)
+inline vn::math::Vec3d areaVector(const std::span<const vn::math::Vec3f> positions, const Corners& corners)
 {
-    const auto            positions = mesh.positions();
-    const vn::math::Vec3d a         = widen(positions[corners[0]]);
-    const vn::math::Vec3d b         = widen(positions[corners[1]]);
-    const vn::math::Vec3d c         = widen(positions[corners[2]]);
+    const vn::math::Vec3d a = widen(positions[corners[0]]);
+    const vn::math::Vec3d b = widen(positions[corners[1]]);
+    const vn::math::Vec3d c = widen(positions[corners[2]]);
     return (b - a).cross(c - a);
 }
 

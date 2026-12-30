@@ -21,7 +21,8 @@ namespace detail
 /// Computes the smooth normal channel without writing it back, so a run can stage or cancel atomically.
 inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh)
 {
-    const std::size_t            vertices = mesh.vertexCount();
+    const auto                   positions = mesh.positions();
+    const std::size_t            vertices  = mesh.vertexCount();
     std::vector<vn::math::Vec3d> accumulated(vertices, vn::math::Vec3d{});
 
     const std::size_t triangles = mesh.triangleCount();
@@ -30,7 +31,7 @@ inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh)
         if (!corners) {
             continue;
         }
-        const vn::math::Vec3d area = areaVector(mesh, *corners);
+        const vn::math::Vec3d area = areaVector(positions, *corners);
         for (const std::uint32_t corner : *corners) {
             accumulated[corner] += area;
         }
@@ -127,7 +128,7 @@ inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh&
         if (!corners) {
             continue;
         }
-        const vn::math::Vec3f normal = unitNormal(areaVector(mesh, *corners));
+        const vn::math::Vec3f normal = unitNormal(areaVector(positions, *corners));
         for (const std::uint32_t corner : *corners) {
             new_positions.push_back(positions[corner]);
             new_normals.push_back(normal);
@@ -236,24 +237,24 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
 
-    // The run's work is one item per mesh that has faces, so the fraction weights a big mesh more than a small one and
-    // a cancellation is observed between meshes rather than only at the end.
-    std::size_t items = 0;
+    // The run's work is the triangle total of the meshes that have faces, so the fraction follows the actual cost (a
+    // big mesh moves the bar more than a small one) and a cancellation is observed between meshes.
+    std::size_t total_work = 0;
     for (const vn::models::Model::Entry& entry : entries) {
         const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
-        if (mesh != nullptr && mesh->triangleCount() > 0u) {
-            ++items;
+        if (mesh != nullptr) {
+            total_work += mesh->triangleCount();
         }
     }
-    if (items == 0u) {
+    if (total_work == 0u) {
         result.ok      = false;
         result.changed = false;
         result.message = vn::String(u8"the model holds no mesh with faces to give normals to");
         return result;
     }
 
-    // One stage, one step per mesh with faces; the local length is that count, so no fraction is computed by hand.
-    vn::progress::ProgressScope scope(std::move(progress), {}, static_cast<double>(items));
+    // One stage over the whole run, whose local length is the measured triangle work.
+    vn::progress::ProgressScope scope(std::move(progress), {}, static_cast<double>(total_work));
 
     // BOTH modes replace entries wholesale with new mesh objects: a smooth edit copies the mesh around the staged
     // normal channel instead of mutating the object an older undo snapshot may share. The staged entry list is
@@ -270,6 +271,7 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
             cancelled = true;
             break;
         }
+        const std::size_t triangles = mesh->triangleCount();
         if (options.smooth) {
             vn::models::Vec3fArray normals = detail::computeSmoothNormals(*mesh);
             if (!detail::sameVec3(mesh->normals(), normals)) {
@@ -284,7 +286,7 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
                 changed             = true;
             }
         }
-        scope.next(1.0);
+        scope.next(static_cast<double>(triangles));
     }
     if (!cancelled && scope.isCancelled()) {
         cancelled = true; // A stop requested on the last report still cancels the whole run.

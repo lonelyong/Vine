@@ -81,10 +81,10 @@ class MeshVisibility {
      *
      * @details
      * - The traversal starts at the model root and stops at every hidden node, so a hidden node excludes its whole
-     *   subtree. Cyclic references are cut at the second visit.
+     *   subtree. A node referenced by several parents (or by a cycle) is listed once, at its first visible visit.
      *
      * @param model Model to traverse; borrowed.
-     * @return Visible node indices in traversal order (root first); empty when the model draws nothing visible.
+     * @return Unique visible node indices in pre-order (root first); empty when the model draws nothing visible.
      */
     std::vector<std::uint32_t> visibleNodes(const vn::models::Model& model) const
     {
@@ -92,17 +92,16 @@ class MeshVisibility {
         if (model.nodes().empty() || model.root() >= model.nodes().size()) {
             return visible;
         }
-        std::vector<bool> on_path(model.nodes().size(), false);
+        std::vector<bool> visited(model.nodes().size(), false);
         const auto        visit = [&](auto&& self, const std::uint32_t index) -> void {
-            if (index >= model.nodes().size() || on_path[index] || hidden_.contains(index)) {
+            if (index >= model.nodes().size() || visited[index] || hidden_.contains(index)) {
                 return;
             }
-            on_path[index] = true;
+            visited[index] = true;
             visible.push_back(index);
             for (const std::uint32_t child : model.nodes()[index].children) {
                 self(self, child);
             }
-            on_path[index] = false;
         };
         visit(visit, model.root());
         return visible;

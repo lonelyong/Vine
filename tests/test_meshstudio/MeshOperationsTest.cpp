@@ -31,6 +31,7 @@
 #include <meshstudio/kit/RenameNodeOperation.hpp>
 #include <meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/ColorMaterial.hpp>
+#include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -511,6 +512,47 @@ TEST_F(MeshOperationsTest, SimplificationOfATwoTriangleQuadChangesNothing)
     EXPECT_EQ(firstMesh(*model)->triangleCount(), 2u);
 }
 
+TEST_F(MeshOperationsTest, SimplificationIgnoresUnreferencedVerticesAndCompactsTheResult)
+{
+    auto model = makePlaneModel(8);
+    auto* source = vn::obj_cast<vn::models::TriangleMesh>(firstMesh(*model));
+    ASSERT_NE(source, nullptr);
+    const std::size_t before = source->triangleCount();
+
+    // A stray vertex no triangle names must not stretch the clustering grid, steer a cell average or survive into
+    // the reduced mesh.
+    vn::models::Vec3fArray positions(source->positions().begin(), source->positions().end());
+    positions.emplace_back(1.0e6f, 1.0e6f, 1.0e6f);
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions(std::move(positions));
+    mesh->setIndices({ source->indices().begin(), source->indices().end() });
+    mesh->setName(source->name());
+    vn::models::Model::Entry entry;
+    entry.mesh = std::move(mesh);
+    model->setMeshes({ std::move(entry) });
+
+    const kit::OperationResult result = kit::simplify(*model, kit::SimplifyOptions{ 0.5 });
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed) << "the plane is still reducible when an unreferenced outlier is present";
+
+    const vn::models::Mesh* reduced = firstMesh(*model);
+    ASSERT_NE(reduced, nullptr);
+    EXPECT_LT(reduced->triangleCount(), before);
+    EXPECT_GT(reduced->triangleCount(), 0u);
+    for (const vn::math::Vec3f& position : reduced->positions()) {
+        EXPECT_GE(position.x, 0.0f);
+        EXPECT_LE(position.x, 8.0f);
+        EXPECT_GE(position.y, 0.0f);
+        EXPECT_LE(position.y, 8.0f);
+        EXPECT_GE(position.z, 0.0f);
+        EXPECT_LE(position.z, 8.0f);
+    }
+
+    const kit::OperationResult compact = kit::compactVertices(*model);
+    EXPECT_TRUE(compact.ok);
+    EXPECT_FALSE(compact.changed) << "clustered output stores only the vertices surviving triangles reference";
+}
+
 TEST_F(MeshOperationsTest, GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun)
 {
     auto model = makePlaneModel(4);
@@ -608,6 +650,34 @@ TEST(MeshOperationsBoundsTest, BoundsApplyTheNodeTransformsOnTheWayDown)
 }
 
 // 没有可画的顶点、节点不可达、或者节点引用成了环：空 / 不含它 / 不递归死循环。
+TEST(MeshOperationsBoundsTest, BoundsIgnoreUnreferencedStoredVertices)
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({
+      vn::math::Vec3f{ 0.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
+      vn::math::Vec3f{ 0.0f, 2.0f, 0.0f },
+      vn::math::Vec3f{ 100.0f, 100.0f, 100.0f }, // stored but no triangle names it
+    });
+    mesh->setIndices({ 0u, 1u, 2u });
+
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    model->setNodes({ root });
+    model->setMeshes({ entry });
+    model->setRoot(0U);
+
+    const kit::ModelBounds bounds = kit::modelBounds(*model);
+    ASSERT_FALSE(bounds.empty);
+    EXPECT_DOUBLE_EQ(bounds.minimum.x, 0.0);
+    EXPECT_DOUBLE_EQ(bounds.maximum.x, 1.0);
+    EXPECT_DOUBLE_EQ(bounds.maximum.y, 2.0);
+    EXPECT_DOUBLE_EQ(bounds.maximum.z, 0.0);
+}
+
 TEST(MeshOperationsBoundsTest, BoundsAreEmptyWhenNothingIsDrawnAndSurviveACycle)
 {
     kit::ModelBounds empty = kit::modelBounds(vn::models::Model{});
@@ -862,6 +932,43 @@ TEST(MeshOperationsEditTest, MergingOnePartKeepsTheOtherAndAnEntryTheyShare)
     const vn::models::Model::Node& merged_after = model->nodes()[merged.node];
     ASSERT_EQ(merged_after.meshes.size(), 1u);
     EXPECT_EQ(merged_after.meshes[0], 1u);
+}
+
+TEST(MeshOperationsEditTest, MergingTheWholeModelBakesEveryPlacementOfASharedNode)
+{
+    vn::models::Model::Node root;
+    root.children = { 1U, 2U };
+    vn::models::Model::Node left;
+    left.transform = vn::math::translate<double>(-5.0, 0.0, 0.0);
+    left.children  = { 3U };
+    vn::models::Model::Node right;
+    right.transform = vn::math::translate<double>(5.0, 0.0, 0.0);
+    right.children  = { 3U };
+    vn::models::Model::Node shared;
+    shared.meshes = { 0U };
+
+    vn::models::Model::Entry entry;
+    entry.mesh = makeTriangleSoup(1u, u8"shared");
+    auto model = vn::make_shared<vn::models::Model>();
+    model->setNodes({ root, left, right, shared });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    const kit::MergeResult merged =
+      kit::mergeNodes(*model, std::span<const std::uint32_t>{}, kit::MergeOptions{ kit::MergeScope::Model });
+    ASSERT_TRUE(merged.result.ok) << merged.result.message.as_std_str();
+    ASSERT_TRUE(merged.result.changed);
+
+    ASSERT_EQ(model->nodes().size(), 1u);
+    ASSERT_EQ(model->meshes().size(), 1u);
+    const auto* mesh = vn::obj_cast<vn::models::Mesh>(model->meshes()[0].mesh.get());
+    ASSERT_NE(mesh, nullptr);
+    EXPECT_EQ(mesh->triangleCount(), 2u) << "a node referenced by two parents contributes one placement per parent";
+
+    const kit::ModelBounds bounds = kit::modelBounds(*model);
+    ASSERT_FALSE(bounds.empty);
+    EXPECT_NEAR(bounds.minimum.x, -5.0, 1.0e-6);
+    EXPECT_NEAR(bounds.maximum.x, 6.0, 1.0e-6) << "both placements are baked at their parent's transform";
 }
 
 TEST(MeshOperationsEditTest, MergingRefusesASelectionThatSharesANodeWithAnOutsidePart)
@@ -1142,6 +1249,27 @@ TEST(MeshOperationsContextTest, SimplifyReportsAMonotonicFractionThatReachesOne)
 
     const std::vector<double>& positions = trace.positions();
     ASSERT_FALSE(positions.empty()) << "a run that can divide its work reports where it is";
+    for (std::size_t index = 1; index < positions.size(); ++index) {
+        EXPECT_LE(positions[index - 1], positions[index]) << "fraction went backwards at report " << index;
+        EXPECT_GE(positions[index], 0.0);
+        EXPECT_LE(positions[index], 1.0);
+    }
+    EXPECT_DOUBLE_EQ(positions.back(), 1.0) << "a completed run ends its scale";
+}
+
+TEST(MeshOperationsContextTest, GenerateNormalsReportsAMonotonicFractionThatReachesOne)
+{
+    auto              model = makePlaneModel(16);
+    ProgressTrace     trace;
+    const std::size_t before = firstMesh(*model)->triangleCount();
+
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }, trace.start());
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    EXPECT_TRUE(result.changed);
+    EXPECT_EQ(firstMesh(*model)->triangleCount(), before);
+
+    const std::vector<double>& positions = trace.positions();
+    ASSERT_FALSE(positions.empty()) << "a run with faces reports its triangle-weighted work";
     for (std::size_t index = 1; index < positions.size(); ++index) {
         EXPECT_LE(positions[index - 1], positions[index]) << "fraction went backwards at report " << index;
         EXPECT_GE(positions[index], 0.0);
@@ -1436,6 +1564,52 @@ TEST_F(MeshOperationsTest, CompactVerticesDropsUnusedVerticesAndRemapsIndices)
     EXPECT_EQ(compacted->triangleCount(), 1u);
     const auto again = kit::compactVertices(*model);
     EXPECT_TRUE(again.ok && !again.changed);
+}
+
+TEST_F(MeshOperationsTest, CompactVerticesPreservesQuadLayoutAndChannels)
+{
+    auto mesh = vn::make_shared<vn::models::QuadMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 1, 1, 0 },
+                         vn::math::Vec3f{ 0, 1, 0 }, vn::math::Vec3f{ 9, 9, 9 } });
+    mesh->setIndices({ 0u, 1u, 2u, 3u });
+    mesh->setNormals({ vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 },
+                       vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 } });
+    mesh->setTexcoords({ vn::math::Vec2f{ 0, 0 }, vn::math::Vec2f{ 1, 0 }, vn::math::Vec2f{ 1, 1 },
+                         vn::math::Vec2f{ 0, 1 }, vn::math::Vec2f{ 2, 2 } });
+    auto model = singleMeshModel(mesh);
+
+    const auto result = kit::compactVertices(*model);
+    ASSERT_TRUE(result.ok && result.changed);
+    const auto* compacted = vn::obj_cast<vn::models::QuadMesh>(model->meshes()[0].mesh.get());
+    ASSERT_NE(compacted, nullptr) << "compacting a quad mesh keeps its face layout";
+    EXPECT_EQ(compacted->vertexCount(), 4u);
+    EXPECT_EQ(compacted->quadCount(), 1u);
+    EXPECT_EQ(compacted->normals().size(), 4u);
+    EXPECT_EQ(compacted->texcoords().size(), 4u);
+    EXPECT_NEAR(compacted->texcoords()[2].y, 1.0f, 1.0e-6f);
+}
+
+TEST_F(MeshOperationsTest, WeldVerticesPreservesMixedLayoutAndDropsCollapsedFaces)
+{
+    auto mesh = vn::make_shared<vn::models::MixedMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                         vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 1, 0 } });
+    mesh->setIndices({ 0u, 1u, 2u, 3u, 1u, 4u, 2u, 3u, 0u, 1u });
+    mesh->setFaceOffsets({ 0u, 3u, 7u, 10u });
+    auto model = singleMeshModel(mesh);
+
+    const auto result = kit::weldVertices(*model, kit::WeldOptions{ 0.0 });
+    ASSERT_TRUE(result.ok && result.changed) << result.message.as_std_str();
+    const auto* welded = vn::obj_cast<vn::models::MixedMesh>(model->meshes()[0].mesh.get());
+    ASSERT_NE(welded, nullptr) << "welding a mixed mesh keeps its face layout";
+    EXPECT_EQ(welded->vertexCount(), 4u);
+    EXPECT_EQ(welded->faceCount(), 2u) << "the triangle with two welded corners is dropped";
+    EXPECT_EQ(welded->triangleCount(), 3u);
+    const auto offsets = welded->faceOffsets();
+    ASSERT_EQ(offsets.size(), 3u);
+    EXPECT_EQ(offsets[0], 0u);
+    EXPECT_EQ(offsets[1], 3u);
+    EXPECT_EQ(offsets[2], 7u);
 }
 
 TEST_F(MeshOperationsTest, WeldVerticesMergesCoincidentPositionsButKeepsUvSeams)

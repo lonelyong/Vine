@@ -40,18 +40,56 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
     vn::models::UInt32Array indices;
     indices.reserve(triangles * 3u);
     std::size_t kept = 0;
-    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
-        if (removed.contains(triangle)) {
-            continue;
+    if (const auto* triangle_mesh = dynamic_cast<const vn::models::TriangleMesh*>(&mesh); triangle_mesh != nullptr) {
+        // A triangle mesh needs no virtual triangleAt() per face: its corners are the index triplets, or three
+        // consecutive vertices. An out-of-range corner still drops that triangle, matching triangleAt().
+        const std::size_t vertices = mesh.vertexCount();
+        if (mesh.hasIndices()) {
+            const auto source_indices = mesh.indices();
+            for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+                if (removed.contains(triangle)) {
+                    continue;
+                }
+                const std::size_t first = triangle * 3u;
+                const std::uint32_t a   = source_indices[first];
+                const std::uint32_t b   = source_indices[first + 1u];
+                const std::uint32_t c   = source_indices[first + 2u];
+                if (a >= vertices || b >= vertices || c >= vertices) {
+                    continue;
+                }
+                indices.push_back(a);
+                indices.push_back(b);
+                indices.push_back(c);
+                ++kept;
+            }
         }
-        const auto corners = mesh.triangleAt(triangle);
-        if (!corners) {
-            continue;
+        else {
+            for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+                if (removed.contains(triangle)) {
+                    continue;
+                }
+                const auto first = static_cast<std::uint32_t>(triangle * 3u);
+                indices.push_back(first);
+                indices.push_back(first + 1u);
+                indices.push_back(first + 2u);
+                ++kept;
+            }
         }
-        indices.push_back((*corners)[0]);
-        indices.push_back((*corners)[1]);
-        indices.push_back((*corners)[2]);
-        ++kept;
+    }
+    else {
+        for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+            if (removed.contains(triangle)) {
+                continue;
+            }
+            const auto corners = mesh.triangleAt(triangle);
+            if (!corners) {
+                continue;
+            }
+            indices.push_back((*corners)[0]);
+            indices.push_back((*corners)[1]);
+            indices.push_back((*corners)[2]);
+            ++kept;
+        }
     }
     if (kept == 0u || kept == triangles) {
         return {}; // every triangle went (the caller prunes), or nothing did

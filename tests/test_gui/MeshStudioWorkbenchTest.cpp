@@ -307,6 +307,115 @@ TEST(MeshStudioWorkbenchTest, AStaleEditIsRefusedAndLeavesTheDocumentUntouched)
     EXPECT_FALSE(document.commitEdit(before_undo, before_undo.model));
 }
 
+TEST(MeshStudioWorkbenchTest, AnEditRequestIsBoundToItsDocumentAndRefusesMissingModels)
+{
+    TestMeshDocument first(u8"first", makeTwoNodeModel());
+    TestMeshDocument second(u8"second", makeTwoNodeModel());
+
+    const meshstudio::MeshDocument::EditRequest foreign = first.beginEdit();
+    ASSERT_NE(foreign.model, nullptr);
+    ASSERT_EQ(second.revision(), 0u);
+    EXPECT_FALSE(second.commitEdit(foreign, foreign.model)) << "a request issued by another document is refused";
+    EXPECT_EQ(second.revision(), 0u);
+    EXPECT_FALSE(second.canUndo());
+    EXPECT_FALSE(second.isDirty());
+
+    const meshstudio::MeshDocument::EditRequest own = second.beginEdit();
+    EXPECT_FALSE(second.commitEdit(own, {})) << "a working-copy edit needs an edited model";
+    EXPECT_EQ(second.revision(), 0u);
+    EXPECT_FALSE(second.isDirty());
+    EXPECT_TRUE(second.commitEdit(own, own.model));
+    EXPECT_EQ(second.revision(), 1u);
+    EXPECT_EQ(second.undoDepth(), 1u);
+
+    TestMeshDocument empty(u8"empty", vn::sptr<vn::models::Model>{});
+    const meshstudio::MeshDocument::EditRequest empty_request = empty.beginEdit();
+    EXPECT_EQ(empty_request.model, nullptr);
+    EXPECT_EQ(empty_request.owner, static_cast<const meshstudio::MeshDocument*>(&empty));
+    EXPECT_FALSE(empty.commitEdit(empty_request, makeTwoNodeModel())) << "an empty document has no working copy";
+    EXPECT_EQ(empty.revision(), 0u);
+    EXPECT_FALSE(empty.isDirty());
+}
+
+TEST(MeshStudioWorkbenchTest, UndoRedoRestoresMultipleEditsAndNewEditClearsRedo)
+{
+    TestMeshDocument document(u8"mesh", makeTwoNodeModel());
+    const auto*      left_original  = document.model()->meshes()[0].mesh.get();
+    const auto*      right_original = document.model()->meshes()[1].mesh.get();
+
+    meshstudio::MeshDocument::EditRequest first = document.beginEdit();
+    ASSERT_TRUE(kit::renameNode(*first.model, 1u, vn::String(u8"renamed")).changed);
+    ASSERT_TRUE(document.commitEdit(first, first.model));
+
+    meshstudio::MeshDocument::EditRequest second = document.beginEdit();
+    ASSERT_TRUE(kit::renameNode(*second.model, 2u, vn::String(u8"tail")).changed);
+    ASSERT_TRUE(document.commitEdit(second, second.model));
+
+    meshstudio::MeshDocument::EditRequest third = document.beginEdit();
+    ASSERT_TRUE(kit::generateNormals(*third.model, kit::GenerateNormalsOptions{ false }).changed);
+    ASSERT_TRUE(document.commitEdit(third, third.model));
+
+    EXPECT_EQ(document.undoDepth(), 3u);
+    EXPECT_FALSE(document.canRedo());
+    EXPECT_TRUE(document.isDirty());
+    EXPECT_NE(document.model()->meshes()[0].mesh.get(), left_original);
+
+    ASSERT_TRUE(document.undo());
+    EXPECT_EQ(document.model()->nodes()[1].name, vn::String(u8"renamed"));
+    EXPECT_EQ(document.model()->nodes()[2].name, vn::String(u8"tail"));
+    EXPECT_EQ(document.model()->meshes()[0].mesh.get(), left_original);
+    EXPECT_EQ(document.model()->meshes()[1].mesh.get(), right_original);
+    EXPECT_TRUE(document.isDirty());
+    EXPECT_EQ(document.redoDepth(), 1u);
+
+    ASSERT_TRUE(document.undo());
+    EXPECT_EQ(document.model()->nodes()[1].name, vn::String(u8"renamed"));
+    EXPECT_EQ(document.model()->nodes()[2].name, vn::String(u8"right"));
+    EXPECT_TRUE(document.isDirty());
+    ASSERT_TRUE(document.undo());
+    EXPECT_EQ(document.model()->nodes()[1].name, vn::String(u8"left"));
+    EXPECT_FALSE(document.isDirty());
+    EXPECT_FALSE(document.canUndo());
+    EXPECT_EQ(document.redoDepth(), 3u);
+
+    ASSERT_TRUE(document.redo());
+    EXPECT_EQ(document.model()->nodes()[1].name, vn::String(u8"renamed"));
+    EXPECT_TRUE(document.isDirty());
+    EXPECT_EQ(document.redoDepth(), 2u);
+
+    // A new edit after an undo clears the redo branch and pushes the current state on undo.
+    meshstudio::MeshDocument::EditRequest branch = document.beginEdit();
+    ASSERT_TRUE(kit::renameNode(*branch.model, 0u, vn::String(u8"newroot")).changed);
+    ASSERT_TRUE(document.commitEdit(branch, branch.model));
+    EXPECT_EQ(document.redoDepth(), 0u);
+    EXPECT_FALSE(document.canRedo());
+    EXPECT_FALSE(document.redo());
+    EXPECT_EQ(document.undoDepth(), 2u);
+    EXPECT_EQ(document.model()->nodes()[0].name, vn::String(u8"newroot"));
+}
+
+TEST(MeshStudioWorkbenchTest, AdoptingTheSourceClearsRedoHistoryToo)
+{
+    TestMeshDocument document(u8"mesh", makeTwoNodeModel());
+    meshstudio::MeshDocument::EditRequest request = document.beginEdit();
+    ASSERT_TRUE(document.commitEdit(request, makeTwoNodeModel()));
+    ASSERT_TRUE(document.canUndo());
+    ASSERT_TRUE(document.undo());
+    ASSERT_FALSE(document.canUndo());
+    ASSERT_TRUE(document.canRedo());
+
+    const meshstudio::MeshDocument::EditRequest before_adopt = document.beginEdit();
+    document.adoptSourceModel(makeTwoNodeModel());
+    EXPECT_FALSE(document.canUndo());
+    EXPECT_FALSE(document.canRedo());
+    EXPECT_EQ(document.undoDepth(), 0u);
+    EXPECT_EQ(document.redoDepth(), 0u);
+    EXPECT_FALSE(document.isDirty());
+    EXPECT_EQ(document.revision(), 3u);
+    EXPECT_FALSE(document.commitEdit(before_adopt, before_adopt.model));
+    EXPECT_EQ(document.revision(), 3u) << "adoption still invalidates requests captured before it";
+}
+
 TEST(MeshStudioWorkbenchTest, BoundedHistoryDropsTheOldestSnapshots)
 {
     TestMeshDocument document(u8"mesh", makeTwoNodeModel());

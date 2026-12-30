@@ -28,12 +28,12 @@ OperationResult compactVertices(vn::models::Model& model)
         }
         const std::size_t vertices = mesh->vertexCount();
         std::vector<bool>  used(vertices, false);
+        std::size_t        used_count = 0u;
         for (const std::uint32_t corner : topology.corners) {
-            used[corner] = true;
-        }
-        std::size_t used_count = 0u;
-        for (const bool flag : used) {
-            used_count += flag ? 1u : 0u;
+            if (!used[corner]) {
+                used[corner] = true;
+                ++used_count;
+            }
         }
         if (used_count >= vertices) {
             continue;
