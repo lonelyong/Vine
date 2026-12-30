@@ -73,7 +73,10 @@ therefore never see them and are never forced to build them.
   name no controller has registered answers 0 - a fresh process' first STEP read otherwise got a zeroed parameter
   set and an empty compound (`.ai/bugs/brepio-first-step-read-zeroed-statics.md`); the XCAF assembly reader disables
   the unused color/layer/props/metadata/GDT/material/view/SHUO/product-metadata passes (`STEPCAFControl_Reader`
-  defaults metadata/GDT/material/view to on). OCCT's
+  defaults metadata/GDT/material/view to on). The assembly STEP writer mirrors that: `STEPCAFControl_Writer`
+  defaults every optional pass on, so `writeAssemblyStream()` leaves only `NameMode` on and disables
+  color/layer/props/metadata/SHUO/GD&T/material/visual-material because the source snapshot carries only shapes,
+  names and transforms. OCCT's
   single-file parse (`StepFile_Read`) and transfer are single-threaded; separate `STEPControl_Reader`/stream pairs
   can run in parallel after controller init (OCCT test `OCC33657_ParallelReadersFromStream`), while XCAF document
   work is serialized by `XcafDocumentScope`. `IMeshTools_Parameters::InParallel` is already enabled by tessellation.
@@ -146,10 +149,16 @@ therefore never see them and are never forced to build them.
 
 ## Current state and traps
 
+- **Trace read stages**: at trace level `brepio` logs `read start` / `parse done` / `transfer done` markers (plus
+  `extract` and `convert` for assembly reads and `BREP read`/`BREP assembly convert`); `brepstudio::kit` logs file
+  read start/done, tessellation start/done and complete; the shell's `open_document` logs start, read start/done,
+  install start and finished. The logger timestamp is the clock - stage durations are not computed in code.
 - **A new `src/**/*.cpp` needs `cmake -S . -B build`** (`vn_add_library`'s glob has no `CONFIGURE_DEPENDS`);
   a new test `.cpp` uses `CONFIGURE_DEPENDS` and takes effect automatically.
-- The path entry reads the file twice (once for the fingerprint, once to parse); the stream entry first
-  `drain`s the stream into bytes, so it hits the same cache as the path entry.
+- The path entry reads the file twice (once for the fingerprint, once to parse; above 1 MiB the fingerprint only
+  samples regions, at most 704 KiB); the stream entry first `drain`s the stream into bytes (reserving what
+  `in_avail()` exposes), so it hits the same cache as the path entry. Path and `createSource()` exports move the
+  string out of the `ostringstream` buffer instead of copying it.
 - Failure classification is exactly those four: `Unsupported` (extension outside the table / no backend /
   non-streamable target), `NotFound`, `IoFailure`, `InvalidData`; `Result`'s `*` / `->` are UB on failure, so
   check `ok()` first.

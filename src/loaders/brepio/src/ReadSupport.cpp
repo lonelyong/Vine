@@ -20,6 +20,7 @@
 #include <STEPControl_Reader.hxx>
 #include <TopoDS_Shape.hxx>
 
+#include <vine/logging/Log.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
 VN_BREPIO_NS_BEGIN
@@ -51,7 +52,7 @@ TopoDS_Shape readStep(std::istream& in, const char* name, std::uint64_t byte_len
     const bool         report_progress = byte_length > 0U;
     const double       parse_length    = report_progress ? static_cast<double>(byte_length) : 1.0;
     const bool         translated      = parseAndTranslate(
-      scope, parse_length, 1.0 - kParseShare,
+      scope, parse_length, 1.0 - kParseShare, "STEP",
       [&](vn::progress::ProgressScope& parse_stage) {
           return parseStepStream(in, name, byte_length, parse_stage,
                                  [&](const char* stream_name, std::istream& stream) {
@@ -84,10 +85,12 @@ TopoDS_Shape readBrep(vn::progress::ProgressScope& scope, Read&& read)
     if (scope.isCancelled()) {
         return {};
     }
+    VN_LOGT("brepio: BREP read start");
     TopoDS_Shape shape;
     BRep_Builder builder;
     OcctProgress progress(scope);
     read(shape, builder, progress.Start());
+    VN_LOGT("brepio: BREP read done");
     return shape;
 }
 
@@ -109,8 +112,7 @@ template <typename Read>
 TopoDS_Shape readIges(IGESControl_Reader& reader, vn::progress::ProgressScope& scope, Read&& read)
 {
     const bool translated = parseAndTranslate(
-      scope, 1.0, 1.0 - kParseShare,
-      [&](vn::progress::ProgressScope&) { return read(); },
+      scope, 1.0, 1.0 - kParseShare, "IGES", [&](vn::progress::ProgressScope&) { return read(); },
       [&](const Message_ProgressRange& range) {
           reader.TransferRoots(range);
           return true;
@@ -141,6 +143,9 @@ void ensureStepControllersInitialized()
 
 bool drainStream(std::istream& in, std::string& out, const vn::progress::ProgressScope& scope)
 {
+    if (const std::streamsize available = in.rdbuf()->in_avail(); available > 0) {
+        out.reserve(out.size() + static_cast<std::size_t>(available));
+    }
     std::array<char, kStreamChunk> chunk{};
     while (!scope.isCancelled()) {
         in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));

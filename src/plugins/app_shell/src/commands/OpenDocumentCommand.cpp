@@ -103,6 +103,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The application is not ready"));
     }
+    VN_LOGT("open_document: start");
 
     const std::optional<String> requested_type   = context->arguments().value<String>(u8"type");
     const std::optional<String> requested_format = context->arguments().value<String>(u8"format");
@@ -273,6 +274,8 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     vn::progress::ProgressRange read_stage = vn::appfw::workerStage(root);
 
     std::unique_ptr<vn::Object> payload;
+    VN_LOGT("open_document: '{}' read start (type '{}', format '{}')", sourceDisplayName(*source).as_std_str(),
+            format_reader.type_id.as_std_str(), format_reader.name.as_std_str());
     try {
         const auto read = format_reader.read;
         payload         = co_await vn::appfw::runOnWorker(
@@ -289,6 +292,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The document could not be opened"));
     }
+    VN_LOGT("open_document: '{}' read done", sourceDisplayName(*source).as_std_str());
 
     // Back on the application thread: openFormatPayload() and setCurrent() touch the open set and its events.
     co_await vn::appfw::MainThreadDispatcher::resumeOnMainThread();
@@ -301,6 +305,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
                                            vn::appfw::translate("app_shell", "The document could not be opened"));
     }
 
+    VN_LOGT("open_document: '{}' install start", sourceDisplayName(*source).as_std_str());
     vn::progress::ProgressScope installing =
       vn::appfw::installStage(progress, root, vn::appfw::translate("app_shell", "Building the document"));
 
@@ -312,6 +317,8 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     }
 
     documents->setCurrent(document);
+    VN_LOGT("open_document: '{}' finished (type '{}', format '{}')", sourceDisplayName(*source).as_std_str(),
+            format_reader.type_id.as_std_str(), format_reader.name.as_std_str());
 
     vn::appfw::CommandResult done(vn::appfw::CommandStatus::Success);
     done.setOutput(u8"document", vn::appfw::CommandValue(document->title()));

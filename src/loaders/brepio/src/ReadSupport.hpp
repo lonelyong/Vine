@@ -17,6 +17,7 @@
 #include <TopoDS_Shape.hxx>
 
 #include <vine/brepio/BrepFormat.hpp>
+#include <vine/logging/Log.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
@@ -43,6 +44,8 @@ inline constexpr const char* kIgesStreamName = "model.igs";
  * @details
  * - The drain checks cancellation and reports progress only here; the bytes are then fingerprinted and parsed
  *   from memory, so a stream entry hits the same content cache as the path entry.
+ * - Bytes the stream already exposes through `in_avail()` are reserved up front, so a seekable/string stream does
+ *   not grow the destination by repeated reallocation; streams that report none still grow geometrically.
  *
  * @param in    Stream to read; a failing stream ends the read.
  * @param out   Receives the bytes read so far, appended to what is already there.
@@ -304,32 +307,38 @@ class OcctProgress final : public Message_ProgressIndicator {
  * @param scope           The read's reporting band; borrowed.
  * @param parse_length    Local length of the parse stage: bytes pulled, or 1.0 when the parse reports one step.
  * @param translate_share Share of @p scope the translation owns.
+ * @param label           Stage label for the trace markers (e.g. "STEP", "STEP assembly"); borrowed.
  * @param parse           Parses the document into the reader; true on success.
  * @param translate       Translates the parsed document into the shape or document; true on success.
  * @return true when both stages completed without cancellation or failure.
  */
 template <typename Parse, typename Translate>
 bool parseAndTranslate(vn::progress::ProgressScope& scope, double parse_length, double translate_share,
-                       Parse&& parse, Translate&& translate)
+                       const char* label, Parse&& parse, Translate&& translate)
 {
     if (scope.isCancelled()) {
         return false;
     }
 
+    VN_LOGT("brepio: {} read start", label);
     vn::progress::ProgressScope parse_stage(scope.next(kParseShare), {}, parse_length);
     const bool                  parsed = parse(parse_stage);
     parse_stage.complete(); // whatever the parse did not report while running reports when it returns
     if (!parsed || scope.isCancelled()) {
+        VN_LOGT("brepio: {} parse failed", label);
         return false;
     }
+    VN_LOGT("brepio: {} parse done", label);
 
     vn::progress::ProgressScope translation_stage(scope.next(translate_share), {}, 1.0);
     OcctProgress                progress(translation_stage);
     const bool                  translated = translate(progress.Start());
-    if (translation_stage.isCancelled()) {
+    if (translation_stage.isCancelled() || !translated) {
+        VN_LOGT("brepio: {} transfer failed", label);
         return false;
     }
-    return translated;
+    VN_LOGT("brepio: {} transfer done", label);
+    return true;
 }
 
 /**

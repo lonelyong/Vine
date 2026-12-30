@@ -55,6 +55,58 @@ constexpr bool kBackendLinked = false;
 #endif
 
 /**
+ * @brief Moves the bytes produced into @p image out without copying them.
+ *
+ * @details
+ * - C++20's rvalue `basic_stringbuf::str()` hands out the stream's own string; @p image must not be used afterwards.
+ *
+ * @param image Memory image whose bytes are taken; borrowed and consumed.
+ * @return The produced bytes.
+ */
+std::string takeImageString(std::ostringstream& image)
+{
+    return std::move(*image.rdbuf()).str();
+}
+
+/**
+ * @brief Builds one export in a memory image and writes it to @p file_path only after the writer succeeded.
+ *
+ * @details
+ * - A refusal from @p write creates no partial file and creates no missing parent directory.
+ * - The image is moved out of the stream buffer, so a large export holds one output-sized buffer instead of two.
+ *
+ * @tparam Write Callable `(std::ostream&) -> vn::io::IoError` producing the file bytes.
+ *
+ * @param file_path Destination path; missing parent directories are created after @p write succeeds.
+ * @param write     Format writer invoked into the memory image.
+ * @return The writer's failure class, or IoFailure when the file cannot be written or an exception escapes.
+ */
+template <typename Write>
+vn::io::IoError writeFileThroughImage(const std::filesystem::path& file_path, Write&& write)
+{
+    try {
+        std::ostringstream image(std::ios::binary);
+        const vn::io::IoError written = write(image);
+        if (written != vn::io::IoError::Ok) {
+            return written;
+        }
+        std::string bytes = takeImageString(image);
+        if (file_path.has_parent_path()) {
+            std::filesystem::create_directories(file_path.parent_path());
+        }
+        std::ofstream file(file_path, std::ios::binary);
+        if (!file) {
+            return vn::io::IoError::IoFailure;
+        }
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return file ? vn::io::IoError::Ok : vn::io::IoError::IoFailure;
+    }
+    catch (const std::exception&) {
+        return vn::io::IoError::IoFailure;
+    }
+}
+
+/**
  * @brief A source that produces nothing and states why.
  *
  * createSource() answers a source for every format, so a build without a backend reports the refusal through error()
@@ -97,7 +149,8 @@ class RefusedSource final : public vn::io::DataSource {
  * @brief A source whose bytes are produced by the exporter on the first pull.
  *
  * Nothing is written at construction. The first size() or read() runs the writer into a memory image, after which the
- * bytes are held here and rewind() replays them - a package that saves twice exports once.
+ * bytes are held here and rewind() replays them - a package that saves twice exports once. The producer is released
+ * once the image is built, so the source keeps only the produced bytes.
  */
 class ExportedBlobSource final : public vn::io::DataSource {
   public:
@@ -155,17 +208,18 @@ class ExportedBlobSource final : public vn::io::DataSource {
         std::ostringstream image(std::ios::binary);
         try {
             error_ = producer_(image);
+            if (error_ == vn::io::IoError::Ok) {
+                bytes_ = takeImageString(image);
+            }
         }
         catch (const std::exception&) {
             error_ = vn::io::IoError::IoFailure;
-            return;
         }
-        if (error_ == vn::io::IoError::Ok) {
-            bytes_ = image.str();
-        }
+        // The bytes replace the producer's captured inputs for the remaining life of the source.
+        producer_ = {};
     }
 
-    Producer                producer_;
+    mutable Producer        producer_;
     mutable std::string     bytes_;
     mutable bool            produced_{ false };
     mutable vn::io::IoError error_{ vn::io::IoError::Ok };
@@ -413,6 +467,10 @@ class XcafAssemblyWriter {
 /**
  * @brief Writes an assembly snapshot as a STEP product structure into @p out.
  *
+ * @details
+ * - The XCAF document carries only names, product structure, transforms and body shapes, so the STEPCAF writer's
+ *   unused passes are disabled: they would walk every label for attributes this document never holds.
+ *
  * @param assembly Source snapshot to write; borrowed.
  * @param format   Target format; only `BrepFormat::Step` is accepted.
  * @param out      Stream receiving the bytes.
@@ -449,6 +507,11 @@ vn::io::IoError writeAssemblyStream(const vn::brep::Assembly& assembly, BrepForm
     writer.SetColorMode(false);
     writer.SetLayerMode(false);
     writer.SetPropsMode(false);
+    writer.SetMetadataMode(false);
+    writer.SetSHUOMode(false);
+    writer.SetDimTolMode(false);
+    writer.SetMaterialMode(false);
+    writer.SetVisualMaterialMode(false);
     if (!writer.Transfer(document, STEPControl_AsIs)) {
         return vn::io::IoError::InvalidData;
     }
@@ -474,32 +537,7 @@ vn::io::IoError BrepExporter::exportAs(const vn::models::BrepShape& shape, BrepF
     }
 
 #if defined(VN_BREPIO_HAS_OCCT)
-    try {
-        if (file_path.has_parent_path()) {
-            std::filesystem::create_directories(file_path.parent_path());
-        }
-    }
-    catch (const std::exception&) {
-        return vn::io::IoError::IoFailure;
-    }
-
-    try {
-        std::ostringstream image(std::ios::binary);
-        const auto         written = writeStream(*shape.shape(), format, image);
-        if (written != vn::io::IoError::Ok) {
-            return written;
-        }
-        std::ofstream file(file_path, std::ios::binary);
-        if (!file) {
-            return vn::io::IoError::IoFailure;
-        }
-        const std::string bytes = image.str();
-        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        return file ? vn::io::IoError::Ok : vn::io::IoError::IoFailure;
-    }
-    catch (const std::exception&) {
-        return vn::io::IoError::IoFailure;
-    }
+    return writeFileThroughImage(file_path, [&](std::ostream& out) { return writeStream(*shape.shape(), format, out); });
 #else
     static_cast<void>(file_path);
     return vn::io::IoError::Unsupported; // no writer is linked into this build
@@ -539,26 +577,8 @@ vn::io::IoError BrepExporter::exportAssembly(const vn::brep::Assembly& assembly,
     }
 
 #if defined(VN_BREPIO_HAS_OCCT)
-    try {
-        std::ostringstream image(std::ios::binary);
-        const auto         written = writeAssemblyStream(assembly, format, image);
-        if (written != vn::io::IoError::Ok) {
-            return written;
-        }
-        if (file_path.has_parent_path()) {
-            std::filesystem::create_directories(file_path.parent_path());
-        }
-        std::ofstream file(file_path, std::ios::binary);
-        if (!file) {
-            return vn::io::IoError::IoFailure;
-        }
-        const std::string bytes = image.str();
-        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        return file ? vn::io::IoError::Ok : vn::io::IoError::IoFailure;
-    }
-    catch (const std::exception&) {
-        return vn::io::IoError::IoFailure;
-    }
+    return writeFileThroughImage(file_path,
+                                 [&](std::ostream& out) { return writeAssemblyStream(assembly, format, out); });
 #else
     static_cast<void>(file_path);
     return vn::io::IoError::Unsupported;
@@ -594,7 +614,9 @@ std::shared_ptr<vn::io::DataSource> BrepExporter::createSource(vn::sptr<const vn
         return std::make_shared<RefusedSource>(vn::io::IoError::Unsupported);
     }
 
-    return std::make_shared<ExportedBlobSource>([shape = std::move(shape), format](std::ostream& out) { return BrepExporter().exportAs(*shape, format, out); });
+    return std::make_shared<ExportedBlobSource>([shape = std::move(shape), format](std::ostream& out) {
+        return BrepExporter().exportAs(*shape, format, out);
+    });
 }
 
 VN_BREPIO_NS_END

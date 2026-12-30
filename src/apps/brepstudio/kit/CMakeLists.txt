@@ -10,7 +10,8 @@ vn_add_library(KIT_TARGET_NAME Kit)
 # vn::MeshIO: the mesh format vocabulary and exporter named by the installed Export.hpp/Operations.hpp headers.
 # vn::Progress: the progress/cancellation range in readBrepFile()'s public signature.
 # vn::BrepIO: the file reader implementation, an implementation detail of the kit and therefore PRIVATE.
+# vn::Logging: trace-level read/projection timings, also PRIVATE (not part of the kit's public surface).
 target_link_libraries(${KIT_TARGET_NAME}
     PUBLIC vn::Brep vn::Models vn::MeshIO vn::Progress
-    PRIVATE vn::BrepIO
+    PRIVATE vn::BrepIO vn::Logging
 )

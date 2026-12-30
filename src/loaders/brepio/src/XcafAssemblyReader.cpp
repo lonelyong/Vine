@@ -40,6 +40,7 @@
 #include <vine/brep/Assembly.hpp>
 #include <vine/brep/Body.hpp>
 #include <vine/brep/Part.hpp>
+#include <vine/logging/Log.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
@@ -207,10 +208,14 @@ buildBodyRevisions(const std::vector<const TopoDS_Shape*>& body_shapes, vn::prog
     std::vector<vn::sptr<const vn::brep::Body>> bodies(total_bodies);
     const double                                step = 1.0 / static_cast<double>(total_bodies);
     std::atomic<bool>                           failed{ false };
+    const auto                                  build_body = [&](const std::size_t body_index) {
+        bodies[body_index] = bodyFromShape(
+          vn::brep::BodyId(static_cast<std::uint64_t>(body_index + 1u)), *body_shapes[body_index]);
+    };
 
     if (total_bodies == 1u) {
         try {
-            bodies[0] = bodyFromShape(vn::brep::BodyId(1u), *body_shapes[0]);
+            build_body(0u);
         }
         catch (...) {
             return std::nullopt;
@@ -227,19 +232,16 @@ buildBodyRevisions(const std::vector<const TopoDS_Shape*>& body_shapes, vn::prog
     vn::ThreadPool&                pool = vn::ThreadPool::defaultPool();
     std::vector<std::future<void>> tasks;
     tasks.reserve(total_bodies);
-    const vn::progress::ProgressScope* cancel_scope = &scope;
 
     bool enqueue_failed = false;
     try {
         for (std::size_t body_index = 0u; body_index < total_bodies; ++body_index) {
             tasks.push_back(pool.enqueue([&, body_index]() {
-                if (failed.load(std::memory_order_acquire) || cancel_scope->isCancelled()) {
+                if (failed.load(std::memory_order_acquire) || scope.isCancelled()) {
                     return;
                 }
                 try {
-                    bodies[body_index] =
-                      bodyFromShape(vn::brep::BodyId(static_cast<std::uint64_t>(body_index + 1u)),
-                                    *body_shapes[body_index]);
+                    build_body(body_index);
                 }
                 catch (...) {
                     failed.store(true, std::memory_order_release);
@@ -666,15 +668,16 @@ void configureIgesXcafReader(IGESCAFControl_Reader& reader)
  * @tparam Configure Callable `(Reader&) -> void` applying the reader's modes and parameters.
  * @tparam Parse     Callable `(Reader&, ProgressScope&) -> bool` parsing the source into the reader.
  *
- * @param scope       The load's reporting band.
+ * @param scope        The load's reporting band.
  * @param parse_length Local length of the parse stage.
- * @param configure   Applies reader modes before parsing.
- * @param parse       Parses the source and reports through the parse stage.
+ * @param format_label Stage label for the trace markers (`STEP assembly` / `IGES assembly`); borrowed.
+ * @param configure    Applies reader modes before parsing.
+ * @param parse        Parses the source and reports through the parse stage.
  * @return The assembly source, or null on parse/transfer/conversion failure or cancellation.
  */
 template <typename Reader, typename Configure, typename Parse>
 vn::sptr<const vn::brep::Assembly> readXcafAssembly(vn::progress::ProgressScope& scope, double parse_length,
-                                                    Configure&& configure, Parse&& parse)
+                                                    const char* format_label, Configure&& configure, Parse&& parse)
 {
     if (scope.isCancelled()) {
         return {};
@@ -684,13 +687,14 @@ vn::sptr<const vn::brep::Assembly> readXcafAssembly(vn::progress::ProgressScope&
     {
         XcafDocumentScope document_scope;
         if (!document_scope.isValid()) {
+            VN_LOGT("brepio: {} document failed", format_label);
             return {};
         }
 
         Reader reader;
         configure(reader);
         const bool read = parseAndTranslate(
-          scope, parse_length, 1.0 - kParseShare - kAssemblyConversionShare,
+          scope, parse_length, 1.0 - kParseShare - kAssemblyConversionShare, format_label,
           [&](vn::progress::ProgressScope& parse_stage) { return parse(reader, parse_stage); },
           [&](const Message_ProgressRange& range) { return reader.Transfer(document_scope.document(), range); });
         if (!read || scope.isCancelled()) {
@@ -698,13 +702,20 @@ vn::sptr<const vn::brep::Assembly> readXcafAssembly(vn::progress::ProgressScope&
         }
         pending = pendingAssemblyFromXcafDocument(document_scope.document(), scope);
         if (!pending.has_value() || scope.isCancelled()) {
+            VN_LOGT("brepio: {} extract failed", format_label);
             return {};
         }
+        VN_LOGT("brepio: {} extract done", format_label);
     }
 
     vn::progress::ProgressScope conversion_stage(scope.next(kAssemblyConversionShare), {}, 1.0);
     vn::sptr<const vn::brep::Assembly> assembly = materializeAssembly(std::move(*pending), conversion_stage);
-    return conversion_stage.isCancelled() ? nullptr : assembly;
+    if (conversion_stage.isCancelled() || assembly == nullptr) {
+        VN_LOGT("brepio: {} convert failed", format_label);
+        return {};
+    }
+    VN_LOGT("brepio: {} convert done", format_label);
+    return assembly;
 }
 
 /**
@@ -726,7 +737,7 @@ vn::sptr<const vn::brep::Assembly> readStepAssembly(std::istream& in, const char
     const bool   report_progress = byte_length > 0U;
     const double parse_length    = report_progress ? static_cast<double>(byte_length) : 1.0;
     return readXcafAssembly<STEPCAFControl_Reader>(
-      scope, parse_length,
+      scope, parse_length, "STEP assembly",
       [](STEPCAFControl_Reader& reader) {
           reader.SetNameMode(true);
           reader.SetColorMode(false);
@@ -759,7 +770,7 @@ vn::sptr<const vn::brep::Assembly> readIgesAssemblyFile(const std::string& utf8_
                                                         vn::progress::ProgressScope& scope)
 {
     return readXcafAssembly<IGESCAFControl_Reader>(
-      scope, 1.0, configureIgesXcafReader,
+      scope, 1.0, "IGES assembly", configureIgesXcafReader,
       [&](IGESCAFControl_Reader& reader, vn::progress::ProgressScope&) {
           return reader.ReadFile(utf8_path.c_str()) == IFSelect_RetDone;
       });
@@ -779,7 +790,7 @@ vn::sptr<const vn::brep::Assembly> readIgesAssemblyFile(const std::string& utf8_
 vn::sptr<const vn::brep::Assembly> readIgesAssemblyStream(std::istream& in, vn::progress::ProgressScope& scope)
 {
     return readXcafAssembly<IGESCAFControl_Reader>(
-      scope, 1.0, configureIgesXcafReader,
+      scope, 1.0, "IGES assembly", configureIgesXcafReader,
       [&](IGESCAFControl_Reader& reader, vn::progress::ProgressScope&) {
           return reader.ReadStream(kIgesStreamName, in) == IFSelect_RetDone;
       });
@@ -809,8 +820,14 @@ vn::sptr<const vn::brep::Assembly> readSyntheticAssembly(vn::progress::ProgressS
         }
     }
     vn::progress::ProgressScope conversion_stage(scope.next(kAssemblyConversionShare), {}, 1.0);
+    VN_LOGT("brepio: BREP assembly convert start");
     vn::sptr<const vn::brep::Assembly> assembly = assemblyFromShape(shape, conversion_stage);
-    return conversion_stage.isCancelled() ? nullptr : assembly;
+    if (conversion_stage.isCancelled() || assembly == nullptr) {
+        VN_LOGT("brepio: BREP assembly convert failed");
+        return {};
+    }
+    VN_LOGT("brepio: BREP assembly convert done");
+    return assembly;
 }
 
 } // namespace
