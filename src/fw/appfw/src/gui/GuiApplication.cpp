@@ -2,12 +2,14 @@
 
 #include <cassert>
 #include <coroutine>
+#include <filesystem>
 #include <memory>
 #include <utility>
 
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPalette>
 #include <QStatusBar>
 #include <QStyleHints>
@@ -36,6 +38,7 @@
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/logging/Log.hpp>
 
+#include "ApplicationMark.hpp"
 #include "GuiApplicationData.hpp"
 #include "WindowBackgroundRule.hpp"
 
@@ -377,6 +380,15 @@ GuiApplication::GuiApplication(const AppConfig& config, int argc, char** argv)
     data->window_background_rule = std::make_unique<WindowBackgroundRule>();
     initialize(config);
 
+    // The application mark is the window/taskbar icon for every window the process opens, including dialogs and the
+    // startup frame; it is the theme-neutral primary mark (or the framework's default mark), so it matches the
+    // executable icon on both light and dark taskbars. The resolver checks readability: a declared path that cannot be
+    // read is logged and replaced by the fallback, never silently dropped.
+    const QIcon window_icon = detail::windowMark(appInfo());
+    if (!window_icon.isNull()) {
+        QApplication::setWindowIcon(window_icon);
+    }
+
     createWindows(config.splash);
 }
 
@@ -438,7 +450,15 @@ void GuiApplication::createWindows(const SplashConfig& splash)
         // It is the only window the boot shows (see startupStart()) and only a view of it: the startup progress
         // sink belongs to the framework (the startup phase creates it) and the frame follows it through ProgressHost,
         // so nothing is reported from here.
-        d->boot_splash = std::make_unique<BootSplash>(splash);
+        // An empty splash logo falls back to the application mark for the active theme, so a product declares its
+        // mark once in AppInfo and both the startup frame and the about page follow the light/dark theme. The resolver
+        // checks readability too: an unreadable dark variant falls back to the primary mark (and then the framework's
+        // default mark) instead of leaving the frame without a logo.
+        SplashConfig effective_splash = splash;
+        if (effective_splash.logo.empty()) {
+            effective_splash.logo = detail::resolveMarkPath(appInfo(), d->theme);
+        }
+        d->boot_splash = std::make_unique<BootSplash>(effective_splash);
 
         // Created, not shown: the startup phase shows the frame (see startupStart()) and waits for its first paint
         // before the plugins load. Showing it here would drive the queue before the loop exists - which itself would run

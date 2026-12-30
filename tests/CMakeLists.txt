@@ -3,6 +3,17 @@ include(FetchContent)
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+# A static gate runs through whichever Python CMake found, which on a Windows host can be a POSIX-emulation
+# interpreter (Cygwin/MSYS). Such an interpreter reads a host absolute path argument (`I:/repo/scripts/x.py`) as a
+# relative one and cannot open it, so every gate names its script relative to the repository root and runs from
+# there - the arrangement the vk gates already use. The scripts resolve the root from their own location (or from
+# the working directory, where they take `--root` with a `.` default).
+function(vn_add_gate_test name script)
+    add_test(NAME ${name}
+        COMMAND ${Python3_EXECUTABLE} ${script} ${ARGN}
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+endfunction()
+
 if(VN_USE_FETCHCONTENT)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
@@ -78,72 +89,50 @@ add_subdirectory(test_cli)
 add_subdirectory(test_asyncqt)
 add_subdirectory(test_logging)
 
-add_test(
-    NAME check_translations
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_translations.py --require-lupdate)
+vn_add_gate_test(check_translations scripts/check_translations.py --require-lupdate)
 
 # A product's id is one fact. vn_add_product() states it (executable name, product plugin root, VN_PRODUCT_ID) and the
 # app reads it as apps::kProductId; a literal written a second time can disagree and the failure is silent - no product
 # root scanned, the product's plugins absent (appfw-app-hosts.md 2.15 / N12). The build cannot catch it, so it is a gate.
-add_test(
-    NAME check_product_ids
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_product_ids.py)
+vn_add_gate_test(check_product_ids scripts/check_product_ids.py)
 
 # A public header's comment is where a host reads the contract, so a `Class::member` it names must be a member
 # the SDK declares (review 41 V9: `RenderPass::setDepthView` outlived the setter). check_doc_symbols.py applies
 # the same resolver to the two living guides.
-add_test(
-    NAME check_header_symbols
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_header_symbols.py)
+vn_add_gate_test(check_header_symbols scripts/check_header_symbols.py)
 
 # One doc block carries one `@brief`, and it opens the block (review 41 V10: the 2026-12-02 comment conversion
 # duplicated the tag in 87 files and nothing compiled the tag structure).
-add_test(
-    NAME check_comment_blocks
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_comment_blocks.py)
+vn_add_gate_test(check_comment_blocks scripts/check_comment_blocks.py)
 
 # THE BACKEND CONTRACT IS FROZEN AT ITS REVISION (.ai/design/graphics-architecture.md 2.16): a backend module is
 # compiled against VN_RENDER_BACKEND_ABI_VERSION, and a value type or virtual set that crosses the boundary moves the
 # revision with it. The registry already refuses a module that states another revision; this gate covers the other
 # direction - a host whose surface moved while the number did not - because measured 2026-11-28 the Capabilities
 # struct gained a field at an unchanged revision, and a stale module would have returned the shorter struct by value.
-add_test(
-    NAME backend_abi
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_backend_abi.py --root ${CMAKE_SOURCE_DIR})
+vn_add_gate_test(backend_abi scripts/check_backend_abi.py)
 
 # THE REMAINING STATIC GATES RUN WITH CTEST (review 42 F10). Each rule below is named by a design page or a header as
 # the enforcement point of a contract, and a gate nobody runs is worse than no gate: before this block they were
 # mentioned only in comments, so a green `ctest` said nothing about the seam, the module layering, the export boundary
 # or the docs. Every script resolves the repository root from its own path, so the build directory it runs in does not
 # matter.
-add_test(NAME check_include_hygiene
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_include_hygiene.py)
-add_test(NAME check_geom_layering
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_geom_layering.py)
-add_test(NAME check_api_style
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_api_style.py)
-add_test(NAME check_public_docs
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_public_docs.py)
-add_test(NAME check_export_annotations
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_export_annotations.py)
-add_test(NAME check_diagnostic_formats
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_diagnostic_formats.py)
-add_test(NAME check_doc_symbols
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_doc_symbols.py)
+vn_add_gate_test(check_include_hygiene scripts/check_include_hygiene.py)
+vn_add_gate_test(check_geom_layering scripts/check_geom_layering.py)
+vn_add_gate_test(check_api_style scripts/check_api_style.py)
+vn_add_gate_test(check_public_docs scripts/check_public_docs.py)
+vn_add_gate_test(check_export_annotations scripts/check_export_annotations.py)
+vn_add_gate_test(check_diagnostic_formats scripts/check_diagnostic_formats.py)
+vn_add_gate_test(check_doc_symbols scripts/check_doc_symbols.py)
 # A command icon is one palette across the whole tree (appfw-ribbon.md 2.9): the same six root attributes on every
 # `res/icons/*.svg`, no `<g>` wrapper. Two product icons came out blue with nothing failing (measured 2026-12-05).
-add_test(NAME check_icons
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_icons.py)
-add_test(NAME check_ai_docs
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_ai_docs.py --strict)
-add_test(NAME check_design_docs
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_design_docs.py)
-add_test(NAME check_cross_refs
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_cross_refs.py)
+vn_add_gate_test(check_icons scripts/check_icons.py)
+vn_add_gate_test(check_ai_docs scripts/check_ai_docs.py --strict)
+vn_add_gate_test(check_design_docs scripts/check_design_docs.py)
+vn_add_gate_test(check_cross_refs scripts/check_cross_refs.py)
 
 # A DEVICE LIMIT IS READ ONCE (`vk-backend.md` 2.27): every `properties.limits.*` the plugin consumes is read in
 # `Device::initialize` and nowhere else, so "the backend never compares against a limit it forgot to read" is a
 # property. Measured 2026-12-03 (review 42 F2): `maxSamplerLodBias` and `maxSamplerAllocationCount` were consumed and
 # never read, which the design point's own census sentence said could not happen.
-add_test(NAME check_vk_limits
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/scripts/check_vk_limits.py)
+vn_add_gate_test(check_vk_limits scripts/check_vk_limits.py)

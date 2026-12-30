@@ -32,6 +32,7 @@
 #include "BrepRenderView.hpp"
 #include "BrepStructurePanel.hpp"
 #include "BrepStudioBackstage.hpp"
+#include "BrepStudioMark.hpp"
 #include "BrepStudioRibbon.hpp"
 #include "BrepPanelIcons.hpp"
 
@@ -221,10 +222,7 @@ void BrepStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
 
 } // namespace brepstudio
 
-/// Product plugin metadata. The icon is inline SVG so the skeleton needs no qrc for its document type.
-constexpr const char8_t* kBrepStudioPluginIcon =
-    u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="#2a7ac9" stroke-width="1.8" stroke-linejoin="round" d="M12 3 20 7.5v9L12 21l-8-4.5v-9zM4 7.5 12 12l8-4.5M12 12v9"/></svg>)SVG";
-
+/// Product plugin metadata: the same mark the application uses, embedded from the product's one artwork source.
 VN_DECLARE_PLUGIN(brepstudio::BrepStudioPlugin,
                   u8"b7e4a9c2-5d1f-4a83-9c6e-2f8b7d1a6e42",
                   u8"brepstudio",
@@ -235,5 +233,5 @@ VN_DECLARE_PLUGIN(brepstudio::BrepStudioPlugin,
                   u8"Vine",
                   u8"dev@vine.example",
                   u8"https://github.com/vine/brepstudio",
-                  kBrepStudioPluginIcon,
+                  vn::apps::BrepStudioMarkSvg,
                   { u8"app_shell" })

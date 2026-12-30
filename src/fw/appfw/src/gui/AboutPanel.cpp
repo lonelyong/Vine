@@ -5,14 +5,19 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QPixmap>
+#include <QSize>
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <vine/Signal.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 
+#include "ApplicationMark.hpp"
 #include "ControlData.hpp"
 #include "Convert.hpp"
 
@@ -35,29 +40,33 @@ QString secondaryStyle()
 }
 
 /**
- * @brief Resolves the info's logo, falling back to the application's window icon.
+ * @brief Resolves the info's logo for the active theme.
  *
- * @param path Logo path from the info (file or Qt resource); empty means "use the window icon".
- * @return The icon to draw; a null icon when neither is set.
+ * The application mark resolver owns the fallback chain (dark variant, primary mark, framework default mark) and
+ * checks each declared path is readable; the window icon is the last resort when nothing resolves.
+ *
+ * @param info Identity carrying the primary logo and its optional dark-theme variant.
+ * @return The icon to draw; a null icon when nothing resolves.
  */
-Icon resolveLogo(const std::filesystem::path& path)
+Icon resolveLogo(const AppInfo& info)
 {
-    if (!path.empty()) {
-        const std::u8string text = path.u8string();
-        return Icon(String::fromUtf8(std::string_view(reinterpret_cast<const char*>(text.data()), text.size())));
-    }
+    const auto* app  = obj_cast<GuiApplication>(Application::current());
+    const Theme theme = app != nullptr ? app->theme() : Theme::Light;
 
-    if (qApp != nullptr && !qApp->windowIcon().isNull()) {
-        return Icon(qApp->windowIcon());
+    QIcon icon = detail::themedMark(info, theme);
+    if (icon.isNull() && qApp != nullptr && !qApp->windowIcon().isNull()) {
+        icon = qApp->windowIcon();
     }
-
-    return {};
+    return Icon(icon);
 }
 
 } // namespace
 
 struct AboutPanel::Impl : public ControlData {
     AppInfo info;
+
+    /// Subscription to GuiApplication::theme_changed so the dark/light logo variant follows a live theme switch.
+    vn::Connection theme_connection;
 
     QLabel*      logo_label        = nullptr;
     QLabel*      name_label        = nullptr;
@@ -116,9 +125,14 @@ struct AboutPanel::Impl : public ControlData {
             copyright_label->setVisible(!line.isEmpty());
         }
         if (logo_label != nullptr) {
-            const Icon icon = resolveLogo(info.logo);
+            const Icon icon = resolveLogo(info);
             logo_label->setVisible(!icon.isNull());
-            logo_label->setPixmap(icon.isNull() ? QPixmap() : icon.value().pixmap(kLogoSize, kLogoSize));
+            // Render at the label's device pixel ratio: the mark is vector, and a pixmap taken at DPR 1 would be
+            // upscaled (blurred) on a scaled display.
+            const QPixmap logo = icon.isNull() ? QPixmap()
+                                               : icon.value().pixmap(QSize(kLogoSize, kLogoSize),
+                                                                     logo_label->devicePixelRatioF());
+            logo_label->setPixmap(logo);
         }
 
         clearDetails();
@@ -258,9 +272,19 @@ AboutPanel::AboutPanel()
     data->copyright_label->setStyleSheet(secondaryStyle());
     layout->addWidget(data->copyright_label);
 
-    // The panel shows the application's own identity unless a host says otherwise.
+    // The panel shows the application's own identity unless a host says otherwise, and follows a theme switch so the
+    // dark/light mark variant stays current while the page is open.
     if (auto* app = Application::current(); app != nullptr) {
         data->info = app->appInfo();
+    }
+    if (auto* app = obj_cast<GuiApplication>(Application::current()); app != nullptr) {
+        // The native widget can die before this wrapper when a host re-parents it (BackstagePage::setBody() sets
+        // owns_impl false); the callback must then do nothing instead of touching deleted labels.
+        data->theme_connection = app->theme_changed.connect([this](Theme) {
+            if (impl<QWidget>() != nullptr) {
+                dptr()->applyContent();
+            }
+        });
     }
 
     data->applyContent();
@@ -268,7 +292,8 @@ AboutPanel::AboutPanel()
 
 AboutPanel::~AboutPanel()
 {
-    // d is released by UIElement; the widgets are the panel's own children.
+    // The widgets are the panel's own children; cancel the theme subscription before the panel's members go away.
+    dptr()->theme_connection.disconnect();
 }
 
 void AboutPanel::setAppInfo(const AppInfo& info)

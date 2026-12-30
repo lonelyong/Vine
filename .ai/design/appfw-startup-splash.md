@@ -1,7 +1,7 @@
 # appfw's splash and startup progress (`BootSplash` / `StartupProgress`)
 
 > **Status**: current
-> **Last verified**: 2026-11-19
+> **Last verified**: 2026-12-30
 > **Scope**: the splash, startup progress and its presentation; the three beats, the thread contract and the failure / cancellation paths are in `appfw-startup-phases.md`.
 > **Sources**: `StartupProgress.hpp`, `gui/BootSplash.hpp`, `AppConfig.hpp`, `tests/test_gui/BootSplashTest`.
 > **Backlog**: `../backlog/appfw-startup.md`
@@ -72,10 +72,10 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
 
 ### 3.1.1 F1 Splash presentation
 
-- **Behaviour**: `SplashConfig` sets the switch / title / subtitle / logo; `BootSplash` draws a rounded panel itself, with a status line and an 18 px spinner.
-- **Constraints** (C1): no percentage or progress bar; an empty title falls back to the application name; an unreadable logo counts as "no logo".
-- **Requirements** (R1): follow the light and dark themes; centred on the primary screen; no change to appfw's existing widget styles.
-- **Acceptance** (T1): `BootSplashTest`'s `statusText()` assertions.
+- **Behaviour**: `SplashConfig` sets the switch / title / subtitle / logo; when `SplashConfig::logo` is empty, `GuiApplication` fills it from the application mark resolver (`appfw-app-info.md` 2.5): `AppInfo::logo_dark` under the dark theme when readable, else `AppInfo::logo`, else the framework's built-in mark, so a product declares its mark once and an unreadable dark variant falls back to the primary mark instead of leaving the frame without a logo. `BootSplash` draws a rounded panel itself, with a status line and an 18 px spinner. The logo is drawn at the screen's device pixel ratio (an SVG rendered at the target size, a raster scaled to it), so the mark stays sharp on a scaled display.
+- **Constraints** (C1): no percentage or progress bar; an empty title falls back to the application name; an unreadable logo counts as "no logo" and never fails the boot.
+- **Requirements** (R1): follow the light and dark themes (palette and logo variant); centred on the primary screen; no change to appfw's existing widget styles.
+- **Acceptance** (T1): `BootSplashTest`'s `statusText()` assertions; `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant` (empty logo uses the application mark for the active theme).
 - **Caveat** (N1): the status text is `elidedText` to the box's width, so a long plugin name cannot widen the window.
 
 ### 3.1.2 F2 Phase progress
@@ -146,7 +146,7 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
 
 ### 4.3 `SplashConfig`
 
-`enabled` / `title` / `subtitle` / `logo`; the application configures appearance only and writes no presentation code.
+`enabled` / `title` / `subtitle` / `logo`; the application configures appearance only and writes no presentation code. Title and subtitle are normally filled from `ProductIdentity` by `apps::productConfig()`, and an empty `logo` resolves to the theme's application mark through the framework resolver (`appfw-app-info.md` 2.5: `logo_dark`, then `logo`, then the framework's built-in mark, each only when readable).
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -165,7 +165,7 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
 
 | # | Requirement |
 | --- | --- |
-| R1 | Follow the light and dark themes; an unreadable logo does not affect startup. |
+| R1 | Follow the light and dark themes (palette and application-mark variant); an unreadable logo does not affect startup. |
 | R2 | Phase boundaries are visible; the status bar, the console and the splash share one progress. |
 | R3 | The first-frame door has a 300 ms fallback; without a splash, continue immediately. |
 | R4 | The main window's first appearance is finished, with no hole in it. |

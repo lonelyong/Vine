@@ -14,7 +14,7 @@ VN_BACKEND_VK_NS_BEGIN
 
 class DeviceCore;
 struct DeviceFacts;
-struct FrameHead;
+class FrameHead;
 
 /**
  * @brief One frame driver's GPU timestamp clock: query-pool ownership, sampling cadence, boundary writing and readback.

@@ -22,10 +22,20 @@ SurfaceQueryStatus surfaceQueryStatusOf(const VkResult result) noexcept
     }
 }
 
-#if !defined(_WIN32) && !defined(__APPLE__)
 namespace
 {
 
+/**
+ * @brief The loader's surface-creation entry point, typed for one platform create-info.
+ *
+ * @note
+ * - Defined on every platform: the Win32 and X11 branches both cast the loader's
+ *   `vkCreate*SurfaceKHR` pointer to it, and it names Vulkan types only.
+ */
+template <typename Info>
+using CreateSurfaceFn = VkResult (*)(VkInstance, const Info*, const VkAllocationCallbacks*, VkSurfaceKHR*);
+
+#if !defined(_WIN32) && !defined(__APPLE__)
 /**
  * @brief `VkXcbSurfaceCreateInfoKHR` / `VkXlibSurfaceCreateInfoKHR` without including platform headers.
  */
@@ -49,12 +59,9 @@ static_assert(sizeof(void*) != 8 || (sizeof(XcbSurfaceCreateInfo) == 40 && sizeo
               "a hand-written surface create-info must keep Vulkan's x64 layout");
 static_assert(sizeof(void*) != 4 || (sizeof(XcbSurfaceCreateInfo) == 20 && sizeof(XlibSurfaceCreateInfo) == 20),
               "a hand-written surface create-info must keep Vulkan's x86 layout");
-
-template <typename Info>
-using CreateSurfaceFn = VkResult (*)(VkInstance, const Info*, const VkAllocationCallbacks*, VkSurfaceKHR*);
+#endif
 
 } // namespace
-#endif
 
 struct WindowConnection::Impl {
 #if !defined(_WIN32) && !defined(__APPLE__)

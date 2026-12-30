@@ -5,6 +5,10 @@ qt_standard_project_setup()
 # The brepstudio content plugin registers the `brep` document type, its readable formats, its view and its panels.
 vn_add_plugin(BREPSTUDIO_TARGET brepstudio)
 
+# The plugin's identity mark is the product's application artwork: embedded from gui/res/brepstudio.svg so there is one
+# mark in the tree (the plugin does not copy the SVG into a source literal).
+vn_product_mark_header(${BREPSTUDIO_TARGET} BrepStudioMark)
+
 set_target_properties(${BREPSTUDIO_TARGET} PROPERTIES
     AUTOMOC ON
     AUTOUIC ON

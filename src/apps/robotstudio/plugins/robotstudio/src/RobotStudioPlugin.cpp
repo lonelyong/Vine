@@ -31,6 +31,7 @@
 #include "RoboticsDocumentTypes.hpp"
 #include "SceneObjectTreePanel.hpp"
 #include "RobotStudioBackstage.hpp"
+#include "RobotStudioMark.hpp"
 #include "RobotStudioRibbon.hpp"
 #include "TeachingPanel.hpp"
 #include "CloseQuestion.hpp"
@@ -341,6 +342,7 @@ PanelGroups RobotStudioPlugin::installPanels(vn::appfw::Application& app, vn::ap
 
 } // namespace robotstudio
 
+/// Product plugin metadata: the same mark the application uses, embedded from the product's one artwork source.
 // The plugin entry points and this module's command queue. The macro expands at global scope, so the class name is
 // fully qualified; the queue must belong to exactly one module, which is why this is here and not in a header.
 VN_DECLARE_PLUGIN(robotstudio::RobotStudioPlugin,
@@ -353,5 +355,5 @@ VN_DECLARE_PLUGIN(robotstudio::RobotStudioPlugin,
                   u8"Vine",
                   u8"dev@vine.example",
                   u8"https://github.com/vine/robotstudio",
-                  u8"",
+                  vn::apps::RobotStudioMarkSvg,
                   { u8"app_shell" })

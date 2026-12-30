@@ -1979,6 +1979,23 @@ TEST(CameraManipulatorTest, DollyClampsAtMinOrbitDistance)
     EXPECT_NEAR((cam->eye() - cam->target()).length(), manip.orbitDistance(), 1e-6);
 }
 
+TEST(CameraManipulatorTest, TheDefaultOrbitFloorIsAConstant)
+{
+    // The default floor is the near-plane floor the clip policy can still state (1.2e-4), not a fraction of whatever
+    // near plane the last view had: a distance below the old `1.2 x near` floor is honoured, and a huge zoom-in lands
+    // on the same constant floor from every starting distance.
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 0.0, 100.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+    OrbitCameraManipulator manip(cam.get());
+
+    manip.setOrbitDistance(0.05);
+    EXPECT_NEAR(manip.orbitDistance(), 0.05, 1e-12) << "a direct distance below the old 1.2 x near floor must hold";
+
+    manip.dolly(1e-9);
+    EXPECT_NEAR(manip.orbitDistance(), 1.2e-4, 1e-9) << "a huge zoom-in lands on the constant floor";
+}
+
 TEST(CameraManipulatorTest, WheelZoomsByARatioAndNotByALength)
 {
     // ONE NOTCH IS A RATIO, NOT A LENGTH: the wheel multiplies the eye-to-centre distance, so the world step shrinks
@@ -2097,6 +2114,122 @@ TEST(CameraManipulatorTest, WheelKeepsThePickedPointWhereItWasUnlessDollyToCurso
     EXPECT_NEAR(held.after_y, held.before_y, 1e-9);
     // Off: the zoom changes the scale only, so the point under the cursor travels with the picture.
     EXPECT_GT(std::abs(free.after_x - free.before_x), 1e-3);
+}
+
+TEST(CameraManipulatorTest, WheelZoomAboutThePickedPointNeverStopsAtTheSurface)
+{
+    // THE REPORTED FAILURE: with the cursor resting on a model the wheel dead-ended after a few notches - the zoom
+    // refused every step once the picked point reached the fitted near plane. Now the picked point IS the zoom's
+    // focus: its pixel stays and its depth scales by the wheel factor at every notch (one ratio at any depth), and when
+    // a step would carry it into the near plane the pin drops and the eye dollies THROUGH the surface; the minimum
+    // orbit distance is the only place the zoom stops.
+    Scene scene;
+    scene.setRoot(makeTriangleNode(Vec3d(1.4, 0.0, 0.0), nullptr, u8"sheet"));
+
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, -5.0), Vec3d(0.0, 1.0, 0.0)); // the orbit centre sits behind the sheet
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    vn::windowing::ScrollEvent scroll; // one notch toward the user: zoom in
+    scroll.deltaY = 1.0;
+    scroll.x      = 600.0;
+    scroll.y      = 250.0;
+
+    const std::optional<Vec3d> picked = manip.pickAt(scroll.x, scroll.y);
+    ASSERT_TRUE(picked.has_value());
+    const Vec3d anchor = *picked;
+    ASSERT_NEAR(anchor.z, 0.0, 1e-9) << "the fixture's picked point must lie on the sheet";
+
+    const double factor = 1.0 / 1.15; // the factor one wheel notch asks dolly() for
+    const auto   depth  = [&]() { return (anchor - cam->eye()).dot((cam->target() - cam->eye()).normalized()); };
+    const auto   pixel  = [&]() { return projectToPixels(*cam, anchor, 800.0, 600.0); };
+    const auto [px0, py0] = pixel();
+
+    double last_depth = depth();
+    int    pinned     = 0;
+    for (int notch = 0; notch < 130; ++notch) {
+        const double before            = manip.orbitDistance();
+        const bool   anchor_in_picture = last_depth * factor > cam->nearPlane();
+        manip.onScroll(scroll);
+        const double after = manip.orbitDistance();
+        if (before > 1.3e-4) {
+            ASSERT_LT(after, before) << "the wheel must keep zooming in on the model (notch " << notch << ")";
+        }
+        else {
+            EXPECT_NEAR(after, 1.2e-4, 1e-6) << "the minimum orbit distance is the only stop";
+        }
+        if (anchor_in_picture) {
+            ++pinned;
+            // Pinned: the picked point keeps its pixel and its depth scales by the wheel factor.
+            EXPECT_NEAR(depth(), last_depth * factor, 1e-9 * std::max(1.0, last_depth));
+            const auto [px, py] = pixel();
+            EXPECT_NEAR(px, px0, 1e-6);
+            EXPECT_NEAR(py, py0, 1e-6);
+        }
+        last_depth = depth();
+    }
+    EXPECT_GT(pinned, 20) << "the old rule stopped after a handful of notches at the fitted near plane";
+    EXPECT_LT(cam->eye().z, 0.0) << "the eye passed THROUGH the picked surface (the sheet lies on z = 0)";
+    EXPECT_NEAR(manip.orbitDistance(), 1.2e-4, 1e-6) << "the zoom reached the minimum orbit distance";
+    EXPECT_NEAR(cam->nearPlane(), 1e-4, 1e-9) << "the clip range follows the zoom: the near plane scaled with the view";
+}
+
+TEST(CameraManipulatorTest, WheelZoomReachesAPickedPointBeyondTheOrbitCentre)
+{
+    // MULTI-MODEL: the picked point can lie BEYOND the orbit centre (another part behind the pivot). The zoom is still
+    // about the point - its pixel stays and its depth scales by the wheel factor - and the orbit distance scales with
+    // it about the point, so the whole rig converges on the point and the zoom reaches it instead of stopping at the
+    // centre. Zooming back out retraces the steps exactly.
+    Scene scene;
+    scene.setRoot(makeTriangleNode(Vec3d(4.0, 1.0, -10.0), nullptr, u8"far-sheet")); // the sheet lies on z = -10
+
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0)); // orbit centre 5 ahead, the sheet 15
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    vn::windowing::ScrollEvent scroll; // one notch toward the user: zoom in
+    scroll.deltaY = 1.0;
+    scroll.x      = 600.0;
+    scroll.y      = 250.0;
+
+    const std::optional<Vec3d> picked = manip.pickAt(scroll.x, scroll.y);
+    ASSERT_TRUE(picked.has_value());
+    const Vec3d anchor = *picked;
+    ASSERT_NEAR(anchor.z, -10.0, 1e-9) << "the fixture's picked point must lie on the far sheet";
+
+    const double factor = 1.0 / 1.15;
+    const auto   depth  = [&]() { return (anchor - cam->eye()).dot((cam->target() - cam->eye()).normalized()); };
+    const auto   pixel  = [&]() { return projectToPixels(*cam, anchor, 800.0, 600.0); };
+    const auto [px0, py0] = pixel();
+
+    const double d0    = manip.orbitDistance();
+    double       last  = depth();
+    for (int notch = 0; notch < 40; ++notch) {
+        const double before = manip.orbitDistance();
+        manip.onScroll(scroll);
+        EXPECT_NEAR(manip.orbitDistance(), before * factor, 1e-9 * before) << "the rig scales about the picked point";
+        EXPECT_NEAR(depth(), last * factor, 1e-9 * std::max(1.0, last)) << "the picked depth scales by the factor";
+        const auto [px, py] = pixel();
+        EXPECT_NEAR(px, px0, 1e-6);
+        EXPECT_NEAR(py, py0, 1e-6);
+        last = depth();
+    }
+    EXPECT_LT(last, 0.5) << "the eye reached the point beyond the original orbit centre";
+    EXPECT_GT(d0, 4.9);
+
+    // Zooming out about the same point retraces the steps: the same factor, the inverse each notch.
+    scroll.deltaY = -1.0;
+    for (int notch = 0; notch < 40; ++notch) {
+        manip.onScroll(scroll);
+    }
+    EXPECT_NEAR(manip.orbitDistance(), d0, 1e-6);
+    EXPECT_NEAR(depth(), 15.0, 1e-6);
 }
 
 TEST(CameraManipulatorTest, TheWheelIsOneFactorInBothProjections)

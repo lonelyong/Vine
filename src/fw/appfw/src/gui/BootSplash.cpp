@@ -158,14 +158,17 @@ QPixmap loadLogo(const std::filesystem::path& file)
     std::string suffix = file.extension().string();
     std::transform(suffix.begin(), suffix.end(), suffix.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
+    // The logo box is kLogoSize logical pixels; rendering or retaining the pixels at the screen's ratio keeps the
+    // mark sharp on a scaled display.
+    const double dpr = qApp != nullptr ? qApp->devicePixelRatio() : 1.0;
+
     if (suffix == ".svg") {
         QSvgRenderer renderer(path);
         if (!renderer.isValid()) {
             return QPixmap();
         }
 
-        const double dpr = qApp != nullptr ? qApp->devicePixelRatio() : 1.0;
-        QPixmap      pixmap(qRound(kLogoSize * dpr), qRound(kLogoSize * dpr));
+        QPixmap pixmap(qRound(kLogoSize * dpr), qRound(kLogoSize * dpr));
         pixmap.setDevicePixelRatio(dpr);
         pixmap.fill(Qt::transparent);
 
@@ -186,7 +189,10 @@ QPixmap loadLogo(const std::filesystem::path& file)
     if (pixmap.isNull()) {
         return pixmap;
     }
-    return pixmap.scaled(QSize(kLogoSize, kLogoSize), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    pixmap = pixmap.scaled(QSize(qRound(kLogoSize * dpr), qRound(kLogoSize * dpr)), Qt::KeepAspectRatio,
+                           Qt::SmoothTransformation);
+    pixmap.setDevicePixelRatio(dpr);
+    return pixmap;
 }
 
 /**

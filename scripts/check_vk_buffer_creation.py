@@ -30,6 +30,8 @@ import re
 import sys
 from pathlib import Path
 
+from check_vk_exposure import DEFAULT_ROOT, display, resolve_root
+
 FACTORY = Path("src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/HostBuffer.hpp")
 SCAN_DIRS = (
     Path("src/plugins/gfx_backend_vk/include"),
@@ -37,13 +39,6 @@ SCAN_DIRS = (
 )
 CODE_SUFFIXES = (".hpp", ".h", ".cpp", ".inl")
 PATTERN = re.compile(r"\bVkBufferCreateInfo\b|\bvkCreateBuffer\b")
-
-
-def display(root: Path, path: Path) -> str:
-    try:
-        return str(path.relative_to(root))
-    except ValueError:
-        return str(path)
 
 
 def code_lines(text: str) -> list[tuple[int, str]]:
@@ -81,9 +76,13 @@ def code_lines(text: str) -> list[tuple[int, str]]:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default=".")
+    parser.add_argument(
+        "--root",
+        default=str(DEFAULT_ROOT),
+        help="Repository root (default: derived from this script's location).",
+    )
     args = parser.parse_args()
-    root = Path(args.root).resolve()
+    root = resolve_root(args.root)
 
     files: list[Path] = []
     for directory in SCAN_DIRS:

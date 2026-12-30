@@ -37,8 +37,12 @@ struct TopologyData {
 
 /**
  * @brief The only door into a non-empty `Topology`: the builder constructs complete records and moves them in.
+ *
+ * @note
+ * - Exported like the SDK surface because `tests/test_brep` links the shared library and needs this door to build a
+ *   deliberately malformed topology (duplicate or unset element ids) for `validateAssembly`'s refusals.
  */
-class TopologyAccess {
+class VN_BREP_API TopologyAccess {
   public:
     /**
      * @brief Constructs a topology from complete records and builds its indexes.

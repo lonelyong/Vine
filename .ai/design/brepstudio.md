@@ -571,7 +571,12 @@ flowchart LR
 - **Behaviour**: `brepstudio` product root builds one GUI `BrepStudio`, one console `brepstudio-cli`, one
   `brepstudio::Kit` library into the product package and one content plugin `brepstudio`; a headless kit suite, a
   GUI shell test seam and the CLI process tests are available without a display where the framework supports them.
-  Resources and translations use `brepstudio` prefix/context.
+  Resources and translations use `brepstudio` prefix/context. The GUI front end compiles the application mark: a blue
+  isometric solid cube with white edges and a highlighted top face (`gui/res/brepstudio.svg`, dark-surface variant
+  `brepstudio-dark.svg`, multi-size `brepstudio.ico` generated with `tools/vnicon` and embedded through `gui/res/app.rc`,
+  Qt resources in `gui/res/app.qrc` under `/app`); `ProductIdentity` declares it and the plugin embeds the same primary
+  artwork through `vn_product_mark_header()`, so the window icon, startup frame, about page and plugin metadata share
+  one identity (`apps-product-template.md` 2.2).
 - **Constraints** (C1, C5, C8): template composition, plugin-private document, no framework change, OCCT private.
 - **Requirements** (R1, R6): product id/manifest/plugin domain one spelling; no second framework/command system;
   kit has no Appfw/Graphics link.

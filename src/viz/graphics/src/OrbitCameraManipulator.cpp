@@ -20,6 +20,40 @@ namespace
 constexpr double kDegToRad = vn::math::DEG_TO_RAD;
 constexpr double kTiny     = 1e-6;
 
+// THE PERSPECTIVE CLIP RANGE IS PART OF THE VIEW'S SCALE. The near plane is kClipNearRatio of the orbit distance - the
+// ratio `fitToBox` gives the content - and the far plane at least kClipFarRatio times it; the near plane does not
+// shrink below kClipNearFloor, so a distance approaching zero still gives a legal frustum. Following the distance is
+// what keeps what a zoom-in approaches in front of the near plane at every depth, instead of stopping the zoom at the
+// fitted near plane.
+constexpr double kClipNearRatio = 0.01;
+constexpr double kClipFarRatio  = 100.0;
+constexpr double kClipNearFloor = 1e-4;
+
+// THE DEFAULT ORBIT FLOOR: the near plane stops shrinking at kClipNearFloor, so the one distance at which the orbit
+// centre still keeps its 1.2x clearance in front of the near plane is a constant - not a fraction of the same view's
+// distance, which would let the floor move with every zoom step.
+constexpr double kDefaultOrbitFloor = kClipNearFloor * 1.2;
+
+/**
+ * @brief The perspective clip range that goes with an orbit distance.
+ *
+ * @details
+ * - ONE HOME for the numbers: `fitToBox` and `apply()` both state the range, so a fit and a gesture cannot disagree.
+ * - The far plane is at least kClipFarRatio times the distance and 1000x the near plane (the depth ratio the camera's
+ *   own defaults use).
+ */
+struct ClipRange
+{
+    double near_plane{ 0.0 };
+    double far_plane{ 0.0 };
+};
+
+ClipRange clipRangeFor(const double distance)
+{
+    const double near_plane = std::max(distance * kClipNearRatio, kClipNearFloor);
+    return ClipRange{ near_plane, std::max(distance * kClipFarRatio, near_plane * 1000.0) };
+}
+
 // Elevation policy for the TURNTABLE (the left-drag, the programmatic orbit
 // and the keyboard): pitch is clamped to a full +/-90 deg (a true top-down /
 // bottom-up view). The clamp is what keeps the drag direction fixed: a
@@ -445,38 +479,63 @@ void OrbitCameraManipulator::dolly(double factor)
     }
 
     const double d0 = distance_;
-    double       d1 = clampDistance(d0 * factor);
-    if (std::abs(d1 - d0) < 1e-9) {
+    // A picked anchor focuses the perspective zoom about itself (see zoomAboutAnchor); the plain dolly below is the
+    // fallback whenever there is no anchor to pin, or the picked point is no longer a point of the picture.
+    if (dolly_to_cursor_ && anchor_on_ray_ && zoomAboutAnchor(factor, orbitFloor())) {
         return;
     }
 
-    // Keep the anchor (a picked world point under the cursor) fixed on screen while zooming: slide the orbit centre
-    // laterally so the anchor's screen offset is unchanged after the distance change. The invariant is the anchor's
-    // lateral-offset-over-depth ratio, so the slide is exact rather than a correction that has to be iterated.
-    if (dolly_to_cursor_ && anchor_on_ray_) {
-        const Vec3d eye     = cam->eye();
-        const Vec3d forward = (center_ - eye).normalized();
-        if (forward.length() >= kTiny) {
-            const double pz = std::max((anchor_ - eye).dot(forward), kTiny);
-            // Zooming in shortens every depth by (d0 - d1), so an anchor nearer than that would pass BEHIND the eye,
-            // where a picture position has no meaning (the ratio would mirror it to the wrong side). The zoom stops
-            // at the surface instead - which is what makes the region just approached the next orbit centre.
-            if (d1 < d0) {
-                d1 = std::max(d1, std::min(d0, d0 - pz + cam->nearPlane()));
-                if (std::abs(d1 - d0) < 1e-9) {
-                    return;
-                }
-            }
-            const double pz1 = pz + (d1 - d0);
-            if (pz1 > kTiny) {
-                const Vec3d base    = eye + forward * pz;
-                const Vec3d lateral = anchor_ - base;
-                center_ += lateral * (1.0 - pz1 / pz);
-            }
-        }
+    // A plain dolly (the cursor is off the model, `dollyToCursor` is off, or the picked point is not in front of the
+    // near plane): the factor multiplies the eye-to-centre distance about the orbit centre.
+    const double d1 = clampDistance(d0 * factor);
+    if (std::abs(d1 - d0) < 1e-9) {
+        return;
     }
     distance_ = d1;
     apply();
+}
+
+bool OrbitCameraManipulator::zoomAboutAnchor(const double factor, const double floor)
+{
+    Camera*      cam     = camera_;
+    const Vec3d  eye     = cam->eye();
+    const Vec3d  forward = (center_ - eye).normalized();
+    if (forward.length() < kTiny) {
+        return false;
+    }
+    const double pz = (anchor_ - eye).dot(forward);
+    // THE PICKED POINT IS THE ZOOM'S FOCUS while it is a point of the picture - in front of the near plane after the
+    // step (`pz * factor`). Its pixel stays and its depth scales by the factor, so one notch magnifies what the
+    // cursor names by the same factor at every depth, whatever else the scene holds, and the eye scales about it:
+    // advancing towards it on a zoom-in, retreating on a zoom-out.
+    if (!(pz * factor > cam->nearPlane())) {
+        // The step would carry the picked point into the near plane - the zoom has reached the surface it aimed at:
+        // the pin drops and the caller's plain dolly moves the eye along the view axis THROUGH that surface (the
+        // orbit centre lies behind it, at the gap kept below). The wheel is never stopped by a surface; the next
+        // event picks whatever is in front of the eye again.
+        return false;
+    }
+    // The orbit centre keeps the depth gap it has BEHIND the picked point's plane: that gap is the room the eye flies
+    // through when the pin drops. A centre IN FRONT of the picked point scales with the eye about the point,
+    // converging on it - otherwise the eye would reach the centre before the point it aimed at.
+    const double d0          = distance_;
+    const double gap         = d0 - pz;
+    const auto   distance_at = [&](const double scale) { return gap >= 0.0 ? scale * pz + gap : scale * d0; };
+    double       scale       = factor;
+    double       d1          = distance_at(scale);
+    if (d1 < floor) {
+        // The minimum orbit distance: shrink the step so the zoom ends on the floor.
+        scale = gap >= 0.0 ? (floor - gap) / pz : floor / d0;
+        d1    = distance_at(scale);
+    }
+    if (std::abs(scale - 1.0) < 1e-9) {
+        return true; // already on the floor: the step is consumed with nothing to change
+    }
+    // The eye scales about the anchor; the centre takes the new orbit distance on the new view axis.
+    center_   = anchor_ + (eye - anchor_) * scale + forward * d1;
+    distance_ = d1;
+    apply();
+    return true;
 }
 
 void OrbitCameraManipulator::moveForward(double distance)
@@ -557,18 +616,17 @@ bool OrbitCameraManipulator::fitToBox(const vn::geom::spatial::Aabbd& bounds)
     distance_               = clampDistance(distance_);
     // The camera's clip planes belong to the content as much as the distance does: the default 0.1..1000 frustum
     // stops at the unit scale, so a millimetre-scale model - and the distance a fit gives it - would sit entirely
-    // behind the far plane. Scale both with the fitted distance, keeping the 1:10000 depth ratio the defaults use.
-    const double near_plane = std::max(distance_ * 0.01, 1e-4);
-    const double far_plane  = std::max(distance_ * 100.0, near_plane * 1000.0);
+    // behind the far plane. The range comes from the one rule `clipRangeFor()` states for the fit and the gestures.
+    const ClipRange clip = clipRangeFor(distance_);
     if (cam->projectionType() == Camera::ProjectionType::Orthographic) {
         // The window is the picture, so the fit sizes the WINDOW: one height that covers the bounding sphere in both
         // dimensions (the tighter axis decides), because a parallel picture's extent is what shows the content.
         const double height = 2.0 * radius * margin / std::min(1.0, aspect);
         const double width  = height * aspect;
-        cam->setOrthographic(-width * 0.5, width * 0.5, -height * 0.5, height * 0.5, near_plane, far_plane);
+        cam->setOrthographic(-width * 0.5, width * 0.5, -height * 0.5, height * 0.5, clip.near_plane, clip.far_plane);
     }
     else {
-        cam->setPerspective(*cam->fieldOfView(), near_plane, far_plane);
+        cam->setPerspective(*cam->fieldOfView(), clip.near_plane, clip.far_plane);
     }
     // FRAMING IS NOT A VIEW CHANGE: the centre and the distance are the fit's business, the camera's direction and up
     // are the user's. A trackball's roll is the view it left behind, so `home()` - not a fit - is what levels it.
@@ -677,6 +735,20 @@ void OrbitCameraManipulator::apply()
     }
     distance_ = clampDistance(distance_);
 
+    if (cam->projectionType() == Camera::ProjectionType::Perspective) {
+        // THE CLIP RANGE FOLLOWS THE VIEW SCALE (see `clipRangeFor`): what a zoom-in approaches stays in front of the
+        // near plane at every depth, and the far plane never moves nearer than it already is, so looking further out
+        // keeps the content covered. A parallel picture's clip range and window are its own: the window IS the
+        // picture and is written only by a zoom, a resize or a fit.
+        const ClipRange clip      = clipRangeFor(distance_);
+        const double    far_plane = std::max(cam->farPlane(), clip.far_plane);
+        // An unbounded zoom-out can push the distance past a finite frustum (a camera that refused the numbers would
+        // throw out of a gesture): such a view has no clip range to state, so the camera keeps its own.
+        if (std::isfinite(clip.near_plane) && std::isfinite(far_plane) && far_plane > clip.near_plane) {
+            cam->setPerspective(*cam->fieldOfView(), clip.near_plane, far_plane);
+        }
+    }
+
     // Unit direction from the orbit centre towards the eye.
     const Vec3d dir = eyeDirection(yaw_, pitch_);
     const Vec3d eye = center_ + dir * distance_;
@@ -690,9 +762,10 @@ void OrbitCameraManipulator::apply()
         up                   = rotateAround(up, view_fwd, roll_);
     }
     cam->lookAt(eye, center_, up);
-    // The projection is the CAMERA's: an orthographic window is written only where the user asks for it to change (a
-    // zoom, a resize that reshapes it, fitToScreen), never from the viewpoint state. That is what lets an authored
-    // off-centre window survive a gesture.
+    // The projection's SCALE is the CAMERA's: the field of view and the orthographic window (its picture's extent) are
+    // written only where the user asks for them to change (a zoom, a resize that reshapes it, fitToScreen), never
+    // from the viewpoint state - only the perspective clip range follows the orbit distance above. That is what lets
+    // an authored off-centre orthographic window survive a gesture.
 }
 
 void OrbitCameraManipulator::onMousePress(const vn::windowing::MouseEvent& event)
@@ -999,13 +1072,14 @@ void OrbitCameraManipulator::clampEyeOutsideBounds()
     }
 }
 
+double OrbitCameraManipulator::orbitFloor() const noexcept
+{
+    return min_orbit_distance_ > 0.0 ? min_orbit_distance_ : kDefaultOrbitFloor;
+}
+
 double OrbitCameraManipulator::clampDistance(double distance) const
 {
-    double low = min_orbit_distance_;
-    if (low <= 0.0) {
-        low = camera_ != nullptr ? std::max(camera_->nearPlane() * 1.2, 1e-4) : 1e-3;
-    }
-    return std::max(distance, low);
+    return std::max(distance, orbitFloor());
 }
 
 void OrbitCameraManipulator::fitOrthoWindowToAspect()

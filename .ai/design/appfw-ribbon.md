@@ -104,8 +104,10 @@ So a plugin cannot say "I go before Help", cannot reliably find "Help" to add so
   drifts: measured 2026-12-05, `merge.svg` and `frame.svg` in the product were blue (`#2a7ac9`) beside fifteen grey
   ones and nothing failed.
 - Boundary: a PLUGIN icon (the inline `VN_DECLARE_PLUGIN` SVG) is an identity colour by design - it says which
-  plugin this is, not what a command does - and is out of scope. `scripts/check_icons.py` (CTest `check_icons`) is the
-  enforcement point, over every `res/icons/` directory in the tree.
+  plugin this is, not what a command does - and is out of scope. For a product's content plugin that icon is the
+  generated copy of the application mark (`vn_product_mark_header()`, `apps-product-template.md` 2.2).
+  `scripts/check_icons.py` (CTest `check_icons`) is the enforcement point, over every `res/icons/` directory in the
+  tree; the same script enforces the application-mark tile family (`apps-product-template.md` 2.2, T16).
 
 ### 2.10 A group with nothing to show is not shown (G1, G11)
 

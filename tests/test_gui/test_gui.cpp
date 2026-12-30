@@ -3659,6 +3659,72 @@ TEST_F(GuiTest, AboutPanel_ShowsTheApplicationInfo)
     EXPECT_FALSE(after.contains(QStringLiteral("6.7.2")));
 }
 
+TEST_F(GuiTest, AboutPanel_FollowsTheThemeWithTheDarkLogoVariant)
+{
+    auto* app = vn::obj_cast<vn::appfw::gui::GuiApplication>(vn::appfw::Application::current());
+    ASSERT_NE(app, nullptr);
+    const vn::appfw::gui::Theme original_theme = app->theme();
+    struct RestoreTheme {
+        vn::appfw::gui::GuiApplication* app;
+        vn::appfw::gui::Theme            theme;
+        ~RestoreTheme() { app->setTheme(theme); }
+    } restore{ app, original_theme };
+
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "vine_about_theme_logo_test";
+    std::error_code             ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+    const std::filesystem::path light_path = dir / "light.svg";
+    const std::filesystem::path dark_path  = dir / "dark.svg";
+    {
+        std::ofstream light(light_path);
+        light << R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#ff0000"/></svg>)";
+        std::ofstream dark(dark_path);
+        dark << R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#0000ff"/></svg>)";
+    }
+
+    vn::appfw::AppInfo info;
+    info.name      = u8"Theme Logo";
+    info.logo      = light_path;
+    info.logo_dark = dark_path;
+
+    app->setTheme(vn::appfw::gui::Theme::Light);
+    guifw::AboutPanel panel;
+    panel.setAppInfo(info);
+
+    auto logo_colour = [&panel] {
+        auto* widget = panel.impl<QWidget>();
+        if (widget == nullptr) {
+            return QColor();
+        }
+        for (auto* label : widget->findChildren<QLabel*>()) {
+            const QPixmap pixmap = label->pixmap();
+            if (!pixmap.isNull()) {
+                const QImage image = pixmap.toImage();
+                return image.pixelColor(image.width() / 2, image.height() / 2);
+            }
+        }
+        return QColor();
+    };
+
+    EXPECT_EQ(logo_colour(), QColor(255, 0, 0)) << "the light theme shows the primary application mark";
+
+    app->setTheme(vn::appfw::gui::Theme::Dark);
+    EXPECT_EQ(logo_colour(), QColor(0, 0, 255)) << "a live switch to the dark theme moves the about page to logo_dark";
+
+    app->setTheme(vn::appfw::gui::Theme::Light);
+    EXPECT_EQ(logo_colour(), QColor(255, 0, 0)) << "switching back restores the primary mark";
+
+    // An unreadable dark variant falls back to the readable primary mark instead of leaving the identity row blank.
+    info.logo_dark = dir / "missing-dark.svg";
+    panel.setAppInfo(info);
+    app->setTheme(vn::appfw::gui::Theme::Dark);
+    EXPECT_EQ(logo_colour(), QColor(255, 0, 0)) << "an unreadable dark variant falls back to the primary mark";
+    app->setTheme(vn::appfw::gui::Theme::Light);
+
+    std::filesystem::remove_all(dir, ec);
+}
+
 // 对话框只是面板的薄壳：默认显示进程的应用信息（名字回落到 AppConfig::name）。
 TEST_F(GuiTest, AboutDialog_ShowsTheApplicationInfo)
 {

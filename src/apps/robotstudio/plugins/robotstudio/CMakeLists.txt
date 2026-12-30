@@ -4,6 +4,10 @@ qt_standard_project_setup()
 # The robotstudio product's own content plugin.
 vn_add_plugin(ROBOTSTUDIO_TARGET robotstudio)
 
+# The plugin's identity mark is the product's application artwork: embedded from gui/res/robotstudio.svg so there is one
+# mark in the tree (the plugin does not copy the SVG into a source literal).
+vn_product_mark_header(${ROBOTSTUDIO_TARGET} RobotStudioMark)
+
 set_target_properties(${ROBOTSTUDIO_TARGET} PROPERTIES
     AUTOMOC ON
     AUTOUIC ON

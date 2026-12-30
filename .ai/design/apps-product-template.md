@@ -1,7 +1,7 @@
 # The product template: how a Vine application is composed
 
 > **Status**: living
-> **Last verified**: 2026-12-27
+> **Last verified**: 2026-12-30
 > **Scope**: the composition contract for a product root under `src/apps/<id>/` - its declaration, its front ends, the product library, the content plugin, the contributions it makes to the shared shell and the test seams it must provide. This page is the norm: a product follows it, and MeshStudio is the reference implementation that proves the rules compose (`vntest` is the second consumer). It excludes the framework's host contract (`appfw-app-hosts.md`), each product's business and algorithms (`meshstudio.md`), and the inner design of the shell's components.
 > **Sources**: `src/apps/common`, `src/apps/meshstudio/`, `src/apps/vntest/`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
 > **Backlog**: `../backlog/meshstudio.md` (M5, the editing session), `../backlog/appfw-*.md`
@@ -100,15 +100,39 @@ src/apps/<id>/
 ### 2.2 The product manifest is `AppConfig`, and the app-support unit fills what every product shares (G1, G3)
 
 - **What**: `apps::productConfig(ProductIdentity)` returns the `AppConfig` every front end of a product shares:
-  process name "Vine", the build's version, copyright, licence, project links, credits, the shell's about logo and the
-  standard build facts. A front end supplies only its display name, description and - read from the build, never
-  written again - its product id. A product appends its own `AppInfoRow`s or replaces the logo afterwards.
+  process name "Vine", the build's version, copyright, licence, project links, credits, the standard build facts, the
+  startup-frame title/subtitle (from the identity's display name and description), and the application mark. A front
+  end supplies its display name, description, product id (read from the build, never written again) and its two mark
+  resource paths (`app_icon`, `app_icon_dark`); `productConfig()` maps them to `AppInfo::logo` / `AppInfo::logo_dark`
+  or leaves them empty when no mark is declared (the framework's built-in mark then applies at read time, see
+  `appfw-app-info.md` 2.5). A product appends its own `AppInfoRow`s if it has extra about facts.
 - **Why**: the manifest already exists; a second `Product` struct would be a second answer to "what is this
   application" (`G1`). The repeated rows had already drifted between the two GUI mains, which is the cost a shared unit
-  removes rather than checks.
-- **Boundary**: the framework owns `AppConfig` and the application lifecycle; `src/apps/common` owns the conventions
-  every installed product shares; a product owns its name, description, splash switch, `Render` declaration and any
-  extra about facts.
+  removes rather than checks. One mark in `AppInfo` feeds the window icon, the default startup-frame logo and the about
+  logo, so those surfaces and the executable icon cannot show different identities.
+- **Boundary**: the framework owns `AppConfig`, the application lifecycle, the mark resolver and `GuiApplication`'s
+  installation of the window/splash marks; `src/apps/common` owns the conventions every installed product shares; a
+  product owns its name, description, mark artwork, splash switch, `Render` declaration and any extra about facts.
+- **Mark artwork, one source per product**: a GUI product keeps the primary artwork at `gui/res/<id>.svg` and its
+  dark-surface variant at `gui/res/<id>-dark.svg`, and every other copy is derived from the primary:
+  - the GUI target compiles both as a Qt resource under `/app` (`gui/res/app.qrc`, aliases `<id>.svg` and
+    `<id>-dark.svg`), registered before any plugin loads;
+  - the Windows executable icon `gui/res/<id>.ico` (embedded through `gui/res/app.rc`) is generated from the primary
+    SVG with `tools/vnicon`, carrying the standard nine-image set (16, 20, 24, 32, 40, 48, 64, 128, 256; the 256 entry
+    PNG-compressed, the rest 32-bit DIBs);
+  - the content plugin's `VN_DECLARE_PLUGIN` identity icon is the same primary SVG: `vn_product_mark_header(target
+    <Prefix>)` reads `gui/res/<id>.svg` at configure time and generates a per-product `<Prefix>.hpp` with the SVG as a
+    string constant, so the plugin holds no second hand-copied artwork.
+- **The identity tile family**: every mark (products and the framework's built-in `src/fw/appfw/res/marks/`) is a
+  256 x 256 SVG with the same construction: a rounded-square tile `<rect x="10" y="10" width="236" height="236"
+  rx="54">` filled with a diagonal linear gradient from (30, 18) to (226, 238), an inner rim `<rect x="12.5" y="12.5"
+  width="231" height="231" rx="51.5">` (light: `#ffffff` at 24 % opacity, 3 px; dark: a bright tint of the tile colour
+  at 92 %, 4 px), and a monochrome white glyph inside a roughly 160 px safe box with strokes at least 16 units thick so
+  the glyph survives 16-24 px. The primary tile is self-contained and readable on light and dark taskbars; the
+  `-dark.svg` variant is the in-app mark for the ribbon title bar, startup frame and about page and draws the same
+  glyph on a darker surface. `scripts/check_icons.py` (CTest `check_icons`) enforces the tile geometry, the `<id>` /
+  `<id>-dark.svg` pairing, that the pair draws the same glyph, the `app.qrc` aliases, the `app.rc` line and the `.ico`
+  size set.
 
 ### 2.3 A front end is a declaration plus one boot call (G3, G7)
 
@@ -297,7 +321,7 @@ src/apps/<id>/
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | Product declaration | `AppConfig` from `apps::productConfig()`; front ends add display name, description, id, splash and `Render` | landed |
+| F1 | Product declaration | `AppConfig` from `apps::productConfig()`; front ends add display name, description, id, mark resource paths, splash and `Render` | landed |
 | F2 | GUI front end | `apps::runGuiFrontEnd()` installs crash/log/probe and runs the GUI host | landed |
 | F3 | Console front end | `apps::runCliFrontEnd()` supplies the product crash hook and delegates to `appfw::runCliFrontEnd()` (pre-boot, declared actions, console log, host) | landed |
 | F4 | Product library | `meshstudio::Kit` is the one image the plugin, both front ends and the suites link | landed |
@@ -312,9 +336,11 @@ src/apps/<id>/
 
 ### 3.2 F1 Product declaration
 
-- **Behaviour**: `apps::productConfig()` fills the process identity, version, legal text, links, credits, the shell's
-  logo and the standard build facts; `ProductIdentity` carries the display name, description and the build's product id.
-  A GUI front end sets `config.splash.enabled` and `config.host.capabilities = HostCapability::Render`.
+- **Behaviour**: `apps::productConfig()` fills the process identity, version, legal text, links, credits, the startup
+  title/subtitle, the application mark (`AppInfo::logo` / `logo_dark`) and the standard build facts; `ProductIdentity`
+  carries the display name, description, the build's product id and the optional mark resource paths. A GUI front end
+  sets `config.splash.enabled` and `config.host.capabilities = HostCapability::Render`; its GUI target compiles the
+  mark resource and executable icon alongside `main.cpp`.
 - **Constraints**: `C1`, `C2`, `N1`.
 - **Requirements**: `R2`.
 - **Acceptance**: `T1`, `T2`, `T3`.
@@ -399,7 +425,7 @@ src/apps/<id>/
 
 | Item | Rule | Proof |
 | --- | --- | --- |
-| 1 | one declaration, one id read from the build (§2.2, `C1`, `C2`) | every `main` builds `AppConfig` and holds no version, logo, crash or log code; `check_product_ids` |
+| 1 | one declaration, one id read from the build (§2.2, `C1`, `C2`) | every `main` builds `AppConfig` and holds no version, crash or log code, and the mark paths it states go through `ProductIdentity`; `check_product_ids` |
 | 2 | two thin front ends (§2.3) | each `main` states only its front end and calls `runGuiFrontEnd` / `runCliFrontEnd` |
 | 3 | one product library (§2.4, `C4`) | the plugin, both front ends and the product suite link the same target |
 | 4 | one content plugin (§2.5) | `list-plugins` in both hosts and `list-commands` in the console |
@@ -435,8 +461,8 @@ src/apps/<id>/
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `ProductIdentity` | display name, product id, description | what differs between two front ends of one product |
-| `productConfig` | identity -> `AppConfig` with the shared facts filled | add splash / `Render` in the front end |
+| `ProductIdentity` | display name, product id, description, optional `app_icon` / `app_icon_dark` resource paths | what differs between two front ends of one product |
+| `productConfig` | identity -> `AppConfig` with the shared facts filled | maps the mark to `AppInfo::logo` / `logo_dark` and the identity text to splash title/subtitle; add splash switch / `Render` in the front end |
 | `buildFacts` | Qt, compiler and build kind rows | a product may append rows |
 | `runGuiFrontEnd` | config + argc/argv -> exit code | crash, host, file log, boot probe, loop |
 | `runCliFrontEnd` | config + argc/argv + declared actions -> exit code | product crash hook; delegates framework runner (`appfw-cli.md`) for pre-boot, actions, console log, host, exit codes |
@@ -450,6 +476,7 @@ src/apps/<id>/
 | `vn_begin_product` | states the product id once for a product root, and `PACKAGE <Name>` names the package it publishes and, lower-cased, the namespace every target of it lives in | inherited by its subtree; the package is finished at the end of the root |
 | `vn_add_product` | builds GUI or console front end from the inherited id | subsystem, executable name, install rule |
 | `vn_add_plugin` | builds and installs a content plugin; returns the target `vn_plugin_<short_name>` | product root inherited from `vn_begin_product`; the module file keeps `<short_name>` |
+| `vn_product_mark_header` | embeds the product's primary mark artwork (`gui/res/<id>.svg`) as a generated header in the target's build directory | per-product header/symbol name; called by the content plugin so the plugin icon cannot drift from the application artwork (`2.2`) |
 
 A module directory means the same thing for a library and for a plugin, and `cmake/VineModuleHelper.cmake` is where
 that is stated once: `sdk/` is the interface (PUBLIC include root, installed, and the file set the documentation gates
@@ -468,9 +495,9 @@ states only what every product has, so one product's vocabulary never becomes pa
 
 ### 5.1 Constraints
 
-- `C1` A front end's `main` states only its display name, description, splash switch and `Render` bit; version,
-  copyright, licence, links, credits, logo, build facts, crash handler, log sink and boot sequence come from the
-  app-support unit.
+- `C1` A front end's `main` states only its display name, description, application mark resource paths, splash switch
+  and `Render` bit; version, copyright, licence, links, credits, mark-to-`AppInfo` mapping, build facts, crash handler,
+  log sink and boot sequence come from the app-support unit.
 - `C2` A product id is read from the build (`apps::kProductId`), never written as a literal in a front end.
 - `C3` A GUI product declares `Render`; a console product declares no capability. The leaf adds `Widgets`.
 - `C4` A product library is not a framework SDK module: it never joins `VineTargets`, and it carries a dependency set
@@ -626,7 +653,9 @@ states only what every product has, so one product's vocabulary never becomes pa
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |
 | T13 | The product's contributions are registrations with product-prefixed ids: the Edit tab `meshstudio.tab.mesh`, the provider `meshstudio`, the dock ids `meshstudio.dock.*` | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*`, the panel ids in `MeshStudioPlugin.cpp` |
-| T14 | A product catalogue is one table: every row builds the model value it states, ids and kinds are unique, an unbuildable variant is absent, and the surface has a word for every row | `RobotStudioKitTest.EveryBuildableKindIsOneCatalogueRow`, `RobotStudioTest.EveryDeviceKindHasAWordAndOnlyBuildableKindsAreOffered` |
+| T14 | A product catalogue is one table: every row builds the model value it states, ids and kinds are unique, an unbuildable variant is absent, and the su, with the framework mark as the fallback for an identity that declares none | `ProductIdentityTest.ProductMarkAndSplashTextComeFromTheIdentity`, `ProductIdentityTest.UndeclaredMarkLeavesTheFrameworkFallbackToTheReader`, `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant`, `AppMarkTest.FrameworkDefaultMarkServesAnIdentityWithNoMark`, `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |
+| T16 | Every application mark carries the tile family's construction, pairs with a dark variant drawing the same glyph, matches its `app.qrc` aliases / `app.rc` icon and the ICO's standard size set | CTest `check_icons` (`scripts/check_icons.py`); `tools/vnicon` regenerates the `.ico` from the SVG
+| T15 | Product identity carries the application mark and splash text once; the framework installs the mark as window icon and theme-aware splash/about logo | `ProductIdentityTest.ProductMarkAndSplashTextComeFromTheIdentity`, `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant`, `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |
 
 ## 9. Status and Evolution
 
@@ -647,11 +676,14 @@ is the second consumer that keeps the shared unit honest.
 - A scaffold generator stays rejected (`D1`) until a product is created by someone who cannot read `meshstudio.md`;
   at that point the trigger is a second template consumer, not this page.
 
-### 9.3 Compatibility and Migration
-
-- `apps::ProductIdentity` and `apps::productConfig()` keep their shape; `buildFacts()` is added and `productConfig()`
-  now fills the logo and the build facts. A front end that set them explicitly may remove its copy (the value is the
-  same).
+### 9.3 Compatibility and Migrationleaves
+  `AppInfo::logo` / `logo_dark` empty and the framework's built-in mark applies at read time (it no longer maps to the
+  shell's `:/icons/about.svg`). `productConfig()` maps a declared mark to `AppInfo::logo` / `logo_dark` and fills
+  `SplashConfig::title` / `subtitle` from the identity's display name and description. A front end that set either
+  explicitly may remove its copy (the value is the same). A GUI product's content plugin that still carries a
+  hand-written inline SVG icon replaces it with the `vn_product_mark_header()` header (`2.2`s a declared mark to `AppInfo::logo` / `logo_dark` and fills
+  `SplashConfig::title` / `subtitle` from the identity's display name and description. A front end that set either
+  explicitly may remove its copy (the value is the same).
 - `vn_add_plugin()` returns `vn_plugin_<short_name>` and the module file keeps `<short_name>`. A consumer that named the
   short name as a target (`add_dependencies(..., meshstudio)`, `$<TARGET_FILE:meshstudio>`) moves in the same batch; the
   helper refuses a product id or NAME that starts with the reserved `vn_plugin_` prefix.

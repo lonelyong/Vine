@@ -34,14 +34,16 @@ class Scene;
  * - In `FirstPerson` mode the drag looks ABOUT THE EYE instead and leaves the eye where it is.
  * - Middle/right-drag pans, scaled by the picture's OWN extent: the anchor depth for a perspective picture, the
  *   window's height for a parallel one, so a pixel is a pixel in both projections.
- * - The wheel is a ZOOM and it is exactly `dolly()`'s operation: the picture's scale changes by one factor. Perspective
- *   multiplies the eye-to-centre distance (so the step is proportional to the current scale); orthographic scales the
- *   camera's window, because a parallel picture does not depend on where the eye sits along the view axis. With
- *   `setDollyToCursor(true)` (the default) the picked point under the cursor keeps its picture position: the orbit
- *   centre slides for a perspective picture, the window slides for a parallel one.
+ * - The wheel is a ZOOM and it is exactly `dolly()`'s operation: the picture's scale changes by one factor. With
+ *   `setDollyToCursor(true)` (the default) a perspective zoom is ABOUT THE PICKED POINT under the cursor: that point keeps
+ *   its pixel and its depth scales by the factor (so one notch magnifies what the cursor names by the same factor at
+ *   every depth, whatever else the scene holds), the eye scales about it - and a zoom-in that reaches the surface flies
+ *   THROUGH it, so the wheel is never stopped by a surface - while the orbit centre follows the point. Without a picked
+ *   point the perspective zoom multiplies the eye-to-centre distance about the orbit centre. An orthographic picture
+ *   scales its window, because a parallel picture does not depend on where the eye sits along the view axis, and slides
+ *   it so a picked point keeps its picture position.
  * - TRAVEL IS A VERB OF ITS OWN: `moveForward` / `moveRight` / `moveUp` (WASD, and Q/E for up/down, in FirstPerson) move
- *   the rig without changing the picture's scale. The wheel does not fly through the scene - it stops at the surface it
- *   is aiming at, which is what lets the next rotation orbit the region just approached.
+ *   the rig without changing the picture's scale: a step in world units, not a factor.
  * - A LOOK IS THE OTHER VERB, AND IT IS ONE VERB: `look` turns the view about the EYE and leaves the eye where it is.
  *   The left-drag in FirstPerson and the arrow keys both ask for it and neither implements it - a device only converts
  *   its own units into a `look()` step, so two devices in one mode cannot disagree about what looking means.
@@ -195,10 +197,14 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
     /** @brief Zooms the picture by a multiplicative factor: the one operation the wheel also performs.
      *
      * @details
-     * - A PERSPECTIVE camera zooms by multiplying the eye-to-centre distance, so the world step is proportional to the
-     *   current scale and the same ratio is one notch at every zoom level. With `dollyToCursor()` on and a picked
-     *   anchor on the cursor ray, the orbit centre slides so that point keeps its picture position, and the zoom stops
-     *   rather than passing THROUGH it (the anchor stays in front of the near plane).
+     * - A PERSPECTIVE camera with `dollyToCursor()` on and a picked anchor on the cursor ray zooms ABOUT THAT POINT:
+     *   the anchor keeps its pixel and its depth is multiplied by the factor (so one notch magnifies it by 1 / factor
+     *   at every depth), the eye scales about the anchor, and the orbit centre keeps the depth gap it has behind the
+     *   picked point (or scales with the rig about the point when it lies in front of it, so a point beyond the centre
+     *   can be reached). A zoom-in step that would carry the picked point into the near plane drops the pin and
+     *   dollies on: the eye flies THROUGH the picked surface, and the minimum orbit distance is the only zoom-in floor.
+     *   With no picked anchor (a miss or the switch off) the factor multiplies the eye-to-centre distance about the fixed
+     *   orbit centre.
      * - An ORTHOGRAPHIC camera zooms by scaling its window - the picture's extent - and does not move the eye at all: a
      *   parallel picture does not depend on where the eye sits along the view axis. With `dollyToCursor()` on and a
      *   picked anchor, the window slides by the amount that keeps that point where it was on screen. The eye is still
@@ -277,17 +283,18 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      */
     bool orientTo(const ViewOrientation& orientation) override;
 
-    /** @brief Sets whether a zoom keeps the cursor anchor fixed on screen.
+    /** @brief Sets whether a zoom targets the cursor anchor.
      *
      * @details
-     * - When enabled, zooming towards a picked point keeps that world point under the cursor: a perspective picture
-     *   slides the orbit centre towards it, a parallel one slides its window. The orbit centre / window then covers
-     *   the region just approached, so the next rotation orbits what the user just zoomed at.
-     * - When disabled the zoom changes the picture's scale only and the point under the cursor moves with it. Both
-     *   readers of the switch (`dolly` and the wheel, which is the same operation) honour it, so a host gets one
-     *   answer whichever route its input takes.
+     * - When enabled (the default) a perspective zoom is about the picked point under the cursor: the point keeps its
+     *   pixel and its depth scales by the factor, the eye scales about it (flying through the surface once the zoom
+     *   reaches it), and the orbit centre follows towards the point. A parallel picture slides its window so the point
+     *   keeps its picture position.
+     * - When disabled the zoom changes the picture's scale directly - a dolly about the orbit centre, a window scale
+     *   about the camera's axis - and the point under the cursor moves with it. Both readers of the switch (`dolly` and
+     *   the wheel, which is the same operation) honour it, so a host gets one answer whichever route its input takes.
      *
-     * @param enabled True to zoom towards the cursor anchor.
+     * @param enabled True to zoom about the cursor anchor.
      */
     void setDollyToCursor(bool enabled);
 
@@ -299,15 +306,19 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
 
     /** @brief Sets the minimum eye-to-centre distance.
      *
-     * Distance 0 (the default) derives the minimum from the camera near plane.
+     * @details
+     * - Distance 0 (the default) is the near-plane floor 1.2e-4: the perspective clip range follows the orbit distance
+     *   (near = 1% of it, floored at 1e-4), so there is no floor tied to a fitted distance - the default minimum is
+     *   the one distance at which the orbit centre still stands in front of that floored near plane. A positive value
+     *   is the minimum in world units.
      *
-     * @param distance Minimum orbit distance; <= 0 means auto.
+     * @param distance Minimum orbit distance; <= 0 means the default floor.
      */
     void setMinOrbitDistance(double distance);
 
-    /** @brief Gets the configured minimum orbit distance (0 = auto).
+    /** @brief Gets the configured minimum orbit distance (0 = the default floor).
      *
-     * @return Minimum distance; 0 means the near plane decides.
+     * @return Minimum distance; 0 means the default near-plane floor (see setMinOrbitDistance).
      */
     double minOrbitDistance() const;
 
@@ -453,6 +464,25 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
 
     /** @brief Keeps the camera eye outside the scene bounds (orthographic). */
     void clampEyeOutsideBounds();
+
+    /** @brief Gets the orbit-distance floor: the configured minimum or the constant default floor (1.2e-4). */
+    double orbitFloor() const noexcept;
+
+    /** @brief Zooms about the picked anchor; false when the pin releases for this step (the caller dollies plainly).
+     *
+     * @details
+     * - The picked point keeps its pixel and its depth is multiplied by @p factor; the eye scales about it, and the
+     *   orbit centre keeps its depth gap behind the point's plane (or scales with the eye about the point when it lies
+     *   in front of it, so a point beyond the centre can be reached).
+     * - False means the step would carry the picked point into the near plane - the zoom has reached the surface it
+     *   aimed at - or there is no view direction to measure from: the caller's plain dolly moves the eye along the
+     *   view axis through that surface.
+     *
+     * @param factor Zoom factor (<1 zooms in, >1 zooms out).
+     * @param floor  Minimum orbit distance (see orbitFloor).
+     * @return true when the step was handled here (applied, or nothing to change on the floor); false to dolly plainly.
+     */
+    bool zoomAboutAnchor(double factor, double floor);
 
     /** @brief Clamps distance to the allowed minimum. */
     double clampDistance(double distance) const;

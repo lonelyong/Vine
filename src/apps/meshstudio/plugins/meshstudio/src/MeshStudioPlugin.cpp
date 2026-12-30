@@ -28,6 +28,7 @@
 
 #include "LaunchedFiles.hpp"
 #include "MeshDocument.hpp"
+#include "MeshStudioMark.hpp"
 #include "MeshDocumentOpeners.hpp"
 #include "MeshInfoPanel.hpp"
 #include "MeshRenderView.hpp"
@@ -293,13 +294,7 @@ void MeshStudioPlugin::installMeshStructurePanel(vn::appfw::Application& app, vn
 
 } // namespace meshstudio
 
-/// The plugin icon (inline SVG). An SVG containing commas lives in a named constant: VN_DECLARE_PLUGIN is a macro,
-/// and a bare comma inside its arguments splits the parameter list.
-constexpr const char8_t* kPluginIcon =
-    u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#2a7ac9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6z"/><path d="M4 16.4 12 12l8 4.4"/><path d="M12 3.2V12"/></g></svg>)SVG";
-
-// The macro expands in the global namespace (VN_DEFINE_MODULE_COMMAND_QUEUE() defines functions in vn::appfw::detail,
-// so the class name is qualified, as with gfx_backend_vk and demo_plugin).
+// The plugin's identity mark is the product's application artwork, embedded from the one artwork source.
 VN_DECLARE_PLUGIN(meshstudio::MeshStudioPlugin,
                   u8"6d1f3b90-7c4e-4a2f-9d38-5e2b8a4c1f77",
                   u8"meshstudio",
@@ -310,5 +305,5 @@ VN_DECLARE_PLUGIN(meshstudio::MeshStudioPlugin,
                   u8"Vine",
                   u8"dev@vine.example",
                   u8"https://github.com/vine/meshstudio",
-                  kPluginIcon,
+                  vn::apps::MeshStudioMarkSvg,
                   { u8"app_shell" })

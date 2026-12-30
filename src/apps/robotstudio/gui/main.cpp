@@ -15,9 +15,11 @@ int main(int argc, char** argv)
     // content come from src/apps/common, and this translation unit states only what this front end is. The product id
     // comes from the build (vn_add_product at the product root) and selects plugins/vine/<id>.
     fw::AppConfig config = apps::productConfig(apps::ProductIdentity{
-        .display_name = u8"Vine Robot Studio",
-        .product_id   = vn::String::fromUtf8(apps::kProductId),
-        .description  = u8"Vine robot device and workcell studio",
+        .display_name  = u8"Vine Robot Studio",
+        .product_id    = vn::String::fromUtf8(apps::kProductId),
+        .description   = u8"Vine robot device and workcell studio",
+        .app_icon      = u8":/app/robotstudio.svg",
+        .app_icon_dark = u8":/app/robotstudio-dark.svg",
     });
 
     // The two declarations this GUI product makes for itself: it shows the startup frame, and it has a render backend

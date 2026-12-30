@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="meshstudioBgDark" x1="30" y1="18" x2="226" y2="238" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0f6f60"/>
+      <stop offset="1" stop-color="#063c34"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#meshstudioBgDark)"/>
+  <rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#6fe9d2" stroke-opacity=".92" stroke-width="4"/>
+  <g stroke="#ffffff" stroke-width="16" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M128 128 128 42 200 84Z" fill="#c9fff2"/>
+    <path d="M128 128 200 84 200 172Z" fill="#ffffff" fill-opacity=".46"/>
+    <path d="M128 128 200 172 128 214Z" fill="#ffffff" fill-opacity=".34"/>
+    <path d="M128 128 128 214 56 172Z" fill="#ffffff" fill-opacity=".50"/>
+    <path d="M128 128 56 172 56 84Z" fill="#ffffff" fill-opacity=".34"/>
+    <path d="M128 128 56 84 128 42Z" fill="#ffffff" fill-opacity=".52"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="128" cy="42" r="14"/><circle cx="200" cy="84" r="14"/><circle cx="200" cy="172" r="14"/>
+    <circle cx="128" cy="214" r="14"/><circle cx="56" cy="172" r="14"/><circle cx="56" cy="84" r="14"/>
+    <circle cx="128" cy="128" r="14"/>
+  </g>
+</svg>

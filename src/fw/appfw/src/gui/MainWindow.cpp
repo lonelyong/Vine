@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QDockWidget>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QPalette>
 #include <QScreen>
 #include <QSize>
@@ -24,6 +25,7 @@
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
 
+#include "ApplicationMark.hpp"
 #include "MainWindowImpl.hpp"
 #include "TextConversion.hpp"
 #include "WindowData.hpp"
@@ -82,6 +84,10 @@ namespace
 
 using itype = MainWindowImpl;
 
+/// Side of the application mark drawn in the ribbon title bar; SARibbon's default fills the whole title bar, which is
+/// too heavy beside the window title text.
+constexpr int kTitleMarkSize = 20;
+
 MainWindow* s_current_main_window = nullptr;
 
 } // namespace
@@ -98,6 +104,7 @@ MainWindowImpl::MainWindowImpl(QWidget* parent)
     }
 
     QTimer::singleShot(0, this, [this] { applyAppTheme(); });
+    applyAppTheme();
 }
 
 MainWindowImpl::~MainWindowImpl() = default;
@@ -109,6 +116,21 @@ void MainWindowImpl::applyAppTheme()
         return;
     }
     setRibbonTheme(app->theme() == Theme::Dark ? SARibbonTheme::RibbonThemeDark : SARibbonTheme::RibbonThemeOffice2021Blue);
+
+    // The ribbon title bar draws the application mark itself (the window is frameless); give it a normal title-bar
+    // size instead of SARibbon's full-height default, and let the in-window mark follow the dark/light theme variant.
+    // The shared resolver picks the readable variant: an unreadable `logo_dark` falls back to the primary mark (and
+    // then the framework's default mark) instead of leaving the title bar without an icon.
+    SARibbonBar* const             bar        = ribbonBar();
+    SARibbonTitleIconWidget* const title_icon = bar != nullptr ? bar->titleIconWidget() : nullptr;
+    if (title_icon == nullptr) {
+        return;
+    }
+    const QIcon mark = detail::themedMark(app->appInfo(), app->theme());
+    if (!mark.isNull()) {
+        title_icon->setIcon(mark);
+    }
+    title_icon->setIconSize(QSize(kTitleMarkSize, kTitleMarkSize));
 }
 
 MainWindow::MainWindow()
