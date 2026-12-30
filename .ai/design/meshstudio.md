@@ -88,10 +88,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   plugin uses every extension point that contract lists (one `mesh` document type with one content payload/opener,
   one view, two dock panels with `meshstudio.dock.*` ids, one tab, its `Export` Backstage page (the shell's
   `FilePages` builds `Open` from the mesh type's registration) and the mesh commands) and edits no shell code to do
-  it. The GUI target also ships the product application mark: a teal triangulated mesh tile (`gui/res/meshstudio.svg`,
-  dark-surface variant `meshstudio-dark.svg`, multi-size `meshstudio.ico` through `gui/res/app.rc`, Qt resources in
-  `gui/res/app.qrc` under `/app`), declared through `ProductIdentity` so the window icon, startup frame, about page
-  and plugin metadata share one identity (`apps-product-template.md` 2.2).
+  it. The GUI target also ships the product application mark: a teal triangulated mesh tile with vertex dots
+  (`gui/res/meshstudio.svg`, dark-surface variant `meshstudio-dark.svg`, multi-size `meshstudio.ico` generated with
+  `tools/vnicon` and embedded through `gui/res/app.rc`, Qt resources in `gui/res/app.qrc` under `/app`), declared
+  through `ProductIdentity` and embedded into the plugin through `vn_product_mark_header()`, so the window icon,
+  startup frame, about page and plugin metadata share one identity (`apps-product-template.md` 2.2).
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
   executable; and the algorithms both of them run have to be linkable by both, so they cannot live in the plugin
   either (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.

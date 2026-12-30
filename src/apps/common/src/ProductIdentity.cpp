@@ -47,15 +47,11 @@ appfw::AppConfig productConfig(const ProductIdentity& identity)
     info.homepage    = String(u8"https://github.com/zuijiuzhou/Vine");
     info.issues_url  = String(u8"https://github.com/zuijiuzhou/Vine/issues");
     info.credits     = String(u8"Qt 6 \nEigen 3 \nwolfSSL \nSARibbon \nDockingPanes \nspdlog \ngtest");
-    // app_shell registers the shared fallback and every product loads it; a product with its own mark names it in
-    // ProductIdentity instead, so the GUI front end's resource serves the window icon, startup frame and about page.
-    if (identity.app_icon.empty()) {
-        info.logo = ":/icons/about.svg";
-    }
-    else {
-        info.logo      = std::filesystem::path(identity.app_icon.as_std_u8str());
-        info.logo_dark = std::filesystem::path(identity.app_icon_dark.as_std_u8str());
-    }
+    // A declared mark is the product's own resource (compiled into its GUI front end, so it is registered before any
+    // plugin loads). An identity that declares none leaves the mark empty: the framework's built-in mark applies at
+    // read time, so the front end never names a path whose resource may not exist yet (appfw-app-info.md 2.5).
+    info.logo      = std::filesystem::path(identity.app_icon.as_std_u8str());
+    info.logo_dark = std::filesystem::path(identity.app_icon_dark.as_std_u8str());
     info.build_facts       = buildFacts();
     // The startup frame shows the product's own display name and one-line description rather than the shared process
     // name, when a GUI front end enables it.

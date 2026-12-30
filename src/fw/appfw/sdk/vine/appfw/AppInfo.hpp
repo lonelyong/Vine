@@ -49,13 +49,14 @@ struct VN_APPFW_API AppInfo {
     String issues_url;  ///< Issue tracker URL.
     String credits;     ///< Acknowledgements / third-party components, as plain multi-line text.
 
-    /// Application mark (window/taskbar icon, default startup-frame logo and about logo); empty shows no mark.
-    /// A reader resolves it as a file path or a Qt resource path; the Windows executable icon mirrors this mark.
+    /// Application mark (window/taskbar icon, default startup-frame logo and about logo); empty resolves to the
+    /// framework's built-in mark. Declared as a file path or a Qt resource path compiled into the GUI front end; the
+    /// Windows executable icon mirrors this mark.
     std::filesystem::path logo;
 
     /// Optional dark-theme variant of `logo` for in-app identity surfaces (ribbon title mark, about page, startup
-    /// frame); empty falls back to `logo`. The window icon stays `logo`, so it matches the theme-neutral executable
-    /// icon.
+    /// frame); empty or unreadable falls back to `logo`. The window icon stays `logo`, so it matches the theme-neutral
+    /// executable icon.
     std::filesystem::path logo_dark;
 
     /// Facts shown as "label: value" rows (Qt version, compiler, build kind, commit, plugin count, ...).

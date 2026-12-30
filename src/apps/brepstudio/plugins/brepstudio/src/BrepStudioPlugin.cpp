@@ -32,6 +32,7 @@
 #include "BrepRenderView.hpp"
 #include "BrepStructurePanel.hpp"
 #include "BrepStudioBackstage.hpp"
+#include "BrepStudioMark.hpp"
 #include "BrepStudioRibbon.hpp"
 #include "BrepPanelIcons.hpp"
 
@@ -221,10 +222,7 @@ void BrepStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
 
 } // namespace brepstudio
 
-/// Product plugin metadata: the same mark the application uses (B-rep solid with an offset planar face).
-constexpr const char8_t* kBrepStudioPluginIcon =
-    u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="brepstudioBg" x1="30" y1="18" x2="226" y2="238" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#4593f7"/><stop offset="1" stop-color="#1858c6"/></linearGradient></defs><rect x="10" y="10" width="236" height="236" rx="54" fill="url(#brepstudioBg)"/><rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#ffffff" stroke-opacity=".24" stroke-width="3"/><path d="M66 96 128 132 128 192 66 156Z" fill="#ffffff" fill-opacity=".86" stroke="#ffffff" stroke-width="11" stroke-linejoin="round"/><path d="M128 132 190 96 190 156 128 192Z" fill="#ffffff" fill-opacity=".58" stroke="#ffffff" stroke-width="11" stroke-linejoin="round"/><path d="M128 36 190 72 128 108 66 72Z" fill="#d9f0ff" stroke="#ffffff" stroke-width="11" stroke-linejoin="round"/></svg>)SVG";
-
+/// Product plugin metadata: the same mark the application uses, embedded from the product's one artwork source.
 VN_DECLARE_PLUGIN(brepstudio::BrepStudioPlugin,
                   u8"b7e4a9c2-5d1f-4a83-9c6e-2f8b7d1a6e42",
                   u8"brepstudio",
@@ -235,5 +233,5 @@ VN_DECLARE_PLUGIN(brepstudio::BrepStudioPlugin,
                   u8"Vine",
                   u8"dev@vine.example",
                   u8"https://github.com/vine/brepstudio",
-                  kBrepStudioPluginIcon,
+                  vn::apps::BrepStudioMarkSvg,
                   { u8"app_shell" })

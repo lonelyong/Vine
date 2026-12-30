@@ -7,6 +7,10 @@ qt_standard_project_setup()
 # vn_begin_product(meshstudio)), so it passes no PRODUCT and installs under plugins/vine/meshstudio.
 vn_add_plugin(MESHSTUDIO_TARGET meshstudio)
 
+# The plugin's identity mark is the product's application artwork: embedded from gui/res/meshstudio.svg so there is one
+# mark in the tree (the plugin does not copy the SVG into a source literal).
+vn_product_mark_header(${MESHSTUDIO_TARGET} MeshStudioMark)
+
 # The plugin registers what makes this product a product - the document type, the openers, the view, the panels and
 # the ribbon - and declares the commands (src/commands/) that give the GUI and meshstudio-cli the same entry points.
 # The algorithms they call are meshstudio::Kit; the document those algorithms transform (MeshDocument) is this

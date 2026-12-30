@@ -25,6 +25,7 @@
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
 
+#include "ApplicationMark.hpp"
 #include "MainWindowImpl.hpp"
 #include "TextConversion.hpp"
 #include "WindowData.hpp"
@@ -118,15 +119,16 @@ void MainWindowImpl::applyAppTheme()
 
     // The ribbon title bar draws the application mark itself (the window is frameless); give it a normal title-bar
     // size instead of SARibbon's full-height default, and let the in-window mark follow the dark/light theme variant.
+    // The shared resolver picks the readable variant: an unreadable `logo_dark` falls back to the primary mark (and
+    // then the framework's default mark) instead of leaving the title bar without an icon.
     SARibbonBar* const             bar        = ribbonBar();
     SARibbonTitleIconWidget* const title_icon = bar != nullptr ? bar->titleIconWidget() : nullptr;
     if (title_icon == nullptr) {
         return;
     }
-    const AppInfo&               info = app->appInfo();
-    const std::filesystem::path& mark = app->theme() == Theme::Dark && !info.logo_dark.empty() ? info.logo_dark : info.logo;
-    if (!mark.empty()) {
-        title_icon->setIcon(QIcon(QString::fromStdU16String(mark.u16string())));
+    const QIcon mark = detail::themedMark(app->appInfo(), app->theme());
+    if (!mark.isNull()) {
+        title_icon->setIcon(mark);
     }
     title_icon->setIconSize(QSize(kTitleMarkSize, kTitleMarkSize));
 }

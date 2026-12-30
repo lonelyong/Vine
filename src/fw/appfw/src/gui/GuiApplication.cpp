@@ -38,6 +38,7 @@
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/logging/Log.hpp>
 
+#include "ApplicationMark.hpp"
 #include "GuiApplicationData.hpp"
 #include "WindowBackgroundRule.hpp"
 
@@ -105,35 +106,6 @@ constexpr int kFirstPaintDeadlineMs = 300;
 Window* startupWindow(GuiApplicationData* d)
 {
     return static_cast<Window*>(d->boot_splash.get());
-}
-
-/**
- * @brief Loads an application mark from a file path or a Qt resource path.
- *
- * @param path Image path from `AppInfo`; empty answers a null icon.
- * @return The icon, or a null icon when the path is empty or unreadable.
- */
-QIcon loadApplicationMark(const std::filesystem::path& path)
-{
-    if (path.empty()) {
-        return {};
-    }
-    return QIcon(QString::fromStdU16String(path.u16string()));
-}
-
-/**
- * @brief Resolves the application mark an in-app identity surface should draw under @p theme.
- *
- * @param info  Application identity holding the primary mark and its optional dark variant.
- * @param theme Effective application theme.
- * @return `logo_dark` when the theme is dark and that variant is set, otherwise `logo`.
- */
-std::filesystem::path themedMarkPath(const AppInfo& info, Theme theme)
-{
-    if (theme == Theme::Dark && !info.logo_dark.empty()) {
-        return info.logo_dark;
-    }
-    return info.logo;
 }
 
 // Classic Fusion dark palette (matches the Qt >= 6.5 Fusion dark palette).
@@ -409,8 +381,10 @@ GuiApplication::GuiApplication(const AppConfig& config, int argc, char** argv)
     initialize(config);
 
     // The application mark is the window/taskbar icon for every window the process opens, including dialogs and the
-    // startup frame; it is the theme-neutral primary mark so it matches the executable icon.
-    const QIcon window_icon = loadApplicationMark(appInfo().logo);
+    // startup frame; it is the theme-neutral primary mark (or the framework's default mark), so it matches the
+    // executable icon on both light and dark taskbars. The resolver checks readability: a declared path that cannot be
+    // read is logged and replaced by the fallback, never silently dropped.
+    const QIcon window_icon = detail::windowMark(appInfo());
     if (!window_icon.isNull()) {
         QApplication::setWindowIcon(window_icon);
     }
@@ -476,12 +450,13 @@ void GuiApplication::createWindows(const SplashConfig& splash)
         // It is the only window the boot shows (see startupStart()) and only a view of it: the startup progress
         // sink belongs to the framework (the startup phase creates it) and the frame follows it through ProgressHost,
         // so nothing is reported from here.
-        //
         // An empty splash logo falls back to the application mark for the active theme, so a product declares its
-        // mark once in AppInfo and both the startup frame and the about page follow the light/dark theme.
+        // mark once in AppInfo and both the startup frame and the about page follow the light/dark theme. The resolver
+        // checks readability too: an unreadable dark variant falls back to the primary mark (and then the framework's
+        // default mark) instead of leaving the frame without a logo.
         SplashConfig effective_splash = splash;
         if (effective_splash.logo.empty()) {
-            effective_splash.logo = themedMarkPath(appInfo(), d->theme);
+            effective_splash.logo = detail::resolveMarkPath(appInfo(), d->theme);
         }
         d->boot_splash = std::make_unique<BootSplash>(effective_splash);
 

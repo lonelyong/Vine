@@ -5,8 +5,10 @@
 #include <QFormLayout>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QPixmap>
+#include <QSize>
 #include <QVBoxLayout>
 #include <QWidget>
 
@@ -15,6 +17,7 @@
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 
+#include "ApplicationMark.hpp"
 #include "ControlData.hpp"
 #include "Convert.hpp"
 
@@ -37,53 +40,24 @@ QString secondaryStyle()
 }
 
 /**
- * @brief Whether the effective application theme is dark; false without a GUI application or a non-GUI host.
- */
-bool isDarkTheme()
-{
-    if (const auto* app = obj_cast<GuiApplication>(Application::current()); app != nullptr) {
-        return app->theme() == Theme::Dark;
-    }
-    return false;
-}
-
-/**
- * @brief Loads one path as an icon (file or Qt resource); empty or unreadable answers a null icon.
- */
-Icon iconFromPath(const std::filesystem::path& path)
-{
-    if (path.empty()) {
-        return {};
-    }
-    const std::u8string text = path.u8string();
-    return Icon(String::fromUtf8(std::string_view(reinterpret_cast<const char*>(text.data()), text.size())));
-}
-
-/**
- * @brief Resolves the info's logo for the active theme, falling back to the primary mark and the window icon.
+ * @brief Resolves the info's logo for the active theme.
+ *
+ * The application mark resolver owns the fallback chain (dark variant, primary mark, framework default mark) and
+ * checks each declared path is readable; the window icon is the last resort when nothing resolves.
  *
  * @param info Identity carrying the primary logo and its optional dark-theme variant.
  * @return The icon to draw; a null icon when nothing resolves.
  */
 Icon resolveLogo(const AppInfo& info)
 {
-    if (isDarkTheme() && !info.logo_dark.empty()) {
-        Icon dark = iconFromPath(info.logo_dark);
-        if (!dark.isNull()) {
-            return dark;
-        }
-    }
+    const auto* app  = obj_cast<GuiApplication>(Application::current());
+    const Theme theme = app != nullptr ? app->theme() : Theme::Light;
 
-    Icon primary = iconFromPath(info.logo);
-    if (!primary.isNull()) {
-        return primary;
+    QIcon icon = detail::themedMark(info, theme);
+    if (icon.isNull() && qApp != nullptr && !qApp->windowIcon().isNull()) {
+        icon = qApp->windowIcon();
     }
-
-    if (qApp != nullptr && !qApp->windowIcon().isNull()) {
-        return Icon(qApp->windowIcon());
-    }
-
-    return {};
+    return Icon(icon);
 }
 
 } // namespace
@@ -153,7 +127,12 @@ struct AboutPanel::Impl : public ControlData {
         if (logo_label != nullptr) {
             const Icon icon = resolveLogo(info);
             logo_label->setVisible(!icon.isNull());
-            logo_label->setPixmap(icon.isNull() ? QPixmap() : icon.value().pixmap(kLogoSize, kLogoSize));
+            // Render at the label's device pixel ratio: the mark is vector, and a pixmap taken at DPR 1 would be
+            // upscaled (blurred) on a scaled display.
+            const QPixmap logo = icon.isNull() ? QPixmap()
+                                               : icon.value().pixmap(QSize(kLogoSize, kLogoSize),
+                                                                     logo_label->devicePixelRatioF());
+            logo_label->setPixmap(logo);
         }
 
         clearDetails();

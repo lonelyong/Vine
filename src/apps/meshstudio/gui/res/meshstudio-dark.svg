@@ -7,17 +7,17 @@
   </defs>
   <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#meshstudioBgDark)"/>
   <rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#6fe9d2" stroke-opacity=".92" stroke-width="4"/>
-  <g stroke="#ffffff" stroke-width="11" stroke-linejoin="round" stroke-linecap="round">
-    <path d="M128 128 128 48 196 88Z" fill="#c9fff2"/>
-    <path d="M128 128 196 88 196 168Z" fill="#ffffff" fill-opacity=".46"/>
-    <path d="M128 128 196 168 128 208Z" fill="#ffffff" fill-opacity=".34"/>
-    <path d="M128 128 128 208 60 168Z" fill="#ffffff" fill-opacity=".50"/>
-    <path d="M128 128 60 168 60 88Z" fill="#ffffff" fill-opacity=".34"/>
-    <path d="M128 128 60 88 128 48Z" fill="#ffffff" fill-opacity=".52"/>
+  <g stroke="#ffffff" stroke-width="16" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M128 128 128 42 200 84Z" fill="#c9fff2"/>
+    <path d="M128 128 200 84 200 172Z" fill="#ffffff" fill-opacity=".46"/>
+    <path d="M128 128 200 172 128 214Z" fill="#ffffff" fill-opacity=".34"/>
+    <path d="M128 128 128 214 56 172Z" fill="#ffffff" fill-opacity=".50"/>
+    <path d="M128 128 56 172 56 84Z" fill="#ffffff" fill-opacity=".34"/>
+    <path d="M128 128 56 84 128 42Z" fill="#ffffff" fill-opacity=".52"/>
   </g>
   <g fill="#ffffff">
-    <circle cx="128" cy="48" r="10"/><circle cx="196" cy="88" r="10"/><circle cx="196" cy="168" r="10"/>
-    <circle cx="128" cy="208" r="10"/><circle cx="60" cy="168" r="10"/><circle cx="60" cy="88" r="10"/>
-    <circle cx="128" cy="128" r="11"/>
+    <circle cx="128" cy="42" r="14"/><circle cx="200" cy="84" r="14"/><circle cx="200" cy="172" r="14"/>
+    <circle cx="128" cy="214" r="14"/><circle cx="56" cy="172" r="14"/><circle cx="56" cy="84" r="14"/>
+    <circle cx="128" cy="128" r="14"/>
   </g>
 </svg>

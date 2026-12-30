@@ -3715,6 +3715,13 @@ TEST_F(GuiTest, AboutPanel_FollowsTheThemeWithTheDarkLogoVariant)
     app->setTheme(vn::appfw::gui::Theme::Light);
     EXPECT_EQ(logo_colour(), QColor(255, 0, 0)) << "switching back restores the primary mark";
 
+    // An unreadable dark variant falls back to the readable primary mark instead of leaving the identity row blank.
+    info.logo_dark = dir / "missing-dark.svg";
+    panel.setAppInfo(info);
+    app->setTheme(vn::appfw::gui::Theme::Dark);
+    EXPECT_EQ(logo_colour(), QColor(255, 0, 0)) << "an unreadable dark variant falls back to the primary mark";
+    app->setTheme(vn::appfw::gui::Theme::Light);
+
     std::filesystem::remove_all(dir, ec);
 }
 

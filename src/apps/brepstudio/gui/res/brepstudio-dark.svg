@@ -7,7 +7,11 @@
   </defs>
   <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#brepstudioBgDark)"/>
   <rect x="12.5" y="12.5" width="231" height="231" rx="51.5" fill="none" stroke="#8ecbff" stroke-opacity=".92" stroke-width="4"/>
-  <path d="M66 96 128 132 128 192 66 156Z" fill="#ffffff" fill-opacity=".86" stroke="#ffffff" stroke-width="11" stroke-linejoin="round"/>
-  <path d="M128 132 190 96 190 156 128 192Z" fill="#ffffff" fill-opacity=".58" stroke="#ffffff" stroke-width="11" stroke-linejoin="round"/>
-  <path d="M128 36 190 72 128 108 66 72Z" fill="#d9f0ff" stroke="#ffffff" stroke-width="11" stroke-linejoin="round"/>
+  <path d="M128 38 208 83 128 128 48 83Z" fill="#d9f0ff"/>
+  <path d="M48 83 128 128 128 216 48 171Z" fill="#ffffff" fill-opacity=".92"/>
+  <path d="M208 83 208 171 128 216 128 128Z" fill="#ffffff" fill-opacity=".62"/>
+  <g fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M128 38 208 83 208 171 128 216 48 171 48 83Z"/>
+    <path d="M128 128 48 83M128 128 208 83M128 128 128 216"/>
+  </g>
 </svg>

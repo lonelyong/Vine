@@ -139,48 +139,34 @@ endif()
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 
-# 暴露边界：SDK 的两个面不许提 Vulkan，插件 shell 只露 RenderBackend，vk 自己的帧路径不许走逃生门，
-# 低层单元（池/缓存文件/窗口/读回/Handles）不许 include vine/graphics
-# （见 .ai/research/graphics-2026-11-13-vk-exposure-boundary.md 5.1 / 6.1 的 V2、V4 与 5.2 的纪律；
-#   E2 见 .ai/design/vk-backend.md C10）。
-# 跟着 ctest 跑，所以"下一次有人把 vulkan 头写进 backend/"会在测试里红，而不是在下一次移植时才发现。
-# 脚本用仓库相对路径、工作目录设在仓库根：find_package(Python3) 在这台机器上找到的是 Cygwin 的 python，
-# 它把 "I:/..." 当作相对路径打不开（同一个原因让 check_translations 在这里也是红的）；--root 仍给绝对路径，
-# 由脚本自己翻译成它能用的形式。
-add_test(NAME vk_exposure
-	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_exposure.py --root ${CMAKE_SOURCE_DIR})
-set_tests_properties(vk_exposure PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# The exposure boundary (.ai/design/vk-backend.md 2.1 / F15): neither face of the SDK names Vulkan, the plugin shell
+# exposes RenderBackend only, the vk frame path takes no escape door, and the low-level units do not include
+# vine/graphics (E2, C10). The gate runs with ctest so a Vulkan include written into the backend turns the build red
+# here instead of at the next port.
+vn_add_gate_test(vk_exposure scripts/check_vk_exposure.py)
 
 # THE LAYOUT SPELLING LIVES IN ONE TABLE (.ai/design/vk-backend.md 2.7): the rendering instance, descriptors, copies
 # and image creation read BarrierPlan's rows instead of spelling VK_IMAGE_LAYOUT_* again. A new literal outside the
 # table is how a barrier and the command after it start disagreeing about where an image is, so the check runs with
 # ctest beside the exposure gate.
-add_test(NAME vk_layout_literals
-	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_layout_literals.py --root ${CMAKE_SOURCE_DIR})
-set_tests_properties(vk_layout_literals PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+vn_add_gate_test(vk_layout_literals scripts/check_vk_layout_literals.py)
 
 # THE BUFFER IS CREATED IN ONE PLACE (.ai/design/vk-backend.md 2.13): `detail::createHostBuffer` applies the device's
 # `maxBufferSize` and the zero-size rule before `vkCreateBuffer`, and every stream / staging buffer / ring / readback
 # goes through it. A second `VkBufferCreateInfo` is a creation that skipped those rules, so the check
 # runs with ctest beside the other vk gates.
-add_test(NAME vk_buffer_creation
-	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_buffer_creation.py --root ${CMAKE_SOURCE_DIR})
-set_tests_properties(vk_buffer_creation PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+vn_add_gate_test(vk_buffer_creation scripts/check_vk_buffer_creation.py)
 
 # THE IMAGE AND VIEW ARE CREATED IN ONE PLACE (.ai/design/vk-backend.md 2.32): `detail::createImage` /
 # `createImageView` own the common birth rules and failure cleanup so target attachments, textures and the window
 # depth image cannot drift. A second `VkImageCreateInfo` / `VkImageViewCreateInfo` is a creation that skipped
 # those rules, so the check runs with ctest beside the buffer gate.
-add_test(NAME vk_image_creation
-	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_image_creation.py --root ${CMAKE_SOURCE_DIR})
-set_tests_properties(vk_image_creation PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+vn_add_gate_test(vk_image_creation scripts/check_vk_image_creation.py)
 
 # THE BINDING NUMBERS HAVE ONE C++ HOME AND THE GLSL SIDE IS CHECKED AGAINST IT (.ai/design/vk-backend.md 2.26): the
 # set layouts and the descriptor writes are built from `ContentAbi.hpp`, and the shader texts / the engine's shadow
 # generator cannot include it - a mismatch is a VUID at pipeline creation rather than a compile error.
-add_test(NAME vk_bindings
-	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_bindings.py --root ${CMAKE_SOURCE_DIR})
-set_tests_properties(vk_bindings PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+vn_add_gate_test(vk_bindings scripts/check_vk_bindings.py)
 
 # THE DYNAMIC STATE LIST HAS TWO FACES (.ai/design/graphics-rendering.md 2.8): the pipeline declares one list
 # (`ContentPrograms.cpp`'s `dynamic_states`) and the recorder writes one set of commands (`ContentDraw::recordCallState`).
@@ -188,6 +174,4 @@ set_tests_properties(vk_bindings PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR
 # Vulkan pipeline's declared list cannot be read back from the driver - so the gate reads both faces from the tree: a
 # state a command writes without a declaration is a validation error whose write is silently ignored, and a declared
 # state nothing writes trusts a neutral create-info default the draw meant to replace.
-add_test(NAME vk_dynamic_states
-	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_dynamic_states.py --root ${CMAKE_SOURCE_DIR})
-set_tests_properties(vk_dynamic_states PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+vn_add_gate_test(vk_dynamic_states scripts/check_vk_dynamic_states.py)
