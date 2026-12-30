@@ -274,7 +274,14 @@ void SceneObjectTreePanel::clickItem(QTreeWidgetItem* item)
     if (row == nullptr || view == nullptr || row->object == nullptr) {
         return;
     }
-    view->selectObject(row->object); // the view owns the selection; the row only names what to select
+    // The view owns the selection; the row only names what to select: a link row names its link, a device/object or
+    // joint row names the whole object (the world row is refused above because it has no object).
+    if (row->link != kNoLink) {
+        view->selectLink(row->object, row->link);
+    }
+    else {
+        view->selectObject(row->object);
+    }
 }
 
 void SceneObjectTreePanel::onItemChanged(QTreeWidgetItem* item)

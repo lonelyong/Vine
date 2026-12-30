@@ -49,6 +49,8 @@
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/SelectionDomains.hpp>
+#include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
@@ -828,7 +830,6 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     click(200.0, 200.0);
     EXPECT_EQ(object, view->selectedObject()) << "the hit belongs to the object whose visual was picked";
     EXPECT_EQ(robotstudio::kNoLink, view->selectedLink()) << "a rigid object has no link";
-    EXPECT_EQ(0u, view->selectedVisual());
     ASSERT_FALSE(geometry->material().empty());
     EXPECT_NE(original, geometry->material()) << "a selection has to be visible";
     const auto highlight_material = geometry->material();
@@ -845,6 +846,178 @@ TEST(RobotStudioTest, AClickSelectsTheObjectUnderTheCursorAndHighlightsIt)
     click(200.0, 200.0);
     EXPECT_EQ(object, view->selectedObject());
     EXPECT_EQ(highlight_material, geometry->material()) << "the view keeps one highlight material";
+
+    // A rigid object has no link: selecting it in Link mode falls back to its owning object and switches the domain
+    // through the shared group rule.
+    view->setActiveDomain(robotstudio::SelectionDomain::Link);
+    EXPECT_TRUE(view->selectedObjects().empty());
+    click(200.0, 200.0);
+    EXPECT_EQ(view->activeDomain(), robotstudio::SelectionDomain::Object);
+    EXPECT_EQ(object, view->selectedObject());
+}
+
+TEST(RobotStudioTest, LinkSelectionHighlightsOnlyThatLinksLeaves)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kDeviceType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openFixtureDevice(documents, "robotstudio-link-highlight.rsdev");
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    const auto scene = view->renderControl()->view()->scene();
+    ASSERT_NE(nullptr, scene);
+
+    auto* device = document->device();
+    const auto links = device->links();
+
+    std::uint32_t first_link = robotstudio::kNoLink;
+    std::uint32_t second_link = robotstudio::kNoLink;
+    const vn::graphics::Geometry* first_geometry = nullptr;
+    const vn::graphics::Geometry* second_geometry = nullptr;
+    for (std::uint32_t index = 0; index < links.size(); ++index) {
+        if (links[index] == nullptr) {
+            continue;
+        }
+        const auto node = scene->findNode(links[index]->name());
+        if (node.get() == nullptr) {
+            continue;
+        }
+        const auto* geometry = firstGeometry(*node);
+        if (geometry == nullptr) {
+            continue;
+        }
+        if (first_link == robotstudio::kNoLink) {
+            first_link    = index;
+            first_geometry = geometry;
+        }
+        else {
+            second_link    = index;
+            second_geometry = geometry;
+            break;
+        }
+    }
+    ASSERT_NE(robotstudio::kNoLink, first_link);
+    ASSERT_NE(robotstudio::kNoLink, second_link) << "the fixture carries visuals on more than one link";
+
+    const auto first_original  = first_geometry->material();
+    const auto second_original = second_geometry->material();
+
+    view->selectLink(device, first_link);
+    EXPECT_NE(first_original, first_geometry->material()) << "the selected link is highlighted";
+    EXPECT_EQ(second_original, second_geometry->material()) << "another link keeps its own material";
+
+    view->clearSelection();
+    EXPECT_EQ(first_original, first_geometry->material());
+    EXPECT_EQ(second_original, second_geometry->material());
+
+    view->selectObject(device);
+    EXPECT_NE(first_original, first_geometry->material()) << "a whole-object selection covers every link";
+    EXPECT_NE(second_original, second_geometry->material());
+}
+
+TEST(RobotStudioTest, TheViewOffersObjectAndLinkDomainsAndMirrorsTheSelectionInItsAbilities)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(nullptr, docks);
+    ASSERT_TRUE(registerRobotTypes(documents));
+    ASSERT_TRUE(registerDocumentOpeners(documents));
+    ASSERT_TRUE(views.registerView(kSceneType, &robotstudio::createSceneRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               document = openWorkcellDocument(documents, cellWithIrbRobot(), vn::String(u8"cell"));
+    ASSERT_NE(nullptr, document);
+    ASSERT_TRUE(documents.setCurrent(document));
+
+    auto* view = dynamic_cast<robotstudio::SceneRenderView*>(host.currentView());
+    ASSERT_NE(nullptr, view);
+    view->activate();
+
+    auto* domains = dynamic_cast<vn::appfw::gui::SelectionDomains*>(view);
+    ASSERT_NE(nullptr, domains);
+    const std::span<const vn::appfw::gui::SelectionDomainOption> options = domains->selectionDomains();
+    ASSERT_EQ(options.size(), 2u);
+    EXPECT_EQ(options[0].id, vn::String(u8"object"));
+    EXPECT_EQ(options[1].id, vn::String(u8"link"));
+    EXPECT_EQ(options[0].label, vn::appfw::translate(u8"robotstudio", u8"Object"));
+    EXPECT_EQ(options[1].label, vn::appfw::translate(u8"robotstudio", u8"Link"));
+    EXPECT_FALSE(options[0].icon.isNull());
+    EXPECT_FALSE(options[1].icon.isNull());
+    EXPECT_EQ(domains->activeSelectionDomain(), vn::String(u8"object"));
+
+    auto* summary = dynamic_cast<vn::appfw::gui::SelectionSummary*>(view);
+    ASSERT_NE(nullptr, summary);
+    auto* motion = firstMotionDevice(*document->workcell());
+    ASSERT_NE(nullptr, motion);
+    ASSERT_GT(motion->links().size(), 1u);
+
+    std::vector<vn::String> active_domains;
+    auto domain_connection = domains->activeSelectionDomainChanged.connect(
+      [&active_domains](vn::appfw::gui::SelectionDomains& sender, vn::EventArgs&) {
+          active_domains.push_back(sender.activeSelectionDomain());
+      });
+    int summary_events = 0;
+    auto summary_connection = summary->selectionSummaryChanged.connect(
+      [&summary_events](vn::appfw::gui::SelectionSummary&, vn::EventArgs&) { ++summary_events; });
+
+    view->selectObject(motion);
+    EXPECT_EQ(view->selectedObject(), motion);
+    EXPECT_TRUE(view->selectedLinks().empty());
+    EXPECT_EQ(summary->selectionSummary(), motion->name());
+    EXPECT_EQ(summary_events, 1);
+
+    // Switching the domain clears the whole-object selection and announces the choice through the ability event.
+    EXPECT_TRUE(domains->setActiveSelectionDomain(u8"link"));
+    EXPECT_EQ(view->activeDomain(), robotstudio::SelectionDomain::Link);
+    ASSERT_EQ(active_domains.size(), 1u);
+    EXPECT_EQ(active_domains.back(), vn::String(u8"link"));
+    EXPECT_TRUE(view->selectedObjects().empty());
+    EXPECT_EQ(summary->selectionSummary(), vn::String()) << "no selection in the new domain";
+
+    view->selectLink(motion, 1u);
+    EXPECT_EQ(view->selectedLink(), 1u);
+    EXPECT_EQ(view->selectedObject(), motion) << "panels still address the link's device";
+    ASSERT_NE(nullptr, motion->links()[1]);
+    EXPECT_EQ(summary->selectionSummary(), motion->links()[1]->name());
+    EXPECT_TRUE(summary_events >= 2);
+
+    // The menu/action contract: an unknown id is refused without changing the active domain, and keys 1/2 read the
+    // same ordered table.
+    EXPECT_FALSE(domains->setActiveSelectionDomain(vn::String(u8"face")));
+    EXPECT_EQ(view->activeDomain(), robotstudio::SelectionDomain::Link);
+    EXPECT_TRUE(domains->setActiveSelectionDomain(u8"link")) << "already active is a successful no-op";
+    EXPECT_EQ(active_domains.size(), 1u);
+
+    const auto scene_view = view->renderControl()->view();
+    ASSERT_NE(nullptr, scene_view);
+    vn::windowing::KeyEvent key;
+    key.pressed = true;
+    key.code    = vn::windowing::KeyCode::D1;
+    scene_view->pushEvent(key);
+    EXPECT_EQ(view->activeDomain(), robotstudio::SelectionDomain::Object);
+    EXPECT_EQ(active_domains.size(), 2u);
+    EXPECT_EQ(active_domains.back(), vn::String(u8"object"));
+    key.code = vn::windowing::KeyCode::D2;
+    scene_view->pushEvent(key);
+    EXPECT_EQ(view->activeDomain(), robotstudio::SelectionDomain::Link);
+    EXPECT_EQ(active_domains.size(), 3u);
+    EXPECT_EQ(active_domains.back(), vn::String(u8"link"));
 }
 
 TEST(RobotStudioTest, HidingAnObjectIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean)

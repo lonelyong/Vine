@@ -50,6 +50,18 @@ struct SceneBuild {
         std::uint32_t visual{ 0 };
     };
 
+    /**
+     * @brief One drawn geometry leaf: the geometry borrowed from the node tree and the document address it came from.
+     *
+     * @details
+     * - The geometry is owned by `root`; the leaf borrows it so the view can swap its material for the highlight and
+     *   give it ITS OWN material back while the build lives; the address answers which object or link owns it.
+     */
+    struct Leaf {
+        vn::graphics::Geometry* geometry{ nullptr };
+        LeafEntry               address;
+    };
+
     /// One node whose pose the document's state answers, with the two frames the pose is asked between.
     struct PosableEntry {
         /// The transform node to pose; owned by `root`, so it lives exactly as long as the tree does.
@@ -64,8 +76,8 @@ struct SceneBuild {
     vn::sptr<vn::graphics::Group> root;
     /// One node per source object, parallel to `SceneSource::objects`; null where nothing was built.
     std::vector<vn::sptr<vn::graphics::Node>> object_nodes;
-    /// Geometry leaf -> the document address it was built from.
-    std::unordered_map<const vn::graphics::Geometry*, LeafEntry> leaves;
+    /// Geometry leaf -> the document address and owning geometry it was built from.
+    std::unordered_map<const vn::graphics::Geometry*, Leaf> leaves;
     /// Every node whose pose comes from the state, in build order; `reposeScene` re-applies them.
     std::vector<PosableEntry> posables;
     /// How many visuals could not be converted (see the class note); never a reason to abort the walk.

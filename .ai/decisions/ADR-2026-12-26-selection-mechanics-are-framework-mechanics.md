@@ -99,3 +99,9 @@ Choose **E**:
 - Prior boundaries: `.ai/design/graphics-scene.md` 2.6 R1/D2, `.ai/design/graphics-interaction.md` 2.7,
   `.ai/design/brep-display.md` 2.6, `.ai/design/meshstudio.md` 2.12/2.22.
 - Full design: `.ai/design/appfw-selection.md`.
+
+> **Correction (2026-12-30)**: RobotStudio now composes the shared mechanics too: `SceneSelection` owns `Object`
+> (`const SceneObject*`) and `Link` (`LinkAddress`) domains through `SelectionDomainState`, `SelectionSet` and
+> `SelectionChange`, and `SceneRenderView` implements `SelectionDomains`/`SelectionSummary` (`robotstudio.md` 2.9,
+> `F35`). The framework boundary and the single-selection contract of the product's panels are unchanged; only
+> RobotStudio's multi-selection interaction, multi-subject panels and gizmo remain backlog `RS2`.

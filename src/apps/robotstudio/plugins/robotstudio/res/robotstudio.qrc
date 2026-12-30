@@ -22,5 +22,7 @@
         <file alias="link_info.svg">icons/link_info.svg</file>
         <file alias="materials.svg">icons/materials.svg</file>
         <file alias="device_info.svg">icons/device_info.svg</file>
+        <file alias="select_object.svg">icons/select_object.svg</file>
+        <file alias="select_link.svg">icons/select_link.svg</file>
     </qresource>
 </RCC>

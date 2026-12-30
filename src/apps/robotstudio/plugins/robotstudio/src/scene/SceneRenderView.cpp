@@ -3,9 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include <QString>
 #include <QWidget>
 
 #include <QVBoxLayout>
@@ -15,8 +17,12 @@
 #include <vine/Ptr.hpp>
 
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
+#include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/SelectionDomains.hpp>
+#include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 
 #include <vine/graphics/AxesMarker.hpp>
@@ -31,13 +37,34 @@
 #include <vine/graphics/SceneView.hpp>
 #include <vine/graphics/Tool.hpp>
 #include <vine/robotics/workcell/Device.hpp>
+#include <vine/robotics/workcell/Link.hpp>
 #include <vine/robotics/workcell/SceneObject.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
 #include "SceneBuild.hpp"
+#include "SceneSelection.hpp"
 
 namespace robotstudio
 {
+
+namespace
+{
+
+/// Formats a selected count through a singular/plural template carrying `%1`; empty when nothing is selected.
+vn::String selectionCountText(const std::size_t count, const vn::String& singular_template,
+                              const vn::String& plural_template)
+{
+    if (count == 0u) {
+        return {};
+    }
+    const vn::String& pattern = count == 1u ? singular_template : plural_template;
+    const QString     text =
+      QString::fromUtf8(reinterpret_cast<const char*>(pattern.data()), static_cast<int>(pattern.size()))
+        .arg(static_cast<qulonglong>(count));
+    return vn::String::fromUtf8(text.toUtf8().constData());
+}
+
+} // namespace
 
 void RobotPickTool::onActivate(vn::graphics::ToolContext& context)
 {
@@ -69,6 +96,11 @@ void RobotPickTool::onRelease(const vn::windowing::MouseEvent& event)
     on_click_(context_->picker().pick(event.x, event.y));
 }
 
+bool RobotPickTool::onKey(const vn::windowing::KeyEvent& event)
+{
+    return on_key_ && on_key_(event);
+}
+
 void RobotPickTool::onCancel(CancelReason reason)
 {
     (void)reason; // a press changes nothing, so a cancelled gesture has nothing to undo
@@ -78,8 +110,14 @@ SceneRenderView::SceneRenderView(RoboticsDocument& document)
   : DocumentView(document, new QWidget())
   , document_(&document)
   , pick_tool_(std::make_unique<RobotPickTool>(
-      [this](const vn::graphics::RayIntersectionResult& hit) { selectAt(hit); }))
+      [this](const vn::graphics::RayIntersectionResult& hit) { selectAt(hit); },
+      [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
 {
+    for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+        selection_domain_options_.push_back(vn::appfw::gui::SelectionDomainOption{
+          vn::String(spec.id), optionLabelForDomain(spec.domain), vn::appfw::gui::Icon(vn::String(spec.icon)) });
+    }
+
     // The view's own render control fills the view's widget and lives exactly as long as the view.
     control_     = new vn::appfw::gui::RenderControl();
     auto* layout = new QVBoxLayout(impl<QWidget>());
@@ -138,61 +176,265 @@ void SceneRenderView::deactivate()
     }
 }
 
-void SceneRenderView::selectObject(vn::rptr<const vn::robotics::workcell::SceneObject> object)
+void SceneRenderView::selectObject(vn::rptr<const vn::robotics::workcell::SceneObject> object, const SelectionMode mode)
 {
     if (object == nullptr) {
-        clearSelection();
         return;
     }
     const std::size_t index = indexOf(object);
     if (index == kNoObject || build_.object_nodes[index] == nullptr) {
-        clearSelection();
-        return;
+        return; // an object outside the current build is not a selectable key
     }
-    if (selected_ == object && selected_link_ == kNoLink && selected_visual_ == 0) {
-        return;
-    }
-    removeHighlight();
-    selected_        = object;
-    selected_link_   = kNoLink;
-    selected_visual_ = 0;
-    applyHighlight(index);
-    selectionChanged.trigger(*this);
+    applySelectionChange(selection_.selectObject(object, mode));
 }
 
-void SceneRenderView::selectLink(vn::rptr<const vn::robotics::workcell::SceneObject> object, std::uint32_t link)
+void SceneRenderView::selectLink(vn::rptr<const vn::robotics::workcell::SceneObject> object, const std::uint32_t link,
+                                 const SelectionMode mode)
 {
     const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(object);
     const std::size_t index = object != nullptr ? indexOf(object) : kNoObject;
-    if (device == nullptr || index == kNoObject || build_.object_nodes[index] == nullptr
-        || link >= device->links().size()) {
-        clearSelection();
+    if (device == nullptr || index == kNoObject || build_.object_nodes[index] == nullptr) {
         return;
     }
-    if (selected_ == object && selected_link_ == link && selected_visual_ == 0) {
+    const auto links = device->links();
+    if (link >= links.size() || links[link] == nullptr) {
         return;
     }
-    removeHighlight();
-    selected_        = object;
-    selected_link_   = link;
-    selected_visual_ = 0;
-    applyHighlight(index);
-    selectionChanged.trigger(*this);
+    applySelectionChange(selection_.selectLink(LinkAddress{ device, link }, mode));
+}
+
+void SceneRenderView::setActiveDomain(const SelectionDomain domain)
+{
+    applySelectionChange(selection_.setActiveDomain(domain));
 }
 
 void SceneRenderView::clearSelection()
 {
-    if (selected_ == nullptr) {
-        return;
-    }
-    removeHighlight();
-    selected_        = nullptr;
-    selected_link_   = kNoLink;
-    selected_visual_ = 0;
-    selectionChanged.trigger(*this);
+    applySelectionChange(selection_.clearAll());
 }
 
-void SceneRenderView::setObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object, bool visible)
+vn::String SceneRenderView::activeSelectionDomain() const
+{
+    return optionIdForDomain(selection_.activeDomain());
+}
+
+bool SceneRenderView::setActiveSelectionDomain(const vn::String& id)
+{
+    const std::optional<SelectionDomain> domain = domainForOptionId(id);
+    if (!domain.has_value()) {
+        return false;
+    }
+    setActiveDomain(*domain);
+    return true;
+}
+
+vn::String SceneRenderView::selectionSummary() const
+{
+    if (document_ == nullptr) {
+        return {};
+    }
+    switch (selection_.activeDomain()) {
+        case SelectionDomain::Object: {
+            const std::span<const ObjectKey> objects = selection_.selectedObjects();
+            if (objects.empty()) {
+                return {};
+            }
+            if (objects.size() == 1u) {
+                const auto* object = objects.front();
+                if (object == nullptr) {
+                    return {};
+                }
+                const vn::String& name = object->name();
+                return name.empty() ? vn::appfw::translate(u8"robotstudio", u8"(unnamed object)") : name;
+            }
+            return selectionCountText(objects.size(), vn::appfw::translate(u8"robotstudio", u8"%1 object"),
+                                      vn::appfw::translate(u8"robotstudio", u8"%1 objects"));
+        }
+        case SelectionDomain::Link: {
+            const std::span<const LinkAddress> links = selection_.selectedLinks();
+            if (links.empty()) {
+                return {};
+            }
+            if (links.size() == 1u) {
+                const LinkAddress& link = links.front();
+                if (link.device == nullptr) {
+                    return {};
+                }
+                const auto device_links = link.device->links();
+                if (link.index >= device_links.size() || device_links[link.index] == nullptr) {
+                    return {};
+                }
+                const vn::String& name = device_links[link.index]->name();
+                return name.empty() ? vn::appfw::translate(u8"robotstudio", u8"(unnamed link)") : name;
+            }
+            return selectionCountText(links.size(), vn::appfw::translate(u8"robotstudio", u8"%1 link"),
+                                      vn::appfw::translate(u8"robotstudio", u8"%1 links"));
+        }
+    }
+    return {};
+}
+
+void SceneRenderView::applySelectionChange(const SelectionChange& change, const bool render_frame)
+{
+    if (!change.any()) {
+        return;
+    }
+    const bool visual = change.anyDomainChanged();
+    if (visual) {
+        refreshHighlights();
+    }
+    emitSelectionChange(change);
+    if (render_frame && visual && control_ != nullptr) {
+        control_->renderFrame();
+    }
+}
+
+void SceneRenderView::emitSelectionChange(const SelectionChange& change)
+{
+    if (!change.any()) {
+        return;
+    }
+    selectionChanged.trigger(*this);
+    if (change.activeDomainChanged()) {
+        vn::EventArgs args;
+        activeSelectionDomainChanged.trigger(*this, args);
+    }
+    updateSelectionSummary();
+}
+
+void SceneRenderView::updateSelectionSummary()
+{
+    vn::String summary = selectionSummary();
+    if (summary == selection_summary_cache_) {
+        return;
+    }
+    selection_summary_cache_ = std::move(summary);
+    vn::EventArgs args;
+    selectionSummaryChanged.trigger(*this, args);
+}
+
+void SceneRenderView::refreshHighlights()
+{
+    removeHighlight();
+
+    const auto highlight_leaf = [this](const SceneBuild::Leaf& leaf) {
+        if (leaf.geometry == nullptr) {
+            return;
+        }
+        highlighted_.emplace_back(leaf.geometry, leaf.geometry->material());
+        leaf.geometry->setMaterial(ensureHighlightMaterial());
+    };
+
+    for (const ObjectKey object : selection_.selectedObjects()) {
+        const std::size_t index = indexOf(object);
+        if (index == kNoObject || build_.object_nodes[index] == nullptr) {
+            continue;
+        }
+        for (const auto& [geometry, leaf] : build_.leaves) {
+            (void)geometry;
+            if (leaf.address.object == index) {
+                highlight_leaf(leaf);
+            }
+        }
+    }
+
+    for (const LinkAddress& link : selection_.selectedLinks()) {
+        const std::size_t index = indexOf(link.device);
+        if (index == kNoObject || build_.object_nodes[index] == nullptr) {
+            continue;
+        }
+        for (const auto& [geometry, leaf] : build_.leaves) {
+            (void)geometry;
+            if (leaf.address.object == index && leaf.address.link == link.index) {
+                highlight_leaf(leaf);
+            }
+        }
+    }
+}
+
+void SceneRenderView::removeHighlight()
+{
+    // Each leaf gets its OWN material back (not an equal copy): the material is the content's fact, the view only
+    // borrowed it for the highlight. The build owns the geometry until removeHighlight runs before any rebuild.
+    for (auto& [geometry, original] : highlighted_) {
+        if (geometry != nullptr) {
+            geometry->setMaterial(std::move(original));
+        }
+    }
+    highlighted_.clear();
+}
+
+vn::sptr<vn::graphics::Material> SceneRenderView::ensureHighlightMaterial()
+{
+    if (highlight_ == nullptr) {
+        highlight_ = vn::make_shared<vn::graphics::Material>();
+        highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
+        highlight_->setRoughness(0.333f);
+    }
+    return highlight_;
+}
+
+bool SceneRenderView::handleKey(const vn::windowing::KeyEvent& event)
+{
+    if (!event.pressed || event.repeat || event.modifiers != vn::windowing::ModifierKey::None) {
+        return false;
+    }
+    const int option_index = digitOptionIndex(event.code);
+    if (option_index < 0 || static_cast<std::size_t>(option_index) >= selection_domain_options_.size()) {
+        return false;
+    }
+    return setActiveSelectionDomain(selection_domain_options_[static_cast<std::size_t>(option_index)].id);
+}
+
+std::optional<SelectionDomain> SceneRenderView::domainForOptionId(const vn::String& id)
+{
+    if (id.empty()) {
+        return std::nullopt;
+    }
+    for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+        if (id == spec.id) {
+            return spec.domain;
+        }
+    }
+    return std::nullopt;
+}
+
+vn::String SceneRenderView::optionIdForDomain(const SelectionDomain domain)
+{
+    for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+        if (spec.domain == domain) {
+            return vn::String(spec.id);
+        }
+    }
+    return {};
+}
+
+vn::String SceneRenderView::optionLabelForDomain(const SelectionDomain domain)
+{
+    switch (domain) {
+        case SelectionDomain::Object:
+            return vn::appfw::translate(u8"robotstudio", u8"Object");
+        case SelectionDomain::Link:
+            return vn::appfw::translate(u8"robotstudio", u8"Link");
+    }
+    return {};
+}
+
+int SceneRenderView::digitOptionIndex(const vn::windowing::KeyCode code) noexcept
+{
+    const int value = static_cast<int>(code);
+    if (value >= static_cast<int>(vn::windowing::KeyCode::D1) &&
+        value <= static_cast<int>(vn::windowing::KeyCode::D9)) {
+        return value - static_cast<int>(vn::windowing::KeyCode::D1);
+    }
+    if (value >= static_cast<int>(vn::windowing::KeyCode::Numpad1) &&
+        value <= static_cast<int>(vn::windowing::KeyCode::Numpad9)) {
+        return value - static_cast<int>(vn::windowing::KeyCode::Numpad1);
+    }
+    return -1;
+}
+
+void SceneRenderView::setObjectVisible(vn::rptr<const vn::robotics::workcell::SceneObject> object, const bool visible)
 {
     const std::size_t index = indexOf(object);
     if (index == kNoObject || build_.object_nodes[index] == nullptr) {
@@ -228,7 +470,8 @@ bool SceneRenderView::frameObject(vn::rptr<const vn::robotics::workcell::SceneOb
 
 bool SceneRenderView::frameSelection()
 {
-    return selected_ != nullptr && frameObject(selected_);
+    const auto object = selectedObject();
+    return object != nullptr && frameObject(object);
 }
 
 std::size_t SceneRenderView::objectCount() const
@@ -267,7 +510,8 @@ void SceneRenderView::buildScene()
         return;
     }
 
-    // Clicks come back to this view; navigation is untouched (an unclaimed press still reaches the orbit manipulator).
+    // Clicks and product keys come back to this view; navigation is untouched (an unclaimed press still reaches the
+    // orbit manipulator).
     view_->activateTool(pick_tool_.get());
 
     build_ = sceneFromSource(source_);
@@ -308,17 +552,35 @@ void SceneRenderView::buildScene()
         ++it;
     }
 
-    if (selected_ != nullptr) {
-        const std::size_t index = indexOf(selected_);
-        if (index == kNoObject || build_.object_nodes[index] == nullptr) {
-            selected_        = nullptr;
-            selected_link_   = kNoLink;
-            selected_visual_ = 0;
-            selectionChanged.trigger(*this);
-        }
-        else {
-            applyHighlight(index);
-        }
+    // Selection keys name document addresses, so a content rebuild drops what the source no longer draws. The
+    // surviving selection is re-highlighted on the new leaves.
+    const SelectionChange selection_change = selection_.prune(
+      [this](const ObjectKey object) {
+          const std::size_t index = indexOf(object);
+          return index != kNoObject && build_.object_nodes[index] != nullptr;
+      },
+      [this](const LinkAddress& link) {
+          if (link.device == nullptr) {
+              return false;
+          }
+          const std::size_t index = indexOf(link.device);
+          if (index == kNoObject || build_.object_nodes[index] == nullptr) {
+              return false;
+          }
+          const auto* device = dynamic_cast<const vn::robotics::workcell::Device*>(link.device);
+          if (device == nullptr) {
+              return false;
+          }
+          const auto links = device->links();
+          return link.index < links.size() && links[link.index] != nullptr;
+      });
+    refreshHighlights();
+    if (selection_change.any()) {
+        emitSelectionChange(selection_change);
+    }
+    else {
+        // A surviving selection may still have been renamed by the content change; the readout follows its text.
+        updateSelectionSummary();
     }
 }
 
@@ -359,110 +621,29 @@ void SceneRenderView::selectAt(const vn::graphics::RayIntersectionResult& hit)
     }
     if (!hit.hit || hit.geometry == nullptr) {
         clearSelection();
-        control_->renderFrame();
         return;
     }
     const auto found = build_.leaves.find(hit.geometry.get());
     if (found == build_.leaves.end()) {
         clearSelection();
+        return;
     }
-    else {
-        selectLeaf(found->second);
-    }
-    // A control that draws on demand still has to draw this change; the backend re-reads each draw's material every
-    // frame (Material counts its own revisions), so swapping the material needs no other notification.
-    control_->renderFrame();
-}
-
-void SceneRenderView::selectLeaf(const SceneBuild::LeafEntry& entry)
-{
+    const SceneBuild::LeafEntry& entry = found->second.address;
     if (entry.object >= source_.objects.size()) {
         clearSelection();
         return;
     }
-    const vn::robotics::workcell::SceneObject* object = source_.objects[entry.object];
+    const vn::rptr<const vn::robotics::workcell::SceneObject> object = source_.objects[entry.object];
     if (object == nullptr || build_.object_nodes[entry.object] == nullptr) {
         clearSelection();
         return;
     }
-    if (selected_ == object && selected_link_ == entry.link && selected_visual_ == entry.visual) {
-        return;
+    if (selection_.activeDomain() == SelectionDomain::Link && entry.link != kNoLink) {
+        selectLink(object, entry.link);
     }
-    removeHighlight();
-    selected_        = object;
-    selected_link_   = entry.link;
-    selected_visual_ = entry.visual;
-    applyHighlight(entry.object);
-    selectionChanged.trigger(*this);
-}
-
-void SceneRenderView::applyHighlight(std::size_t index)
-{
-    if (index >= build_.object_nodes.size() || build_.object_nodes[index] == nullptr) {
-        return;
+    else {
+        selectObject(object);
     }
-    highlight_ = ensureHighlightMaterial();
-
-    std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
-    collectOwnLeaves(*build_.object_nodes[index], leaves);
-    highlighted_.reserve(leaves.size());
-    for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
-        highlighted_.emplace_back(leaf, leaf->material());
-        leaf->setMaterial(highlight_);
-    }
-}
-
-void SceneRenderView::removeHighlight()
-{
-    // Each leaf gets its OWN material back (not an equal copy): the material is the content's fact, the view only
-    // borrowed it for the highlight.
-    for (auto& [geometry, original] : highlighted_) {
-        if (geometry != nullptr) {
-            geometry->setMaterial(std::move(original));
-        }
-    }
-    highlighted_.clear();
-}
-
-vn::sptr<vn::graphics::Material> SceneRenderView::ensureHighlightMaterial()
-{
-    if (highlight_ == nullptr) {
-        highlight_ = vn::make_shared<vn::graphics::Material>();
-        highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
-        highlight_->setRoughness(0.333f);
-    }
-    return highlight_;
-}
-
-void SceneRenderView::collectOwnLeaves(const vn::graphics::Node& node, std::vector<vn::sptr<vn::graphics::Geometry>>& out) const
-{
-    const auto* group = dynamic_cast<const vn::graphics::Group*>(&node);
-    if (group == nullptr) {
-        return;
-    }
-    for (const auto& child : group->children()) {
-        if (child == nullptr) {
-            continue;
-        }
-        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(child); geometry != nullptr) {
-            out.push_back(geometry);
-        }
-        else if (!isObjectNode(*child)) {
-            // A transform node belongs to THIS object; another object's node stops the walk - that one is a different
-            // thing to select.
-            collectOwnLeaves(*child, out);
-        }
-    }
-}
-
-bool SceneRenderView::isObjectNode(const vn::graphics::Node& node) const
-{
-    for (const auto& object_node : build_.object_nodes) {
-        if (object_node.get() == &node) {
-            return true;
-        }
-    }
-    return false;
 }
 
 std::size_t SceneRenderView::indexOf(vn::rptr<const vn::robotics::workcell::SceneObject> object) const

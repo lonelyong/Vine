@@ -5,7 +5,7 @@
 > edits (links, joints, materials, bodies, identity, scanner optics), teaching, and the close and quit questions. What is
 > true today is `9.1`, the remaining gap is `9.2`, and the ABI rule is `9.3`; how each capability arrived is git's (one
 > commit per batch) and `../memory/robotstudio.md`'s.
-> **Last verified**: 2026-12-24
+> **Last verified**: 2026-12-30
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
 > **Backlog**: `../backlog/robotstudio.md`
@@ -134,11 +134,11 @@ flowchart LR
 - **Why**: a second copy is a second truth that is stale after a save (`G1`), and for a workcell it would be O(objects × geometry). MeshStudio's reload decision reached the same shape for the same reason (`meshstudio-reload.md`, `G10`).
 - **Boundary**: a document opened from a non-file payload (a test fixture, a future in-memory copy) records no valid source, and `reload_document` answers `NotApplicable` for it.
 
-### 2.9 Selection is view state addressed by object identity (G4, G11)
+### 2.9 Selection is view state in two domains over shared mechanics (G1, G4, G11, G13, G14)
 
-- **What**: `SceneRenderView` keeps the selected `rptr<const SceneObject>` (and, when a leaf is picked, the link/visual pair inside it). The pick tool returns the graphics hit; the view translates it through the build's leaf table. A rebuild clears a selection whose object disappeared; `frame_selection` frames it.
-- **Why**: selection is not saved, not dirty and not part of the document, so putting it on the document would make a view concern a content concern (`G4`); and the object pointer is the identity the workcell already has, so no second id space is introduced (`G1`).
-- **Boundary**: the panels read the selection from the view, the view reads nothing from the panels. Multi-selection and gizmo editing are backlog (`RS2`); when that lands, the shared `appfw` selection mechanics (`appfw-selection.md`) provide mode/domain/set/change vocabulary for a pointer-keyed selection set without moving state out of the view.
+- **What**: `SceneSelection` (`scene/SceneSelection.hpp`) is the ONE owner of the view's selection state. It composes `appfw/Selection.hpp`: two dense domains (`Object` for a whole scene object keyed by `const SceneObject*`, `Link` for one link of a device keyed by `LinkAddress{const Device*, index}`), `SelectionDomainLayout` with two exclusive groups, `SelectionDomainState`, `SelectionSet` keys and `SelectionChange<SelectionDomain, 2>`. Every mutation takes `appfw::SelectionMode` (`Replace`/`Add`/`Toggle` clear the other group and make the target domain active; `Remove` is a pure deletion that keeps the active domain and other groups) and returns `SelectionChange`. A content rebuild calls `prune()` with the current build's predicates and reports which set lost keys. `SceneRenderView` owns the state, maps pick hits through the build's leaf table, highlights every selected object's leaves or only a selected link's leaves, and `selectedObject()` / `selectedLink()` are derived singular queries over the sets (the owning device for a link; null/`kNoLink` when several items are selected); the unused visual index is gone. A view method refuses a key outside the current build as a no-op; clearing is explicit.
+- **Why**: selection is not saved, not dirty and not part of the document, so putting it on the document would make a view concern a content concern (`G4`, `G14`); and the object pointer / link address is the identity the workcell already has, so no second id space is introduced (`G1`, `G13`). A whole object and one of its links are two real selectable subjects, so the framework's domain/layout/set algebra applies directly instead of an ad hoc selected/link/visual triple whose combinations could disagree.
+- **Boundary**: the view exposes one ordered option table (`object`, `link`) through `gui::SelectionDomains` (`1`/`2` keyboard shortcuts read it; the shared status presenter shows the right-side mode button) and its active selection through `gui::SelectionSummary` (one name, or a `%1 object(s)` / `%1 link(s)` count template; the presenter shows the left-side readout). The panels read the view's typed API (`selectedObject()`, `selectedLink()`, `selectObject()`, `selectLink()`, `clearSelection()`, `selectionChanged`); the view reads nothing from the panels. Multi-selection INTERACTION (modifier-click, multi-subject panels, gizmo) remains backlog `RS2`: the state, modes and change delta are already shared, so that work changes interaction and panels without replacing the selection model. A click is a plain `Replace`; in `Link` mode a rigid object (no link) selects the object and switches to `Object`, while selecting a device leaf selects its link.
 
 ### 2.10 Panels follow the current document; they own no state (G5, G11)
 
@@ -801,6 +801,7 @@ flowchart LR
 | F32 | A scene object's pose panel | The selected scene object's base frame is stated as six numbers in a chosen reference frame (`2.44`): the kit's `ObjectPose` / `objectPose()` / `setObjectPose()` compose and decompose the one pose convention, `SceneObjectPosePanel` (`robotstudio.dock.pose`) picks the frame through `ReferenceFramePicker` and writes every finished field through `RoboticsDocument::setObjectPose()`, Ok / Reset keep one baseline, and a device document states its own sentence | landed |
 | F33 | Device information panel | The open definition's identity/product/version metadata, its recorded IK solver and its misc key/value parameters are edited in place (`2.45`); every finished field installs one complete definition through `setMetadata` / `setAdditionalParameters`, a scene instance is read-only, and `MotionDevice::init()` applies the recorded solver so an installed definition answers what it records | landed |
 | F34 | Scanner links and their measurement volume | A `scanner` definition builds from the catalogue; the link information panel's `Optics` page states a link's role (`Link` / `Camera` / `Projector`, derived from the part that names its frame) and its pinhole numbers, and the device information page's `Measurement` page states the origin frame and the three view planes (`2.46`) | landed |
+| F35 | Unified view selection and status abilities | `SceneSelection` composes framework selection mechanics over `Object` and `Link` domains; `SceneRenderView` implements `SelectionDomains` (`object`/`link` options and keys `1`/`2`) and `SelectionSummary`, highlights whole objects or one link's leaves, and prunes stale keys on rebuild (`2.9`) | landed |
 
 ### 3.2 F1 One executable and the standard boot
 
@@ -846,7 +847,7 @@ flowchart LR
 
 ### 3.6 F5 Scene object tree panel
 
-- **Behaviour**: dock id `robotstudio.dock.structure`, titled `Scene Object Tree`, two columns (name, kind). THE TREE IS A SCENE'S: its root row is the workcell's world frame (named by the frame itself, kind `World`), a top-level object hangs under the world row, every other object under the object that owns the frame it is mounted on, and a device row expands to its link/joint chain - the base link first, then each joint and the link it carries - so a joint is shown where it sits between two links. A device document owns no workcell and therefore no object tree: the panel shows the sentence that the tree belongs to a scene instead of listing the definition the link list already shows. Only object rows carry a check box, because visibility is a `SceneObject` decision and neither the world frame nor a link is one; a row click asks the view to select the object the row belongs to (a joint row selects its device, the world row selects nothing). Rows are rebuilt on a content change; a selection change only moves the marker (`C17`).
+- **Behaviour**: dock id `robotstudio.dock.structure`, titled `Scene Object Tree`, two columns (name, kind). THE TREE IS A SCENE'S: its root row is the workcell's world frame (named by the frame itself, kind `World`), a top-level object hangs under the world row, every other object under the object that owns the frame it is mounted on, and a device row expands to its link/joint chain - the base link first, then each joint and the link it carries - so a joint is shown where it sits between two links. A device document owns no workcell and therefore no object tree: the panel shows the sentence that the tree belongs to a scene instead of listing the definition the link list already shows. Only object rows carry a check box, because visibility is a `SceneObject` decision and neither the world frame nor a link is one; a link row asks the view to select its link (`selectLink`), an object or joint row selects the whole object (`selectObject`), and the world row selects nothing. Rows are rebuilt on a content change; a selection change only moves the marker (`C17`).
 - **Constraints**: `C8`, `C13`, `C17`.
 - **Requirements**: `R7`.
 - **Acceptance**: `T9`.
@@ -1154,6 +1155,14 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 - **Acceptance**: `T63`.
 - **Caveats**: `N25`, `P19`.
 
+### 3.36 F35 Unified view selection and status abilities
+
+- **Behaviour**: `SceneSelection` owns the two selection domains (`Object`, `Link`) and their sets; `SceneRenderView` delegates every selection change to it and maps the returned `SelectionChange` to highlight, `selectionChanged`, the ability event and the summary. The view offers `object` (`Object`) and `link` (`Link`) through `gui::SelectionDomains` (ordered table, picker icons, active id, setter refusal rule, keys `1`/`2`) and reports the active name or a `%1 object(s)` / `%1 link(s)` count through `gui::SelectionSummary`. The pick tool resolves a hit to a whole object in `Object` mode and to a link in `Link` mode (a rigid object falls back to its object and switches the domain). A link selection highlights only that link's leaves; an object selection highlights every leaf of the object. A rebuild prunes keys the new build no longer holds; a stale view call is a no-op.
+- **Constraints**: `C7`, `C13`.
+- **Requirements**: `R6`, `R36`, `R37`.
+- **Acceptance**: `T64`.
+- **Caveats**: `N26`.
+
 ## 4. Public Interface
 
 ### 4.1 The existing surface the product builds on
@@ -1214,10 +1223,11 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | `DeviceDocument` | type `device`; one `Device` + `State` + `changed` | plugin-private (`DeviceDocument.hpp`) |
 | `WorkcellDocument` | type `scene`; one `Workcell` + `State` + `changed` | plugin-private (`WorkcellDocument.hpp`) |
 | `SceneSource` | root frame + borrowed objects + `State`, what the view reads | plugin-private (`SceneSource.hpp`) |
+| `SceneSelection` / `SelectionDomain` / `LinkAddress` | the view's headless selection state: `Object`/`Link` exclusive domains over framework `SelectionMode`/`SelectionSet`/`SelectionChange`, with `prune()` for rebuilds | plugin-private (`SceneSelection.hpp`) |
 | `RoboticsDocument` | the family both types derive: identity, type id, `State`, the one `content`/`reload` contract, the `sceneSource()` both answer, the one pose write with its `JointWrite` flavour (`Preview` poses the state, `Commit` is the gesture's end) and its `poseChanged`, and the one scene-object placement (`setObjectPose()`, refused by default for a device definition) | plugin-private (`RoboticsDocument.hpp`) |
 | `SceneBuild` | `SceneSource` -> node tree + object/leaf address tables + the posed nodes (`sceneFromSource`) | plugin-private (`SceneBuild.hpp`) |
 | `reposeScene` | re-applies the recorded poses from one state: the whole cost of a joint change | plugin-private (`SceneBuild.hpp`) |
-| `SceneRenderView` | the one view, registered for both type ids; `objectBounds` answers the box it would frame | plugin-private (`SceneRenderView.hpp`) |
+| `SceneRenderView` | the one view, registered for both type ids; `SceneSelection` state, `SelectionDomains`/`SelectionSummary` abilities, `objectBounds` answers the box it would frame | plugin-private (`SceneRenderView.hpp`) |
 | `PanelBase` | follow the current document and its view; `rebuild()` vs `onViewStateChanged()` | plugin-private (`PanelBase.hpp`) |
 | `SceneObjectTreePanel` / `SceneObjectInfoPanel` / `SceneObjectPosePanel` / `TeachingPanel` / `LinkListPanel` / `LinkInfoPanel` / `MaterialListPanel` / `DeviceInfoPanel` | the eight docks (`robotstudio.dock.structure` / `.properties` / `.pose` / `.teaching` / `.links` / `.link_info` / `.materials` / `.info`); the class names the facts it shows, the dock keeps the user-visible word | plugin-private (`SceneObjectTreePanel.hpp`, ...) |
 | `LinkInfoPanel`'s Visual tab | the shown link's visuals (index, shape, material) and the combo that assigns one library entry; read-only for a scene instance | plugin-private (`LinkInfoPanel.hpp`) |
@@ -1266,7 +1276,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C10 | The document family overrides no close rule: a dirty document is refused by `Document::canClose()` (the base rule), and the product's close question (`F28`) turns that refusal into save / discard / cancel. A robot document can always be written - the source it came from, or a save-as in the format its type states - so no dirty state is trapped in an unclosable document; undo is absent and is stated as absent. |
 | C11 | `DocumentManager::save()` writes only through the source the manager recorded and the format it names; a failed save keeps the document dirty. |
 | C12 | Scene edits are kit compositions over `Workcell`; a command or panel never re-implements a name check, a cycle check or a mount rule. |
-| C13 | Selection is view state (an object pointer plus an optional link/visual pair); it is never stored on a document, never saved and never dirties. |
+| C13 | Selection is view state in `SceneSelection` (an `Object` set over `const SceneObject*` and a `Link` set over `LinkAddress`, mutually exclusive through the shared domain layout; no visual key); it uses `appfw/Selection.hpp` mechanics, is never stored on a document, never saved and never dirties. |
 | C14 | Every product-owned contribution id carries `robotstudio` (`robotstudio.tab.*`, `robotstudio.dock.*`, Backstage provider `robotstudio`, icon prefix `/robotstudio/icons`); a command name stays unprefixed. |
 | C15 | The view and the builder own no document and no robotics object; every pointer they keep is borrowed for as long as the current document lives, and a rebuild drops all of them. |
 | C16 | A test links `robotstudio::Kit` or compiles the plugin sources; it never re-implements a kit rule and never asserts a copy of a build constant. |
@@ -1304,7 +1314,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R3 | Opening a package, editing it and saving it produces a file that loads back to the same object names, frame poses and joint values. |
 | R4 | `reload_document` reads the recorded source, replaces the content in the same document, clears dirty and broadcasts once; a failed read leaves the document untouched. |
 | R5 | The view draws both documents and shows a device's links posed by the current joint state. |
-| R6 | A pick selects the object whose visual was hit and no overlay steals the hit; `frame_selection` frames it. |
+| R6 | A pick selects the hit's whole object in `Object` mode and its link in `Link` mode (a rigid object falls back to its object and switches the domain); no overlay steals the hit, a link selection highlights only that link's leaves, and `frame_selection` frames the selected object. |
 | R7 | The scene object tree and properties panels follow `currentChanged` and the document's `changed`, and show the selected row; the tree roots a scene at its world row (a device document states that it has no object tree). |
 | R8 | The teaching panel writes a scene's state; each row states the joint's own range in the product's unit, an entry reaches a value the slider's step cannot, a drag poses the picture live and one gesture is one content change, a refused write is reported and the rows follow the document, and a device document - or a scene with no movable joint - shows its own sentence (2.29, 2.30, 2.31). |
 | R9 | Every command is reachable from its declared surface, and each command that needs a document or a view answers `NotApplicable` without one; a refusal the MOMENT can remove is stated where the entry is (disabled, sentence in the tooltip), a refusal about WHICH document is open may leave the surface under the `Hide` policy (2.41), and the palette always lists the command with its refusal. |
@@ -1334,6 +1344,8 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | R33 | The Pose panel states the selected scene object's base frame in the picked reference frame, writes each finished field as one content change through `RoboticsDocument::setObjectPose()`, restates without writing when the reference changes, returns to the recorded baseline with Reset and records a new one with Ok, and states a sentence with disabled fields for a device document or no selection (`2.44`, `F32`). |
 | R34 | The device information page states the open definition's metadata, its recorded solver and its misc parameters; a finished field or a changed cell installs one definition through the document verb and dirties the document once, an edit stating the current value changes nothing, an untouched field survives the edit, a duplicate parameter key is refused and the table restated, and a scene instance's fields, table and buttons change nothing (`2.45`, `F33`). |
 | R35 | A `scanner` definition starts as one base link; a link takes the `Camera` or `Projector` role (or loses it) through the Optics page and the link list states it; a switch to the other kind keeps the part's numbers and clearing drops them with the part; a finished pinhole field writes the resolution, both clip planes and the design intrinsics with the calibration following them; the Measurement page writes one origin frame and three view planes; every refused edit reports the kit's sentence and changes nothing, and a definition that is not a scanner offers neither page (`2.46`, `F34`). |
+| R36 | The view exposes selector domains `object`/`link` through one ordered table with icons and keys `1`/`2`; the active domain switches through the shared exclusivity rule, a link selection clears the object set and highlights only that link's leaves, an object selection covers its leaves, a rebuild prunes stale keys, and the selection summary reports the active name or a translated count (`2.9`, `F35`). |
+| R37 | A selectable link is addressed by its device and current link index; a rebuild prunes a key the new definition no longer holds, and a stale view selection call is a no-op rather than a silent clear (`2.9`, `N26`). |
 
 ### 5.3 Invariants
 
@@ -1364,6 +1376,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | N23 | A placement is stated in a frame but stored in another: the object's fixed transform is written in its PARENT frame, so the numbers a surface shows change with the chosen reference while the document changes only when the object actually moves (`2.44`). |
 | N24 | The device information page shows the DEFINITION's own values, not the scene object's: `metadata.name` is the device's own name, while the instance name a workcell assigns may differ (a mounted package keeps its own). A scene instance states the same metadata read-only, because a workcell object has no definition to install (`2.45`). |
 | N25 | A scanner part identifies its frame by NAME: the definition stores `frame_name`, and `Scanner::init()` rebinds `frame` from it, so the pages refuse a joint that has no name instead of storing a part that cannot bind. The pages state DESIGN intrinsics and set the calibration equal to them: a package written by a tool that keeps a separate calibration loses that difference when this editor writes the part (`2.46`). |
+| N26 | A link selection is addressed by `(device identity, link index)` and is valid only against the definition it was made in: a rebuild prunes an address whose device/index the new definition lacks, and a view call for a stale key is a no-op. A rigid object has no link, so `Link` mode on it falls back to the whole object and switches the domain (`2.9`). |
 
 ## 6. Caveats and Traps
 
@@ -1580,6 +1593,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T61 | `setMetadata` stores every field (timestamps included), an identical value answers `changed == false`, `setAdditionalParameters` stores the map and refuses an empty key without changing anything, and `MotionDevice::init()` applies the recorded solver: a Pieper chain installs as Pieper, a chain the analytic solver cannot use falls back to the iterative one | kit suite `AMetadataEditStoresEveryFieldAndDetectsANoOp`, `ARecordedIkSolverIsAppliedWhenADefinitionIsInstalled`, `AdditionalParametersAreWrittenAsOneMapAndAnEmptyKeyIsRefused` |
 | T62 | The device information page edits a definition through the document verb (one content change per field, the document dirty, an untouched field preserved), applies the solver choice to the installed kinematics, writes and restates the parameter table with a duplicate key refused, and changes nothing for a scene instance | GUI suite `TheDeviceInformationPanelEditsTheDefinitionThroughTheDocument`, `TheDeviceInformationPanelIsReadOnlyForASceneInstance` |
 | T63 | A scanner starts from the catalogue as one base link with no part; a link takes `Camera` and then `Projector` (the other part is cleared and the numbers the frame stated are kept), clearing removes the part and its numbers, the base link and an unknown link are refused, the pinhole spec round-trips and answers `changed == false` unchanged with the calibration following the design, the measurement volume stores one named origin frame and three planes (an unknown frame refused), and a device that is not a scanner refuses every scanner verb | kit suite `AScannerStartsFromTheCatalogueWithAnEmptyRig`, `AScannerLinkTakesOneOpticalRoleAndTheBaseTakesNone`, `APinholeSpecIsOneValueAndANoOpStaysUnchanged`, `ARoleSwitchKeepsTheNumbersTheFrameAlreadyStated`, `OneReadStatesARoleAndTheNumbersItSeesWith` (the combined read agrees with both single-fact reads, and states nothing for the base link, an unknown link and a non-scanner), `AScannerMeasurementVolumeIsOneValueWithANamedOriginFrame`, `AScannerPackageRoundTripsItsRig` (a saved package reads back its role, numbers and volume, with every part bound to its frame); GUI suite `TheOpticsPageGivesAScannerLinkACameraRoleAndItsNumbers`, `TheOpticsPageIsNotOfferedForADeviceThatIsNotAScanner`, `TheDeviceInformationPanelWritesAScannersMeasurementVolume` |
+| T64 | `SceneSelection` keeps the `Object`/`Link` domains exclusive, applies every `SelectionMode` including pure `Remove`, enumerates keys deterministically and prunes stale keys; the view offers the `object`/`link` table and active-domain event, reads keys `1`/`2` from that table, mirrors a name or count summary, and highlights only the selected link's leaves while a whole-object selection covers the device | GUI suite `SceneSelectionTest.ObjectAndLinkDomainsAreExclusiveAndApplyModes`, `SceneSelectionTest.PruneDropsOnlyKeysTheRebuildNoLongerHolds`, `RobotStudioTest.TheViewOffersObjectAndLinkDomainsAndMirrorsTheSelectionInItsAbilities`, `RobotStudioTest.LinkSelectionHighlightsOnlyThatLinksLeaves` |
 
 ## 9. Status and Evolution
 
@@ -1593,6 +1607,7 @@ page's, so this section states only what is true now.
 |---|---|---|
 | Boot and documents | `RobotStudio` boots through `src/apps/common` with splash and `Render`; `device` and `scene` register with four openers, a create factory each, and one save/reload contract (`2.27`) | `T1`-`T4`, `T28`-`T31` |
 | View | one `SceneRenderView` for both type ids: a pose change re-poses the nodes the build kept, a content change rebuilds (`2.5`, `2.11`) | `T7`, `T8`, `T44`, `T53` |
+| Selection | `SceneSelection` shares `appfw` modes/sets/change over `Object` and `Link` domains; the view implements `SelectionDomains` and `SelectionSummary`, so the shell status bar shows the mode button and selection readout (`2.9`, `F35`) | `T64` |
 | Panels | eight docks - the object tree and the link list on the left, six fact or edit surfaces on the right - hidden at start and toggled by subject on the product's View page (`2.26`, `2.39`) | `T9`, `T33`, `T48` |
 | Surfaces | the Edit tab (`Document` / `Link` / `Object`), the Backstage (New / Open / Save), and every other verb on its subject's surface (`2.32`, `2.40`, `2.41`) | `T11`, `T39`, `T49`, `T50` |
 | Definition edits | link add / rename / remove / re-parent, one joint's axis, limits and pose, the material library, a visual's material, body geometries (added, removed and rewritten in place), identity and misc parameters, scanner optics - each a complete new definition through one install path (`2.16`, `2.46`) | `T13`-`T27`, `T41`-`T46`, `T61`-`T63` |
@@ -1792,6 +1807,12 @@ deviated from on purpose (`D1`, `2.1`).
   and its type) is the open flow, and the save verbs
   and the close question call `DocumentManager::canSave()` / `save()` / `saveAs()`.
 
+- Selection unification (2026-12-30): `SceneSelection` replaces the view's loose object/link/visual fields with the
+  framework's `SelectionMode`/`SelectionSet`/`SelectionChange` over `Object`/`Link` domains, and `SceneRenderView`
+  implements the existing `SelectionDomains`/`SelectionSummary` abilities (`F35`). It is plugin-private and adds no
+  cross-plugin interface or command, so no plugin ABI, kit ABI, saved package or command parameter changes; the
+  status bar now shows RobotStudio's own mode button and summary through the shared presenter.
+
 ## 10. References
 
 ### 10.1 Code
@@ -1805,7 +1826,7 @@ deviated from on purpose (`D1`, `2.1`).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/DeviceEdit.hpp` — `LinkSpec`, `addLink`, `DefinitionEditResult`: the builder's one edit (2.16).
 - `src/apps/robotstudio/kit/sdk/robotstudio/kit/Chain.hpp` — `ChainLink`, `deviceChain()`, `carrierJoint()`: the chain as the builder's surfaces show it, walked once (2.25).
 - `src/apps/robotstudio/plugins/robotstudio/src/documents/` (`RoboticsDocument`, `DeviceDocument`, `WorkcellDocument`,
-  `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`, `CloseQuestion`), `scene/` (`SceneBuild`, `SceneRenderView`),
+  `RoboticsDocumentTypes`, `DocumentPayloads`, `DocumentOpeners`, `CloseQuestion`), `scene/` (`SceneBuild`, `SceneSelection`, `SceneRenderView`),
   `panels/` (`PanelBase`, `FactRow`, `ProductText`, `JointUnits`, `PanelIcons`, `JointSlider`, `WheelGuard`,
   `PlacementEdit`, `ReferenceFrames`, `SceneObjectTreePanel`, `SceneObjectInfoPanel`, `SceneObjectPosePanel`,
   `TeachingPanel`, `LinkListPanel`, `LinkInfoPanel`, `MaterialListPanel`, `DeviceInfoPanel`, `LinkInfoOpticsPage`), `forms/` (`ProductInputForm`), `ribbon/`
@@ -1826,6 +1847,7 @@ deviated from on purpose (`D1`, `2.1`).
 - `robotics-proximity-design.md` 2.1–2.2 — why collision is not in this round.
 - `appfw-document-model.md`, `appfw-command-arguments.md`, `appfw-backstage.md`, `appfw-ribbon.md` — the framework surfaces the product uses.
 - `../decisions/ADR-2026-12-06-robotstudio-is-one-front-end-and-two-documents.md` — the decision this page implements.
+- `../decisions/ADR-2026-12-26-selection-mechanics-are-framework-mechanics.md`, `../decisions/ADR-2026-12-27-selection-domain-is-a-view-ability.md` — the shared selection mechanics and view abilities this product now composes (`2.9`).
 
 ### 10.3 External Sources
 

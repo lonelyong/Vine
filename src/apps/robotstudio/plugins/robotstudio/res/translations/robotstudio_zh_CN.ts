@@ -240,6 +240,18 @@
         <translation>对象</translation>
     </message>
     <message>
+        <source>%1 object</source>
+        <translation>%1 个对象</translation>
+    </message>
+    <message>
+        <source>%1 objects</source>
+        <translation>%1 个对象</translation>
+    </message>
+    <message>
+        <source>(unnamed object)</source>
+        <translation>（未命名对象）</translation>
+    </message>
+    <message>
         <source>Import device</source>
         <translation>导入设备</translation>
     </message>
@@ -318,6 +330,18 @@
     <message>
         <source>Link</source>
         <translation>连杆</translation>
+    </message>
+    <message>
+        <source>%1 link</source>
+        <translation>%1 个连杆</translation>
+    </message>
+    <message>
+        <source>%1 links</source>
+        <translation>%1 个连杆</translation>
+    </message>
+    <message>
+        <source>(unnamed link)</source>
+        <translation>（未命名连杆）</translation>
     </message>
     <message>
         <source>Links</source>

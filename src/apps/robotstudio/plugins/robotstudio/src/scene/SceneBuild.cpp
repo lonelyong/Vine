@@ -114,10 +114,13 @@ std::size_t addVisuals(vn::graphics::Group& parent, const vn::robotics::workcell
         node->setTransform(visual.tf());
         node->addChild(geometry);
 
-        build.leaves.emplace(geometry.get(), SceneBuild::LeafEntry{
-                                                  .object = object_index,
-                                                  .link   = link_index,
-                                                  .visual = static_cast<std::uint32_t>(visual_index),
+        build.leaves.emplace(geometry.get(), SceneBuild::Leaf{
+                                                  .geometry = geometry.get(),
+                                                  .address  = SceneBuild::LeafEntry{
+                                                    .object = object_index,
+                                                    .link   = link_index,
+                                                    .visual = static_cast<std::uint32_t>(visual_index),
+                                                  },
                                                 });
         parent.addChild(node);
         ++added;
