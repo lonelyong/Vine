@@ -264,6 +264,10 @@
         <translation>导出全部实例、可见实例或当前选择</translation>
     </message>
     <message>
+        <source>Use one material for the whole model or one material per part</source>
+        <translation>整体使用一个材质，或按部分分别使用材质</translation>
+    </message>
+    <message>
         <source>Export the current B-rep document as a mesh file</source>
         <translation>将当前 B-Rep 文档导出为网格文件</translation>
     </message>
@@ -282,6 +286,10 @@
     <message>
         <source>Unknown export scope</source>
         <translation>未知的导出范围</translation>
+    </message>
+    <message>
+        <source>Unknown export material mode</source>
+        <translation>未知的导出材质模式</translation>
     </message>
     <message>
         <source>Unknown output format</source>

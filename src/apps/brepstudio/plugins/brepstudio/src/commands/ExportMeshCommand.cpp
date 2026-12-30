@@ -97,6 +97,14 @@ std::vector<vn::appfw::CommandParameterSet> ExportMeshCommand::parameterSets() c
         scope.description   = vn::appfw::translate("brepstudio", "Export all occurrences, visible occurrences or the current selection");
         set.parameters.push_back(std::move(scope));
 
+        CommandParameter materials;
+        materials.name          = u8"materials";
+        materials.kind          = CommandParameterKind::Choice;
+        materials.choices       = { u8"single", u8"per_part" };
+        materials.default_value = CommandValue(u8"single");
+        materials.description   = vn::appfw::translate("brepstudio", "Use one material for the whole model or one material per part");
+        set.parameters.push_back(std::move(materials));
+
         sets.push_back(std::move(set));
     }
     return sets;
@@ -151,6 +159,18 @@ vn::async::Task<vn::appfw::CommandResult> ExportMeshCommand::execute(vn::appfw::
     else {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
                                            vn::appfw::translate("brepstudio", "Unknown export scope"));
+    }
+
+    const vn::String materials = args.value<vn::String>(u8"materials").value_or(vn::String(u8"single"));
+    if (materials.as_std_u8str() == u8"single") {
+        options.material_mode = kit::MeshExportMaterialMode::Single;
+    }
+    else if (materials.as_std_u8str() == u8"per_part") {
+        options.material_mode = kit::MeshExportMaterialMode::PerPart;
+    }
+    else {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("brepstudio", "Unknown export material mode"));
     }
 
     if (options.scope == kit::MeshExportScope::Visible) {

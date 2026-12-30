@@ -72,6 +72,29 @@ if(NOT obj_content MATCHES "v " OR NOT obj_content MATCHES "f ")
     message(FATAL_ERROR "the explicit-format output is not OBJ text")
 endif()
 
+# Per-part materials reach the OBJ/MTL pair through the CLI's --materials choice.
+set(OUT_OBJ_PARTS "${OUT_OBJ}.parts.obj")
+set(OUT_MTL_PARTS "${OUT_OBJ}.parts.mtl")
+execute_process(
+    COMMAND "${CLI}" convert "${IN_STEP}" "${OUT_OBJ_PARTS}" --format obj --materials per_part
+    RESULT_VARIABLE parts_result
+    OUTPUT_VARIABLE parts_output
+    ERROR_VARIABLE parts_error)
+if(NOT parts_result EQUAL 0)
+    message(FATAL_ERROR "brepstudio-cli convert --materials per_part failed (${parts_result}): ${parts_output}${parts_error}")
+endif()
+if(NOT EXISTS "${OUT_OBJ_PARTS}" OR NOT EXISTS "${OUT_MTL_PARTS}")
+    message(FATAL_ERROR "per-part OBJ conversion wrote no OBJ/MTL pair")
+endif()
+file(READ "${OUT_OBJ_PARTS}" parts_obj_content)
+file(READ "${OUT_MTL_PARTS}" parts_mtl_content)
+if(NOT parts_obj_content MATCHES "usemtl part_1_" OR parts_obj_content MATCHES "usemtl \\$Material_0")
+    message(FATAL_ERROR "per-part OBJ did not bind the derived part material: ${parts_obj_content}")
+endif()
+if(NOT parts_mtl_content MATCHES "newmtl part_1_")
+    message(FATAL_ERROR "per-part MTL did not define the derived part material: ${parts_mtl_content}")
+endif()
+
 # --encoding text on a format with no text variant is refused before any work, writes nothing and exits 2.
 execute_process(
     COMMAND "${CLI}" convert "${IN_STEP}" "${REFUSED_TEXT}" --format obj --encoding text

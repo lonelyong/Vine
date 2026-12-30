@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <filesystem>
 
+#include <brepstudio/kit/Export.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/brep/Assembly.hpp>
@@ -78,6 +79,7 @@ struct BREPSTUDIO_KIT_API BrepFileReadResult {
  * - `format` names the target mesh format. `MeshFormat::Unknown` lets the output file extension choose (`resolveMeshFormat()`
  *   is the one implementation of that rule).
  * - `text` selects the text variant for a format that offers both; a format without one has a single encoding.
+ * - `material_mode` selects one default material or one derived material per exported part (`MeshExportMaterialMode`).
  */
 struct BREPSTUDIO_KIT_API ConvertOptions {
     /// Input B-rep file; its extension selects the reader.
@@ -91,6 +93,9 @@ struct BREPSTUDIO_KIT_API ConvertOptions {
 
     /// Whether to use a format's text variant.
     bool text{ false };
+
+    /// Whether the mesh uses one material or one derived material per exported part.
+    MeshExportMaterialMode material_mode{ MeshExportMaterialMode::Single };
 };
 
 /**
@@ -143,7 +148,7 @@ struct BREPSTUDIO_KIT_API ConvertResult {
  * - Missing paths, an unresolved format, a read failure or a write failure answer `ok == false` with the reason and
  *   leave no partial value in the result.
  *
- * @param options  Input, output, format, encoding.
+ * @param options  Input, output, format, encoding, material mode.
  * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return Success with written counts, or a refusal with a reason.
  */

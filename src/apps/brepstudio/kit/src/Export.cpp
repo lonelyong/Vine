@@ -1,17 +1,22 @@
 #include <brepstudio/kit/Export.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include <vine/Colorf.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshExporter.hpp>
+#include <vine/models/ColorMaterial.hpp>
 #include <vine/models/ModelSubset.hpp>
 #include <vine/models/Shape.hpp>
 
@@ -20,6 +25,109 @@ namespace brepstudio::kit
 
 namespace
 {
+
+/// Linear RGBA colors cycled across exported part nodes in `MeshExportMaterialMode::PerPart`.
+constexpr std::array<vn::Colorf, 8> kPartMaterialPalette = {
+    vn::Colorf(0.72f, 0.23f, 0.18f, 1.0f), // red
+    vn::Colorf(0.18f, 0.42f, 0.72f, 1.0f), // blue
+    vn::Colorf(0.20f, 0.56f, 0.25f, 1.0f), // green
+    vn::Colorf(0.72f, 0.46f, 0.12f, 1.0f), // amber
+    vn::Colorf(0.45f, 0.25f, 0.68f, 1.0f), // violet
+    vn::Colorf(0.12f, 0.52f, 0.54f, 1.0f), // teal
+    vn::Colorf(0.68f, 0.28f, 0.47f, 1.0f), // rose
+    vn::Colorf(0.42f, 0.43f, 0.18f, 1.0f), // olive
+};
+
+/**
+ * @brief Builds the unique, format-safe material name for one exported part node.
+ *
+ * @details
+ * - The ordinal makes the name unique even when two nodes share a name or have an empty name; the sanitized node
+ *   name keeps it readable. Only ASCII letters, digits, '.', '-' and '_' survive, other bytes become '_'; the label
+ *   is trimmed and capped so a very long node name cannot dominate the file.
+ *
+ * @param ordinal   One-based material ordinal in the derived model's node/mesh order.
+ * @param node_name Source node name (UTF-8); may be empty.
+ * @return The material name, for example `part_1_first` or `part_2`.
+ */
+std::string partMaterialName(const std::size_t ordinal, const vn::String& node_name)
+{
+    const std::string_view node_text = node_name.std_str_view();
+    std::string            label;
+    label.reserve(node_text.size());
+    for (const char character : node_text) {
+        const unsigned char byte = static_cast<unsigned char>(character);
+        const bool          safe = (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                          (byte >= '0' && byte <= '9') || byte == '.' || byte == '-' || byte == '_';
+        label.push_back(safe ? character : '_');
+    }
+    const std::size_t first = label.find_first_not_of('_');
+    if (first == std::string::npos) {
+        label.clear();
+    }
+    else if (first > 0u) {
+        label.erase(0u, first);
+    }
+    while (!label.empty() && label.back() == '_') {
+        label.pop_back();
+    }
+    if (label.size() > 48u) {
+        label.resize(48u);
+        while (!label.empty() && label.back() == '_') {
+            label.pop_back();
+        }
+    }
+
+    std::string name = "part_" + std::to_string(ordinal);
+    if (!label.empty()) {
+        name += '_';
+        name += label;
+    }
+    return name;
+}
+
+/**
+ * @brief Replaces every face-bearing node's entry materials with one derived material per node.
+ *
+ * @details
+ * - Node/material order is the derived model's node order, so names and palette colors are deterministic for one
+ *   export. Each node's entries share one new `ColorMaterial`; entries are copied so two nodes that shared a source
+ *   entry get distinct materials while still sharing the source mesh pointer. Nodes without meshes (root/assembly
+ *   nodes) consume no material.
+ *
+ * @param model Derived export model to decorate in place.
+ */
+void applyPartMaterials(vn::models::Model& model)
+{
+    const std::vector<vn::models::Model::Entry> source_entries = model.meshes();
+    std::vector<vn::models::Model::Node>        nodes          = model.nodes();
+    std::vector<vn::models::Model::Entry>       entries;
+    entries.reserve(source_entries.size());
+
+    std::size_t ordinal = 0u;
+    for (vn::models::Model::Node& node : nodes) {
+        if (node.meshes.empty()) {
+            continue;
+        }
+        ++ordinal;
+        auto material = vn::make_shared<vn::models::ColorMaterial>(
+          kPartMaterialPalette[(ordinal - 1u) % kPartMaterialPalette.size()]);
+        material->setName(vn::String::fromUtf8(partMaterialName(ordinal, node.name)));
+
+        std::vector<std::uint32_t> node_meshes;
+        node_meshes.reserve(node.meshes.size());
+        for (const std::uint32_t entry_index : node.meshes) {
+            vn::models::Model::Entry entry = source_entries[entry_index];
+            entry.material                 = material;
+            node_meshes.push_back(static_cast<std::uint32_t>(entries.size()));
+            entries.push_back(std::move(entry));
+        }
+        node.meshes = std::move(node_meshes);
+    }
+
+    model.setNodes(std::move(nodes));
+    model.setMeshes(std::move(entries));
+}
 
 /**
  * @brief Reports whether one model entry carries triangles a mesh export can write.
@@ -303,6 +411,9 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
     if (!built.has_value()) {
         result.reason = vn::String::fromUtf8("the selection contains no mesh geometry");
         return result;
+    }
+    if (options.material_mode == MeshExportMaterialMode::PerPart) {
+        applyPartMaterials(*built);
     }
 
     std::size_t triangles = 0u;

@@ -38,6 +38,24 @@ enum class MeshExportScope : std::uint8_t
 };
 
 /**
+ * @brief How a derived mesh export assigns materials to its parts.
+ *
+ * @details
+ * - `Single` keeps the source entry materials: BrepStudio's projected entries carry none, so the whole export uses
+ *   the writer's default material and no structure-derived materials are added.
+ * - `PerPart` gives each exported part-occurrence node its own derived material, shared by all of that node's face
+ *   entries. Every part occurrence gets a distinct, deterministic material name
+ *   (`part_<ordinal>[_<sanitized node name>]`) and a palette color, so a flat format such as OBJ exposes one
+ *   `usemtl` group per part. Shared part definitions still share the underlying mesh data; only the export-derived
+ *   entries/materials differ. It is a flat grouping label and adds no hierarchy or transform to the format.
+ */
+enum class MeshExportMaterialMode : std::uint8_t
+{
+    Single  = 0,
+    PerPart = 1,
+};
+
+/**
  * @brief Explicit selection and visibility facts for one mesh export.
  *
  * @details
@@ -67,6 +85,9 @@ struct MeshExportOptions {
     /// Which occurrences/elements the export includes.
     MeshExportScope scope{ MeshExportScope::All };
 
+    /// How face entries receive materials: unchanged/default appearance or one derived material per part node.
+    MeshExportMaterialMode material_mode{ MeshExportMaterialMode::Single };
+
     /// Explicit selection and visibility facts; read according to @ref scope.
     MeshExportSelection selection;
 };
@@ -76,7 +97,8 @@ struct MeshExportOptions {
  *
  * @details
  * - On success `model` is a derived generic model holding only the selected/visible occurrences and face triangles;
- *   it shares unchanged source meshes/materials and never mutates the document or its display projection.
+ *   it never mutates the document or its display projection. `Single` shares unchanged source meshes/materials;
+ *   `PerPart` shares the source meshes but derives one material and one entry per part-node face reference.
  * - On refusal `model` is null and `reason` states why (English diagnostic text).
  */
 struct MeshExportModelResult {
@@ -125,12 +147,16 @@ struct MeshExportResult {
  *   its whole subtree, a selected body includes only that body's face entries, and a selected face includes only its
  *   tessellated triangle span. Per-occurrence face selections of a shared part definition produce distinct derived
  *   entries when their triangle sets differ, so two placements never leak one another's selected faces.
- * - The derived model preserves node names, local transforms, entry materials and shared meshes where the filter
- *   keeps a whole entry. It is a temporary export artifact and is not installed into the document.
+ * - The derived model preserves node names, local transforms and shared meshes where the filter keeps a whole entry.
+ *   `MeshExportMaterialMode::Single` keeps entry materials as the projection has them (B-rep entries carry none, so
+ *   one writer-default material covers the export). `MeshExportMaterialMode::PerPart` derives one material per
+ *   exported part-occurrence node, with a unique deterministic name (`part_<ordinal>[_<sanitized node name>]`) and a
+ *   palette color; every face entry of that node uses it. The derived model is a temporary export artifact and is not
+ *   installed into the document.
  *
  * @param assembly Source assembly snapshot paired with @p display; borrowed.
  * @param display  Tessellated assembly projection; borrowed.
- * @param options  Export scope and explicit selection/visibility facts.
+ * @param options  Export scope, material mode and explicit selection/visibility facts.
  * @return The derived model and counts, or a refusal with a reason.
  */
 [[nodiscard]] BREPSTUDIO_KIT_API MeshExportModelResult buildMeshExportModel(
@@ -153,7 +179,7 @@ struct MeshExportResult {
  * @param output   Output file path; missing parent directories are created by the exporter.
  * @param format   Target mesh format; `MeshFormat::Unknown` is refused.
  * @param text     Whether to use the text variant for a format that offers one.
- * @param options  Export scope and explicit selection/visibility facts.
+ * @param options  Export scope, material mode and explicit selection/visibility facts.
  * @return Success with written counts, or a refusal with a reason.
  */
 [[nodiscard]] BREPSTUDIO_KIT_API MeshExportResult exportMesh(

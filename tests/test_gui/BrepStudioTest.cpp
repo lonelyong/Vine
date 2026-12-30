@@ -2304,10 +2304,16 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
       std::filesystem::temp_directory_path() / "vine_brepstudio_export_body.stl";
     const std::filesystem::path face_path =
       std::filesystem::temp_directory_path() / "vine_brepstudio_export_face.stl";
+    const std::filesystem::path parts_obj_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_command_parts.obj";
+    const std::filesystem::path parts_mtl_path =
+      parts_obj_path.parent_path() / "vine_brepstudio_export_command_parts.mtl";
     std::error_code ignored;
     std::filesystem::remove(occurrence_path, ignored);
     std::filesystem::remove(body_path, ignored);
     std::filesystem::remove(face_path, ignored);
+    std::filesystem::remove(parts_obj_path, ignored);
+    std::filesystem::remove(parts_mtl_path, ignored);
 
     EXPECT_EQ(document->triangleCount(), 24u) << "two placements of a twelve-triangle box count 24 placed triangles";
     const std::size_t instance_triangles = document->triangleCount() / document->partCount();
@@ -2317,6 +2323,19 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
       << occurrence_result.message().as_std_str();
     EXPECT_EQ(load_triangles(occurrence_path), instance_triangles)
       << "one selected occurrence exports one instance's triangles";
+
+    const vn::String parts_line = vn::String(u8"obj ") + vn::String(parts_obj_path.u8string()) +
+                                  vn::String(u8" --scope selected --materials per_part");
+    const auto parts_result = commands.executeCommandAndWait(vn::String(u8"export_mesh"),
+                                                              vn::appfw::CommandArguments(vn::appfw::tokenizeCommandLine(parts_line)),
+                                                              target);
+    EXPECT_EQ(parts_result.status(), vn::appfw::CommandStatus::Success) << parts_result.message().as_std_str();
+    const auto read_text_file = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    EXPECT_NE(read_text_file(parts_obj_path).find("usemtl part_1_second"), std::string::npos);
+    EXPECT_NE(read_text_file(parts_mtl_path).find("newmtl part_1_second"), std::string::npos);
 
     fixture.view_->clearSelection();
     fixture.view_->selectBody(PlacedBody{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
@@ -2345,6 +2364,8 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
     std::filesystem::remove(occurrence_path, ignored);
     std::filesystem::remove(body_path, ignored);
     std::filesystem::remove(face_path, ignored);
+    std::filesystem::remove(parts_obj_path, ignored);
+    std::filesystem::remove(parts_mtl_path, ignored);
 }
 
 TEST(BrepStudioTest, StepFormatIsWritableAndSaveAdvancesTheCleanBaseline)

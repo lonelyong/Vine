@@ -130,9 +130,10 @@ flowchart LR
 ### 2.6 Consumers and boundaries (G2, G5, G13)
 
 - **What**: BrepStudio's kit maps `MeshExportScope`/`MeshExportSelection` (occurrence paths, placed bodies, face
-  addresses, hidden paths) to `ModelSubset` calls and writes the derived model through `meshio`; MeshStudio's
-  `export` command maps its view selection (node or triangles) to the same plan. `models` depends on neither
-  product, `brep` nor `meshio`.
+  addresses, hidden paths) to `ModelSubset` calls, decorates the derived model with one deterministic named/palette
+  material per part node when `MeshExportMaterialMode::PerPart` is selected, and writes it through `meshio`;
+  MeshStudio's `export` command maps its view selection (node or triangles) to the same plan. `models` depends on
+  neither product, `brep` nor `meshio`.
 - **Why**: `G2`, `G5`, `G13` - generic model filtering belongs in `models`; B-rep selection/address mapping belongs in
   the BrepStudio kit; product selection state stays in the view; file writing stays in `meshio`.
 - **Boundary**: no selection type, B-rep type or format enum enters `ModelSubset`. Export is a derived artifact and
@@ -192,12 +193,16 @@ flowchart LR
 ### 3.6 F5 Product export consumers
 
 - **Behaviour**: BrepStudio `buildMeshExportModel()`/`exportMesh()` derive a mesh model from `TessellatedAssembly`
-  for all/visible/selected scopes (selected occurrences, placed bodies, faces) and write it through `meshio`;
-  MeshStudio `export --scope selected` derives from the view's selected node subtree or selected triangles.
+  for all/visible/selected scopes (selected occurrences, placed bodies, faces) and single/per-part materials and write
+  it through `meshio`; `PerPart` decorates each part node's face entries with one derived `ColorMaterial`
+  (`part_<ordinal>[_<sanitized node name>]`, palette color) without mutating the source mesh pointer; MeshStudio
+  `export --scope selected` derives from the view's selected node subtree or selected triangles.
 - **Constraints** (C5, C6): product selection stays in the view; B-rep topology/address mapping stays in the
   BrepStudio kit; export never mutates the document/source/projection.
-- **Requirements** (R6, R7): edge-only selection is refused for mesh export; per-occurrence face selection is exact.
+- **Requirements** (R6, R7): edge-only selection is refused for mesh export; per-occurrence face selection is exact;
+  per-part material decoration is deterministic and keeps shared part mesh data shared.
 - **Acceptance** (T3): `BrepStudioKitTest.BuildMeshExportModel*`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`,
+  `BrepStudioKitTest.ExportMeshWritesPerPartMaterialsAsObjGroups`,
   `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`,
   `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`.
 
@@ -210,8 +215,9 @@ flowchart LR
 | `brepstudio::kit::buildMeshExportModel` | derives a mesh export model from `Assembly` + `TessellatedAssembly` + `MeshExportOptions` | `Export.hpp` |
 | `brepstudio::kit::exportMesh` | derives and writes a mesh file through `meshio::MeshExporter` | `Export.hpp` |
 | `brepstudio::kit::MeshExportScope` | `All`, `Visible`, `Selected` | fixed `std::uint8_t` |
+| `brepstudio::kit::MeshExportMaterialMode` | `Single`, `PerPart` | fixed `std::uint8_t`; flat structure-material grouping |
 | `brepstudio::kit::MeshExportSelection` | selected occurrences, bodies, faces and hidden occurrence paths | product maps view selection to it |
-| `brepstudio::kit::MeshExportOptions` | scope + selection | value passed to kit |
+| `brepstudio::kit::MeshExportOptions` | scope + material mode + selection | value passed to kit |
 | `brepstudio::kit::MeshExportModelResult` / `MeshExportResult` | ok/reason/model/counts or ok/reason/counts | refusal carries reason |
 
 ## 5. Constraints, Requirements and Invariants
@@ -295,14 +301,15 @@ flowchart LR
 | --- | --- | --- |
 | T1 | All/node subsets keep hierarchy, transforms, shared entries; ancestors kept; malformed/empty plans refuse | `tests/test_meshio/ModelSubsetTest.cpp`: `AllKeepsHierarchyTransformsAndSharedEntries`, `NodeSubsetKeepsAncestorsAndDropsUnrelatedBranches`, `MalformedOrEmptySubsetsReturnNoModel` |
 | T2 | Triangle subsets compact vertices/channels; global filters share derived entries; per-node filters create distinct entries | `ModelSubsetTest.TriangleSubsetCompactsVerticesAndKeepsChannels`, `ModelSubsetTest.GlobalTriangleFilterAppliesToEveryNodeReferencingTheEntry`, `ModelSubsetTest.PerNodeTriangleFiltersCreateDistinctEntriesForSharedSourceEntry` |
-| T3 | BrepStudio mesh export covers all/visible/selected occurrence/body/face and writes STL; MeshStudio selected export covers node/triangle | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle` |
+| T3 | BrepStudio mesh export covers all/visible/selected occurrence/body/face, single/per-part materials and writes STL/OBJ; MeshStudio selected export covers node/triangle | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelPerPartAssignsDistinctStructureMaterials`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioKitTest.ExportMeshWritesPerPartMaterialsAsObjGroups`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
 `ModelSubset` is implemented in `models` and covered by `test_meshio`. BrepStudio's kit exposes
-`buildMeshExportModel()`/`exportMesh()` and the `export_mesh` command with `all`/`visible`/`selected` scopes;
+`buildMeshExportModel()`/`exportMesh()` and the `export_mesh` command with `all`/`visible`/`selected` scopes and
+`single`/`per_part` material modes;
 MeshStudio's `export` command accepts `--scope selected` for node/triangle selection. BrepStudio's structure panel
 selects placed bodies as an exclusive `Body` domain, so a multi-body part can export one body. The derived model is
 never installed into a document.

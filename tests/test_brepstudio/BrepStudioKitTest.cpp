@@ -33,6 +33,7 @@
 #include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
+#include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Sphere.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/Shape.hpp>
@@ -67,6 +68,7 @@ using brepstudio::kit::ConvertResult;
 using brepstudio::kit::deleteFacesInAssembly;
 using brepstudio::kit::offsetFaceInAssembly;
 using brepstudio::kit::exportMesh;
+using brepstudio::kit::MeshExportMaterialMode;
 using brepstudio::kit::MeshExportModelResult;
 using brepstudio::kit::MeshExportOptions;
 using brepstudio::kit::MeshExportResult;
@@ -1110,6 +1112,69 @@ TEST(BrepStudioKitTest, BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEnt
     }
 }
 
+TEST(BrepStudioKitTest, BuildMeshExportModelPerPartAssignsDistinctStructureMaterials)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::size_t expected_triangles = faceTriangleCount(*display);
+
+    const MeshExportModelResult single = buildMeshExportModel(*assembly, *display);
+    ASSERT_TRUE(single.ok) << single.reason.as_std_str();
+    for (const vn::models::Model::Entry& entry : single.model->meshes()) {
+        EXPECT_EQ(entry.material, nullptr) << "single mode keeps the material-less projection entries";
+    }
+
+    MeshExportOptions per_part_options;
+    per_part_options.material_mode = MeshExportMaterialMode::PerPart;
+    const MeshExportModelResult per_part = buildMeshExportModel(*assembly, *display, per_part_options);
+    ASSERT_TRUE(per_part.ok) << per_part.reason.as_std_str();
+    EXPECT_EQ(per_part.nodes, 3u);
+    EXPECT_EQ(per_part.triangles, expected_triangles * 2u);
+    ASSERT_EQ(per_part.model->nodes().size(), 3u);
+    ASSERT_TRUE(per_part.model->nodes()[0].meshes.empty()) << "the assembly root carries no faces";
+
+    const vn::models::Model::Node& first_node  = per_part.model->nodes()[1];
+    const vn::models::Model::Node& second_node = per_part.model->nodes()[2];
+    ASSERT_FALSE(first_node.meshes.empty());
+    ASSERT_FALSE(second_node.meshes.empty());
+
+    const auto material_of = [&](const vn::models::Model::Node& node) -> vn::sptr<vn::models::Material> {
+        const vn::models::Model::Entry& entry = per_part.model->meshes()[node.meshes.front()];
+        for (const std::uint32_t mesh : node.meshes) {
+            EXPECT_EQ(per_part.model->meshes()[mesh].material.get(), entry.material.get())
+              << "all face entries of one part node share its structure material";
+        }
+        return entry.material;
+    };
+    const vn::sptr<vn::models::Material> first_material  = material_of(first_node);
+    const vn::sptr<vn::models::Material> second_material = material_of(second_node);
+    ASSERT_NE(first_material, nullptr);
+    ASSERT_NE(second_material, nullptr);
+    EXPECT_NE(first_material.get(), second_material.get()) << "two part occurrences get distinct materials";
+    EXPECT_EQ(first_material->materialType(), vn::models::MaterialType::Color);
+    EXPECT_EQ(second_material->materialType(), vn::models::MaterialType::Color);
+    EXPECT_EQ(first_material->name().as_std_str(), "part_1_first");
+    EXPECT_EQ(second_material->name().as_std_str(), "part_2_second");
+    const vn::Colorf& first_color  = obj_cast<vn::models::ColorMaterial>(*first_material).color();
+    const vn::Colorf& second_color = obj_cast<vn::models::ColorMaterial>(*second_material).color();
+    EXPECT_TRUE(first_color.r != second_color.r || first_color.g != second_color.g || first_color.b != second_color.b);
+
+    // Shared part definitions keep sharing the mesh pointer; only the derived entries and materials differ.
+    EXPECT_EQ(per_part.model->meshes()[first_node.meshes.front()].mesh.get(),
+              per_part.model->meshes()[second_node.meshes.front()].mesh.get());
+    for (const vn::models::Model::Entry& entry : display->model->meshes()) {
+        EXPECT_EQ(entry.material, nullptr) << "the display projection is never mutated";
+    }
+}
+
 TEST(BrepStudioKitTest, BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree)
 {
     if (!hasBackend()) {
@@ -1419,6 +1484,63 @@ TEST(BrepStudioKitTest, ExportMeshWritesSelectedOccurrenceToStl)
     std::filesystem::remove(path, ignored);
 }
 
+TEST(BrepStudioKitTest, ExportMeshWritesPerPartMaterialsAsObjGroups)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+
+    const std::filesystem::path per_part_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_per_part.obj";
+    const std::filesystem::path per_part_mtl = per_part_path.parent_path() / "vine_brepstudio_export_per_part.mtl";
+    const std::filesystem::path single_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_single.obj";
+    const std::filesystem::path single_mtl = single_path.parent_path() / "vine_brepstudio_export_single.mtl";
+    const auto remove_outputs = [&]() {
+        std::error_code ignored;
+        std::filesystem::remove(per_part_path, ignored);
+        std::filesystem::remove(per_part_mtl, ignored);
+        std::filesystem::remove(single_path, ignored);
+        std::filesystem::remove(single_mtl, ignored);
+    };
+    remove_outputs();
+
+    const auto read_text = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+
+    MeshExportOptions per_part_options;
+    per_part_options.material_mode = MeshExportMaterialMode::PerPart;
+    const MeshExportResult per_part =
+      exportMesh(*assembly, *display, per_part_path, vn::meshio::MeshFormat::Obj, false, per_part_options);
+    ASSERT_TRUE(per_part.ok) << per_part.reason.as_std_str();
+    const std::string obj = read_text(per_part_path);
+    const std::string mtl = read_text(per_part_mtl);
+    EXPECT_NE(obj.find("usemtl part_1_first"), std::string::npos);
+    EXPECT_NE(obj.find("usemtl part_2_second"), std::string::npos);
+    EXPECT_NE(mtl.find("newmtl part_1_first"), std::string::npos);
+    EXPECT_NE(mtl.find("newmtl part_2_second"), std::string::npos);
+    EXPECT_EQ(obj.find("usemtl $Material_0"), std::string::npos)
+      << "the per-part export does not also bind the default material";
+
+    const MeshExportResult single =
+      exportMesh(*assembly, *display, single_path, vn::meshio::MeshFormat::Obj, false, MeshExportOptions{});
+    ASSERT_TRUE(single.ok) << single.reason.as_std_str();
+    const std::string single_obj = read_text(single_path);
+    EXPECT_NE(single_obj.find("usemtl $Material_0"), std::string::npos)
+      << "single mode keeps the material-less entries on the writer's default material";
+    EXPECT_EQ(single_obj.find("usemtl part_"), std::string::npos);
+    remove_outputs();
+}
+
 TEST(BrepStudioKitTest, ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh)
 {
     if (!hasBackend()) {
@@ -1496,6 +1618,43 @@ TEST(BrepStudioKitTest, ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownEx
     unknown.input  = file.path();
     unknown.output = std::filesystem::temp_directory_path() / "vine_brepstudio_convert_unknown.meshdata";
     EXPECT_EQ(resolveMeshFormat(unknown), vn::meshio::MeshFormat::Unknown);
+#endif
+}
+
+TEST(BrepStudioKitTest, ConvertBrepFileHonoursPerPartMaterialMode)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a B-rep conversion needs the backend";
+    }
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+    const TemporaryStepFile file(makeSharedPartAssemblyStep());
+    const std::filesystem::path output =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_parts.obj";
+    const std::filesystem::path mtl = output.parent_path() / "vine_brepstudio_convert_parts.mtl";
+    const auto remove_outputs = [&]() {
+        std::error_code ignored;
+        std::filesystem::remove(output, ignored);
+        std::filesystem::remove(mtl, ignored);
+    };
+    remove_outputs();
+
+    ConvertOptions options;
+    options.input         = file.path();
+    options.output        = output;
+    options.format        = vn::meshio::MeshFormat::Obj;
+    options.material_mode = MeshExportMaterialMode::PerPart;
+    const ConvertResult result = convertBrepFile(options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+
+    std::ifstream obj_in(output, std::ios::binary);
+    std::string   obj((std::istreambuf_iterator<char>(obj_in)), std::istreambuf_iterator<char>());
+    std::ifstream mtl_in(mtl, std::ios::binary);
+    std::string   mtl_text((std::istreambuf_iterator<char>(mtl_in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(obj.find("usemtl part_1_first"), std::string::npos);
+    EXPECT_NE(obj.find("usemtl part_2_second"), std::string::npos);
+    EXPECT_NE(mtl_text.find("newmtl part_1_first"), std::string::npos);
+    EXPECT_NE(mtl_text.find("newmtl part_2_second"), std::string::npos);
+    remove_outputs();
 #endif
 }
 

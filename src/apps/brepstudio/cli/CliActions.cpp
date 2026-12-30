@@ -21,8 +21,11 @@ using vn::appfw::CliActionContext;
 using vn::appfw::CliActionResult;
 using vn::appfw::CliProductAction;
 using vn::appfw::CommandArguments;
+using vn::appfw::CommandParameter;
+using vn::appfw::CommandParameterKind;
 using vn::appfw::CommandParameterSet;
 using vn::appfw::CommandStatus;
+using vn::appfw::CommandValue;
 
 /**
  * @brief Builds the declared parameter set of the `convert` B-rep to mesh action.
@@ -34,6 +37,16 @@ std::vector<CommandParameterSet> convertParameters()
     CommandParameterSet set;
     set.parameters = vn::apps::meshFileParameters(u8"Input B-rep file (STEP, IGES or BREP)",
                                                   brepstudio::kit::meshFormatNames());
+    // The shared block carries input/output/--format/--encoding; convert adds the material grouping choice.
+
+    CommandParameter materials;
+    materials.name          = u8"materials";
+    materials.kind          = CommandParameterKind::Choice;
+    materials.choices       = { String(u8"single"), String(u8"per_part") };
+    materials.default_value = CommandValue(String(u8"single"));
+    materials.description   = u8"Use one material for the whole model or one material per part";
+    set.parameters.push_back(std::move(materials));
+
     return { std::move(set) };
 }
 
@@ -61,6 +74,9 @@ CliActionResult runConvert(const CliActionContext& context, const CommandArgumen
     if (values.format.has_value()) {
         options.format = brepstudio::kit::meshFormatFromName(*values.format);
     }
+    options.material_mode = *arguments.value<String>(u8"materials") == u8"per_part"
+                              ? brepstudio::kit::MeshExportMaterialMode::PerPart
+                              : brepstudio::kit::MeshExportMaterialMode::Single;
 
     const vn::meshio::MeshFormat resolved = brepstudio::kit::resolveMeshFormat(options);
     if (const String problem = vn::apps::meshFileArgumentProblem(resolved, options.text); !problem.empty()) {

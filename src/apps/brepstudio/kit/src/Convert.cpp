@@ -52,8 +52,10 @@ ConvertResult convertBrepFile(const ConvertOptions& options, vn::progress::Progr
         return result;
     }
 
+    MeshExportOptions export_options;
+    export_options.material_mode = options.material_mode;
     const MeshExportResult exported =
-      exportMesh(*read.assembly, *read.display, options.output, format, options.text, MeshExportOptions{});
+      exportMesh(*read.assembly, *read.display, options.output, format, options.text, export_options);
     scope.complete(); // the export band closes after the write returned, not before it
     if (!exported.ok) {
         result.reason = exported.reason;
