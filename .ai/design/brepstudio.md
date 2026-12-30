@@ -573,9 +573,10 @@ flowchart LR
   `brepstudio::Kit` library into the product package and one content plugin `brepstudio`; a headless kit suite, a
   GUI shell test seam and the CLI process tests are available without a display where the framework supports them.
   Resources and translations use `brepstudio` prefix/context. The GUI front end compiles the application mark: a
-  transparent isometric cube with flat planar faces in three brighter blue tonal steps (light `#A8D5FF`, medium
-  `#5AA3FF`, deep `#1C55B8`), its edges and corners rounded through rounded-corner face paths over an opaque
-  low-contrast bevel border (`#7FBAFF`) so abutting faces leave no transparent raster seam and keeping the cube
+  transparent cube filling the 256 canvas edge to edge with flat planar faces in three brighter blue tonal steps
+  (light `#A8D5FF`, medium `#5AA3FF`, deep `#1C55B8`), its edges and corners rounded through rounded-corner face
+  paths over an opaque low-contrast bevel border (`#7FBAFF`) so abutting faces leave no transparent raster seam and
+  keeping the cube
   legible down to 16 px — no tile background, gradients or stroke lines
   (`gui/res/brepstudio.svg`, one theme-neutral mark used by the window/taskbar/executable icon and the in-app
   surfaces with no dark colourway, multi-size `brepstudio.ico` generated with `tools/vnicon` and embedded through
