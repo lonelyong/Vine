@@ -197,7 +197,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     void reportReentry(const char8_t* sentence);
 
     /** @brief Creates the driver's completion fence when it is absent (after a failed reset retired the old one). */
-    [[nodiscard]] bool ensureCompletionFence() noexcept;
+    bool ensureCompletionFence() noexcept;
 
     /**
      * @brief Reports an acquisition failure of the completion fence with the stable `vk.frame.fence_failed` code.
@@ -498,7 +498,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *
      * @return The snapshot (see `ContentTotals`).
      */
-    [[nodiscard]] ContentTotals contentNumbers() const noexcept;
+    ContentTotals contentNumbers() const noexcept;
 
     /**
      * @brief Resolves the SHADOW MAP a pass samples out of what it declared - the facts only, no commands.

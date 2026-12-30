@@ -93,7 +93,7 @@ constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noex
  * @param why        Receives the reason when no view is served, or null to ignore.
  * @return true when the view was assigned.
  */
-[[nodiscard]] bool bindUploadedTexture(ContentImages&                               images,
+bool bindUploadedTexture(ContentImages&                               images,
                                        const vn::sptr<const vn::graphics::Texture>& texture,
                                        const VkCommandBuffer                        commands,
                                        const ContentBatchId                         batch,

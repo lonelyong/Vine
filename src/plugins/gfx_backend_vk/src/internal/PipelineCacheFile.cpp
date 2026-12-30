@@ -78,7 +78,7 @@ void take(const std::byte* data, std::size_t& cursor, T& value)
  * @param target  The cache file path to replace.
  * @return true when @p target now holds @p partial's bytes.
  */
-[[nodiscard]] bool replaceFileAtomically(const std::filesystem::path& partial, const std::filesystem::path& target) noexcept
+bool replaceFileAtomically(const std::filesystem::path& partial, const std::filesystem::path& target) noexcept
 {
 #if defined(_WIN32)
     return MoveFileExW(partial.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;

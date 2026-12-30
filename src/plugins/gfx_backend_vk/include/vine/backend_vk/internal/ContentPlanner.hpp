@@ -343,7 +343,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param held        The content lock proof.
      * @return The compiled program, or null when compilation was refused.
      */
-    [[nodiscard]] ContentPrograms::ProgramEntry* resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
+    ContentPrograms::ProgramEntry* resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                                                 const vn::graphics::ProgramVariant&                           variant,
                                                                 vn::String&                                                   why,
                                                                 const ContentLock::Lock&                                      held);
@@ -363,7 +363,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param failure  Receives which failure it was on a refused hit.
      * @return true when the memo answered the call (success or remembered refusal); false on a miss.
      */
-    [[nodiscard]] bool tryPipelineMemo(const PipelineLookupKey&          key,
+    bool tryPipelineMemo(const PipelineLookupKey&          key,
                                        const ResolveContext&             context,
                                        VkPipeline&                       pipeline,
                                        vn::String&                       why,
@@ -409,7 +409,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param failure       Receives which pipeline failure it was.
      * @return true when @p pipeline is a usable handle.
      */
-    [[nodiscard]] bool resolveContentPipeline(const ContentPrograms::ProgramEntry&                      program,
+    bool resolveContentPipeline(const ContentPrograms::ProgramEntry&                      program,
                                               const vn::graphics::ContentRef&                           identity,
                                               const vn::sptr<const vn::graphics::GeometryDescription>& geometry,
                                               const vn::graphics::ProgramVariant&                       variant,
@@ -434,7 +434,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param failure       Receives which pipeline failure it was.
      * @return true when @p pipeline is a usable handle.
      */
-    [[nodiscard]] bool resolveFullscreenPipeline(const ContentPrograms::ProgramEntry& fragment,
+    bool resolveFullscreenPipeline(const ContentPrograms::ProgramEntry& fragment,
                                                  const vn::graphics::ContentRef&      identity,
                                                  const ContentPrograms::ProgramEntry& vertex,
                                                  const RenderPassCompatibility&       compatibility,

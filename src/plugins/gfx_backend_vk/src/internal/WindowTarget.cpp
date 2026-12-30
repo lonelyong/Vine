@@ -51,7 +51,7 @@ struct WindowTarget::Impl {
     bool          pass_open{ false };
 
     /** @brief Releases the swapchain and the surface binding; false when a refused wait-idle leaves them owned. */
-    [[nodiscard]] bool releaseBinding() noexcept
+    bool releaseBinding() noexcept
     {
         if (swapchain.exists() || swapchain.imageCount() > 0U) {
             if (presentation == nullptr || !presentation->destroySwapchain(swapchain)) {
@@ -66,7 +66,7 @@ struct WindowTarget::Impl {
     }
 
     /** @brief Builds the swapchain the target owes, destroying any previous chain after wait-idle first. */
-    [[nodiscard]] bool buildSwapchain(vn::String* why)
+    bool buildSwapchain(vn::String* why)
     {
         image_acquired = false;
         pass_open = false;

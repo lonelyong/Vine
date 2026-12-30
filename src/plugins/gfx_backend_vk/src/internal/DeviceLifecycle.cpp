@@ -124,7 +124,7 @@ struct CandidateProbe {
  * @param presentation_surface The surface a window session presents to, or `VK_NULL_HANDLE` for an off-screen one.
  * @return The candidate and its properties, or nullopt when it has no serving queue family.
  */
-[[nodiscard]] std::optional<CandidateProbe> probeCandidate(const VkPhysicalDevice candidate, const VkSurfaceKHR presentation_surface)
+std::optional<CandidateProbe> probeCandidate(const VkPhysicalDevice candidate, const VkSurfaceKHR presentation_surface)
 {
     std::uint32_t family_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(candidate, &family_count, nullptr);
@@ -283,7 +283,7 @@ class DeviceCore::SessionOpen
      *
      * @return true when the session is up; false at the first refusal.
      */
-    [[nodiscard]] bool run()
+    bool run()
     {
         if (!probeLoader()) {
             return false;
@@ -331,21 +331,21 @@ class DeviceCore::SessionOpen
     }
 
   private:
-    [[nodiscard]] bool probeLoader();
-    [[nodiscard]] bool openPresentation();
-    [[nodiscard]] bool createInstance();
-    [[nodiscard]] bool createSurfaces();
+    bool probeLoader();
+    bool openPresentation();
+    bool createInstance();
+    bool createSurfaces();
     void               installDebugSupport();
-    [[nodiscard]] bool consumeInitializeDoor();
-    [[nodiscard]] bool choosePhysicalDevice();
-    [[nodiscard]] bool createDevice();
-    [[nodiscard]] bool createSessionDriver();
-    [[nodiscard]] bool openMemoryPool();
-    [[nodiscard]] bool attachWindows();
+    bool consumeInitializeDoor();
+    bool choosePhysicalDevice();
+    bool createDevice();
+    bool createSessionDriver();
+    bool openMemoryPool();
+    bool attachWindows();
     void               assembleFacts();
     void               loadPipelineCache();
-    [[nodiscard]] bool openContentCaches();
-    [[nodiscard]] bool createDriverScratch();
+    bool openContentCaches();
+    bool createDriverScratch();
     void               armRetirement();
     void               openTargetTable();
     void               finishBooks();

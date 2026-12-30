@@ -156,7 +156,7 @@ struct ContentGeometry::Impl {
      * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could not
      *         be uploaded.
      */
-    [[nodiscard]] GeometryEntry* ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
+    GeometryEntry* ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
                                                 FrameAdmissions&                                         admissions,
                                                 const StreamRecord&                                      record,
                                                 vn::String&                                              why)
@@ -380,7 +380,7 @@ struct ContentGeometry::Impl {
      * @param why         Receives the first failure's reason.
      * @return true when every named binding is resolved.
      */
-    [[nodiscard]] bool fillStreams(GeometryEntry&                                           entry,
+    bool fillStreams(GeometryEntry&                                           entry,
                                    const vn::sptr<const vn::graphics::GeometryDescription>& description,
                                    const StreamRecord&                                      record,
                                    vn::String&                                              why)

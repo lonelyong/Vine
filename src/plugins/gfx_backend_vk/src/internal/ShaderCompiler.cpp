@@ -182,7 +182,7 @@ namespace
  * @param why     Receives the failure's reason.
  * @return true when the stage compiled and linked.
  */
-[[nodiscard]] bool compileWithDefines(const vn::graphics::ShaderStage& stage,
+bool compileWithDefines(const vn::graphics::ShaderStage& stage,
                                       const std::span<const std::string> defines,
                                       SpirvModule&                       out,
                                       vn::String&                        why)

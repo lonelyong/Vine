@@ -261,7 +261,7 @@ struct ContentImages::Impl {
      * @param memory Receives the pool range the buffer is bound into.
      * @return true when both exist.
      */
-    [[nodiscard]] bool createHostBuffer(const VkDeviceSize size,
+    bool createHostBuffer(const VkDeviceSize size,
                                         const VkBufferUsageFlags usage,
                                         VkBuffer&                buffer,
                                         MemorySlice&             memory) const
@@ -339,7 +339,7 @@ struct ContentImages::Impl {
      * @param why    Receives the reason on failure, or null.
      * @return true when the image, its memory and its view all exist.
      */
-    [[nodiscard]] bool createImageEntry(const char8_t* const    what,
+    bool createImageEntry(const char8_t* const    what,
                                         const std::uint32_t width,
                                         const std::uint32_t height,
                                         const std::uint32_t mips,
@@ -409,7 +409,7 @@ struct ContentImages::Impl {
      * @param why     Receives the reason on failure.
      * @return true when the objects exist.
      */
-    [[nodiscard]] bool createTextureImage(const vn::graphics::Texture& texture, Entry& entry, vn::String* why)
+    bool createTextureImage(const vn::graphics::Texture& texture, Entry& entry, vn::String* why)
     {
         const VkFormat format = formatOf(texture.format());
         if (format == VK_FORMAT_UNDEFINED) {
@@ -458,7 +458,7 @@ struct ContentImages::Impl {
      * @param why    Receives the reason on failure, or null.
      * @return true when the buffer exists.
      */
-    [[nodiscard]] bool createStaging(const VkDeviceSize bytes, StagedUpload& staged, const char8_t* what, vn::String* why) const
+    bool createStaging(const VkDeviceSize bytes, StagedUpload& staged, const char8_t* what, vn::String* why) const
     {
         if (!createHostBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staged.buffer, staged.memory)) {
             if (why != nullptr) {
@@ -510,7 +510,7 @@ struct ContentImages::Impl {
      * @param why     Receives the reason on failure.
      * @return true when every layer was copied into one buffer.
      */
-    [[nodiscard]] bool prepareUpload(const vn::graphics::Texture& texture, StagedUpload& staged, vn::String* why)
+    bool prepareUpload(const vn::graphics::Texture& texture, StagedUpload& staged, vn::String* why)
     {
         const VkDeviceSize copy_alignment = static_cast<VkDeviceSize>(vn::imaging::bytesPerPixel(texture.format()));
         // THE TOTAL FIRST, from the same walk the copy below takes: every level of every layer, each starting on a
@@ -644,7 +644,7 @@ struct ContentImages::Impl {
      * @param tally    Receives the barriers the upload recorded (see `BarrierTally`), or null.
      * @return The stand-in's view and its share (empty when it could not be built).
      */
-    [[nodiscard]] TextureView ensureStandIn(const StandInKind kind,
+    TextureView ensureStandIn(const StandInKind kind,
                                             const VkCommandBuffer commands,
                                             const BatchId batch,
                                             vn::String* why,

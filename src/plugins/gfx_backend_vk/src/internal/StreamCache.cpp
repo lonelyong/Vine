@@ -189,7 +189,7 @@ struct StreamCache::Impl {
      * @brief Allocates a stream slice and fills it: direct write when stream memory is host-visible, otherwise one
      *        staged copy recorded into the batch's staging arena (no per-stream barrier).
      */
-    [[nodiscard]] UploadState upload(std::span<const std::byte> bytes,
+    UploadState upload(std::span<const std::byte> bytes,
                                      const VkCommandBuffer     commands,
                                      const ContentBatchId      batch,
                                      StreamEntry&              entry)
@@ -275,7 +275,7 @@ struct StreamCache::Impl {
      * @return The shared upload, or null when there are no bytes or the bytes could not be uploaded.
      */
     template <typename T>
-    [[nodiscard]] std::shared_ptr<const StreamEntry> ensureStream(const vn::sptr<const vn::Buffer<T>>& source,
+    std::shared_ptr<const StreamEntry> ensureStream(const vn::sptr<const vn::Buffer<T>>& source,
                                                                   const VkCommandBuffer                 commands,
                                                                   const ContentBatchId                  batch,
                                                                   BarrierTally*                         tally)

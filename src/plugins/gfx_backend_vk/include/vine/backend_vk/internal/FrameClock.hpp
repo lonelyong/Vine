@@ -76,7 +76,7 @@ class VN_BACKEND_VK_API FrameClock final {
      * @param owner      The device; a lost query result is routed to its session-loss recorder.
      * @return The timing, or null when the frame was not sampled or the driver did not answer.
      */
-    [[nodiscard]] std::optional<vn::graphics::FrameTiming>
+    std::optional<vn::graphics::FrameTiming>
     read(const FrameHead& head, std::uint32_t pass_count, DeviceCore& owner);
 
     /** @brief Gets how many frames this clock has opened (cadence witness). */
@@ -86,7 +86,7 @@ class VN_BACKEND_VK_API FrameClock final {
     }
 
   private:
-    [[nodiscard]] bool ensureQueries(std::uint32_t needed) noexcept;
+    bool ensureQueries(std::uint32_t needed) noexcept;
 
     const VolkDeviceTable* table_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };

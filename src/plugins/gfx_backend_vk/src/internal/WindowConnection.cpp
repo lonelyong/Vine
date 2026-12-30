@@ -102,7 +102,7 @@ struct WindowConnection::Impl {
         }
     }
 
-    [[nodiscard]] bool open(const Api wanted, vn::String* why)
+    bool open(const Api wanted, vn::String* why)
     {
         api = wanted;
         if (api == Api::Xcb) {

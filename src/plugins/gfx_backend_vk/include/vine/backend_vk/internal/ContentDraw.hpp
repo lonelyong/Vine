@@ -109,7 +109,7 @@ class VN_BACKEND_VK_API ContentDraw final {
          * @param target The built source record (borrowed; its views stay alive with the target).
          * @return The source's views and sampleable depth picture, if any.
          */
-        [[nodiscard]] static FullscreenSource fromTarget(const TargetObjects& target) noexcept;
+        static FullscreenSource fromTarget(const TargetObjects& target) noexcept;
 
         /**
          * @brief Gets how many full-screen sampler bindings this picture set occupies.
@@ -123,7 +123,7 @@ class VN_BACKEND_VK_API ContentDraw final {
          * @return The occupied binding count; equal to `views.size()` when the colour views alone fill the span or no
          *         depth picture is present.
          */
-        [[nodiscard]] std::uint32_t samplerBindingCount() const noexcept
+        std::uint32_t samplerBindingCount() const noexcept
         {
             const auto colors = static_cast<std::uint32_t>(views.size());
             if (colors >= detail::kFullscreenSamplerBindings) {
@@ -141,7 +141,7 @@ class VN_BACKEND_VK_API ContentDraw final {
          *
          * @return true when @ref views is non-empty or @ref depth_view is a real view.
          */
-        [[nodiscard]] bool hasPicture() const noexcept
+        bool hasPicture() const noexcept
         {
             return !views.empty() || depth_view != VK_NULL_HANDLE;
         }
@@ -156,7 +156,7 @@ class VN_BACKEND_VK_API ContentDraw final {
          *
          * @return true when @ref samplerBindingCount is at most `kFullscreenSamplerBindings`.
          */
-        [[nodiscard]] bool fitsAbi() const noexcept
+        bool fitsAbi() const noexcept
         {
             return samplerBindingCount() <= detail::kFullscreenSamplerBindings;
         }
@@ -412,7 +412,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param draw  The draw packet being recorded.
      * @return The shared call facts.
      */
-    [[nodiscard]] CallSetup setupCall(const DrawScope& scope, const vn::graphics::DrawPacket& draw) const noexcept;
+    CallSetup setupCall(const DrawScope& scope, const vn::graphics::DrawPacket& draw) const noexcept;
 
     /**
      * @brief WHAT THE LAST COMMANDS LEFT BOUND in this frame's command buffer: the shadow behind "state is a command

@@ -290,7 +290,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @param target The target's identity.
      * @return true when the table held it, false when it was never built or already released.
      */
-    [[nodiscard]] bool release(Target target);
+    bool release(Target target);
 
     /**
      * @brief Takes every held record and clears the books (the session is ending).

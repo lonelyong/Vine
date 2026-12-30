@@ -416,7 +416,7 @@ class VN_BACKEND_VK_API ContentImages final {
                                        ResourceToken*               token = nullptr);
 
     /** @brief Gets the generation token of the stand-in sampler. */
-    [[nodiscard]] ResourceToken standInSamplerToken(const ContentLock::Lock& held) const noexcept;
+    ResourceToken standInSamplerToken(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Creates and uploads the 1x1 white 2D and cube stand-in images on first use.
@@ -457,7 +457,7 @@ class VN_BACKEND_VK_API ContentImages final {
     VkImageView standInView(const ContentLock::Lock& held) const noexcept;
 
     /** @brief Gets the generation token of the 2D stand-in view. */
-    [[nodiscard]] ResourceToken standInViewToken(const ContentLock::Lock& held) const noexcept;
+    ResourceToken standInViewToken(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Gets the 1x1x6 cube stand-in a cube-sampled BaseColor slot binds when its map is absent.
@@ -468,7 +468,7 @@ class VN_BACKEND_VK_API ContentImages final {
     VkImageView standInCubeView(const ContentLock::Lock& held) const noexcept;
 
     /** @brief Gets the generation token of the cube stand-in view. */
-    [[nodiscard]] ResourceToken standInCubeViewToken(const ContentLock::Lock& held) const noexcept;
+    ResourceToken standInCubeViewToken(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Gets the sampler the stand-in and absent slots are read with.

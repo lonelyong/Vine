@@ -122,7 +122,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @return true when the device is ready; false when the loader, a queue family or the logical device is missing.
      *         On false the device has already released whatever it built.
      */
-    [[nodiscard]] bool initialize() override;
+    bool initialize() override;
 
     /** @brief Releases every Vulkan object the session owns (idempotent, safe before initialize). */
     void shutdown() override;
@@ -147,7 +147,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The new driver, or null when the device is lost.
      */
-    [[nodiscard]] vn::graphics::RenderFrameExecutor* createFrameDriver() override;
+    vn::graphics::RenderFrameExecutor* createFrameDriver() override;
 
     /**
      * @brief Returns a driver borrowed through @ref createFrameDriver (see RenderDevice::releaseFrameDriver).
@@ -378,7 +378,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @return `Presented` when a window took the picture, `Skipped` for the off-screen form (a first-class state, not
      *         a failure) and `Lost` when a window was named and the picture could not reach it.
      */
-    [[nodiscard]] vn::graphics::PresentOutcome executeFrame(const vn::graphics::FrameDescription& frame,
+    vn::graphics::PresentOutcome executeFrame(const vn::graphics::FrameDescription& frame,
                                                            vn::graphics::PresentTarget*          present_to) override;
 
     /**

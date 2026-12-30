@@ -199,7 +199,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
      * @param key The identity to forget.
      * @return true when an entry was removed; false when the key was already absent.
      */
-    [[nodiscard]] bool forget(Key key) noexcept;
+    bool forget(Key key) noexcept;
 
     /** @brief Drops every entry (teardown): live claims become stale and cannot publish). */
     void clear() noexcept;

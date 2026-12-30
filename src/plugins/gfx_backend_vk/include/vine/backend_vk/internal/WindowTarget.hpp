@@ -128,7 +128,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     void recordPresentTransition(VkCommandBuffer commands, BarrierTally* tally = nullptr);
 
     /** @brief Presents the acquired image (the submit that produced it must have completed). */
-    [[nodiscard]] vn::graphics::PresentOutcome present() override;
+    vn::graphics::PresentOutcome present() override;
 
     /** @brief Abandons this frame's acquired image without presenting it. */
     void abandonFrame() noexcept;

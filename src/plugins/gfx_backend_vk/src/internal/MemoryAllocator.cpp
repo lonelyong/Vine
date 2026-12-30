@@ -477,7 +477,7 @@ struct MemoryAllocator::Impl {
      * @param driver_result Receives `vkAllocateMemory`'s own answer (or the creator's).
      * @return The new block, or null.
      */
-    [[nodiscard]] Block* createBlock(const std::uint32_t type,
+    Block* createBlock(const std::uint32_t type,
                                      const MemoryPurpose   purpose,
                                      const VkDeviceSize  size,
                                      MemoryRefusal&      refusal,

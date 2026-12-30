@@ -77,7 +77,7 @@ struct FrameScratch::Impl {
         return detail::alignedUp(shadowOffset() + sizeof(vn::graphics::VineShadowBlock), uniform_alignment);
     }
 
-    [[nodiscard]] bool createHostBuffer(const VkDeviceSize size,
+    bool createHostBuffer(const VkDeviceSize size,
                                         const VkBufferUsageFlags usage,
                                         VkBuffer&                buffer,
                                         MemorySlice&             memory) const
@@ -102,7 +102,7 @@ struct FrameScratch::Impl {
      * @param needed Bytes the ring must hold.
      * @return true when the ring can serve @p needed.
      */
-    [[nodiscard]] bool ensureRing(const VkDeviceSize needed)
+    bool ensureRing(const VkDeviceSize needed)
     {
         if (ring.buffer != VK_NULL_HANDLE && needed <= ring.capacity) {
             return true;
@@ -143,7 +143,7 @@ struct FrameScratch::Impl {
      * @param slice Receives the slice's byte offset.
      * @return true when the slice was handed out.
      */
-    [[nodiscard]] bool reserve(const VkDeviceSize size, VkDeviceSize& slice) noexcept
+    bool reserve(const VkDeviceSize size, VkDeviceSize& slice) noexcept
     {
         if (ring.buffer == VK_NULL_HANDLE) {
             ring.demand = std::max(ring.demand, ring.cursor + size);

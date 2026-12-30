@@ -128,7 +128,7 @@ struct DescriptorSetCache::Impl {
      * @param layout The set layout the set must agree with.
      * @return The set, or `VK_NULL_HANDLE` when the pool is exhausted.
      */
-    [[nodiscard]] VkDescriptorSet allocateSet(VkDescriptorSetLayout layout) const
+    VkDescriptorSet allocateSet(VkDescriptorSetLayout layout) const
     {
         VkDescriptorSetAllocateInfo allocate{};
         allocate.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -190,7 +190,7 @@ struct DescriptorSetCache::Impl {
      * @param ring_buffer    The uniform ring buffer the set's dynamic bindings name.
      * @return The set, or `VK_NULL_HANDLE`.
      */
-    [[nodiscard]] VkDescriptorSet buildContentSet(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
+    VkDescriptorSet buildContentSet(const std::array<VkDescriptorImageInfo, detail::kTextureSlots>& slots,
                                                   const VkImageView                                        shadow_view,
                                                   const VkSampler                                          shadow_sampler,
                                                   const VkBuffer                                           ring_buffer) const
@@ -252,7 +252,7 @@ struct DescriptorSetCache::Impl {
      * @param ring_buffer The uniform ring buffer the set's dynamic binding names.
      * @return The set, or `VK_NULL_HANDLE`.
      */
-    [[nodiscard]] VkDescriptorSet buildDrawSet(const VkBuffer ring_buffer) const
+    VkDescriptorSet buildDrawSet(const VkBuffer ring_buffer) const
     {
         const VkDescriptorSet set = allocateSet(draw_layout);
         if (set == VK_NULL_HANDLE) {
@@ -289,7 +289,7 @@ struct DescriptorSetCache::Impl {
      * @param ring_buffer    The uniform ring buffer the set's dynamic bindings name.
      * @return The set, or `VK_NULL_HANDLE`.
      */
-    [[nodiscard]] VkDescriptorSet buildFullscreenSet(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
+    VkDescriptorSet buildFullscreenSet(const std::array<VkDescriptorImageInfo, detail::kFullscreenSamplerBindings>& slots,
                                                      const VkImageView                                                         shadow_view,
                                                      const VkSampler                                                           shadow_sampler,
                                                      const VkBuffer                                                            ring_buffer) const
@@ -443,7 +443,7 @@ struct DescriptorSetCache::Impl {
 
     /** @brief Answers the set cached under @p key, building it once (see SetKey). */
     template <typename Build>
-    [[nodiscard]] VkDescriptorSet cachedSet(const SetKey& key, Build&& build)
+    VkDescriptorSet cachedSet(const SetKey& key, Build&& build)
     {
         const auto found = sets.find(key);
         if (found != sets.end()) {

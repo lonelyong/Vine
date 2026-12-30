@@ -534,7 +534,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param when     The submission timeline this window is dated against.
      * @return true when the act was parked; false when the queue cannot park at all (see parkingAvailable).
      */
-    [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const SubmissionTimeline& when);
+    bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const SubmissionTimeline& when);
 
   private:
     /// The memory pool's refusal episodes, one per class (see DeviceCore::noteMemoryRefusal).

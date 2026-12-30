@@ -215,7 +215,7 @@ class PipelineStore final {
 
     void rememberRefusal(const PipelineKey& key, PipelineFailure failure, const vn::String& why);
 
-    [[nodiscard]] std::shared_ptr<PipelineHandle> buildPipeline(const PipelineKey& key,
+    std::shared_ptr<PipelineHandle> buildPipeline(const PipelineKey& key,
                                                                 VkShaderModule     vertex,
                                                                 const std::string& vertex_entry,
                                                                 VkShaderModule     fragment,

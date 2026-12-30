@@ -180,7 +180,7 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
  * @param images    The record to fill.
  * @return true when every attachment object exists.
  */
-[[nodiscard]] bool createAttachments(const VolkDeviceTable& table,
+bool createAttachments(const VolkDeviceTable& table,
                                      const VkDevice         device,
                                      MemoryAllocator&       allocator,
                                      TargetObjects&          images,

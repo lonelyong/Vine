@@ -24,7 +24,7 @@ struct WindowSystem::Impl {
     WindowConnection xcb{};
     WindowConnection xlib{};
 
-    [[nodiscard]] bool connectionFor(const vn::windowing::NativeApi api, WindowConnection& out, vn::String* why)
+    bool connectionFor(const vn::windowing::NativeApi api, WindowConnection& out, vn::String* why)
     {
         if (api == vn::windowing::NativeApi::Xcb) {
             if (!xcb.valid() || xcb.isDead()) {

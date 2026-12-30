@@ -59,10 +59,10 @@ class VN_BACKEND_VK_API StreamArena final {
     void release(StreamSlice& slice) noexcept;
 
     /** @brief Maps the slice's bytes through the pool; null when stream memory is not host-visible. */
-    [[nodiscard]] void* mapSlice(const StreamSlice& slice) const noexcept;
+    void* mapSlice(const StreamSlice& slice) const noexcept;
 
     /** @brief Gets the block buffer for a block index (or null). */
-    [[nodiscard]] VkBuffer blockBuffer(std::uint32_t block) const noexcept;
+    VkBuffer blockBuffer(std::uint32_t block) const noexcept;
 
     std::uint64_t blocksCreated() const noexcept { return blocks_created_; }
     std::uint64_t slicesAllocated() const noexcept { return slices_allocated_; }
@@ -75,7 +75,7 @@ class VN_BACKEND_VK_API StreamArena final {
         std::vector<std::pair<VkDeviceSize, VkDeviceSize>> free{};
     };
 
-    [[nodiscard]] bool addBlock(VkDeviceSize bytes) noexcept;
+    bool addBlock(VkDeviceSize bytes) noexcept;
 
     const VolkDeviceTable* table_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };
@@ -112,7 +112,7 @@ class VN_BACKEND_VK_API StagingArena final {
     [[nodiscard]] bool reserve(VkDeviceSize bytes, VkBuffer& buffer, VkDeviceSize& offset) noexcept;
 
     /** @brief Maps a reserved range starting at @p offset inside @p buffer. */
-    [[nodiscard]] void* mapRange(VkBuffer buffer, VkDeviceSize offset) const noexcept;
+    void* mapRange(VkBuffer buffer, VkDeviceSize offset) const noexcept;
 
     /** @brief Resets each block's bump cursor (the batch completed or was refused). */
     void reset() noexcept;
@@ -130,7 +130,7 @@ class VN_BACKEND_VK_API StagingArena final {
         VkDeviceSize used{ 0 };
     };
 
-    [[nodiscard]] bool addBlock(VkDeviceSize bytes) noexcept;
+    bool addBlock(VkDeviceSize bytes) noexcept;
 
     const VolkDeviceTable* table_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };

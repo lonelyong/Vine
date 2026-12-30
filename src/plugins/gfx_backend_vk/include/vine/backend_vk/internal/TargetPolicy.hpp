@@ -138,7 +138,7 @@ void extractTargetRequest(const vn::graphics::RenderTarget& target, TargetReques
  * @param current_built Whether the existing record's attachments are built.
  * @return The plan or refusal.
  */
-[[nodiscard]] TargetPolicyAnswer evaluateTargetRequest(const TargetRequest& request,
+TargetPolicyAnswer evaluateTargetRequest(const TargetRequest& request,
                                                        const DeviceFacts&   facts,
                                                        const TargetDesc*    current_desc,
                                                        bool                 current_built) noexcept;

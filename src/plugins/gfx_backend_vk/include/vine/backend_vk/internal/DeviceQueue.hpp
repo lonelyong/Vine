@@ -147,7 +147,7 @@ class VN_BACKEND_VK_API DeviceQueue final {
 
   private:
     [[nodiscard]] VkFence createFence() noexcept;
-    [[nodiscard]] bool    ensureTransientFence();
+    bool                  ensureTransientFence();
     void                  retireTransientFence();
 
   private:

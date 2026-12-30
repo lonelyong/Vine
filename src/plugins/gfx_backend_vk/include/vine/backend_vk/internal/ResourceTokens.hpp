@@ -39,7 +39,7 @@ class ResourceTokens final {
     ResourceTokens& operator=(const ResourceTokens&) = delete;
 
     /** @brief Mints the next non-zero token (atomic, lock-free on the hot path). */
-    [[nodiscard]] ResourceToken mint() noexcept
+    ResourceToken mint() noexcept
     {
         return ResourceToken{ next_.fetch_add(1U, std::memory_order_relaxed) };
     }
