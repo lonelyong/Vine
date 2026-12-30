@@ -772,6 +772,70 @@ TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
     EXPECT_EQ(geometry.progress(held).stream_builds, 1U) << "the remembered refusal uploaded the stream again";
 }
 
+TEST(VkResidencyTest, AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne)
+{
+    GeometryDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::ContentLock             content_lock;
+    vn::backend_vk::ContentGeometry         geometry;
+    const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, vn::backend_vk::DeviceFacts{}, held));
+
+    const auto make_shape = [](const std::uint64_t id) {
+        auto shape = vn::make_shared<Geometry>();
+        // Distinct buffers per shape: two unshared uploads each, four total for the two valid geometries.
+        shape->setPositions(vn::make_shared<vn::Buffer<float>>(
+          std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
+        Primitive primitive;
+        primitive.topology = Topology::Triangles;
+        primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
+        shape->clearPrimitives();
+        shape->addPrimitive(primitive);
+        shape->bumpRevision();
+        (void)id;
+        return shape;
+    };
+    const sptr<Geometry> first_shape  = make_shape(1U);
+    const sptr<Geometry> second_shape = make_shape(2U);
+    const sptr<Geometry> broken_shape = make_shape(3U);
+
+    const sptr<const vn::graphics::GeometryDescription> first  = first_shape->description();
+    const sptr<const vn::graphics::GeometryDescription> second = second_shape->description();
+    const sptr<const vn::graphics::GeometryDescription> broken_base = broken_shape->description();
+    std::vector<vn::graphics::GeometryChannel> channels(broken_base->channels().begin(), broken_base->channels().end());
+    ASSERT_FALSE(channels.empty());
+    channels.front().channel.components = 5U; // no Vulkan vertex format
+    std::vector<Primitive> primitives(broken_base->primitives().begin(), broken_base->primitives().end());
+    const sptr<const vn::graphics::GeometryDescription> broken =
+      vn::make_shared<vn::graphics::GeometryDescription>(broken_base->ref(), std::move(channels), std::move(primitives));
+
+    vn::backend_vk::FrameAdmissions admissions(7U);
+    const VkCommandBuffer           commands = fixture.beginCommand();
+    ASSERT_NE(commands, VK_NULL_HANDLE);
+    const std::vector<sptr<const vn::graphics::GeometryDescription>> batch{ first, second, broken };
+    geometry.ensureGeometryBatch(batch, admissions, commands, 7U, held, nullptr);
+
+    ASSERT_NE(admissions.entryOf(first->ref()), nullptr);
+    ASSERT_NE(admissions.entryOf(second->ref()), nullptr);
+    EXPECT_EQ(admissions.entryOf(broken->ref()), nullptr);
+    ASSERT_NE(admissions.failureOf(broken->ref()), nullptr);
+    EXPECT_FALSE(admissions.failureOf(broken->ref())->empty());
+    EXPECT_EQ(geometry.residency().stateOf(first->ref()), vn::backend_vk::ResidencyClaims::State::Uploading);
+    EXPECT_EQ(geometry.residency().stateOf(second->ref()), vn::backend_vk::ResidencyClaims::State::Uploading);
+    EXPECT_EQ(geometry.residency().stateOf(broken->ref()), vn::backend_vk::ResidencyClaims::State::Absent);
+
+    ASSERT_EQ(fixture.table.vkEndCommandBuffer(commands), VK_SUCCESS);
+    geometry.batchCompleted(7U, held);
+    admissions.publishAll();
+    EXPECT_EQ(geometry.residency().stateOf(first->ref()), vn::backend_vk::ResidencyClaims::State::Resident);
+    EXPECT_EQ(geometry.residency().stateOf(second->ref()), vn::backend_vk::ResidencyClaims::State::Resident);
+    EXPECT_EQ(geometry.residency().stateOf(broken->ref()), vn::backend_vk::ResidencyClaims::State::Absent);
+    EXPECT_EQ(geometry.progress(held).stream_builds, 4U) << "two geometries x (positions + indices), no duplicate uploads";
+}
+
 TEST(VkResidencyTest, ReleasingABufferCancelsItsPendingStreamCopy)
 {
     // An announced buffer release names every upload of it, including the one a frame recorded but has

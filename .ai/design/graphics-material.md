@@ -220,6 +220,12 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 - **Requirement** (R4): `vn_draw.params.x` is still the only per-drawable magnitude; the material does not copy it.
 - **Acceptance** (T4): a Mask leaf discards correctly on both sides of the cutoff; a Blend leaf blends by opacity × material alpha.
 - **Caveat** (N4): the deferred G-buffer does not write Blend content; it can only appear in the forward overlay.
+- **Value edits and batch selection**: material values live in a chunk-shared `SceneContent::MaterialSlot`; a base-colour,
+  emissive or texture edit replaces that slot and keeps the batch selection payload (the backend resolves the new variant/
+  material block from the new content table). Changing `alpha_mode` also moves the snapshot's `selection_revision` because
+  it changes the opaque/transparent sort classification (`DrawBatchTest.MaterialAlphaModeChangeInvalidatesBatchSelection`).
+  `DrawItem::applyMaterialSides` and the batch planner both call the one `applyMaterialSides` helper, so a two-sided value
+  edit changes culling without re-selecting.
 - **Caveat** (N6): on a MULTISAMPLED target a Mask fragment still discards whole fragments, so its cutout edges keep
   their pixel steps. The mechanism is alpha-to-coverage - one switch (`VkPipelineMultisampleStateCreateInfo::
   alphaToCoverageEnable`, dynamic under the EDS3 floor this tree already requires) - and **the switch alone is not the

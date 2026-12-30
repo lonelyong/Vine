@@ -201,7 +201,7 @@
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | Snapshot publication | a copy-on-write row table in chunks + material values + a spatial index + the light set, swapped in one pointer exchange | landed: `ScenePublisher::publish` compiles a `detail::SceneSnapshot`, and frame compilation makes `SnapshotSource` answer each draw through `PublicationStore::sourceFor` (`EngineCompile.cpp`); an unpublished scene is refused with `engine.compile.unpublished_scene` and the live tree is not read back |
+| F1 | Snapshot publication | a compact copy-on-write row table in 32-row chunks + immutable `SceneContent` tables + the light set, swapped in one pointer exchange; dirty chunks and split selection/content revisions | landed: `ScenePublisher::publish` compiles a `detail::SceneSnapshot` over chunk-shared rows/content tables (`SceneSnapshot.cpp`), and frame compilation makes `SnapshotSource` answer each draw through `PublicationStore::sourceFor` (`EngineCompile.cpp`); an unpublished scene is refused with `engine.compile.unpublished_scene` and the live tree is not read back |
 | F2 | Pure derivation `select` | `selectSnapshot(snapshot, view)` equals the live collection item by item | landed: each view's draw list is the one `selectSnapshot` run `SnapshotSource` performs (`ScenePublisher.cpp`: there is no second walk over live rows); `T8` proves it pure (serial / concurrent / after the content is cleared, the same result) |
 | F3 | Content identity and generation | `Handle` + typed id + `ContentRef`; a stale handle answers gone; the content ROOT carries one too (`Scene::id()`), which is what the publication channel's override is keyed by | landed (the scene's id: review 19 `Z6`) |
 | F4 | Residency follows the references | a snapshot row holds the shape / values it names, and a backend entry is ended by the frame end whose sweep finds no other holder (`graphics-content-lifecycle.md` 2.10, `vk-backend.md` 2.25) | landed (the reference backend's engine-wide row table is retired with it; no engine-side content table exists) |
@@ -212,11 +212,16 @@
 | F10 | Prototypes and instances | `Instance` references a prototype; fold once; acyclicity and the row budget | not done |
 | F11 | Total-order sort key | a documented total-order value (layer included), two transparent segments | landed: `detail::SortKey` (drawOrder → layer → opaque/transparent segment → quantised camera depth → row/primitive index); the representative point is the world box centre |
 | F12 | Frame result and query | `FrameResult` carries snapshot / view / poses / diagnostics / present | partial: `FrameResult` + `FrameQuery` (snapshot / view / passes / draws / diagnostics / present) have landed; `poses` waits on F10 |
+| F13 | Draw batches and the legacy seam | `DrawBatchList` separates recipe facts from compact records with an explicit order contract; `DrawListSource::collectDrawBatches` and `DrawPacket::batches` are negotiated before expansion and the legacy `DrawItem` path stays the fallback | landed: `DrawBatch.hpp`, `DrawBatchSelection.cpp`, `SnapshotSource::collectDrawBatches`, `PublicationStore`'s shared `BatchSelectionCache`, `capabilities().features.supports(BatchedDraws)`; selection memo keyed by `selection_revision` (value-only publications rebind content; alpha-mode edits move selection), legacy commands selected before collection when capability or source is absent or the view is instanced |
 
 ### 3.2 F1 Snapshot publication
 
 - **Behaviour**: `publish` turns the mutable scene into one immutable Snapshot: the row table is copied on write in 32-row chunks (only changed chunks are touched),
-  material values are taken by `(id, revision)`, and the spatial index and light set are published together with the rows.
+  content descriptions live once per identity in `SceneContent` tables (`GeometrySlot`, `DrawBinding`, `MaterialSlot`, `ProgramSlot`, chunk-shared), and the light
+  set is published together with the rows. `ScenePublisher` pulls a root-scoped `SceneChangeFeed` (RAII `NodeSubscription`, node-id inbox, material/program value
+  clock, watched position/instance buffers) so unchanged publishes return the cached snapshot without visiting rows, and non-structural edits refresh only touched
+  rows/chunks. Snapshots carry `selection_revision` (structure/fold/box/geometry/alpha-mode changes) and `content_revision` (content value changes); a value-only
+  publish keeps selection data and rebinds the content table.
 - **What "changed" means for a chunk** (`G11`): two questions, because the two kinds of change are invisible to each other. The row's node **content epoch** answers "did this
   node's own facts announce" — and an edit bumps the edited node's and its ANCESTORS' counters, never its descendants'. The row's **fold serial** (`Row::resolved_serial`,
   moved only by the one function that stores the fold's answer) answers "did the fold write something else into this row" — which is what an edit does to the whole subtree
@@ -396,6 +401,32 @@
   `RenderEngineTest.TheFrameResultIsThePictureThatWasAnswered`. `T18`–`T20` (several instances / poses / picking with the frame camera) wait on F10.
 - **Caveat** (`P10`): the View inside `query` is **that frame's** value; querying with the live camera aims at the wrong frame — it is not "refreshing".
 
+### 3.12 F13 Draw batches and the legacy seam
+
+- **Behaviour**: `selectRows` and the batch selector share one `forEachSelectedDraw` walk. The batch selector emits compact
+  `DrawBatchRecord`s (model, geometry slot, primitive, opacity, winding) and groups them by `DrawBatchRecipe` (program
+  slot, material slot, authored state, topology, vertex layout, transparent flag). Transparent and order-sensitive draws
+  keep exact `SortKey` order and group only consecutive equal recipes; opaque draws group by recipe only inside a
+  `(draw_order, layer, opaque)` segment and only when `isOpaqueOrderIndependent` holds (depth test+write, strict compare,
+  no blend). `expandPass` negotiates batches before collection only for `prefer_batches` and `DepthPolicy::TestAndWrite`;
+  a null answer (instanced view) or absent capability falls back to legacy `DrawItem` commands, and a packet carries one
+  payload. `SnapshotSource` memoises batch selections by `selection_revision` and shares `BatchSelectionCache` across
+  value-only publications through `PublicationStore`.
+- **Constraints**: `C8` / `C10` (`DrawBatchList` is a value with no Vulkan type; exactly one payload per packet; fallback
+  before expansion), `P3` (material alpha-mode edits move `selection_revision`; other value edits rebind content and keep
+  selection).
+- **Acceptance**: `DrawBatchTest.OneSameRecipeSceneSelectsOneBatchAndExpandsOnlyOnce`,
+  `DrawBatchTest.RecipesGroupOpaqueSegmentsAndKeepOrderSensitiveDrawsExact`,
+  `DrawBatchTest.OrderIndependentPredicateMatchesTheOpaqueDepthRules`,
+  `DrawBatchTest.InstancedViewFallsBackToLegacyCommandsBeforeExpansion`,
+  `DrawBatchTest.ValueOnlyPublicationRebindsContentWithoutReselecting`,
+  `DrawBatchTest.MaterialAlphaModeChangeInvalidatesBatchSelection`,
+  `DrawBatchTest.ExpansionFallsBackWithoutCapabilityAndNeverCarriesBothPayloads`,
+  `DrawBatchTest.OnlyTheTestAndWriteDepthPolicyUsesBatchesBeforeExpansion`.
+- **Caveat**: equal-depth opaque overlap across different recipes can change which sample wins when opaque grouping
+  reorders them; `drawOrder` is the documented tie-break and the order-independent predicate keeps blended/order-sensitive
+  states exact.
+
 ## 4. Public Interface
 
 > Each signature is the contract; once it lands, the header is the authority.
@@ -424,6 +455,8 @@
 | Interface | Contract | Notes |
 |---|---|---|
 | `detail::selectSnapshot(const SceneSnapshot&, const View&)` | a pure function over a publication; answers a `detail::Selection` (commands in draw order + `viewport_used`) | exists (`SceneSnapshot.hpp`) |
+| `DrawListSource::collectDrawBatches(const View&)` | additive batch selection; default answers null (legacy-only source); `SnapshotSource` memoises per `selection_revision` | landed (`DrawListSource.hpp` / `SnapshotSource.cpp`) |
+| `DrawPacket::batches` / `DrawBatchList` | optional batch payload mutually exclusive with `commands`; backend receives recipes/records and resolves content descriptions from the bound immutable table | landed (`DrawBatch.hpp` / `FrameDescription.hpp`) |
 | the sort key | a total-order value + two segments; the comparison rules are documented | the target, see §3.11 |
 
 ### 4.3 The session side
@@ -691,13 +724,15 @@ A step that breaks its own `K` ⇒ that step is rolled back and the conclusion i
   **5b-1 / 5b-2a / 5b-2b / 5b-2c** each re-take their denominator when they start and do not carry the previous one over.
 - The last measurement was 572 + 542 = **1114**, so the 5% line is **55 cases** (the 56th crosses it); that number is an initial reading, not a hard-coded one.
 
+| T38 | batch derivation, order contract, capability fallback and value-only reuse | `DrawBatchTest.OneSameRecipeSceneSelectsOneBatchAndExpandsOnlyOnce`, `DrawBatchTest.RecipesGroupOpaqueSegmentsAndKeepOrderSensitiveDrawsExact`, `DrawBatchTest.InstancedViewFallsBackToLegacyCommandsBeforeExpansion`, `DrawBatchTest.ValueOnlyPublicationRebindsContentWithoutReselecting`, `DrawBatchTest.MaterialAlphaModeChangeInvalidatesBatchSelection`, `DrawBatchTest.ExpansionFallsBackWithoutCapabilityAndNeverCarriesBothPayloads`, `DrawBatchTest.OnlyTheTestAndWriteDepthPolicyUsesBatchesBeforeExpansion` | implemented |
+
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
 - **Landed**: F1 (snapshot publication), F2 (pure derivation), F3 (identity), F4 (residency follows the references), F5 (the holder sweep at the frame end),
-  F6 (a plan is a value), F7 (the preparation entry point: the answer + the pre-build), F9 (publication's three-state answer + the snapshot handle), F11 (the total-order sort key).
-  `SnapshotSource` answers every draw of Published mode, and `Scene::collectDrawItems` is Direct mode's direct path;
+  F6 (a plan is a value), F7 (the preparation entry point: the answer + the pre-build), F9 (publication's three-state answer + the snapshot handle), F11 (the total-order sort key),
+  and F13 (draw batches and the legacy seam). `SnapshotSource` answers every draw of Published mode (commands or negotiated batches), and `Scene::collectDrawItems` is Direct mode's direct path;
   the plan lives in `Plan.hpp` / `Plan.cpp` / `EngineCompile.cpp` (`applyPlan`); preparation lives in the executor's `prepareFrame`:
   `RenderEngine::prepare()` → `RenderFrameExecutor::prepareFrame` → the shipped backend's `FrameDriver::prepareFrame`.
 - **The plan's value shapes**: `PassDesc::target` is a CLOSED `Target` (`window()` / `explicitTarget(target)` /

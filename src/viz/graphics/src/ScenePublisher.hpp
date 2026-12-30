@@ -2,12 +2,17 @@
 
 #include <cstdint>
 #include <memory>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
+
+#include <vine/Buffer.hpp>
 
 #include <vine/graphics/View.hpp>
 #include <vine/graphics/DrawItem.hpp>
 #include <vine/graphics/Scene.hpp>
 
+#include "SceneChangeFeed.hpp"
 #include "SceneSnapshot.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -84,6 +89,14 @@ class ScenePublisher final
     collectDrawItems(const vn::graphics::View& view) const;
 
     /**
+     * @brief Collects the batch selection for @p view from the current publication (see Scene::collectDrawBatches).
+     *
+     * @param view The view to select for.
+     * @return The batch list, or null when the view needs the legacy path.
+     */
+    std::shared_ptr<const vn::graphics::DrawBatchList> collectDrawBatches(const vn::graphics::View& view) const;
+
+    /**
      * @brief Publishes the scene's current rows as an immutable snapshot, or answers why it did not.
      *
      * @return The status and the publication that is the scene's answer afterwards (see ScenePublishResult).
@@ -156,6 +169,9 @@ class ScenePublisher final
     static DerivedStreamCache* cacheOf(const vn::graphics::Scene& scene) noexcept;
 
   private:
+    /// Applies the node ids reported since the last publication; false when the table must be rebuilt.
+    bool refreshObservedChanges(const std::vector<NodeId>& changed_nodes) const;
+
     /**
      * @brief Builds (once per epoch) and box-refreshes the rows a collection reads, and returns them.
      *
@@ -255,6 +271,16 @@ class ScenePublisher final
     // `InsideBatch` hand back, so a host always receives the picture a frame would draw - and inside a batch it is
     // what the content query answers too (see snapshot()).
     vn::graphics::SceneSnapshotRef published_snapshot_;
+
+    /// NodeId bits -> row index for the current table (content-side incremental navigation only).
+    mutable std::unordered_map<std::uint64_t, std::uint32_t> row_of_node_{};
+
+    /// All external-change observation (root subscription, value clock, watched buffers) in one owner.
+    mutable SceneChangeFeed change_feed_{};
+
+    /// Split publication revision counters (see RowsVersion::selection / content).
+    mutable std::uint64_t selection_generation_{ 0 };
+    mutable std::uint64_t content_generation_{ 0 };
 };
 
 } // namespace detail

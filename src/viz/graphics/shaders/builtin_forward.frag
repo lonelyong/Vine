@@ -3,7 +3,7 @@
 // ONLY when the source asks for it on this line: a name that is missing here is silently dropped (the
 // branch that tests it stays dead, with no error from any layer). Keep the list in sync with the
 // backend's variants — scripts/vn_shader_check.sh compiles every combination of these names.
-#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE)
+#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE, VN_BATCH_DRAW)
 layout(location = 0) in vec3 vn_view_pos;
 layout(location = 1) in vec3 vn_view_normal;
 #ifdef VN_VERTEX_COLOR
@@ -17,6 +17,9 @@ layout(location = 3) in vec2 vn_uv;
 #else
 #error a sampled texcoord slot needs one kind: define VN_TEXCOORD_UV or VN_TEXCOORD_CUBE
 #endif
+#endif
+#ifdef VN_BATCH_DRAW
+layout(location = 4) flat in float vn_draw_opacity;
 #endif
 layout(location = 0) out vec4 vn_out_color;
 
@@ -87,7 +90,11 @@ void main()
     vn_surface.base_color *= vn_color.rgb;
     vn_surface.alpha *= vn_color.a;
 #endif
+#ifdef VN_BATCH_DRAW
+    float vn_alpha = vnAlphaCoverage(vn_surface.alpha, vn_draw_opacity);
+#else
     float vn_alpha = vnAlphaCoverage(vn_surface.alpha, vn_draw.params.x);
+#endif
 #ifdef VN_UNLIT
     // Unlit: the surface colour IS the answer - no light term, no specular, and the drawable's opacity
     // unchanged. It is the mode that separates "is this the shape?" from "is this the shading?" (a viewer

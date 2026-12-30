@@ -7,6 +7,7 @@
 
 #include <volk.h>
 
+#include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
 
 #include <vine/graphics/DrawAbi.hpp>
@@ -50,6 +51,22 @@ struct FrameScratch::Impl {
         ResourceToken token{};
     };
     UniformRing ring;
+
+    /**
+     * @brief Frame batch draw data: host staging plus device-local storage/indirect buffer, retained across frames.
+     */
+    struct FrameBatchData {
+        VkBuffer      staging{ VK_NULL_HANDLE };
+        MemorySlice   staging_memory{};
+        std::byte*    staging_mapped{ nullptr };
+        VkBuffer      device{ VK_NULL_HANDLE };
+        MemorySlice   device_memory{};
+        ResourceToken token{};
+        VkDeviceSize  capacity{ 0 };
+        VkDeviceSize  total_bytes{ 0 };
+    };
+    FrameBatchData batch;
+    std::uint64_t batch_builds_{ 0 };
 
     std::uint64_t ring_builds_{ 0 };
 
@@ -170,6 +187,56 @@ struct FrameScratch::Impl {
         destroyBuffer(ring.buffer, ring.memory);
         ring = UniformRing{};
     }
+
+    void destroyBatchData() noexcept
+    {
+        if (device != VK_NULL_HANDLE && table != nullptr) {
+            destroyBuffer(batch.staging, batch.staging_memory);
+            destroyBuffer(batch.device, batch.device_memory);
+        }
+        batch = FrameBatchData{};
+    }
+
+    bool ensureBatchCapacity(const VkDeviceSize needed)
+    {
+        if (batch.device != VK_NULL_HANDLE && needed <= batch.capacity) {
+            return true;
+        }
+        if (table == nullptr || allocator == nullptr) {
+            return false;
+        }
+        const VkDeviceSize capacity = detail::alignedUp(std::max({ needed, VkDeviceSize{ 64U * 1024U }, batch.capacity * 2U }), 16U);
+        VkBuffer           staging_buffer{ VK_NULL_HANDLE };
+        MemorySlice        staging_memory{};
+        if (!createHostBuffer(capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_buffer, staging_memory)) {
+            return false;
+        }
+        VkBuffer    device_buffer{ VK_NULL_HANDLE };
+        MemorySlice device_memory{};
+        if (!detail::createBuffer(*table,
+                                  device,
+                                  *allocator,
+                                  capacity,
+                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                  MemoryPurpose::DeviceLocal,
+                                  device_buffer,
+                                  device_memory)) {
+            destroyBuffer(staging_buffer, staging_memory);
+            return false;
+        }
+        void* const mapped = allocator->map(staging_memory);
+        if (mapped == nullptr) {
+            destroyBuffer(device_buffer, device_memory);
+            destroyBuffer(staging_buffer, staging_memory);
+            return false;
+        }
+        sets.clearBatchSet();
+        destroyBatchData();
+        const ResourceToken token = tokens != nullptr ? tokens->mint() : ResourceToken{};
+        batch = FrameBatchData{ staging_buffer, staging_memory, static_cast<std::byte*>(mapped), device_buffer, device_memory, token, capacity, 0U };
+        ++batch_builds_;
+        return true;
+    }
 };
 
 FrameScratch::FrameScratch()
@@ -190,7 +257,8 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
                           const VkDescriptorSetLayout content_set_layout,
                           const VkDescriptorSetLayout draw_set_layout,
                           const VkDescriptorSetLayout fullscreen_set_layout,
-                          const std::uint32_t         max_cached_sets)
+                          const std::uint32_t         max_cached_sets,
+                          const VkDescriptorSetLayout batch_draw_set_layout)
 {
     destroy();
     if (device == VK_NULL_HANDLE || content_set_layout == VK_NULL_HANDLE || draw_set_layout == VK_NULL_HANDLE || fullscreen_set_layout == VK_NULL_HANDLE) {
@@ -203,7 +271,7 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
     impl->tokens            = &tokens;
     impl->uniform_alignment = uniform_alignment != 0U ? uniform_alignment : detail::kDefaultUniformAlignment;
 
-    if (!impl->sets.create(table, device, content_set_layout, draw_set_layout, fullscreen_set_layout, max_cached_sets)) {
+    if (!impl->sets.create(table, device, content_set_layout, draw_set_layout, fullscreen_set_layout, max_cached_sets, batch_draw_set_layout)) {
         destroy();
         return false;
     }
@@ -225,12 +293,14 @@ void FrameScratch::destroy() noexcept
     if (impl->device != VK_NULL_HANDLE && impl->table != nullptr) {
         impl->destroyRing();
     }
+    impl->destroyBatchData();
     impl->table             = nullptr;
     impl->device            = VK_NULL_HANDLE;
     impl->allocator         = nullptr;
     impl->tokens            = nullptr;
     impl->uniform_alignment = detail::kDefaultUniformAlignment;
     impl->ring_builds_      = 0;
+    impl->batch_builds_     = 0;
 }
 
 bool FrameScratch::ready() const noexcept
@@ -251,6 +321,7 @@ void FrameScratch::beginFrame(const SliceCounts& counts)
     // A NEW FRAME'S SLICES START AT THE BEGINNING: the driver submits and waits inside executeFrame, so the previous
     // frame's reads are done (see UniformRing).
     impl->ring.cursor = 0;
+    impl->batch.total_bytes = 0;
     // THE RING GROWS HERE, BETWEEN FRAMES: growing inside a frame would destroy a buffer the command buffer being
     // recorded already names (see ensureRing). Two asks meet in one capacity: the slices THIS frame says it will
     // reserve (the head resolves its plans first, so it knows its material, draw and packet counts before recording
@@ -332,6 +403,73 @@ VkDescriptorSet FrameScratch::fullscreenSetFor(const std::array<SampledBinding, 
 VkDescriptorSet FrameScratch::drawSetFor()
 {
     return impl->sets.drawSetFor(impl->ring.buffer, impl->ring.token);
+}
+
+bool FrameScratch::beginBatchData(const std::size_t         record_count,
+                                  const std::size_t         indexed_command_count,
+                                  const std::size_t         draw_command_count,
+                                  BatchFrameLayout&         layout)
+{
+    layout = BatchFrameLayout{};
+    impl->batch.total_bytes = 0;
+    const VkDeviceSize records_bytes = static_cast<VkDeviceSize>(record_count) * sizeof(vn::graphics::VineDrawBlock);
+    const VkDeviceSize indexed_bytes = static_cast<VkDeviceSize>(indexed_command_count) * sizeof(VkDrawIndexedIndirectCommand);
+    const VkDeviceSize draw_bytes    = static_cast<VkDeviceSize>(draw_command_count) * sizeof(VkDrawIndirectCommand);
+    layout.records_offset          = 0U;
+    layout.indexed_commands_offset = detail::alignedUp(records_bytes, 16U);
+    layout.draw_commands_offset    = detail::alignedUp(layout.indexed_commands_offset + indexed_bytes, 16U);
+    layout.total_bytes             = detail::alignedUp(layout.draw_commands_offset + draw_bytes, 16U);
+    if (layout.total_bytes == 0U) {
+        return true;
+    }
+    if (!impl->ensureBatchCapacity(layout.total_bytes)) {
+        layout = BatchFrameLayout{};
+        return false;
+    }
+    impl->batch.total_bytes = layout.total_bytes;
+    layout.staging          = impl->batch.staging_mapped;
+    return true;
+}
+
+void FrameScratch::commitBatchData(const VkCommandBuffer commands, BarrierTally* const tally) noexcept
+{
+    if (!ready() || commands == VK_NULL_HANDLE || impl->batch.total_bytes == 0U || impl->batch.staging == VK_NULL_HANDLE ||
+        impl->batch.device == VK_NULL_HANDLE) {
+        return;
+    }
+    VkBufferCopy region{};
+    region.srcOffset = 0U;
+    region.dstOffset = 0U;
+    region.size      = impl->batch.total_bytes;
+    impl->table->vkCmdCopyBuffer(commands, impl->batch.staging, impl->batch.device, 1U, &region);
+    const VkBufferMemoryBarrier2 barrier =
+      bufferBarrierBetween(impl->batch.device, 0U, VK_WHOLE_SIZE, bufferWriteAfterTransfer(), bufferBatchRead());
+    recordBufferBarrier(*impl->table, commands, barrier, tally);
+}
+
+VkBuffer FrameScratch::batchDataBuffer() const noexcept
+{
+    return impl->batch.device;
+}
+
+ResourceToken FrameScratch::batchDataToken() const noexcept
+{
+    return impl->batch.token;
+}
+
+VkDescriptorSet FrameScratch::batchSetFor(const VkDeviceSize record_bytes)
+{
+    return impl->sets.batchSetFor(impl->batch.device, impl->batch.token, record_bytes);
+}
+
+std::uint64_t FrameScratch::batchBufferBuilds() const noexcept
+{
+    return impl->batch_builds_;
+}
+
+VkDeviceSize FrameScratch::batchDataBytes() const noexcept
+{
+    return impl->batch.total_bytes;
 }
 
 std::uint64_t FrameScratch::ringBuilds() const noexcept

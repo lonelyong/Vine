@@ -3,7 +3,7 @@
 // source asks for it on this line: a name missing here is silently dropped and the branch that tests it
 // stays dead. Keep the list in sync with the backend's variants - scripts/vn_shader_check.sh compiles
 // every combination of these names.
-#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE)
+#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE, VN_BATCH_DRAW)
 layout(location = 0) in vec3 vn_view_pos;
 layout(location = 1) in vec3 vn_view_normal;
 #ifdef VN_VERTEX_COLOR
@@ -17,6 +17,9 @@ layout(location = 2) in vec2 vn_texcoord;
 #else
 #error a sampled texcoord slot needs one kind: define VN_TEXCOORD_UV or VN_TEXCOORD_CUBE
 #endif
+#endif
+#ifdef VN_BATCH_DRAW
+layout(location = 4) flat in float vn_draw_opacity;
 #endif
 layout(location = 0) out vec4 vn_out_base_color;
 layout(location = 1) out vec4 vn_out_normal;
@@ -69,7 +72,11 @@ void main()
     }
     // Mask: the SAME threshold the forward stage and a depth pass apply, from its one owner (vine_alpha.glsl) - a
     // masked fragment either survives here or is cut away everywhere, so the projection and the picture agree.
+#ifdef VN_BATCH_DRAW
+    vnAlphaCoverage(vn_surface.alpha, vn_draw_opacity);
+#else
     vnAlphaCoverage(vn_surface.alpha, vn_draw.params.x);
+#endif
     // Most of this design's work happens in ONE line: the surface is stored, not shaded. The albedo is the
     // material's BASE colour (not its diffuse lobe): the lighting pass derives the diffuse part and the
     // reflectance from it and the metallic it reads beside the normal, so f0 is never stored - a derived value

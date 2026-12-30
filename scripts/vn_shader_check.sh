@@ -56,7 +56,7 @@ INVENTORY="$ROOT/cmake/VineShaders.cmake"
 # The variant defines the backend can set on a compiled stage. Keep in sync with
 # the define names used by the shaders themselves (the compile matrix below is
 # what catches a mismatch).
-VARIANT_DEFINES=(VN_VERTEX_COLOR VN_DIFFUSE_MAP VN_FLAT VN_INSTANCED)
+VARIANT_DEFINES=(VN_VERTEX_COLOR VN_DIFFUSE_MAP VN_FLAT VN_INSTANCED VN_BATCH_DRAW)
 # The texcoord KIND is not an on/off flag: the backend sets EXACTLY ONE of these
 # on every content variant (the geometry's texcoord width decides which), and the
 # shaders reject a sampled slot whose kind is unstated (#error) rather than

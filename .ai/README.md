@@ -1242,6 +1242,13 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   false `noexcept` declarations were removed from allocating timeline/queue/readback/image/target/window helpers;
   `test_vk` 426 cases (424 pass, 2 environment skips) and ASan `test_vk` 424 pass / 2 environment skips with no finding,
   no public SDK/ABI change.
+- `graphics-2026-12-30-large-geometry-scaling-design.md` — implemented (S1–S4) design record for scaling scenes and
+  `gfx_backend_vk` to 500k geometries: compact chunk-shared scene rows with immutable content tables and change-driven
+  publication clocks (split selection/content revisions), a backend-neutral `DrawBatchList` separating recipe facts from
+  compact per-draw records with an explicit order contract, and a capability-gated vk batch content ABI (`VineBatchView`
+  push constants + `VineDrawRecords` storage buffer) with per-recipe planning, run splitting, staged draw-data buffers,
+  dense geometry admission and one indirect draw per run, while the legacy `DrawItem`/host-program path stays the
+  fallback; normative facts live in the graphics design pages and `vk-backend.md` §2.35 / F16.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

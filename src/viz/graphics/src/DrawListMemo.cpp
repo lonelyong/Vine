@@ -2,33 +2,12 @@
 
 #include <algorithm>
 
+#include "ViewMatch.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 namespace detail
 {
-
-namespace
-{
-
-/**
- * @brief Compares the two camera values the memo keys on, field for field.
- *
- * @details
- * - EVERY field participates, including `target`: the collection does not read it today, and including it costs one
- *   comparison while it keeps the rule "the key is the camera value" true for the day a placement reads it. A
- *   producer that keeps the value consistent (CameraSnapshot::of) still hits; only a hand-set disagreement misses.
- *
- * @param left  First camera value.
- * @param right Second camera value.
- * @return true when both describe the same camera.
- */
-bool sameCamera(const CameraSnapshot& left, const CameraSnapshot& right)
-{
-    return left.present == right.present && left.view == right.view && left.projection == right.projection && left.eye == right.eye &&
-           left.target == right.target && left.up == right.up;
-}
-
-} // namespace
 
 DrawListMemo::Entry* DrawListMemo::find(const CameraSnapshot& camera, const Viewport& viewport, std::uint32_t layer_mask, std::uint64_t revision)
 {
@@ -39,11 +18,10 @@ DrawListMemo::Entry* DrawListMemo::find(const CameraSnapshot& camera, const View
     for (Entry& entry : entries_) {
         // The whole viewport is the key when the list depends on it: a placement receives the full View and may read
         // its origin as well as its extent, so width/height alone would share a list between two same-sized rectangles
-        // at different positions.
-        const bool same_viewport = entry.viewport.x == viewport.x && entry.viewport.y == viewport.y &&
-                                   entry.viewport.width == viewport.width && entry.viewport.height == viewport.height;
-        if (entry.revision == revision && entry.layer_mask == layer_mask && (!entry.viewport_sensitive || same_viewport) &&
-            sameCamera(entry.camera, camera))
+        // at different positions (see ViewMatch.hpp).
+        if (entry.revision == revision && entry.layer_mask == layer_mask &&
+            (!entry.viewport_sensitive || sameViewViewport(entry.viewport, viewport)) &&
+            sameViewCamera(entry.camera, camera))
         {
             ++hits_;
             return &entry;

@@ -79,7 +79,24 @@ ResidencyClaims::~ResidencyClaims()
 ResidencyClaims::Decision ResidencyClaims::admit(const Key key, const FrameDriverId session)
 {
     const std::lock_guard<std::mutex> guard(lock_);
+    return admitLocked(key, session);
+}
 
+void ResidencyClaims::admitMany(const std::span<const Key> keys, const FrameDriverId session, std::vector<Decision>& out)
+{
+    // WITHDRAW PREVIOUS DECISIONS OUTSIDE THE TABLE LOCK: a Claim's destructor calls withdraw(), which takes this
+    // same non-recursive mutex. Clearing `out` before locking also means a re-admitted key sees the withdrawn state,
+    // matching a sequence of individual admit() calls.
+    out.clear();
+    const std::lock_guard<std::mutex> guard(lock_);
+    out.resize(keys.size());
+    for (std::size_t index = 0U; index < keys.size(); ++index) {
+        out[index] = admitLocked(keys[index], session);
+    }
+}
+
+ResidencyClaims::Decision ResidencyClaims::admitLocked(const Key key, const FrameDriverId session)
+{
     const auto found = entries_.find(key);
     if (found != entries_.end()) {
         if (found->second.state == State::Resident) {

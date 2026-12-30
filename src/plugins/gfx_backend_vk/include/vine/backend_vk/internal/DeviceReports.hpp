@@ -106,6 +106,12 @@ struct RecordingNumbers {
     std::uint64_t program_resolutions{ 0 };  ///< Program lookups that reached `ContentPrograms::ensureProgram`.
     std::uint64_t pipeline_resolutions{ 0 }; ///< Pipeline lookups that reached `ContentPrograms::ensureContentPipeline` / `ensureFullscreenPipeline`.
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
+    std::uint64_t batches{ 0 };              ///< Batch recipes that issued at least one indirect run.
+    std::uint64_t batch_runs{ 0 };           ///< Indirect batch runs recorded.
+    std::uint64_t indirect_draws{ 0 };       ///< Indirect draw commands (`vkCmdDraw*Indirect`) recorded.
+    std::uint64_t batch_records{ 0 };        ///< Batch records issued through indirect runs.
+    std::uint64_t fallback_draws{ 0 };       ///< Legacy draws recorded from batch packets for host programs.
+    std::uint64_t batch_buffer_bytes{ 0 };   ///< Bytes of the most recent frame's staged batch data.
 };
 
 /**

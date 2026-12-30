@@ -46,4 +46,20 @@ VN_GRAPHICS_API void packDrawBlock(const vn::math::Mat4d& model,
                                    float                  point_size,
                                    VineDrawBlock&         out) noexcept;
 
+/**
+ * @brief Packs the 128-byte batch view push range for one packet.
+ *
+ * @details
+ * - `clip_from_world` is `folded_projection * view` (column-major), the packet view fact every batch stage multiplies
+ *   a record's world position by; `view` travels beside it for view-space shading and host batch stages.
+ * - Every field is written on every call.
+ *
+ * @param folded_projection The pass' projection already folded into the device clip convention.
+ * @param view              The packet's world-to-view matrix.
+ * @param out               Receives the packed view push range.
+ */
+VN_GRAPHICS_API void packBatchView(const vn::math::Mat4d& folded_projection,
+                                   const vn::math::Mat4d& view,
+                                   VineBatchView&         out) noexcept;
+
 VN_GRAPHICS_NS_END

@@ -24,7 +24,7 @@
 // same per-drawable position expression and the same variant defines as the colour passes, so a triangle's depth here
 // and its colour pass land in the same place by construction rather than by a second copy of the transform - and the
 // texcoord this stage reads is the one that vertex stage interpolated for the same material.
-#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE)
+#pragma import_defines (VN_VERTEX_COLOR, VN_TEXTURED, VN_TEXCOORD_UV, VN_TEXCOORD_CUBE, VN_BATCH_DRAW)
 #ifdef VN_VERTEX_COLOR
 layout(location = 2) in vec4 vn_color;
 #endif
@@ -36,6 +36,9 @@ layout(location = 3) in vec2 vn_uv;
 #else
 #error a sampled texcoord slot needs one kind: define VN_TEXCOORD_UV or VN_TEXCOORD_CUBE
 #endif
+#endif
+#ifdef VN_BATCH_DRAW
+layout(location = 4) flat in float vn_draw_opacity;
 #endif
 // The two blocks the coverage rule reads, from their one declaration (vine_params.glsl): the material (its mode, its
 // cutoff, its base factor) and the per-drawable values (the drawable's opacity, which is the threshold's other input).
@@ -54,9 +57,17 @@ void main()
 #else
     const float vn_vertex_alpha = 1.0;
 #endif
+#ifdef VN_BATCH_DRAW
+#ifdef VN_TEXTURED
+    vnSurfaceCoverage(vn_draw_opacity, vn_uv, vn_vertex_alpha);
+#else
+    vnAlphaCoverage(vnAlphaFactor() * vn_vertex_alpha, vn_draw_opacity);
+#endif
+#else
 #ifdef VN_TEXTURED
     vnSurfaceCoverage(vn_draw.params.x, vn_uv, vn_vertex_alpha);
 #else
     vnAlphaCoverage(vnAlphaFactor() * vn_vertex_alpha, vn_draw.params.x);
+#endif
 #endif
 }

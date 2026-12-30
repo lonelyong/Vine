@@ -181,9 +181,20 @@ class PublicationStore {
      */
     const Binding* bindingOfLocked(SceneId content) const noexcept;
 
+    /**
+     * @brief Gets (or creates) the shared batch-selection payload cache for @p content.
+     */
+    std::shared_ptr<BatchSelectionCache> batchCacheForLocked(SceneId content);
+
   private:
+    struct BatchCacheRow {
+        SceneId                                 scene{};
+        std::shared_ptr<BatchSelectionCache>    cache{};
+    };
+
     std::vector<Publication> publications_;
     std::vector<Binding>     bindings_;
+    std::vector<BatchCacheRow> batch_caches_;
     /// Guards the two lists (not their contents): a content-side call may create an entry the engine side walks while
     /// it opens a frame. Held only for a lookup, an insert or an eviction, never across a collection.
     mutable std::mutex publications_mutex_;

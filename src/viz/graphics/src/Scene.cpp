@@ -345,6 +345,11 @@ std::shared_ptr<const std::vector<DrawItem>> Scene::collectDrawItems(const View&
     return publisher_->collectDrawItems(view);
 }
 
+std::shared_ptr<const DrawBatchList> Scene::collectDrawBatches(const View& view) const
+{
+    return publisher_->collectDrawBatches(view);
+}
+
 ScenePublishResult Scene::publish()
 {
     return publisher_->publish();

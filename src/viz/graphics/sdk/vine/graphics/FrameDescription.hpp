@@ -12,6 +12,7 @@
 #include "AttachmentPolicy.hpp"
 #include "CameraSnapshot.hpp"
 #include "DepthRange.hpp"
+#include "DrawBatch.hpp"
 #include "DrawItem.hpp"
 #include "DrawKind.hpp"
 #include "ImageInput.hpp"
@@ -83,6 +84,12 @@ struct VN_GRAPHICS_API DrawPacket {
     /// every pass of a frame usually draws the same command list, and the collection is memoised per view (see
     /// DrawListSource), so one description per pass holds a handle to the same list.
     std::shared_ptr<const std::vector<DrawItem>> commands;
+    /// Scene packet: the batch selection this packet issues instead of @ref commands.
+    ///
+    /// MUTUALLY EXCLUSIVE WITH @ref commands: expansion fills exactly one of the two, selected before collection from
+    /// the backend's `Features::Feature::BatchedDraws` capability and the source's answer. A hand-built description
+    /// may carry either payload; a full-screen packet carries neither.
+    std::shared_ptr<const DrawBatchList> batches;
     /// Fullscreen packet: the target whose colour attachments the full-screen program samples.
     rptr<RenderTarget> source = nullptr;
     /// Fullscreen packet: the fragment program to draw the source through, as the ONE value it is
@@ -245,7 +252,8 @@ inline bool packetDraws(const DrawPacket& description) noexcept
     if (description.kind == DrawKind::Fullscreen) {
         return description.program_description != nullptr;
     }
-    return description.commands != nullptr && !description.commands->empty();
+    return (description.commands != nullptr && !description.commands->empty()) ||
+           (description.batches != nullptr && !description.batches->empty());
 }
 
 /**
@@ -314,7 +322,13 @@ inline std::uint64_t drawItemsOf(const DrawPacket& description) noexcept
     if (description.kind == DrawKind::Fullscreen) {
         return 1U;
     }
-    return static_cast<std::uint64_t>(description.commands->size());
+    if (description.commands != nullptr && !description.commands->empty()) {
+        return static_cast<std::uint64_t>(description.commands->size());
+    }
+    if (description.batches != nullptr) {
+        return static_cast<std::uint64_t>(description.batches->records().size());
+    }
+    return 0U;
 }
 
 /**

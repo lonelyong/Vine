@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 41u; appfw plugin ABI is 51u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 42u; appfw plugin ABI is 51u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -6660,3 +6660,43 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   and window-lifecycle helpers that allocate or call allocating helpers; teardown/destructor paths remain no-throw.
 - **Verification**: `test_vk` 426 cases / 60 suites (424 pass, 2 environment skips) and ASan `test_vk` 424 pass / 2
   environment skips with no finding; all static/doc gates green. No public SDK, plugin ABI or value-layout change.
+
+## 2026-12-30 — large-geometry scaling (S1–S4): chunked publication, draw batches and vk indirect runs
+
+- **Scene publication**: `SceneChangeFeed` holds one root-scoped `NodeSubscription`, a changed-`NodeId` inbox, the
+  material/program value clock and watched position/instance buffers; `ScenePublisher` pulls it and refreshes only
+  touched rows/ancestors/chunks. Rows hold compact values/slot indices; immutable descriptions and primitive bindings
+  live in chunk-shared `SceneContent` tables (`GeometrySlot` / `DrawBinding` / `MaterialSlot` / `ProgramSlot`).
+  `SceneSnapshot` carries dirty-chunk sharing and split `selection_revision` / `content_revision`; a material alpha-mode
+  change moves selection (transparent sort boundary), other value edits rebind content only. `ensureRows` steady state
+  is O(1) (no row walk). Keep `SceneBake::dirtyChunks` accurate when mutating rows directly in a new refresh path -
+  `makeSceneSnapshot` 4-arg trusts the dirty set. `SceneChangeFeed` deduplicates its node inbox and catches a failed
+  allocation into an overflow flag (the callback runs inside `noexcept` mutators); a rebuild re-arms the inbox/value
+  clock, and `RowLinks::child_count` is the total direct child count while the row walk skips invisible children.
+- **Batch derivation/seam**: `DrawBatch.hpp` defines `DrawBatchRecipe` / `DrawBatchRecord` / `DrawBatch` / `DrawBatchList`;
+  `DrawListSource::collectDrawBatches` (default null) and `DrawPacket::batches` are additive; `Capabilities::BatchedDraws`
+  is negotiated before expansion. Batch grouping preserves `(draw_order, layer, transparent)` segments; only
+  `isOpaqueOrderIndependent` opaque draws regroup by recipe, and `expandPass` allows batches only for
+  `DepthPolicy::TestAndWrite` (`Disabled` and `TestOnly` fall back to legacy commands). `SnapshotSource` memoises by
+  `selection_revision`; `PublicationStore` shares a per-scene `BatchSelectionCache` across value-only publications.
+- **vk batch ABI/recording**: `VineBatchView` (128 B push) + `VineDrawRecords` (set 1 binding 0 std430, 128 B
+  `VineDrawBlock` stride) with `#ifdef VN_BATCH_DRAW` in built-in shaders; reflection reads the vertex stage's SPIR-V
+  declaration (`batch_abi`), and a host program without it falls back per recipe. `planBatchPacket` resolves each recipe
+  once, runs split on pipeline/geometry plan/index buffer/offset/indexed/winding key, and `FrameScratch` batch data
+  stages/copies records+indirect commands before the passes (`bufferBatchRead` barrier). `recordBatchPacket` preserves
+  derived order when a packet mixes batch and fallback recipes and re-pushes `VineBatchView` after a legacy push.
+  Diagnostics: `vk.frame.batch_failed` when staging cannot allocate/range; `RecordingNumbers` counters are
+  `batches` / `batch_runs` / `indirect_draws` / `batch_records` / `fallback_draws` / `batch_buffer_bytes`.
+- **Residency/dense table**: `ResidencyClaims::admitMany` does one table lock for a batch, but **must clear/withdraw the
+  output vector BEFORE locking** - a `Claim` destructor calls `withdraw()` and locks the same non-recursive mutex
+  (the trap that hung the first `AdmitMany*` test). `ContentGeometry` uses an open-addressed `GeometryTable` and
+  `ensureGeometryBatch` admits unique refs; `ContentPlanner` pre-admits active batch geometries (skipping transparent
+  batches for an opaque-only pass). A batch packet on a device without `batchedDrawsSupported` falls back to legacy
+  recording instead of recording invalid indirect commands.
+- **Gates/ABI/docs**: `VN_RENDER_BACKEND_ABI_VERSION` is 42u with baseline digest `3a7025...`; `SEAM_SHARED_HEADERS`
+  gained `DrawBatch.hpp`; `check_vk_bindings.py` checks both `VineDrawBlock` and `VineDrawRecords`;
+  `vn_shader_check.sh` compiles every `VN_BATCH_DRAW` combination. Witnesses: `DrawBatchTest.*` (8 cases in
+  `test_graphics`), `VkBatchDrawTest.*` (6 cases in `test_vk`), `ResidencyClaimsTest.AdmitMany*`,
+  `VkResidencyTest.AGeometryBatch*`, `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`.
+- **Verification**: `test_graphics` 927/927; `test_vk` 436 cases / 61 suites (excluding `HostWindowReadTest.*`: 431 pass,
+  2 environment skips); all doc/static gates green except unrelated parallel meshstudio/translation worktree files.

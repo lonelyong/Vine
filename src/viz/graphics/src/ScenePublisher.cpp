@@ -1,6 +1,7 @@
 #include "ScenePublisher.hpp"
 
 #include "DerivedStreamCache.hpp"
+#include "DrawBatchSelection.hpp"
 #include "DrawListBake.hpp"
 #include "DrawListMemo.hpp"
 #include "LineStream.hpp"
@@ -595,12 +596,150 @@ void invalidateBoundsUnder(Node& node)
 
 } // namespace
 
+namespace
+{
+
+std::uint64_t nodeKey(const NodeId id) noexcept
+{
+    return id.handle().bits();
+}
+
+/** Returns whether the rows below @p index still match @p node's visible child sequence. */
+bool childRowsMatch(const SceneBake& bake, const std::uint32_t index, const Node& node)
+{
+    const Row&  row   = bake.rows[index];
+    const auto* group = obj_cast<Group>(&node);
+    if (group == nullptr) {
+        return row.links.child_count == 0U;
+    }
+    // `child_count` is the Group's total direct child count (a hidden child states no row but still protects the
+    // parent's structure check), so compare it against the live child list; the walk below checks the visible rows.
+    if (group->children().size() != row.links.child_count) {
+        return false;
+    }
+    std::uint32_t cursor = index + 1U;
+    for (const auto& child : group->children()) {
+        if (!child->isVisible()) {
+            continue; // an invisible child states no row (see bakeSubtree)
+        }
+        if (cursor >= row.links.end || cursor >= bake.nodes.size() || bake.nodes[cursor].get() != child.get()) {
+            return false;
+        }
+        cursor = bake.rows[cursor].links.end;
+    }
+    return cursor == row.links.end;
+}
+
+} // namespace
+
 ScenePublisher::ScenePublisher(vn::graphics::Scene& scene)
   : scene_(scene)
   , derived_cache_(std::make_unique<DerivedStreamCache>())
 {}
 
 ScenePublisher::~ScenePublisher() = default;
+
+bool ScenePublisher::refreshObservedChanges(const std::vector<NodeId>& changed_nodes) const
+{
+    if (content_bake_ == nullptr) {
+        return false;
+    }
+
+    std::vector<std::uint32_t> changed_rows;
+    changed_rows.reserve(changed_nodes.size());
+    std::vector<std::uint32_t> refold_rows;
+    refold_rows.reserve(changed_nodes.size());
+    for (const NodeId node_id : changed_nodes) {
+        const auto found = row_of_node_.find(nodeKey(node_id));
+        if (found == row_of_node_.end()) {
+            return false; // a node hidden or removed under this root: rebuild the row set
+        }
+        const std::uint32_t index = found->second;
+        if (index >= content_bake_->rows.size() || index >= content_bake_->nodes.size() ||
+            content_bake_->nodes[index] == nullptr || !content_bake_->nodes[index]->isVisible())
+        {
+            return false;
+        }
+        const Node* const changed = content_bake_->nodes[index].get();
+        const Row& row = content_bake_->rows[index];
+        const Node* expected_parent =
+            row.links.parent == RowLinks::kNoParent ? nullptr : content_bake_->nodes[row.links.parent].get();
+        if (changed->parent() != expected_parent || !childRowsMatch(*content_bake_, index, *changed)) {
+            return false;
+        }
+        bool content_changed = false;
+        const RowRefresh answer = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
+        if (answer == RowRefresh::RebuildTable) {
+            return false;
+        }
+        if (answer == RowRefresh::RefoldSubtree) {
+            refold_rows.push_back(index);
+        }
+        if (content_changed || answer == RowRefresh::RefoldSubtree) {
+            ++selection_generation_;
+            ++content_generation_;
+        }
+        if (content_bake_->rows[index].own.body.geometry_slot != kNoGeometrySlot) {
+            const GeometrySlot& slot = content_bake_->content.geometries.at(content_bake_->rows[index].own.body.geometry_slot);
+            if (slot.geometry != nullptr) {
+                change_feed_.watchGeometry(*slot.geometry);
+            }
+        }
+        changed_rows.push_back(index);
+    }
+
+    // A custom leaf that answered only in WORLD space must re-read its box when an ancestor placement moves; standard
+    // leaves state their box in their own frame and need nothing. The flag keeps this O(1) for the normal tree.
+    std::vector<std::uint32_t> world_leaves;
+    for (const std::uint32_t index : refold_rows) {
+        if (index >= content_bake_->rows.size() || !content_bake_->rows[index].resolved.contains_world_leaf) {
+            continue;
+        }
+        const std::uint32_t end = content_bake_->rows[index].links.end;
+        for (std::uint32_t leaf = index + 1U; leaf < end; ++leaf) {
+            Row& row = content_bake_->rows[leaf];
+            if (row.own.body.world_box.has_value() && !row.own.body.local_box.has_value()) {
+                bool             changed = false;
+                const RowRefresh leaf_answer = refreshRow(*content_bake_, leaf, derived_cache_.get(), &changed);
+                if (leaf_answer == RowRefresh::RebuildTable) {
+                    return false;
+                }
+                if (leaf_answer == RowRefresh::RefoldSubtree || changed) {
+                    if (changed) {
+                        ++selection_generation_;
+                        ++content_generation_;
+                    }
+                    world_leaves.push_back(leaf);
+                }
+            }
+        }
+    }
+    refold_rows.insert(refold_rows.end(), world_leaves.begin(), world_leaves.end());
+    std::sort(refold_rows.begin(), refold_rows.end());
+    refold_rows.erase(std::unique(refold_rows.begin(), refold_rows.end()), refold_rows.end());
+    for (const std::uint32_t index : refold_rows) {
+        bool has_ancestor = false;
+        for (std::uint32_t above = content_bake_->rows[index].links.parent; above != RowLinks::kNoParent;
+             above = content_bake_->rows[above].links.parent) {
+            if (std::binary_search(refold_rows.begin(), refold_rows.end(), above)) {
+                has_ancestor = true;
+                break;
+            }
+        }
+        if (!has_ancestor) {
+            (void)resolveSubtree(*content_bake_, index);
+        }
+    }
+    for (const std::uint32_t index : changed_rows) {
+        for (std::uint32_t current = index; current != RowLinks::kNoParent;
+             current = content_bake_->rows[current].links.parent) {
+            if (current < content_bake_->nodes.size() && content_bake_->nodes[current] != nullptr) {
+                content_bake_->node_epochs[current] = content_bake_->nodes[current]->contentEpoch();
+            }
+        }
+    }
+    return true;
+}
 
 DerivedStreamCache& ScenePublisher::derivedCache() const noexcept
 {
@@ -663,6 +802,15 @@ ScenePublisher::collectDrawItems(const vn::graphics::View& view) const
         (void)content_memo_->store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, current->revision, shared, content_frame_);
     }
     return shared;
+}
+
+std::shared_ptr<const vn::graphics::DrawBatchList> ScenePublisher::collectDrawBatches(const vn::graphics::View& view) const
+{
+    const SceneSnapshotPtr current = snapshot();
+    if (current == nullptr) {
+        return {};
+    }
+    return DrawBatchBake::build(*current, view);
 }
 
 vn::graphics::ScenePublishResult ScenePublisher::publish()
@@ -762,66 +910,90 @@ SceneSnapshotPtr ScenePublisher::snapshot() const
         return cached; // nothing moved: the previous publication is still the answer
     }
 
-    SceneSnapshotPtr published = makeSceneSnapshot(*rows, version, cached);
+    SceneSnapshotPtr published = makeSceneSnapshot(*rows, version, cached, rows->dirtyChunks());
+    rows->clearDirtyRows();
     publication_cache_         = published;
     return published;
 }
 
 const SceneBake& ScenePublisher::ensureRows() const
 {
-    // A SCENE THAT DRAWS NOTHING HAS AN EMPTY TABLE, and "nothing" is two states with ONE answer:
-    // no rooted root (see Scene::setRoot) and a scene whose own visibility is off. The flag is read HERE - where the
-    // table is built - so the publication a frame draws and the content query say the same thing about it: a hidden
-    // scene's next publication is empty, and because the live objects keep their own share of every description,
-    // becoming visible again retransmits nothing (graphics-content-lifecycle.md F27 / F28).
     if (!scene_.visible_ || !scene_.hasRootedRoot() || !scene_.root_->isVisible()) {
         return resetToEmpty();
     }
 
-    // WHICH TABLE IS THIS - THE ROOT'S IDENTITY, NOT ITS COUNTER. A content epoch is a number the
-    // described tree owns: it starts at 0 for every node, and two trees built by the same builder reach the same value
-    // - so a scene that adopts a new tree would be served the previous tree's rows, through raw node pointers that
-    // tree no longer owns. With the identity matched, the epoch is the cheap "did a node announce" clock, and the two
-    // generations below cover the edits no node announced.
-    const NodeId        root  = scene_.root_->id();
-    const std::uint64_t epoch = scene_.root_->contentEpoch();
-    // THE SCENE'S OWN OPACITY IS A FOLD INPUT THAT NO NODE EPOCH CARRIES: Scene::setOpacity bumps the tree's epochs
-    // (invalidateContent), so an incremental refresh would re-fold rows from the old parent_opacity. A change in the
-    // root's opacity therefore takes the rebuild path, which re-seeds bake.parent_opacity from the scene.
+    const Node* const   root_ptr = scene_.root_.get();
+    const NodeId        root     = root_ptr->id();
+    const std::uint64_t epoch    = root_ptr->contentEpoch();
+    bool                rebuilt  = false;
+
     if (content_bake_ == nullptr || baked_root_ != root || content_bake_->parent_opacity != scene_.opacity_) {
-        // A DIFFERENT TREE IS A DIFFERENT TABLE: there is nothing to bring up to date in place, so the incremental
-        // path is not even asked (its node record describes the old tree).
         rebuildRows();
         bake_epoch_ = epoch;
         ++content_bake_count_;
+        rebuilt = true;
     }
-    else if (bake_epoch_ != epoch) {
-        // THE INCREMENTAL PATH FIRST, and the full build only when it cannot account for the edit (see
-        // refreshChangedRows: it never guesses).
-        if (!refreshChangedRows()) {
+    else {
+        bool overflowed = false;
+        const std::vector<NodeId> node_changes = change_feed_.takeNodeChanges(&overflowed);
+        if (overflowed) {
+            // The inbox lost ids (allocation failure in a noexcept mutator): rebuild from the live graph instead of
+            // guessing which edits survived.
             rebuildRows();
+            bake_epoch_ = epoch;
+            ++content_bake_count_;
+            rebuilt = true;
         }
-        bake_epoch_ = epoch;
-        ++content_bake_count_;
+        else if (!node_changes.empty()) {
+            if (!refreshObservedChanges(node_changes)) {
+                rebuildRows();
+                rebuilt = true;
+            }
+            ++content_bake_count_;
+            bake_epoch_ = epoch;
+        }
+        else if (bake_epoch_ != epoch) {
+            if (!refreshChangedRows()) {
+                rebuildRows();
+                rebuilt = true;
+            }
+            bake_epoch_ = epoch;
+            ++content_bake_count_;
+        }
     }
-    // Byte content announces itself on the buffer, not on the graph, so the boxes that depend on it are re-read here -
-    // the ONE step of a collection that still needs this thread (see refreshBoxes). A box that moved is a change the
-    // EPOCH cannot see, so it moves the rows' version too: a reader that publishes these rows compares that version,
-    // and would otherwise keep a stale box forever (see snapshot).
-    if (refreshBoxes(*content_bake_, derived_cache_.get()) > 0U) {
-        ++box_generation_;
+
+    if (rebuilt) {
+        change_feed_.clearWatches();
+        for (std::size_t index = 0; index < content_bake_->content.geometries.size(); ++index) {
+            const GeometrySlot& slot = content_bake_->content.geometries.at(index);
+            if (slot.geometry != nullptr) {
+                change_feed_.watchGeometry(*slot.geometry);
+            }
+        }
     }
-    // WHAT A PUBLICATION IS TOLD. The generations above are this scene's own (a query wants them current); the version
-    // below is the one a publication compares, and it only advances OUTSIDE an edit batch (see beginEdit): a frame
-    // that lands in the middle of one publishes nothing, so the publication keeps the state the batch started from,
-    // and the whole batch becomes ONE publication in the frame after the outermost endEdit.
-    if (edit_depth_ == 0 && refreshValues(*content_bake_) > 0U) {
-        // The values a row carries moved (see refreshValues): nothing on the graph announced it, so the version a
-        // publication compares moves here, and the publication built from it is a new memo key for both readers.
-        ++value_generation_;
+    else {
+        if (change_feed_.takeValueChange()) {
+            bool selection_changed = false;
+            if (refreshValues(*content_bake_, &selection_changed) > 0U) {
+                ++value_generation_;
+                ++content_generation_;
+                if (selection_changed) {
+                    ++selection_generation_;
+                }
+            }
+        }
+        if (change_feed_.buffersMoved()) {
+            if (refreshBoxes(*content_bake_, derived_cache_.get()) > 0U) {
+                ++box_generation_;
+                ++selection_generation_;
+                ++content_generation_;
+            }
+        }
     }
+
     if (edit_depth_ == 0) {
-        published_version_ = RowsVersion{ table_generation_, bake_epoch_, box_generation_, value_generation_ };
+        published_version_ = RowsVersion{ table_generation_, bake_epoch_, box_generation_, value_generation_,
+                                          selection_generation_, content_generation_ };
     }
     return *content_bake_;
 }
@@ -831,22 +1003,22 @@ const SceneBake& ScenePublisher::resetToEmpty() const
     if (content_bake_ == nullptr) {
         content_bake_ = std::make_unique<SceneBake>();
     }
-    // AN ALREADY EMPTY TABLE STAYS WHERE IT IS. A hidden (or rootless) scene is asked on every collect, and moving the
-    // version each time would build a new empty publication per frame - an allocation and a memo key that never
-    // repeats. The steady state of "nothing to draw" must be free, exactly like an unchanged visible scene.
     if (content_bake_->rows.empty() && content_bake_->nodes.empty() && baked_root_.isNull()) {
-        return *content_bake_;
+        return *content_bake_; // already the empty table: a hidden scene's steady query stays free
     }
+    change_feed_.reset();
+    row_of_node_.clear();
     content_bake_->rows.clear();
     content_bake_->nodes.clear();
     content_bake_->node_epochs.clear();
-    // The previous publication must not answer for an empty table: a scene that stopped drawing hands out an empty
-    // picture, not the last one it had.
+    content_bake_->content = SceneContent{};
+    content_bake_->material_slots.clear();
+    content_bake_->program_slots.clear();
+    content_bake_->clearDirtyRows();
     publication_cache_.reset();
-    // AN EMPTY TABLE IS A TABLE OF ITS OWN: the generation moves and the recorded root is forgotten, so a scene that
-    // is cleared (or hidden) and then re-rooted cannot inherit "nothing to draw" - the identity guard in ensureRows
-    // rebuilds, and the version moves for every reader (the cleared-scene variant).
     ++table_generation_;
+    ++selection_generation_;
+    ++content_generation_;
     baked_root_ = NodeId{};
     return *content_bake_;
 }
@@ -924,25 +1096,49 @@ bool ScenePublisher::refreshChangedRows() const
     }
 
     std::vector<std::uint32_t> placement_changed;
+    bool                       content_moved = false;
     for (const std::uint32_t index : scan.changed) {
-        const RowRefresh answer = refreshRow(*content_bake_, index, derived_cache_.get());
+        bool             content_changed = false;
+        const RowRefresh answer = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
         if (answer == RowRefresh::RebuildTable) {
             return false;
         }
         if (answer == RowRefresh::RefoldSubtree) {
             placement_changed.push_back(index);
         }
+        content_moved = content_moved || content_changed;
+        if (content_bake_->rows[index].own.body.geometry_slot != kNoGeometrySlot) {
+            const GeometrySlot& slot = content_bake_->content.geometries.at(content_bake_->rows[index].own.body.geometry_slot);
+            if (slot.geometry != nullptr) {
+                change_feed_.watchGeometry(*slot.geometry);
+            }
+        }
     }
     if (placement_changed.empty()) {
+        if (content_moved) {
+            ++selection_generation_;
+            ++content_generation_;
+            for (const std::uint32_t index : scan.changed) {
+                content_bake_->node_epochs[index] = content_bake_->nodes[index]->contentEpoch();
+            }
+            return true;
+        }
         return false; // every changed row answered "nothing to re-fold": no reason to keep the old table for that
     }
+    // The incremental refresh changed a placement (and maybe a content table too): both split revisions moved, so a
+    // batch selection keyed by `selection_revision` cannot serve the old payload for this new publication.
+    ++selection_generation_;
+    ++content_generation_;
+    std::sort(placement_changed.begin(), placement_changed.end());
+    placement_changed.erase(std::unique(placement_changed.begin(), placement_changed.end()), placement_changed.end());
     // Only the TOPMOST placement-changed row of a chain folds: an outer fold already re-derives everything beneath
-    // it, so folding a scheduled descendant as well would fold the same subtree twice.
+    // it, so folding a scheduled descendant as well would fold the same subtree twice. Membership is a binary search
+    // on the sorted vector - not a linear walk that would make a large edit batch quadratic in edited rows.
     for (const std::uint32_t index : placement_changed) {
         bool has_placement_ancestor = false;
         for (std::uint32_t above = content_bake_->rows[index].links.parent; above != RowLinks::kNoParent;
              above = content_bake_->rows[above].links.parent) {
-            if (std::find(placement_changed.begin(), placement_changed.end(), above) != placement_changed.end()) {
+            if (std::binary_search(placement_changed.begin(), placement_changed.end(), above)) {
                 has_placement_ancestor = true;
                 break;
             }
@@ -959,19 +1155,23 @@ bool ScenePublisher::refreshChangedRows() const
 
 void ScenePublisher::rebuildRows() const
 {
-    // A FRESH TABLE SAYS SO TWICE: its generation moves, so a publication built from it can never be mistaken for the
-    // previous table's (see RowsVersion); and it records WHICH root it describes, so the next collect can tell "the
-    // same tree, edited" from "a different tree".
     ++table_generation_;
+    ++selection_generation_;
+    ++content_generation_;
     baked_root_ = scene_.root_->id();
-    // The serial counter is carried across the rebuild: a fresh table must not hand out numbers the last publication
-    // already used for other values (see SceneBake::next_serial). The previous publication stays where it is - it
-    // belongs to the publisher, not to the table that is being replaced.
+    change_feed_.observe(scene_.root_);
     const std::uint64_t next_serial = content_bake_ != nullptr ? content_bake_->next_serial : 1U;
     content_bake_                   = std::make_unique<SceneBake>();
     content_bake_->next_serial      = next_serial;
-    // The build leaves a coherent table: rows, the node each was read from, and the epoch it was read at.
     buildRows(scene_.root_, *content_bake_, scene_.opacity_, derived_cache_.get());
+    row_of_node_.clear();
+    row_of_node_.reserve(content_bake_->rows.size());
+    for (std::size_t index = 0; index < content_bake_->rows.size(); ++index) {
+        row_of_node_.emplace(nodeKey(content_bake_->rows[index].identity), static_cast<std::uint32_t>(index));
+    }
+    // The rebuild just read every node and value: pending inbox/value facts are stale by construction (a stale id for
+    // a node the new table no longer holds would otherwise force a second rebuild on the next collect).
+    change_feed_.syncAfterRebuild();
 }
 
 std::uint64_t ScenePublisher::collectCount() const noexcept

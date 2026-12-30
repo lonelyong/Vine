@@ -81,7 +81,8 @@ bool RenderPassCompatibility::operator==(const RenderPassCompatibility& other) c
 bool PipelineKey::operator==(const PipelineKey& other) const noexcept
 {
     return kind == other.kind && program == other.program && vertex_layout == other.vertex_layout &&
-           compatibility == other.compatibility && variant == other.variant && topology == other.topology;
+           compatibility == other.compatibility && variant == other.variant && topology == other.topology &&
+           batch_draw == other.batch_draw;
 }
 
 bool DynamicState::operator==(const DynamicState& other) const noexcept
@@ -134,6 +135,7 @@ std::size_t PipelineKeyHash::operator()(const PipelineKey& key) const noexcept
     mix(key.compatibility.samples);
     mix(key.variant);
     mix(static_cast<std::uint64_t>(key.topology));
+    mix(key.batch_draw ? 1U : 0U);
     return hash;
 }
 
@@ -154,7 +156,7 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
             "program VARIANT (the defines that change what its text means - the built-in shaders' "
             "`#pragma import_defines` line) + the primitive TOPOLOGY (a Vulkan dynamic topology may move only within "
             "the pipeline's topology class, and this engine keeps one pipeline per enum value, so the exact value "
-            "is compiled in)" },
+            "is compiled in) + the draw-record ABI mode (legacy uniform block or batch storage buffer)" },
          { "DynamicState",
             "depth test/write/compare + cull + polygon mode + polygon offset + line width + blend - delivered per "
             "draw with set commands" },

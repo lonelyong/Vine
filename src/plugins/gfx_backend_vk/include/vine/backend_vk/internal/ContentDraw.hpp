@@ -290,6 +290,17 @@ class VN_BACKEND_VK_API ContentDraw final {
      */
     std::uint64_t contentSetReuses() const noexcept;
 
+    /** @brief Gets how many batch recipes this recorder issued at least one indirect run for. */
+    std::uint64_t batchCount() const noexcept;
+    /** @brief Gets how many indirect batch runs this recorder issued. */
+    std::uint64_t batchRuns() const noexcept;
+    /** @brief Gets how many indirect draw calls (`vkCmdDraw*Indirect`) this recorder issued. */
+    std::uint64_t indirectDraws() const noexcept;
+    /** @brief Gets how many batch records this recorder issued through indirect runs. */
+    std::uint64_t batchRecords() const noexcept;
+    /** @brief Gets how many legacy fallback commands this recorder issued from batch packets. */
+    std::uint64_t fallbackDraws() const noexcept;
+
     /**
      * @brief Gets how many `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` commands this recorder issued.
      *
@@ -343,6 +354,39 @@ class VN_BACKEND_VK_API ContentDraw final {
                 std::span<const FrameHead::DrawPlan>      plans,
                 ContentRefusal*                           refusal = nullptr,
                 LightCounts*                              lights = nullptr);
+
+    /**
+     * @brief Records a BATCH content packet in derived order, interleaving its batch-ABI runs and its legacy
+     *        fallback commands.
+     *
+     * @details
+     * - ONE PACKET, ONE SETUP: the packet's lights/shadow slice and camera fold are resolved once even when the
+     *   packet mixes a built-in recipe (batch ABI) with a host program recipe (legacy fallback), and the plans are
+     *   walked in their derived batch order so fallback commands keep their place relative to indirect runs.
+     * - A recipe whose program does not declare the batch record binding is recorded through the legacy content
+     *   recorder with synthesized commands, preserving the picture and the legacy ABI for host programs.
+     *
+     * @param scope            The pass' recording scope.
+     * @param draw             The batch draw packet (view camera and packet blocks).
+     * @param batch_plans      Resolved batch recipes in derived order.
+     * @param runs             Consecutive batch-ABI runs, in derived order.
+     * @param fallback_commands Synthesized legacy commands for non-batch recipes.
+     * @param fallback_plans   Legacy plans paired by index with @p fallback_commands.
+     * @param batch_buffer     The frame device buffer holding records and indirect commands.
+     * @param batch_set        Set 1 bound to the batch record storage buffer.
+     * @param refusal          Receives the first refusal, or null.
+     * @param lights           Receives light counts, or null.
+     */
+    void recordBatchPacket(const DrawScope&                              scope,
+                           const vn::graphics::DrawPacket&               draw,
+                           std::span<const FrameHead::BatchPlan>         batch_plans,
+                           std::span<const FrameHead::BatchRun>          runs,
+                           std::span<const vn::graphics::DrawItem>       fallback_commands,
+                           std::span<const FrameHead::DrawPlan>          fallback_plans,
+                           VkBuffer                                      batch_buffer,
+                           VkDescriptorSet                               batch_set,
+                           ContentRefusal*                               refusal = nullptr,
+                           LightCounts*                                  lights  = nullptr);
 
     /**
      * @brief Records one SCREEN draw description: a full-screen triangle sampling @p source.
@@ -506,6 +550,47 @@ class VN_BACKEND_VK_API ContentDraw final {
 
   private:
     /**
+     * @brief Shared content-command recording loop for legacy command packets and batch legacy fallbacks.
+     */
+    void recordContentCommands(const DrawScope&                    scope,
+                               const vn::graphics::DrawPacket&     draw,
+                               std::span<const vn::graphics::DrawItem> commands,
+                               std::span<const FrameHead::DrawPlan> plans,
+                               ContentRefusal&                     out,
+                               LightCounts*                        lights,
+                               bool                                count_fallback);
+
+    /**
+     * @brief Records @p commands using an already-prepared packet setup and slice (shared by legacy and batch paths).
+     */
+    void recordContentCommandsUsing(const DrawScope&                         scope,
+                                    const vn::graphics::DrawPacket&          draw,
+                                    std::span<const vn::graphics::DrawItem>  commands,
+                                    std::span<const FrameHead::DrawPlan>     plans,
+                                    ContentRefusal&                          out,
+                                    LightCounts*                             lights,
+                                    bool                                     count_fallback,
+                                    const CallSetup&                         setup,
+                                    VkDeviceSize                             packet_slice,
+                                    const vn::math::Mat4d&                   folded_projection);
+
+    /**
+     * @brief Records the batch-ABI runs of one recipe using an already-prepared packet setup and slice.
+     */
+    void recordBatchRunsUsing(const DrawScope&                       scope,
+                              const vn::graphics::DrawPacket&        draw,
+                              std::span<const FrameHead::BatchPlan>  batch_plans,
+                              std::span<const FrameHead::BatchRun>   runs,
+                              VkBuffer                               batch_buffer,
+                              VkDescriptorSet                        batch_set,
+                              ContentRefusal&                        out,
+                              LightCounts*                           lights,
+                              const CallSetup&                       setup,
+                              VkDeviceSize                           packet_slice,
+                              const vn::math::Mat4d&                 folded_projection,
+                              bool&                                  pushed_view);
+
+    /**
      * @brief Writes @p material into @p slice (a material slice starts at the block's offset 0).
      *
      * @param slice    The material slice's byte offset (see FrameScratch::reserveMaterialSlice).
@@ -575,6 +660,11 @@ class VN_BACKEND_VK_API ContentDraw final {
     std::uint64_t  material_packs_{ 0U };
     /// How many content descriptor sets this recorder reused from @ref material_states_ (see @ref contentSetReuses).
     std::uint64_t  content_set_reuses_{ 0U };
+    std::uint64_t  batch_count_{ 0U };
+    std::uint64_t  batch_runs_{ 0U };
+    std::uint64_t  indirect_draws_{ 0U };
+    std::uint64_t  batch_records_{ 0U };
+    std::uint64_t  fallback_draws_{ 0U };
 };
 
 VN_BACKEND_VK_NS_END

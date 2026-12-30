@@ -218,6 +218,62 @@ TEST(ResidencyClaimsTest, ClearingTheTableMakesEveryOutstandingClaimStale)
     EXPECT_EQ(table.numbers().stale, 1U);
 }
 
+TEST(ResidencyClaimsTest, AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol)
+{
+    ResidencyClaims table;
+    const auto      first_key  = testKey(1U);
+    const auto      second_key = testKey(2U);
+    const auto      third_key  = testKey(3U);
+
+    // Seed one resident key and one in-flight key so the batch answers all three kinds in one lock acquisition.
+    auto seeded = table.admit(third_key, kSecond);
+    ASSERT_EQ(seeded.kind, ResidencyClaims::Decision::Kind::Build);
+    ASSERT_TRUE(seeded.claim.publish());
+    auto in_flight = table.admit(second_key, kSecond);
+    ASSERT_EQ(in_flight.kind, ResidencyClaims::Decision::Kind::Build);
+
+    const std::vector<vn::graphics::ContentRef> keys{ first_key, second_key, third_key };
+    std::vector<ResidencyClaims::Decision>      decisions;
+    table.admitMany(keys, kFirst, decisions);
+    ASSERT_EQ(decisions.size(), keys.size());
+    EXPECT_EQ(decisions[0].kind, ResidencyClaims::Decision::Kind::Build);
+    EXPECT_EQ(decisions[1].kind, ResidencyClaims::Decision::Kind::Copy);
+    EXPECT_EQ(decisions[1].owner, kSecond);
+    EXPECT_EQ(decisions[2].kind, ResidencyClaims::Decision::Kind::Use);
+    EXPECT_TRUE(decisions[0].claim.publish());
+    EXPECT_EQ(table.stateOf(first_key), ResidencyClaims::State::Resident);
+
+    // A second call replaces the output vector; the old decisions are resolved and the new answers follow the table.
+    table.admitMany(keys, kSecond, decisions);
+    ASSERT_EQ(decisions.size(), keys.size());
+    EXPECT_EQ(decisions[0].kind, ResidencyClaims::Decision::Kind::Use);
+    EXPECT_EQ(decisions[1].kind, ResidencyClaims::Decision::Kind::Copy);
+    EXPECT_EQ(decisions[2].kind, ResidencyClaims::Decision::Kind::Use);
+
+    // One duplicate key in the same call sees the first occurrence's Uploading state as a Copy, matching admit().
+    ResidencyClaims                                    duplicate_table;
+    std::vector<ResidencyClaims::Decision>             duplicate_out;
+    const std::vector<vn::graphics::ContentRef>        duplicate_keys{ first_key, first_key };
+    duplicate_table.admitMany(duplicate_keys, kFirst, duplicate_out);
+    ASSERT_EQ(duplicate_out.size(), 2U);
+    EXPECT_EQ(duplicate_out[0].kind, ResidencyClaims::Decision::Kind::Build);
+    EXPECT_EQ(duplicate_out[1].kind, ResidencyClaims::Decision::Kind::Copy);
+    EXPECT_EQ(duplicate_table.numbers().claims, 1U);
+    EXPECT_EQ(duplicate_table.numbers().copies, 1U);
+
+    // Reusing an output vector withdraws its previous unresolved claims before writing the new answer.
+    std::vector<ResidencyClaims::Decision> reusable;
+    std::vector<vn::graphics::ContentRef>  one_key{ first_key };
+    table.forget(first_key);
+    table.admitMany(one_key, kSecond, reusable);
+    ASSERT_EQ(reusable.size(), 1U);
+    ASSERT_EQ(reusable[0].kind, ResidencyClaims::Decision::Kind::Build);
+    EXPECT_EQ(table.stateOf(first_key), ResidencyClaims::State::Uploading);
+    table.admitMany(std::span<const vn::graphics::ContentRef>{}, kSecond, reusable);
+    EXPECT_TRUE(reusable.empty());
+    EXPECT_EQ(table.stateOf(first_key), ResidencyClaims::State::Absent);
+}
+
 TEST(ResidencyClaimsTest, OnlyOneOfManyRacingDriversWinsTheKey)
 {
     // THE COMPARE-AND-SET ITSELF. Every driver asks before anybody publishes, so the answer is deterministic in

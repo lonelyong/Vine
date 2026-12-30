@@ -26,6 +26,7 @@ struct DescriptorSetCache::Impl {
     VkDescriptorSetLayout  content_layout{ VK_NULL_HANDLE };
     VkDescriptorSetLayout  draw_layout{ VK_NULL_HANDLE };
     VkDescriptorSetLayout  fullscreen_layout{ VK_NULL_HANDLE };
+    VkDescriptorSetLayout  batch_layout{ VK_NULL_HANDLE };
     /// The pool the set cache allocates from: freed PER ENTRY, because a cached set outlives the frame that built it.
     VkDescriptorPool descriptor_pool{ VK_NULL_HANDLE };
 
@@ -118,6 +119,11 @@ struct DescriptorSetCache::Impl {
     VkDescriptorSet draw_set{ VK_NULL_HANDLE };
     VkBuffer        draw_ring_buffer{ VK_NULL_HANDLE };
     ResourceToken   draw_ring_token{};
+    /// The batch draw-record set: one storage-buffer binding per frame batch data buffer generation/range.
+    VkDescriptorSet batch_set{ VK_NULL_HANDLE };
+    VkBuffer        batch_buffer{ VK_NULL_HANDLE };
+    VkDeviceSize    batch_range{ 0 };
+    ResourceToken   batch_token{};
     /// Frames this cache has begun - the stamp a cached set is evicted by.
     std::uint64_t frame_index{ 0 };
     std::uint64_t set_builds_{ 0 };
@@ -275,6 +281,30 @@ struct DescriptorSetCache::Impl {
         return set;
     }
 
+    VkDescriptorSet buildBatchSet(const VkBuffer record_buffer, const VkDeviceSize range) const
+    {
+        if (batch_layout == VK_NULL_HANDLE || record_buffer == VK_NULL_HANDLE || range == 0U) {
+            return VK_NULL_HANDLE;
+        }
+        const VkDescriptorSet set = allocateSet(batch_layout);
+        if (set == VK_NULL_HANDLE) {
+            return set;
+        }
+        VkDescriptorBufferInfo record_info{};
+        record_info.buffer = record_buffer;
+        record_info.offset = 0U;
+        record_info.range  = range;
+        VkWriteDescriptorSet write{};
+        write.sType           = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet          = set;
+        write.dstBinding      = detail::kDrawBinding;
+        write.descriptorCount = 1U;
+        write.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo     = &record_info;
+        table->vkUpdateDescriptorSets(device, 1U, &write, 0U, nullptr);
+        return set;
+    }
+
     /**
      * @brief Builds a full-screen set: the source's attachments at 0..4, the lights at 6, the shadow pair at 7/8.
      *
@@ -344,6 +374,10 @@ struct DescriptorSetCache::Impl {
         freeSet(draw_set);
         draw_ring_buffer = VK_NULL_HANDLE;
         draw_ring_token  = {};
+        freeSet(batch_set);
+        batch_buffer = VK_NULL_HANDLE;
+        batch_token  = {};
+        batch_range  = 0U;
     }
 
     /** @brief Frees sets nobody has used for kSetRetentionFrames (see beginFrame). */
@@ -480,7 +514,8 @@ bool DescriptorSetCache::create(const VolkDeviceTable& table,
                                 const VkDescriptorSetLayout content_layout,
                                 const VkDescriptorSetLayout draw_layout,
                                 const VkDescriptorSetLayout fullscreen_layout,
-                                const std::uint32_t         max_cached_sets)
+                                const std::uint32_t         max_cached_sets,
+                                const VkDescriptorSetLayout batch_layout)
 {
     destroy();
     if (device == VK_NULL_HANDLE || content_layout == VK_NULL_HANDLE || draw_layout == VK_NULL_HANDLE ||
@@ -493,6 +528,7 @@ bool DescriptorSetCache::create(const VolkDeviceTable& table,
     impl->content_layout    = content_layout;
     impl->draw_layout       = draw_layout;
     impl->fullscreen_layout = fullscreen_layout;
+    impl->batch_layout      = batch_layout;
     impl->max_cached_sets   = max_cached_sets != 0U ? max_cached_sets : detail::kMaxCachedSets;
     impl->sets.reserve(impl->max_cached_sets);
 
@@ -500,7 +536,7 @@ bool DescriptorSetCache::create(const VolkDeviceTable& table,
     // (texture set, shadow map) instead of one per draw - and it is freed PER ENTRY (FREE_DESCRIPTOR_SET) rather than
     // reset every frame, because a cached set has to outlive the frame that built it. The pool is sized from the same
     // capacity the eviction trigger reads.
-    VkDescriptorPoolSize pool_sizes[2]{};
+    VkDescriptorPoolSize pool_sizes[3]{};
     pool_sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     // material, lights and the shadow block per content set; the draw block per draw set; lights and the shadow block
     // per full-screen set - four is the worst case per cached set.
@@ -508,14 +544,16 @@ bool DescriptorSetCache::create(const VolkDeviceTable& table,
     pool_sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // the larger of the material and full-screen sampler spans + the shadow map, per cached set.
     pool_sizes[1].descriptorCount = impl->max_cached_sets * 2U * static_cast<std::uint32_t>(Impl::kSetSlots + 1U);
+    pool_sizes[2].type            = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    pool_sizes[2].descriptorCount = 1U;
 
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    // ONE MORE SET THAN THE CACHE HOLDS: `draw_set` is a set too (one per ring generation), so a full cache plus
-    // the draw set must still fit or the last cached set would fail to allocate.
-    pool_info.maxSets       = impl->max_cached_sets + 1U;
-    pool_info.poolSizeCount = 2U;
+    // TWO MORE SETS THAN THE CACHE HOLDS: the ring's draw set and the batch record set, so a full cache plus both
+    // must still fit or the last cached set would fail to allocate.
+    pool_info.maxSets       = impl->max_cached_sets + 2U;
+    pool_info.poolSizeCount = 3U;
     pool_info.pPoolSizes    = pool_sizes;
     if (impl->table->vkCreateDescriptorPool(impl->device, &pool_info, nullptr, &impl->descriptor_pool) != VK_SUCCESS) {
         destroy();
@@ -539,6 +577,7 @@ void DescriptorSetCache::destroy() noexcept
     impl->content_layout    = VK_NULL_HANDLE;
     impl->draw_layout       = VK_NULL_HANDLE;
     impl->fullscreen_layout = VK_NULL_HANDLE;
+    impl->batch_layout      = VK_NULL_HANDLE;
     impl->max_cached_sets   = detail::kMaxCachedSets;
     impl->frame_index       = 0;
     impl->set_builds_       = 0;
@@ -602,6 +641,35 @@ VkDescriptorSet DescriptorSetCache::drawSetFor(const VkBuffer ring_buffer, const
     return impl->draw_set;
 }
 
+void DescriptorSetCache::clearBatchSet() noexcept
+{
+    impl->freeSet(impl->batch_set);
+    impl->batch_buffer = VK_NULL_HANDLE;
+    impl->batch_token  = {};
+    impl->batch_range  = 0U;
+}
+
+VkDescriptorSet DescriptorSetCache::batchSetFor(const VkBuffer record_buffer, const ResourceToken record_token, const VkDeviceSize range)
+{
+    if (impl->batch_set != VK_NULL_HANDLE &&
+        (impl->batch_buffer != record_buffer || impl->batch_token != record_token || impl->batch_range != range)) {
+        impl->freeSet(impl->batch_set);
+        impl->batch_buffer = VK_NULL_HANDLE;
+        impl->batch_token  = {};
+        impl->batch_range  = 0U;
+    }
+    if (impl->batch_set == VK_NULL_HANDLE) {
+        impl->batch_set = impl->buildBatchSet(record_buffer, range);
+        if (impl->batch_set != VK_NULL_HANDLE) {
+            impl->batch_buffer = record_buffer;
+            impl->batch_token  = record_token;
+            impl->batch_range  = range;
+            ++impl->set_builds_;
+        }
+    }
+    return impl->batch_set;
+}
+
 std::uint64_t DescriptorSetCache::setBuilds() const noexcept
 {
     return impl->set_builds_;
@@ -609,7 +677,8 @@ std::uint64_t DescriptorSetCache::setBuilds() const noexcept
 
 std::uint64_t DescriptorSetCache::setsLive() const noexcept
 {
-    return static_cast<std::uint64_t>(impl->sets.size()) + (impl->draw_set != VK_NULL_HANDLE ? 1U : 0U);
+    return static_cast<std::uint64_t>(impl->sets.size()) + (impl->draw_set != VK_NULL_HANDLE ? 1U : 0U) +
+           (impl->batch_set != VK_NULL_HANDLE ? 1U : 0U);
 }
 
 VN_BACKEND_VK_NS_END

@@ -9,6 +9,7 @@
 #include <vine/graphics/DrawItem.hpp>
 
 #include "DrawListBake.hpp"
+#include "SceneContent.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -16,13 +17,14 @@ namespace detail
 {
 
 /**
- * @brief THE ROWS' VERSION: which table they came from, and the three clocks that move under it.
+ * @brief THE ROWS' VERSION: which table they came from, and the clocks that move under it.
  *
  * @details
  * - ONE VALUE, ONE COMPARISON (`G1`): a cached publication is still the answer iff this value equals the one it was
  *   built with, and the memo's key is the publication it belongs to - so the question "did the rows move" is asked
  *   once, of one value, instead of field by field at every reader.
- * - `table` makes the version a TABLE IDENTITY rather than a clock. `epoch` and the two generations are counters the
+ * - `table` makes the version a TABLE IDENTITY rather than a clock. `epoch`, the box/value clocks and the split
+ *   selection/content revisions are counters the
  *   described tree (or the publisher's own refresh steps) owns, and two different trees reach the same number -
  *   a tree built by the same builder counts the same announcements. `table` moves on every rebuild and every reset
  *   instead, so a replaced or cleared root is a different table even when its epoch happens to agree.
@@ -34,6 +36,11 @@ struct RowsVersion {
     std::uint64_t epoch{ 0 };  ///< The root's content epoch when the rows were last brought up to date.
     std::uint64_t boxes{ 0 };  ///< How many box refreshes moved under the rows (see refreshBoxes).
     std::uint64_t values{ 0 }; ///< How many material / program value refreshes moved under the rows (see refreshValues).
+    /// Selection-data revision: moves on row structure, fold values, boxes or geometry shape content. It is the
+    /// memo key of a batch selection, which stays valid across a value-only publication.
+    std::uint64_t selection{ 0 };
+    /// Content-value revision: moves on every content-table value/description change.
+    std::uint64_t content{ 0 };
 
     /**
      * @brief Whether @p other is the same rows state.
@@ -62,18 +69,19 @@ struct RowsVersion {
  *   including those below the edited node, whose epochs do not move but whose resolved facts do - and shares the rest.
  * - IT IS STILL A BRIDGE. The row layout is today's `Row`; the hot/cold `ContentRef` layout is the next step. This
  *   value exists to make the snapshot boundary and chunk sharing measurable without changing the row fields.
- * - CONTENT VALUES TRAVEL IN THE ROWS. `Row::description` / `material_description` are immutable values carrying
- *   their revision, so a snapshot keeps the values it was copied with when a material or geometry is edited later.
+ * - CONTENT VALUES LIVE IN `SceneContent`. Rows carry compact slot indices and placements; geometry, material and
+ *   program descriptions live once per identity in immutable content tables chunk-shared with the bake, so a later
+ *   edit cannot change what an older snapshot selects. `selection_revision` moves when the selection itself changes;
+ *   `content_revision` moves on every content-table value/description change (a value-only publication rebinds the
+ *   content table without re-selecting).
  *
  * @warning Content-thread publication. `ScenePublisher::snapshot()` reads the live graph; the returned snapshot is
  * immutable and may be read from any thread afterwards.
  */
 struct SceneSnapshot {
-    static constexpr std::size_t kRowsPerChunk = 32U;
+    static constexpr std::size_t kRowsPerChunk = kSnapshotRowsPerChunk;
 
     std::vector<std::shared_ptr<const std::vector<Row>>> chunks{};
-    std::vector<NodeId>                                  identities{};  ///< One per row, for the next share decision.
-    std::vector<std::uint64_t>                           node_epochs{}; ///< One per row, for the next share decision.
     std::size_t                                          row_count{ 0 };
     /// A publication id, unique for every newly built snapshot (see `makeSceneSnapshot`). It is the one state key a
     /// collected-list memo needs: two snapshots are different even when their row counts happen to agree.
@@ -81,6 +89,11 @@ struct SceneSnapshot {
     /// Which rows state this publication IS (see RowsVersion): what a next publication compares, and what says a
     /// cached one is still the answer.
     RowsVersion                                          version{};
+    /// Immutable content tables this publication references (chunk-shared with the bake and older snapshots).
+    SceneContent                                         content{};
+    /// Split publication revisions (see RowsVersion::selection / content).
+    std::uint64_t                                        selection_revision{ 0 };
+    std::uint64_t                                        content_revision{ 0 };
 
     /** @brief Returns the row at @p index; the index must be below row_count. */
     const Row& row(std::size_t index) const
@@ -94,14 +107,35 @@ using SceneSnapshotPtr = std::shared_ptr<const SceneSnapshot>;
 /**
  * @brief Builds a snapshot from the scene's rows, sharing unchanged chunks with @p previous.
  *
- * @param rows      The current rows (read only).
- * @param version   The rows state this snapshot IS (see RowsVersion); the caller compares it to decide "cached".
- * @param previous  The snapshot this one may share chunks with, or null for a full copy.
+ * @details
+ * - The three-argument overload compares every row against @p previous; it is the safe test/one-off door.
+ * - The four-argument overload trusts @p dirty_chunks (the bake's set of chunks touched since the previous publication)
+ *   and copies only those chunks after comparing their rows, sharing every clean chunk without visiting a row. The
+ *   caller must clear the bake's dirty set after a successful build (`SceneBake::clearDirtyRows`).
+ *
+ * @param rows         The current rows (read only).
+ * @param version      The rows state this snapshot IS (see RowsVersion); the caller compares it to decide "cached".
+ * @param previous     The snapshot this one may share chunks with, or null for a full copy.
+ * @param dirty_chunks Chunks the bake reports as touched since @p previous.
  * @return The new snapshot; never null.
  */
 [[nodiscard]] SceneSnapshotPtr makeSceneSnapshot(const SceneBake&        rows,
                                                  const RowsVersion&      version,
                                                  const SceneSnapshotPtr& previous);
+
+/**
+ * @brief Builds a snapshot with the bake's dirty-chunk set, copying only the chunks it names.
+ *
+ * @param rows         The current rows (read only).
+ * @param version      The rows state this snapshot IS (see RowsVersion).
+ * @param previous     The snapshot this one may share chunks with, or null for a full copy.
+ * @param dirty_chunks Chunks touched since @p previous (see SceneBake::dirtyChunks).
+ * @return The new snapshot; never null.
+ */
+[[nodiscard]] SceneSnapshotPtr makeSceneSnapshot(const SceneBake&                rows,
+                                                 const RowsVersion&              version,
+                                                 const SceneSnapshotPtr&         previous,
+                                                 std::span<const std::uint32_t>  dirty_chunks);
 
 /**
  * @brief The pure view half of a collection, over a snapshot.

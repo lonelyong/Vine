@@ -635,6 +635,13 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      */
     void resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admissions);
 
+    /**
+     * @brief Packs every resolved batch record and indirect command into the frame batch data buffer and copies it.
+     *
+     * @return true when the frame batch data is ready or no batch ABI draw was present.
+     */
+    [[nodiscard]] bool packBatchFrame();
+
   private:
     VkCommandPool command_pool_{ VK_NULL_HANDLE };
     ///
@@ -705,6 +712,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// and transaction book staging. Its storage lives here so capacities survive across frames; a frame transaction
     /// opens it and clears every frame-local record on every exit.
     FrameWorkspace workspace_{};
+    /// The frame's batch record device buffer and descriptor set, refreshed by packBatchFrame and read during recording.
+    VkBuffer        frame_batch_buffer_{ VK_NULL_HANDLE };
+    VkDescriptorSet frame_batch_set_{ VK_NULL_HANDLE };
 };
 
 VN_BACKEND_VK_NS_END

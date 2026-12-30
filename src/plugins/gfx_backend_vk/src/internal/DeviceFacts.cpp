@@ -70,6 +70,12 @@ void fillDeviceFormatFacts(const VkPhysicalDevice physical, DeviceFacts& facts) 
     }
 }
 
+bool batchedDrawsSupported(const DeviceFacts& facts) noexcept
+{
+    return facts.multi_draw_indirect && facts.draw_indirect_first_instance &&
+           facts.max_storage_buffer_range >= sizeof(vn::graphics::VineDrawBlock);
+}
+
 vn::graphics::Capabilities capabilitiesFromFacts(const DeviceFacts& facts, const bool presenting) noexcept
 {
     using vn::graphics::Capabilities;
@@ -86,6 +92,9 @@ vn::graphics::Capabilities capabilitiesFromFacts(const DeviceFacts& facts, const
     }
     if (facts.timestamps_supported) {
         caps.features.bits |= Features::bit(Features::Feature::GpuTimings);
+    }
+    if (batchedDrawsSupported(facts)) {
+        caps.features.bits |= Features::bit(Features::Feature::BatchedDraws);
     }
     caps.features.bits |= Features::bit(Features::Feature::MemoryUsage);
 

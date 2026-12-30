@@ -63,9 +63,10 @@ void ProgramStore::destroyModules(ProgramEntry& entry) const noexcept
 
 ProgramEntry* ProgramStore::ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                           const vn::graphics::ProgramVariant&                           variant,
-                                          vn::String&                                                   why)
+                                          vn::String&                                                   why,
+                                          const bool                                                    batch_draw)
 {
-    const ProgramKey key{ description->ref(), variant.bits() };
+    const ProgramKey key{ description->ref(), variant.bits(), batch_draw };
     const auto       found = programs_.find(key);
     if (found != programs_.end()) {
         // THE KEY IS THE IDENTITY: the entry named by this ref is this text's entry, whatever address the value that
@@ -82,7 +83,10 @@ ProgramEntry* ProgramStore::ensureProgram(const vn::sptr<const vn::graphics::Sha
     ProgramEntry entry;
     entry.source = description;
 
-    const std::vector<std::string> defines = variant.defines();
+    std::vector<std::string> defines = variant.defines();
+    if (batch_draw) {
+        defines.emplace_back("VN_BATCH_DRAW");
+    }
     bool                           has_vertex{ false };
     bool                           has_fragment{ false };
     for (const vn::graphics::ShaderStage& stage : description->stages()) {
@@ -126,6 +130,10 @@ ProgramEntry* ProgramStore::ensureProgram(const vn::sptr<const vn::graphics::Sha
             break;
         }
         if (stage.type == vn::graphics::ShaderStageType::Vertex) {
+            // THE VERTEX STAGE OWNS THE BATCH RECORD DECLARATION: it is the stage the backend recompiles against the
+            // batch push/record ABI (VineBatchView + set 1 binding 0 storage buffer). A fragment that happens to
+            // declare the binding cannot opt the vertex stage into a layout its built-in push range does not use.
+            entry.batch_abi              = spirv.batch_draw_declared;
             entry.vertex                 = module;
             entry.vertex_entry           = stage.entryPoint.as_std_str();
             entry.vertex_locations       = std::move(spirv.input_locations);
@@ -164,7 +172,7 @@ ProgramEntry* ProgramStore::ensureProgram(const vn::sptr<const vn::graphics::Sha
     }
     if (inserted.second) {
         try {
-            program_variants_[key.program].push_back(key.variant);
+            program_variants_[key.program].push_back(key);
         }
         catch (...) {
             ProgramEntry removed = std::move(inserted.first->second);
@@ -184,8 +192,8 @@ const std::vector<vn::graphics::ContentRef>& ProgramStore::collectUnheld()
 {
     ended_programs_.clear();
     for (const auto& [identity, variants] : program_variants_) {
-        for (const std::uint32_t variant : variants) {
-            const auto entry = programs_.find(ProgramKey{ identity, variant });
+        for (const ProgramKey& variant : variants) {
+            const auto entry = programs_.find(variant);
             if (entry != programs_.end() && entry->second.source.expired()) {
                 ended_programs_.push_back(identity);
                 break;
@@ -200,8 +208,8 @@ std::size_t ProgramStore::withdrawProgram(const vn::graphics::ContentRef& progra
     std::size_t dropped = 0;
     std::vector<VkShaderModule> modules;
     if (const auto listed = program_variants_.find(program); listed != program_variants_.end()) {
-        for (const std::uint32_t variant : listed->second) {
-            const auto found = programs_.find(ProgramKey{ program, variant });
+        for (const ProgramKey& variant : listed->second) {
+            const auto found = programs_.find(variant);
             if (found == programs_.end()) {
                 continue;
             }

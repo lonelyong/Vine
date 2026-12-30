@@ -99,7 +99,8 @@ bool PipelineStore::create(const VolkDeviceTable&     table,
         return false;
     }
 
-    // THE DRAW SET (set 1): the per-draw block at binding 0.
+    // THE DRAW SET (set 1): the per-draw block at binding 0 for the legacy ABI, and a storage buffer of
+    // VineDrawBlock records at the same binding for the batch ABI.
     VkDescriptorSetLayoutBinding draw_binding{};
     draw_binding.binding         = kDrawBinding;
     draw_binding.descriptorType  = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
@@ -108,6 +109,17 @@ bool PipelineStore::create(const VolkDeviceTable&     table,
     layout_info.bindingCount     = 1U;
     layout_info.pBindings        = &draw_binding;
     if (table_->vkCreateDescriptorSetLayout(device_, &layout_info, nullptr, &draw_set_layout_) != VK_SUCCESS) {
+        destroy();
+        return false;
+    }
+    VkDescriptorSetLayoutBinding batch_binding{};
+    batch_binding.binding         = kDrawBinding;
+    batch_binding.descriptorType  = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    batch_binding.descriptorCount = 1U;
+    batch_binding.stageFlags      = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    layout_info.bindingCount      = 1U;
+    layout_info.pBindings         = &batch_binding;
+    if (table_->vkCreateDescriptorSetLayout(device_, &layout_info, nullptr, &batch_draw_set_layout_) != VK_SUCCESS) {
         destroy();
         return false;
     }
@@ -161,6 +173,17 @@ bool PipelineStore::create(const VolkDeviceTable&     table,
     pipeline_info.pushConstantRangeCount = 1U;
     pipeline_info.pPushConstantRanges    = &push;
     if (table_->vkCreatePipelineLayout(device_, &pipeline_info, nullptr, &content_pipeline_layout_) != VK_SUCCESS) {
+        destroy();
+        return false;
+    }
+
+    // THE BATCH CONTENT LAYOUT: the same set 0, the batch draw-record storage set 1, and the same 128-byte push
+    // (VineBatchView: clip_from_world + view) - the layout differs from the legacy content layout only where the
+    // draw-record ABI differs.
+    const VkDescriptorSetLayout batch_sets[2]{ content_set_layout_, batch_draw_set_layout_ };
+    pipeline_info.setLayoutCount = 2U;
+    pipeline_info.pSetLayouts    = batch_sets;
+    if (table_->vkCreatePipelineLayout(device_, &pipeline_info, nullptr, &batch_content_pipeline_layout_) != VK_SUCCESS) {
         destroy();
         return false;
     }
@@ -224,6 +247,9 @@ void PipelineStore::destroy() noexcept
         if (pipeline_cache_ != VK_NULL_HANDLE) {
             table_->vkDestroyPipelineCache(device_, pipeline_cache_, nullptr);
         }
+        if (batch_content_pipeline_layout_ != VK_NULL_HANDLE) {
+            table_->vkDestroyPipelineLayout(device_, batch_content_pipeline_layout_, nullptr);
+        }
         if (content_pipeline_layout_ != VK_NULL_HANDLE) {
             table_->vkDestroyPipelineLayout(device_, content_pipeline_layout_, nullptr);
         }
@@ -236,15 +262,20 @@ void PipelineStore::destroy() noexcept
         if (draw_set_layout_ != VK_NULL_HANDLE) {
             table_->vkDestroyDescriptorSetLayout(device_, draw_set_layout_, nullptr);
         }
+        if (batch_draw_set_layout_ != VK_NULL_HANDLE) {
+            table_->vkDestroyDescriptorSetLayout(device_, batch_draw_set_layout_, nullptr);
+        }
         if (fullscreen_set_layout_ != VK_NULL_HANDLE) {
             table_->vkDestroyDescriptorSetLayout(device_, fullscreen_set_layout_, nullptr);
         }
     }
     pipeline_cache_            = VK_NULL_HANDLE;
+    batch_content_pipeline_layout_ = VK_NULL_HANDLE;
     content_pipeline_layout_   = VK_NULL_HANDLE;
     fullscreen_pipeline_layout_ = VK_NULL_HANDLE;
     content_set_layout_        = VK_NULL_HANDLE;
     draw_set_layout_           = VK_NULL_HANDLE;
+    batch_draw_set_layout_     = VK_NULL_HANDLE;
     fullscreen_set_layout_     = VK_NULL_HANDLE;
     table_                     = nullptr;
     device_                    = VK_NULL_HANDLE;
@@ -380,13 +411,15 @@ std::shared_ptr<PipelineHandle> PipelineStore::ensureContentPipeline(const Progr
                                                                       const RenderPassCompatibility&      compatibility,
                                                                       const vn::graphics::Topology        topology,
                                                                       vn::String&                         why,
-                                                                      PipelineFailure&                    failure)
+                                                                      PipelineFailure&                    failure,
+                                                                      const bool                          batch_draw)
 {
     PipelineKey& key = pipeline_key_scratch_;
     key.kind         = vn::graphics::DrawKind::Scene;
     key.program      = identity;
     key.variant      = variant.bits();
     key.topology     = topology;
+    key.batch_draw   = batch_draw;
     assignCompatibility(key.compatibility, compatibility);
     key.vertex_layout = vertex_layout;
     ProgramStore::filterVertexLayoutForProgram(program, key.vertex_layout);
@@ -400,7 +433,7 @@ std::shared_ptr<PipelineHandle> PipelineStore::ensureContentPipeline(const Progr
                          program.vertex_entry,
                          program.fragment,
                          program.fragment_entry,
-                         content_pipeline_layout_,
+                         batch_draw ? batch_content_pipeline_layout_ : content_pipeline_layout_,
                          why,
                          failure);
 }
@@ -417,6 +450,7 @@ std::shared_ptr<PipelineHandle> PipelineStore::ensureFullscreenPipeline(const Pr
     key.program         = identity;
     key.variant         = 0U;
     key.topology        = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
+    key.batch_draw      = false;
     assignCompatibility(key.compatibility, compatibility);
     key.vertex_layout.bindings.clear();
     key.vertex_layout.attributes.clear();

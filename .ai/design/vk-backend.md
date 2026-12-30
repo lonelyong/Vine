@@ -1467,6 +1467,39 @@ and every cache has a witness a test can read.**
   `VkProbeTest.AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain` /
   `VkWindowPresentTest.AWindowFrameIsDrawnAndPresented`.
 
+### 2.35 Batch recipes, staged records and indirect runs (`G1` / `G4` / `G10` / `G14`)
+
+- **What it is**: a `DrawPacket` carrying `DrawBatchList` is resolved by `ContentPlanner::planBatchPacket` into one
+  `FrameHead::BatchPlan` per recipe and compact `RecordPlan`s, then recorded by `ContentDraw::recordBatchPacket`. A recipe
+  resolves the program variant (`VN_BATCH_DRAW`), pipeline (`PipelineKey::batch_draw`), material entry and state once; the
+  batch draws through `VineBatchView` (128-byte push: folded `clip_from_world` + `view`) and the set 1 binding 0
+  `VineDrawRecords` std430 storage buffer. `FrameScratch` owns the per-driver staging + device-local
+  batch record/indirect buffer, copied once before the rendering passes with the `bufferBatchRead` barrier; each `BatchRun`
+  (pipeline/geometry plan/index buffer/offset/indexed/reversing-winding key) binds once and issues one
+  `vkCmdDrawIndexedIndirect` or `vkCmdDrawIndirect`. `RecordingNumbers` reports `batches`, `batch_runs`, `indirect_draws`,
+  `batch_records`, `fallback_draws` and `batch_buffer_bytes`.
+- **Why**: `G10` / `G11` - per-draw binds, push constants and descriptor writes are command-buffer state and cannot vary
+  inside one indirect call; drawing a 500k same-recipe scene through one record buffer removes the per-record recording
+  cost while keeping the derived order. `G14` - the record buffer is frame scratch (not content residency), while the
+  backend's geometry identity table (`ContentGeometry::GeometryTable`) is a dense open-addressed table and a batch
+  admission uses one `ResidencyClaims::admitMany` lock for all distinct geometries (`ContentGeometry::ensureGeometryBatch`).
+- **Boundary**: the legacy `DrawItem` path, host programs and full-screen draws keep their ABI and recorder. A recipe whose
+  vertex stage does not declare the batch storage binding, or a device whose `batchedDrawsSupported` check lacks
+  `multiDrawIndirect`, `drawIndirectFirstInstance` or the record storage range, falls back through the legacy recorder;
+  `recordBatchPacket` walks plans in derived order so a mixed host/builtin packet keeps fallback commands in their place
+  and re-pushes `VineBatchView` after a legacy push. Capability is advertised as `Features::Feature::BatchedDraws`; a staged
+  batch that cannot be allocated or exceeds `maxStorageBufferRange` reports `vk.frame.batch_failed` and skips the frame.
+  `prepareFrame` resolves batch heads/uploads but never packs or copies frame draw data.
+- **Witnesses**: `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
+  `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns`,
+  `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath`,
+  `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder`,
+  `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`,
+  `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
+  `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`,
+  `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`,
+  `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -1488,6 +1521,7 @@ and every cache has a witness a test can read.**
 | F13 | Device clock | `FrameTiming` (sampled every 30 frames; engaged from the chosen family's timestamp bits, §2.29) | landed |
 | F14 | Reports and diagnostics | `FrameReport`, `PrepareReport`, driver messages, `ReportOnce` | landed |
 | F15 | The exposure boundary | zero `Vk*` in the shell; the `Handles` escape hatch; the gate script | landed |
+| F16 | Batch content ABI and indirect runs | `DrawBatchList` recipes resolve once; staged `VineDrawRecords` + `VineBatchView`; one indirect call per run; legacy fallback | landed |
 
 ### 3.1.1 F1 Device lifecycle and loss
 
@@ -1822,6 +1856,29 @@ and every cache has a witness a test can read.**
 - **Constraints**: `C4`.
 - **Acceptance**: `test_vk`'s `vk_exposure` (inside ctest).
 - **Caveat**: none — the gate itself is the guard against drift.
+
+### 3.1.16 F16 Batch content ABI and indirect runs
+
+- **Behaviour**: `planBatchPacket` resolves each recipe once (program variant under `VN_BATCH_DRAW`, batch pipeline layout,
+  material entry, resolved state), batches geometry admission by unique identity, and records only valid records/runs. The
+  batch vertex stage reads `VineDrawRecords[gl_InstanceIndex]` (set 1 binding 0 std430, 128 B `VineDrawBlock` stride) and
+  the `VineBatchView` push; the fragment stages receive flat opacity at location 4 from the vertex stage. `FrameDriver`
+  packs the per-record blocks and indirect commands into `FrameScratch::FrameBatchData`, copies them to device memory and
+  records the `bufferBatchRead` barrier before the first pass. A run binds pipeline, content+batch descriptor sets, push
+  view, vertex/index buffers once and issues one indirect call; `RecordingNumbers` carries the witnesses.
+- **Constraints**: `C4`, `C5`, `C11`; capability is `batchedDrawsSupported` from device facts; legacy fallback preserves
+  order and `ContentDraw` re-pushes the batch view after a legacy fallback command. `VineDrawRecords` and `VineBatchView`
+  are checked by `scripts/check_vk_bindings.py` and the static assertions in `ShaderAbi.hpp` / `ContentAbi.hpp`.
+- **Acceptance**: `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
+  `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns`,
+  `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder`,
+  `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath`,
+  `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`,
+  `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`.
+- **Caveat**: batch data is frame scratch sized by demand; a future asynchronous frame path needs the staging range in its
+  per-frame ring. A batch that exceeds `maxStorageBufferRange` fails staging with `vk.frame.batch_failed` instead of
+  silently truncating, and the planner splits a run at `maxDrawIndirectCount` so one record run never crosses the device's
+  indirect-count limit.
 
 ## 4. Public Interface
 
@@ -2399,6 +2456,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T133 | retained units own their device-facts snapshot instead of borrowing a pointer, including when opened with a temporary value | `TargetTableTest.TheTableKeepsTheFactsItWasOpenedWith`, `VkContentImagesTest.TheCacheKeepsTheFactsItWasCreatedWith`, `VkMemoryAllocatorTest.ThePoolKeepsTheDeviceFactsItWasOpenedWith` and `VkContentDrawTest.ContentCachesKeepTheFactsTheyWereCreatedWith` (each opens with a temporary `DeviceFacts` and exercises the later answer under ASan) - §2.34 |
 | T134 | the window target's presentation state and device binding are one state machine, and a failed move detaches while keeping the device binding | `VkProbeTest.AFailedMoveDropsTheBindingAndTheSameWindowCanBeAnnouncedAgain` and `VkWindowPresentTest.AWindowFrameIsDrawnAndPresented` (attach, detach, re-announce, present; `presentationState()` answers Detached / Ready) - §2.34 / F3 |
 
+| T135 | a same-recipe batch packet issues one indirect run and draws the legacy picture | `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels` and `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns` (`RecordingNumbers` batch_runs/indirect_draws/records plus pixel equality; one recipe -> one run, two recipes -> two runs) - §2.35 / F16 |
+| T136 | mixed host and built-in recipes keep derived order, and host programs without the batch declarations use the legacy fallback with its own counter | `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder` and `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath` (fallback/paint order plus `fallback_draws` counter) - §2.35 |
+| T137 | batch staging is retained and grows with frame demand; a batch geometry admission resolves every unique identity and remembers a refusal; the capability requires both indirect features and the record range; reflection reads the batch binding from the vertex SPIR-V | `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`, `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`, `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`, `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`, `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding` - §2.35 / F16 |
+
 ## 9. Status and Evolution
 
 ### 9.1 Current status
@@ -2410,8 +2471,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `TargetRequest` / `TargetPolicy`, `ColorAttachments` / `DepthAttachment`, `FrameWorkspace` and one
   `ReportEpisodes<FrameCause>` set. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **426 cases / 60 suites** (2026-12-30; 424 passed / 2 environment skips in the recorded run), `test_graphics` **913 / 93** (2026-12-29, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
-  `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
+- `test_vk` **436 cases / 61 suites** (2026-12-30; excluding `HostWindowReadTest.*` 433 cases / 60 suites, 431 passed / 2 environment skips in the recorded run), `test_graphics` **927 / 94** (2026-12-30, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+  `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass. The batch path (§2.35 / F16) is landed: recipe/record/run planning, staged batch data, `VineBatchView`/`VineDrawRecords`, dense geometry table + batch admission, and legacy fallback with order preservation.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).
 - **The validation layer runs here since 2026-11-27** (`vulkan-validationlayers` 1.4.341, installed user-locally under
@@ -2464,6 +2525,9 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **SDK**: `DeviceDesc` gains `cache_directory` (it has a default, so the old two-argument aggregate initialisation is unchanged).
 - **SDK (W2)**: `DeviceDesc::native_handle` and `WindowPresentTarget::setWindowHandle` / `nativeHandle()` carry a `windowing::NativeWindowHandle` (value + `NativeApi`), so a host states which library owns its window; an aggregate that passed a bare `void*` states the tag once. A `Probe` device no longer creates a window: it asks `windowing::createWindow()` and pumps it at each presenting frame's start (`../design/windowing-design.md` 2.6).
 - **Plugin ABI**: only `RenderBackend` / `RenderBackendFactory` face the host; the internal headers (`internal/`) promise no stability.
+  `VN_RENDER_BACKEND_ABI_VERSION` is **42u**: the additive batch seam (`DrawBatch.hpp`, `DrawPacket::batches`,
+  `DrawListSource::collectDrawBatches`, `Features::Feature::BatchedDraws`, `VineBatchView`) and the root-scoped `Node`
+  change-observer subscription moved the SDK record; `scripts/backend_abi_baseline.txt` records the 42u digest.
 - **Residency, not ABI**: a host that drops its last reference to a `Buffer` without announcing a release now sees that stream leave
   residency at the next frame end (§2.5), where it previously stayed for the session. Nothing about the API changed, and a host that
   keeps the buffer and calls `releaseContent` sees exactly what it saw before.

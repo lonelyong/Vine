@@ -142,13 +142,20 @@ using PushRangeConstants = vn::graphics::VinePushRange;
 static_assert(sizeof(PushRangeConstants) == 128U, "the push range is two mat4, and Vulkan guarantees 128 bytes of push constants");
 
 // THE DESCRIPTOR RANGES FOLLOW THE SAME RULE: `maxUniformBufferRange` is guaranteed to be at least 16384 bytes, and every
-// `VkDescriptorBufferInfo::range` this backend writes is one of these four compile-time block sizes - so a runtime check
-// would compare a constant against a floor no device may undercut. A block that grew past the floor fails the build here
-// instead of writing an invalid descriptor at run time. (No storage-buffer descriptor exists in this backend; the day one
-// does, its range is bounded by `maxStorageBufferRange`, whose floor is 128 MiB.)
+// `VkDescriptorBufferInfo::range` this backend writes for a uniform block is one of these four compile-time sizes - so a
+// runtime check would compare a constant against a floor no device may undercut. A block that grew past the floor fails
+// the build here instead of writing an invalid descriptor at run time. The batch draw-record descriptor is the one
+// storage-buffer binding: its range is sized to the frame's record array and checked against the device's
+// `maxStorageBufferRange` before the frame is staged (see FrameDriver::packBatchFrame), with `VineDrawBlock` itself
+// checked against the array stride below.
 static_assert(sizeof(vn::graphics::VineMaterialBlock) <= 16384U && sizeof(vn::graphics::VineLightsBlock) <= 16384U &&
                   sizeof(vn::graphics::VineDrawBlock) <= 16384U && sizeof(vn::graphics::VineShadowBlock) <= 16384U,
               "every uniform descriptor range must stay under the device's guaranteed maxUniformBufferRange (16384)");
+static_assert(sizeof(vn::graphics::VineDrawBlock) == 128U && alignof(vn::graphics::VineDrawBlock) == 16U,
+              "the batch record array's std430 element stride must equal the 128-byte VineDrawBlock layout");
+static_assert(sizeof(vn::graphics::VineBatchView) == sizeof(vn::graphics::VinePushRange) &&
+                  alignof(vn::graphics::VineBatchView) == 16U,
+              "the batch view push must fit the same 128-byte push-constant range as the legacy push range");
 
 /**
  * @brief Rounds @p value up to the next multiple of @p alignment.

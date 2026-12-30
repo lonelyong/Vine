@@ -68,9 +68,12 @@ There is exactly one answer to "when does this copy expire": the publication val
 
 ### 2.2 The only cross-thread payload: the immutable snapshot one publication produces
 
-- **What it is**: `Scene::publish()` folds the mutable tree into an immutable snapshot (the row table is chunked by 32 rows, and a write copies only the changed chunks),
-  and returns a `SceneSnapshotRef` handle; `RenderEngine::bindSnapshot(scene, ref)` says "this engine draws from this one on".
-  The engine half swaps each draw's `content` for that content's `SnapshotSource`, after which **the frame names nothing the content owns**.
+- **What it is**: `Scene::publish()` folds the mutable tree into an immutable snapshot (the row table is chunked by 32 rows, and a write copies only the changed chunks;
+  immutable content descriptions/bindings live in chunk-shared `SceneContent` tables) and returns a `SceneSnapshotRef` handle; `RenderEngine::bindSnapshot(scene, ref)` says "this engine draws from this one on".
+  The engine half swaps each draw's `content` for that content's `SnapshotSource`, after which **the frame names nothing the content owns**. Publication pulls a
+  root-scoped `SceneChangeFeed` (one RAII `NodeSubscription` per scene, changed-`NodeId` inbox only, material/program value clock, watched position/instance buffers)
+  instead of a process-wide observer registry; a value-only publish keeps rows and selection data and only replaces affected content-table chunks. A batch packet carries
+  a `DrawBatchList` value across the same seam (recipes, compact records, immutable content table), while legacy `DrawItem` commands remain the fallback.
 - **Why**: one value replaces five answers to "when does this copy expire" (`G1`); publication is the only mutable → immutable conversion, so "an old frame draws the old value"
   is not a convention but value semantics; and derivation is a pure function, hence parallelisable, dumpable and replayable (`G11`).
 - **Boundary**: the snapshot's content, chunking and selector are **implementation** (`detail::SceneSnapshot`); the public face is one opaque handle plus `revision()`.
@@ -953,7 +956,8 @@ DiagnosticsState::sink_mutex_  leaf: copied out and dropped before the callback
 | F2 | The publication protocol | one publication = one pointer swap; a three-state answer + a snapshot handle | Landed (5b-2a) |
 | F3 | Scene-graph structure updates | attach / detach / reparent / root swap **need no notification at all**: the next publication's content is the new structure | Landed |
 | F4 | Node state updates | placement / opacity / layers / drawOrder fold into the next publication; hidden = no row produced | Landed |
-| F5 | Geometry, material and program value updates | rows carry `(id, revision)` and values; an old frame reads old values | Landed |
+| F5 | Geometry, material and program value updates | content tables carry `(id, revision)` descriptions while rows carry slot indices; an old frame reads old values | Landed |
+| F15 | Change feed and split revisions | root-scoped node subscription + value clock + watched buffers drive incremental row/content refresh; selection revision vs content revision | Landed |
 | F6 | Camera updates | the camera is content and an event takes effect at once; a query uses the snapshot of the frame that was answered (N17) | Landed |
 | F7 | Byte content and streaming | `Buffer::edit()` only advances the revision (the revision is atomic; writers release, readers acquire); the engine side polls through residency entries (see §2.4) | Landed |
 | F8 | Per frame | content half: hooks → publication → describe; engine half: bind → expand → execute → present → report | Landed |

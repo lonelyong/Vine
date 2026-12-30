@@ -4,7 +4,9 @@
 
 #include <cstdint>
 #include <mutex>
+#include <span>
 #include <unordered_map>
+#include <vector>
 
 #include <vine/graphics/ContentId.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
@@ -185,6 +187,21 @@ class VN_BACKEND_VK_API ResidencyClaims final {
      */
     Decision admit(Key key, FrameDriverId session);
 
+    /**
+     * @brief Asks all @p keys in ONE table lock acquisition, writing the decision for each into @p out.
+     *
+     * @details
+     * - SAME PROTOCOL AS @ref admit, amortised over a batch: @p keys should be the unique geometry identities of the
+     *   batch (the caller deduplicates; a repeated key sees the first occurrence's `Uploading` state as `Copy`).
+     * - @p out is resized to `keys.size()` and every entry overwritten with its decision; previous claims in @p out
+     *   are withdrawn first.
+     *
+     * @param keys    Identities to admit (borrowed).
+     * @param session The frame driver asking.
+     * @param out     Receives one decision per key, in order.
+     */
+    void admitMany(std::span<const Key> keys, FrameDriverId session, std::vector<Decision>& out);
+
     /** @brief Gets what the table knows about @p key right now (a diagnostic view, not a reservation). */
     State stateOf(Key key) const;
 
@@ -219,6 +236,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
         std::uint64_t token{ 0 };
     };
 
+    Decision admitLocked(Key key, FrameDriverId session);
     bool publish(Key key, std::uint64_t token) noexcept;
     bool withdraw(Key key, std::uint64_t token) noexcept;
 

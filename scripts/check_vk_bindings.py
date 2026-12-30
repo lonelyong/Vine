@@ -9,7 +9,8 @@ another resource's descriptor or nothing at all - which on a software rasteriser
 The four parties that must agree (see ContentAbi's class note): the set layouts and the descriptor writes are built
 FROM the constants, the dynamic-offset order is drawn from the same bindings - and the SHADER TEXTS cannot include a
 C++ header, so this gate reads them against the table:
-  1. `vine_params.glsl` declares the material block, the draw block and the light block at (set, binding) pairs.
+  1. `vine_params.glsl` declares the material block, the legacy draw block and the light block at (set, binding)
+     pairs, and the batch draw-record storage buffer (`VineDrawRecords`) at the draw set/binding pair.
   2. the texture-slot samplers (`vn_<slot>Map`) sit at consecutive bindings from the table's first slot, in the
      `TextureSlot` enum's order.
   3. `BuiltinShaders.cpp` generates the shadow pair through `shadowBindings(<set>, <map binding>, ...)`; the engine's
@@ -41,6 +42,7 @@ BUILTINS = "src/viz/graphics/src/BuiltinShaders.cpp"
 
 CONST_RE = re.compile(r"inline constexpr\s+std::uint32_t\s+(k\w+)\s*=\s*(\d+)U?;")
 PARAMS_BLOCK_RE = re.compile(r"layout\(set = (\d+), binding = (\d+), std140\)\s*uniform\s+(Vine\w+)")
+BATCH_BLOCK_RE = re.compile(r"layout\(set = (\d+), binding = (\d+), std430\)\s*(?:readonly\s+)?buffer\s+(Vine\w+)")
 SAMPLER_RE = re.compile(r"layout\(set = (\d+), binding = (\d+)\)\s*uniform\s+sampler(?:2D|Cube)\s+(vn_\w+);")
 SLOT_ENUM_RE = re.compile(r"enum class TextureSlot(?:\s*:\s*[^{]+)?\s*\{(.*?)\};", re.S)
 SLOT_NAME_RE = re.compile(r"^\s*(\w+),", re.M)
@@ -51,6 +53,10 @@ PARAMS_BLOCKS = {
     "VineMaterialBlock": ("kContentSet", "kMaterialBinding"),
     "VineDrawBlock": ("kDrawSet", "kDrawBinding"),
     "VineLightsBlock": ("kContentSet", "kLightsBinding"),
+}
+# The batch ABI reuses set 1 binding 0 as a std430 storage buffer (`VineDrawRecords`).
+BATCH_BLOCKS = {
+    "VineDrawRecords": ("kDrawSet", "kDrawBinding"),
 }
 
 REQUIRED_CONSTANTS = (
@@ -98,21 +104,37 @@ def main() -> int:
         print(f"{SHADERS}/vine_params.glsl: the parameter blocks' one declaration is missing")
         return 1
     seen_blocks: set[str] = set()
+    seen_batch_blocks: set[str] = set()
     for number, line in enumerate(params_path.read_text(encoding="utf-8").splitlines(), start=1):
         match = PARAMS_BLOCK_RE.search(line)
-        if not match:
+        if match is not None:
+            set_number, binding, block = int(match.group(1)), int(match.group(2)), match.group(3)
+            seen_blocks.add(block)
+            if block in PARAMS_BLOCKS:
+                set_name, binding_name = PARAMS_BLOCKS[block]
+                if (set_number, binding) != (constants[set_name], constants[binding_name]):
+                    print(f"{display(root, params_path)}:{number}: {block} is declared at (set {set_number}, binding {binding})")
+                    print(f"  the table says ({set_name} = {constants[set_name]}, {binding_name} = {constants[binding_name]})")
+                    findings += 1
             continue
-        set_number, binding, block = int(match.group(1)), int(match.group(2)), match.group(3)
-        seen_blocks.add(block)
-        if block not in PARAMS_BLOCKS:
+        batch_match = BATCH_BLOCK_RE.search(line)
+        if batch_match is None:
             continue
-        set_name, binding_name = PARAMS_BLOCKS[block]
+        set_number, binding, block = int(batch_match.group(1)), int(batch_match.group(2)), batch_match.group(3)
+        seen_batch_blocks.add(block)
+        if block not in BATCH_BLOCKS:
+            continue
+        set_name, binding_name = BATCH_BLOCKS[block]
         if (set_number, binding) != (constants[set_name], constants[binding_name]):
             print(f"{display(root, params_path)}:{number}: {block} is declared at (set {set_number}, binding {binding})")
             print(f"  the table says ({set_name} = {constants[set_name]}, {binding_name} = {constants[binding_name]})")
             findings += 1
     for block in PARAMS_BLOCKS:
         if block not in seen_blocks:
+            print(f"{display(root, params_path)}: {block} is no longer declared (renamed or deleted)")
+            findings += 1
+    for block in BATCH_BLOCKS:
+        if block not in seen_batch_blocks:
             print(f"{display(root, params_path)}: {block} is no longer declared (renamed or deleted)")
             findings += 1
 

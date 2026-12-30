@@ -85,6 +85,13 @@ void PublicationStore::beginFrame(std::uint64_t frame)
     bindings_.erase(
         std::remove_if(bindings_.begin(), bindings_.end(), [](const Binding& binding) { return !ContentRegistry::instance().alive(binding.content.handle()); }),
         bindings_.end());
+    batch_caches_.erase(
+      std::remove_if(batch_caches_.begin(), batch_caches_.end(),
+                     [](const BatchCacheRow& row) { return !ContentRegistry::instance().alive(row.scene.handle()); }),
+      batch_caches_.end());
+    for (const BatchCacheRow& row : batch_caches_) {
+        row.cache->beginFrame(frame);
+    }
 }
 
 std::size_t PublicationStore::publicationCount() const noexcept
@@ -128,7 +135,11 @@ SnapshotSource* PublicationStore::sourceForLocked(Scene& scene, const SceneSnaps
     // One source per publication: the handshake is the first frame that draws this value. The vector is reserved for
     // the small number of publications a frame draws (a main scene, a HUD, an overlay, and the previous frame's).
     publications_.reserve(8U);
-    publications_.push_back(Publication{ scene.id(), snapshot.revision(), std::make_unique<SnapshotSource>(snapshot.published()), frame_ + 1 });
+    const std::shared_ptr<BatchSelectionCache> batch_cache = batchCacheForLocked(scene.id());
+    publications_.push_back(Publication{ scene.id(),
+                                         snapshot.revision(),
+                                         std::make_unique<SnapshotSource>(snapshot.published(), batch_cache),
+                                         frame_ + 1 });
     SnapshotSource* const source = publications_.back().source.get();
     // A source born IN a frame joins that frame: the token was opened before it existed, so without this its first
     // frame would collect once per pass - the one frame where a new content costs the most. Opening the token here is
@@ -155,6 +166,18 @@ const PublicationStore::Binding* PublicationStore::bindingOfLocked(SceneId conte
         }
     }
     return nullptr;
+}
+
+std::shared_ptr<BatchSelectionCache> PublicationStore::batchCacheForLocked(SceneId content)
+{
+    for (const BatchCacheRow& row : batch_caches_) {
+        if (row.scene == content) {
+            return row.cache;
+        }
+    }
+    auto cache = std::make_shared<BatchSelectionCache>();
+    batch_caches_.push_back(BatchCacheRow{ content, cache });
+    return cache;
 }
 
 } // namespace detail

@@ -143,3 +143,7 @@
 #      raw borrowed-route vector with a lock-guarded immutable snapshot of shared route states: layout moved for both
 #      (no virtual slot moved), and a route may be installed or removed while another engine's report is in flight.
 41 eaacdcf0103d003415afc6ddbff8b9221faa784024349e533cc03350173d8a5e
+# 42 - the additive batch draw seam (`DrawBatch.hpp`, `DrawPacket::batches`, `DrawListSource::collectDrawBatches`,
+#      `Features::Feature::BatchedDraws`, `VineBatchView`, `isOpaqueOrderIndependent`, `applyMaterialSides`) and the
+#      root-scoped `Node` change-observer subscription. DrawPacket grew, DrawListSource gained a virtual slot.
+42 3a702528ab9858febcca6b160e34dc461c81689a8d27faca4b142ce78f51d289

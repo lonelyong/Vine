@@ -14,6 +14,46 @@ VN_GRAPHICS_NS_BEGIN
 namespace detail
 {
 
+void SceneBake::markRowDirty(const std::uint32_t index) noexcept
+{
+    const std::size_t chunk_count = (rows.size() + kSnapshotRowsPerChunk - 1U) / kSnapshotRowsPerChunk;
+    if (chunk_count == 0U) {
+        return;
+    }
+    const std::size_t chunk = index / kSnapshotRowsPerChunk;
+    if (chunk >= chunk_count) {
+        return;
+    }
+    if (dirty_chunk_flags.size() != chunk_count) {
+        dirty_chunk_flags.assign(chunk_count, 0U);
+        dirty_chunks.clear();
+    }
+    if (dirty_chunk_flags[chunk] == 0U) {
+        dirty_chunk_flags[chunk] = 1U;
+        dirty_chunks.push_back(static_cast<std::uint32_t>(chunk));
+    }
+}
+
+void SceneBake::markAllRowsDirty() noexcept
+{
+    const std::size_t chunk_count = (rows.size() + kSnapshotRowsPerChunk - 1U) / kSnapshotRowsPerChunk;
+    dirty_chunks.resize(chunk_count);
+    for (std::size_t chunk = 0; chunk < chunk_count; ++chunk) {
+        dirty_chunks[chunk] = static_cast<std::uint32_t>(chunk);
+    }
+    dirty_chunk_flags.assign(chunk_count, 1U);
+}
+
+void SceneBake::clearDirtyRows() noexcept
+{
+    for (const std::uint32_t chunk : dirty_chunks) {
+        if (chunk < dirty_chunk_flags.size()) {
+            dirty_chunk_flags[chunk] = 0U;
+        }
+    }
+    dirty_chunks.clear();
+}
+
 namespace
 {
 
@@ -94,13 +134,14 @@ bool recordLeafBox(RowOwn::Body& body, const LeafBox& box)
  * @param row  The row to store into.
  * @param next The facts the fold just derived; consumed.
  */
-void storeResolved(SceneBake& bake, Row& row, ResolvedRow&& next) noexcept
+void storeResolved(SceneBake& bake, const std::uint32_t index, Row& row, ResolvedRow&& next) noexcept
 {
     if (row.resolved == next) {
         return;
     }
     row.resolved        = std::move(next);
     row.resolved_serial = bake.next_serial++;
+    bake.markRowDirty(index);
 }
 
 /**
@@ -120,8 +161,9 @@ void foldDown(SceneBake& bake, std::uint32_t index, const ResolvedRow& parent)
     ResolvedRow next  = parent;
     next.local_box    = row.resolved.local_box;
     next.world_box    = row.resolved.world_box;
-    next.layers_union = row.resolved.layers_union;
-    next.unbounded    = row.resolved.unbounded;
+    next.layers_union       = row.resolved.layers_union;
+    next.unbounded          = row.resolved.unbounded;
+    next.contains_world_leaf = row.resolved.contains_world_leaf;
 
     next.world          = parent.world * row.own.fold.local;
     next.parent_world   = parent.world;
@@ -131,19 +173,17 @@ void foldDown(SceneBake& bake, std::uint32_t index, const ResolvedRow& parent)
     next.view_dependent = parent.view_dependent || row.own.fold.placement != nullptr;
     if (row.own.body.owns_state) {
         next.state.merge(row.own.body.state);
-        if (!row.own.body.material.empty()) {
-            next.material             = row.own.body.material;
-            next.material_description = row.own.body.material_description;
+        if (row.own.body.material_slot != 0U) {
+            next.material_slot = row.own.body.material_slot;
         }
-        if (row.own.body.program != nullptr) {
-            next.program             = row.own.body.program;
-            next.program_description = row.own.body.program_description;
+        if (row.own.body.program_slot != 0U) {
+            next.program_slot = row.own.body.program_slot;
         }
     }
     // KEPT WHETHER OR NOT THE ROW DRAWS. A container's row states no command of its own, but it is what a re-fold
     // BELOW it reads back as the seed (see resolveSubtree): storing only for rows with draws is what used to drop
     // every inherited state, material and program of an edited subtree.
-    storeResolved(bake, row, std::move(next));
+    storeResolved(bake, index, row, std::move(next));
 
     const ResolvedRow& inherited = row.resolved;
     for (std::uint32_t cursor = index + 1; cursor < row.links.end;) {
@@ -195,7 +235,8 @@ void foldRow(SceneBake& bake, std::uint32_t index)
         }
     }
 
-    std::uint32_t union_of_layers = next.layers;
+    std::uint32_t union_of_layers   = next.layers;
+    bool          contains_world_leaf = row.own.body.world_box.has_value();
     for (std::uint32_t cursor = index + 1; cursor < end;) {
         const std::uint32_t child_end = bake.rows[cursor].links.end;
         const Row&          child     = bake.rows[cursor];
@@ -207,6 +248,7 @@ void foldRow(SceneBake& bake, std::uint32_t index)
         }
         union_of_layers |= child.resolved.layers_union;
         unbounded |= child.resolved.unbounded;
+        contains_world_leaf = contains_world_leaf || child.resolved.contains_world_leaf;
         cursor = child_end;
     }
     next.local_box = local;
@@ -219,9 +261,10 @@ void foldRow(SceneBake& bake, std::uint32_t index)
     // A subtree whose bound cannot be stated without a view must not be culled anywhere on the way down: the flag
     // climbs with the boxes it invalidates. It is DERIVED, never carried: a leaf that gains a box later can become
     // cullable again.
-    next.unbounded    = unbounded || (row.own.fold.placement != nullptr && !row.own.fold.placement->isBounded());
-    next.layers_union = union_of_layers;
-    storeResolved(bake, row, std::move(next));
+    next.unbounded           = unbounded || (row.own.fold.placement != nullptr && !row.own.fold.placement->isBounded());
+    next.layers_union        = union_of_layers;
+    next.contains_world_leaf = contains_world_leaf;
+    storeResolved(bake, index, row, std::move(next));
 }
 
 /**
@@ -239,21 +282,95 @@ void foldUp(SceneBake& bake, std::uint32_t index)
 }
 
 /**
+ * @brief The identity key a material binding is deduplicated by inside one bake's content table.
+ *
+ * @param binding The material binding (empty yields the null key, which is reserved for slot 0).
+ * @return The bound asset/instance object address, or null for an empty binding.
+ */
+const void* materialSlotKey(const MaterialBinding& binding)
+{
+    if (binding.empty()) {
+        return nullptr;
+    }
+    if (binding.isInstance()) {
+        const sptr<MaterialInstance> instance = binding.instance();
+        return instance.get();
+    }
+    const sptr<Material> asset = binding.asset();
+    return asset.get();
+}
+
+/**
+ * @brief Gets (or appends) the content-table slot for @p binding.
+ *
+ * @details
+ * - Slot 0 is the sentinel empty binding. Every later slot is one distinct loaded binding and carries the immutable
+ *   description at the bake's current value revision; a value refresh replaces only that slot's description.
+ *
+ * @param bake    The bake whose content table and dedup map are used.
+ * @param binding The material binding to resolve.
+ * @return Its slot index in `SceneContent::materials`.
+ */
+std::uint32_t materialSlot(SceneBake& bake, const MaterialBinding& binding)
+{
+    if (binding.empty()) {
+        return 0U;
+    }
+    const void* const key = materialSlotKey(binding);
+    const auto        found = bake.material_slots.find(key);
+    if (found != bake.material_slots.end()) {
+        return found->second;
+    }
+    const std::uint32_t slot = static_cast<std::uint32_t>(bake.content.materials.size());
+    bake.content.materials.push(MaterialSlot{ binding, binding.description() });
+    bake.material_slots.emplace(key, slot);
+    return slot;
+}
+
+/**
+ * @brief Gets (or appends) the content-table slot for @p program.
+ *
+ * @param bake    The bake whose content table and dedup map are used.
+ * @param program The program handle, or null for "no program".
+ * @return Slot index in `SceneContent::programs` (0 when @p program is null).
+ */
+std::uint32_t programSlot(SceneBake& bake, const sptr<ShaderProgram>& program)
+{
+    if (program == nullptr) {
+        return 0U;
+    }
+    const void* const key = program.get();
+    const auto        found = bake.program_slots.find(key);
+    if (found != bake.program_slots.end()) {
+        return found->second;
+    }
+    const std::uint32_t slot = static_cast<std::uint32_t>(bake.content.programs.size());
+    bake.content.programs.push(ProgramSlot{ program, program->description() });
+    bake.program_slots.emplace(key, slot);
+    return slot;
+}
+
+/**
  * @brief Reads @p node's own facts: the row's half of the fold, and the only place a node is read for one.
  *
  * @details
  * - A FRESH VALUE, never a merge: the caller stores it as it is, so a field added to `RowOwn` can never survive an
  *   edit because somebody forgot to extend a reset list.
- * - A drawable's draws are resolved here - its per-primitive material and program, the visible instance range -
- *   because this is the one place the geometry is read: a publication then carries the answer and never touches the
- *   live object.
+ * - A drawable's primitive bindings are resolved into the bake's `SceneContent::draws` table. On a refresh the
+ *   existing geometry slot is reused: unchanged bindings reuse the old range, changed bindings append a new range
+ *   and replace the slot, so an old snapshot keeps the old chunk.
  * - The leaf's bound is read here too (see readLeafBox); a container states none, because its box is the union the
  *   fold derives from its children.
  *
- * @param node The node to read.
+ * @param node                  The node to read.
+ * @param bake                  The table to update.
+ * @param cache                 Optional scene-owned derived cache for Geometry leaf bounds.
+ * @param existing_geometry_slot The row's existing geometry slot on a refresh, or kNoGeometrySlot on a build.
+ * @param content_changed       Receives whether the geometry content table entry changed (optional).
  * @return The node's own facts (see RowOwn).
  */
-RowOwn readRowOwn(const sptr<Node>& node, DerivedStreamCache* cache)
+RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* cache,
+                  const std::uint32_t existing_geometry_slot, bool* const content_changed)
 {
     RowOwn own;
     own.fold.local      = node->localTransformMatrix();
@@ -263,48 +380,87 @@ RowOwn readRowOwn(const sptr<Node>& node, DerivedStreamCache* cache)
     own.fold.placement  = node->viewPlacement();
 
     if (const auto* state_node = obj_cast<StateNode>(node.get())) {
-        own.body.owns_state = true;
-        own.body.state      = state_node->renderState();
-        if (MaterialBinding material = state_node->material(); !material.empty()) {
-            own.body.material = material;
-            // The values are taken WITH the identity, here, on the content side: the fold below only copies the value
-            // pointer, which is what lets a side that owns no node resolve a material without reading the live object.
-            own.body.material_description = material.description();
-        }
-        if (sptr<ShaderProgram> program = state_node->program()) {
-            own.body.program = program;
-            // Its text travels with it, for the same reason the material's values do (see the fold's program copy).
-            own.body.program_description = program->description();
-        }
+        own.body.owns_state   = true;
+        own.body.state        = state_node->renderState();
+        own.body.material_slot = materialSlot(bake, state_node->material());
+        own.body.program_slot  = programSlot(bake, state_node->program());
     }
     if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
-        own.body.geometry    = geometry;
-        own.body.description = geometry->description();
-        const MaterialBinding        geometry_material = geometry->material();
-        const sptr<ShaderProgram>    geometry_program  = geometry->program();
-        const std::size_t       primitive_count   = geometry->primitiveCount();
-        own.body.draws.reserve(primitive_count);
+        const sptr<const GeometryDescription> description = geometry->description();
+        const MaterialBinding                 geometry_material = geometry->material();
+        const sptr<ShaderProgram>             geometry_program  = geometry->program();
+        const std::uint32_t                   geometry_material_slot = materialSlot(bake, geometry_material);
+        const std::uint32_t                   geometry_program_slot  = programSlot(bake, geometry_program);
+        const std::size_t                     primitive_count        = geometry->primitiveCount();
+        vn::SmallVector<DrawBinding, 4U>      bindings;
         for (std::size_t ordinal = 0; ordinal < primitive_count; ++ordinal) {
             const Primitive* primitive = geometry->primitive(ordinal);
             if (primitive == nullptr) {
                 continue;
             }
-            ResolvedDraw draw;
-            draw.primitive_index = static_cast<std::uint32_t>(ordinal);
-            draw.material        = !primitive->material.empty() ? primitive->material : geometry_material;
-            draw.material_description =
-                !draw.material.empty() ? draw.material.description() : sptr<const MaterialDescription>();
-            draw.program             = primitive->program != nullptr ? primitive->program : geometry_program;
-            draw.program_description = draw.program != nullptr ? draw.program->description() : sptr<const ShaderProgramDescription>();
-            draw.drawn = !(primitive->hasInstances() && primitive->instanceCount() == 0u);
+            DrawBinding binding;
+            binding.primitive_index = static_cast<std::uint32_t>(ordinal);
+            const MaterialBinding primitive_material =
+                !primitive->material.empty() ? primitive->material : geometry_material;
+            const sptr<ShaderProgram> primitive_program =
+                primitive->program != nullptr ? primitive->program : geometry_program;
+            binding.material_slot = primitive_material.empty() ? geometry_material_slot : materialSlot(bake, primitive_material);
+            binding.program_slot  = primitive_program == nullptr ? geometry_program_slot : programSlot(bake, primitive_program);
+            binding.drawn = !(primitive->hasInstances() && primitive->instanceCount() == 0u);
             if (primitive->hasInstances()) {
-                draw.instance_transforms = primitive->instance_transforms;
-                draw.first_instance =
+                binding.instance_transforms = primitive->instance_transforms;
+                binding.first_instance =
                     static_cast<std::uint32_t>(std::min<std::size_t>(primitive->firstInstance(), std::numeric_limits<std::uint32_t>::max()));
-                draw.instance_count =
+                binding.instance_count =
                     static_cast<std::uint32_t>(std::min<std::size_t>(primitive->instanceCount(), std::numeric_limits<std::uint32_t>::max()));
             }
-            own.body.draws.push_back(std::move(draw));
+            bindings.push_back(std::move(binding));
+        }
+
+        std::uint32_t draw_begin = 0U;
+        std::uint32_t draw_count = static_cast<std::uint32_t>(bindings.size());
+        bool          slot_changed = existing_geometry_slot == kNoGeometrySlot;
+        if (existing_geometry_slot == kNoGeometrySlot) {
+            draw_begin = static_cast<std::uint32_t>(bake.content.draws.size());
+            for (const DrawBinding& binding : bindings) {
+                bake.content.draws.push(binding);
+            }
+            own.body.geometry_slot = static_cast<std::uint32_t>(bake.content.geometries.size());
+            bake.content.geometries.push(GeometrySlot{ geometry, description, draw_begin, draw_count });
+        }
+        else {
+            const GeometrySlot& old = bake.content.geometries.at(existing_geometry_slot);
+            bool                same_bindings = old.draw_count == draw_count;
+            if (same_bindings) {
+                for (std::uint32_t index = 0; index < draw_count; ++index) {
+                    if (!(bake.content.draws.at(old.draw_begin + index) == bindings[index])) {
+                        same_bindings = false;
+                        break;
+                    }
+                }
+            }
+            if (same_bindings) {
+                draw_begin = old.draw_begin;
+            }
+            else {
+                draw_begin = static_cast<std::uint32_t>(bake.content.draws.size());
+                for (const DrawBinding& binding : bindings) {
+                    bake.content.draws.push(binding);
+                }
+                slot_changed = true;
+            }
+            slot_changed = slot_changed || old.geometry != geometry || old.description != description ||
+                           old.draw_begin != draw_begin || old.draw_count != draw_count;
+            if (slot_changed) {
+                bake.content.geometries.replace(existing_geometry_slot,
+                                                GeometrySlot{ geometry, description, draw_begin, draw_count });
+            }
+            own.body.geometry_slot = existing_geometry_slot;
+        }
+        own.body.draw_begin = draw_begin;
+        own.body.draw_count = draw_count;
+        if (slot_changed && content_changed != nullptr) {
+            *content_changed = true;
         }
         (void)recordLeafBox(own.body, readLeafBox(*node, cache));
     }
@@ -326,14 +482,12 @@ std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t
     bake.rows.emplace_back();
     bake.nodes.push_back(node);
     bake.node_epochs.push_back(node->contentEpoch());
-
     {
         Row& row         = bake.rows[index];
         row.identity     = node->id();
         row.links.parent = parent;
-        row.own          = readRowOwn(node, cache);
+        row.own          = readRowOwn(node, bake, cache, kNoGeometrySlot, nullptr);
     }
-
     std::uint32_t children = 0U;
     if (const auto* group = obj_cast<Group>(node.get())) {
         for (const auto& child : group->children()) {
@@ -350,24 +504,41 @@ std::uint32_t bakeSubtree(const sptr<Node>& node, SceneBake& bake, std::uint32_t
 
 } // namespace
 
-RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache)
+RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache, bool* content_changed)
 {
+    if (content_changed != nullptr) {
+        *content_changed = false;
+    }
     if (index >= bake.rows.size() || index >= bake.nodes.size() || bake.nodes[index] == nullptr) {
         return RowRefresh::RebuildTable;
     }
-
-    Row&         row  = bake.rows[index];
-    const RowOwn next = readRowOwn(bake.nodes[index], cache);
-
-    // THE ONE QUESTION: with the row's BODY unchanged the fold can reach the new value by re-deriving this row's
-    // subtree; a body change is what only a rebuilt table can carry (see RowRefresh). Asked of the two named groups,
-    // never of a field list, so a new field lands on one side of the line deliberately.
-    RowRefresh answer = RowRefresh::NoChange;
+    Row&               row  = bake.rows[index];
+    const RowOwn       next = readRowOwn(bake.nodes[index], bake, cache, row.own.body.geometry_slot, content_changed);
+    RowRefresh         answer = RowRefresh::NoChange;
     if (row.own != next) {
-        answer = row.own.body == next.body ? RowRefresh::RefoldSubtree : RowRefresh::RebuildTable;
+        // A body change is now representable in the value row itself (slot/range indices): re-folding the row's
+        // subtree derives every inherited resolved state from the new values without rebuilding the table.
+        answer = RowRefresh::RefoldSubtree;
     }
     row.own = next;
+    if (answer != RowRefresh::NoChange) {
+        bake.markRowDirty(index);
+    }
     return answer;
+}
+
+std::size_t countVisibleNodes(const sptr<Node>& node)
+{
+    if (node == nullptr || !node->isVisible()) {
+        return 0U;
+    }
+    std::size_t count = 1U;
+    if (const auto* group = obj_cast<Group>(node.get())) {
+        for (const auto& child : group->children()) {
+            count += countVisibleNodes(child);
+        }
+    }
+    return count;
 }
 
 void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity, DerivedStreamCache* cache)
@@ -375,9 +546,19 @@ void buildRows(const sptr<Node>& root, SceneBake& bake, float opacity, DerivedSt
     bake.rows.clear();
     bake.nodes.clear();
     bake.node_epochs.clear();
-    bake.parent_opacity = opacity;
+    bake.material_slots.clear();
+    bake.program_slots.clear();
+    bake.content          = SceneContent{};
+    bake.parent_opacity   = opacity;
+    const std::size_t reserve = countVisibleNodes(root);
+    bake.rows.reserve(reserve);
+    bake.nodes.reserve(reserve);
+    bake.node_epochs.reserve(reserve);
     (void)bakeSubtree(root, bake, RowLinks::kNoParent, cache);
-    (void)resolveSubtree(bake, 0U);
+    if (!bake.rows.empty()) {
+        (void)resolveSubtree(bake, 0U);
+    }
+    bake.markAllRowsDirty();
 }
 
 std::uint32_t resolveSubtree(SceneBake& bake, std::uint32_t index)
@@ -430,7 +611,9 @@ std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache)
             continue;
         }
         if (recordLeafBox(bake.rows[index].own.body, readLeafBox(*node, cache))) {
-            changed.push_back(static_cast<std::uint32_t>(index));
+            const std::uint32_t row = static_cast<std::uint32_t>(index);
+            bake.markRowDirty(row);
+            changed.push_back(row);
         }
     }
     if (changed.empty()) {
@@ -509,69 +692,69 @@ bool retakeDescription(const MaterialBinding& object, sptr<const MaterialDescrip
 
 } // namespace
 
-std::uint32_t refreshValues(SceneBake& bake)
+std::uint32_t refreshValues(SceneBake& bake, bool* const selection_changed)
 {
-    // The value halves the fold copies are re-taken here: a material's values and a program's text are edited through
-    // live objects, so no node mutator announces them and the graph epoch cannot see the change - while the values a
-    // command carries do change. One function for both because they share the rule (no epoch, new value at the next
-    // publication) and the same version a publication compares.
+    if (selection_changed != nullptr) {
+        *selection_changed = false;
+    }
+    // With content slots, a material/program value edit moves only the slot's description; rows reference slots by
+    // index, so no row is visited or copied. Old snapshots keep their old content-table chunk. A material alpha-mode
+    // edit ALSO changes the transparent/opaque classification and therefore the sort order: it moves selection.
     std::uint32_t moved = 0U;
-    for (Row& row : bake.rows) {
-        bool row_moved = false;
-        // Each re-taken value is stored through the fold's one writer, so a row whose command value moved is not
-        // served from the previous publication (see Row::resolved_serial). The resolved side is compared BEFORE the
-        // copy storeResolved needs, so a row nobody edited costs no copy here.
-        if (!row.resolved.material.empty()) {
-            const sptr<const MaterialDescription> values = row.resolved.material.description();
-            if (values != row.resolved.material_description) {
-                ResolvedRow next          = row.resolved;
-                next.material_description = values;
-                storeResolved(bake, row, std::move(next));
-                row_moved = true;
+    for (std::size_t index = 1U; index < bake.content.materials.size(); ++index) {
+        const MaterialSlot& slot = bake.content.materials.at(index);
+        if (slot.binding.empty()) {
+            continue;
+        }
+        const sptr<const MaterialDescription> values = slot.binding.description();
+        if (values != slot.description) {
+            if (selection_changed != nullptr) {
+                const vn::graphics::AlphaMode old_mode =
+                  slot.description != nullptr ? slot.description->values().alpha_mode
+                                              : (slot.binding.empty() ? vn::graphics::AlphaMode::Opaque : slot.binding.resolved().alpha_mode);
+                const vn::graphics::AlphaMode new_mode =
+                  values != nullptr ? values->values().alpha_mode
+                                    : (slot.binding.empty() ? vn::graphics::AlphaMode::Opaque : slot.binding.resolved().alpha_mode);
+                if (old_mode != new_mode) {
+                    *selection_changed = true;
+                }
             }
+            bake.content.materials.replace(index, MaterialSlot{ slot.binding, values });
+            ++moved;
         }
-        if (row.resolved.program != nullptr) {
-            const sptr<const ShaderProgramDescription> text = row.resolved.program->description();
-            if (text != row.resolved.program_description) {
-                ResolvedRow next         = row.resolved;
-                next.program_description = text;
-                storeResolved(bake, row, std::move(next));
-                row_moved = true;
-            }
+    }
+    for (std::size_t index = 1U; index < bake.content.programs.size(); ++index) {
+        const ProgramSlot& slot = bake.content.programs.at(index);
+        if (slot.program == nullptr) {
+            continue;
         }
-        if (retakeDescription(row.own.body.material, row.own.body.material_description)) {
-            row_moved = true;
-        }
-        if (retakeDescription(row.own.body.program, row.own.body.program_description)) {
-            row_moved = true;
-        }
-        for (ResolvedDraw& draw : row.own.body.draws) {
-            if (retakeDescription(draw.material, draw.material_description)) {
-                row_moved = true;
-            }
-            if (retakeDescription(draw.program, draw.program_description)) {
-                row_moved = true;
-            }
-        }
-        if (row_moved) {
+        const sptr<const ShaderProgramDescription> text = slot.program->description();
+        if (text != slot.description) {
+            bake.content.programs.replace(index, ProgramSlot{ slot.program, text });
             ++moved;
         }
     }
     return moved;
 }
 
-SortKey makeSortKey(const DrawItem& command, std::uint32_t layers, const Aabbd& box, const Mat4d& view, std::uint64_t tie)
+SortKey makeSortKeyFor(const bool          transparent,
+                       const std::int32_t  draw_order,
+                       const std::uint32_t layers,
+                       const Aabbd&        box,
+                       const Mat4d&        model,
+                       const Mat4d&        view,
+                       const std::uint64_t tie)
 {
     SortKey key;
-    key.draw_order  = command.draw_order;
-    key.transparent = command.isTransparent();
+    key.draw_order  = draw_order;
+    key.transparent = transparent;
     key.tie         = tie;
     // The SMALLEST layer index the row belongs to; a row that states no layers belongs to the default one (bit 0).
     key.layer = layers == 0U ? 0U : static_cast<std::uint32_t>(std::countr_zero(layers));
 
     // THE POINT THE PICTURE IS SORTED BY: the center of the world box the row already carries (the fold computed it), and
     // the node's own origin only when the row has NO box - see .ai/bugs/graphics-transparent-sort-uses-origin.md.
-    const vn::math::Point3d origin = command.model_matrix * vn::math::Point3d(0.0, 0.0, 0.0);
+    const vn::math::Point3d origin = model * vn::math::Point3d(0.0, 0.0, 0.0);
     const vn::math::Point3d point  = box.isValid() ? box.center() : origin;
     // CAMERA-SPACE depth, not a Euclidean distance: the order then agrees with the depth the rasterizer writes at the edge
     // of the field of view. A camera looks down its own -z, so a smaller view-space z is FARTHER.
@@ -580,6 +763,11 @@ SortKey makeSortKey(const DrawItem& command, std::uint32_t layers, const Aabbd& 
     const double     clamped       = std::isfinite(depth) ? std::clamp(depth, -kMaxSortDepth, kMaxSortDepth) : 0.0;
     key.depth                      = static_cast<std::int64_t>(std::llround(clamped * SortKey::kDepthStep));
     return key;
+}
+
+SortKey makeSortKey(const DrawItem& command, std::uint32_t layers, const Aabbd& box, const Mat4d& view, std::uint64_t tie)
+{
+    return makeSortKeyFor(command.isTransparent(), command.draw_order, layers, box, command.model_matrix, view, tie);
 }
 
 void sortCollected(std::vector<DrawItem>& commands, std::span<const SortKey> keys)

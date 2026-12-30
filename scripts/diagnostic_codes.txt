@@ -40,6 +40,7 @@ vk.frame.begin_failed            — vkBeginCommandBuffer refused: the frame was
 vk.frame.end_failed              — vkEndCommandBuffer refused: nothing that was recorded ran
 vk.frame.fence_failed            — the frame's completion fence could not be created: the frame was not submitted, its recorded copies never ran, and the acquired window image was given back
 vk.frame.did_not_complete        — the submitted frame's fence did not signal and the device is not lost: the picture is incomplete
+vk.frame.batch_failed            — the frame's batch draw-record data could not be staged (range limit or allocation): the frame was skipped
 vk.prepare.batch_failed          — the warm-up's transfer batch could not be opened: the next frame uploads that content again
 vk.prepare.batch_not_closed      — the warm-up's batch could not be closed: the copies it recorded never ran and cannot be retried
 vk.prepare.batch_not_run         — the warm-up's batch was submitted and the queue refused it: the images were never written

@@ -168,6 +168,114 @@ void describeInputLocations(SpirvModule& module)
     module.input_locations_known = true;
 }
 
+/**
+ * @brief Records whether the compiled module declares the batch draw-record storage buffer at set 1 binding 0.
+ *
+ * @details
+ * - THE REFLECTION FACT THE BATCH ABI OPTS IN WITH: a program compiled with `VN_BATCH_DRAW` that still keeps the
+ *   legacy set 1 uniform block does not declare this binding and stays on the legacy recording path. SPIR-V 1.0
+ *   encodes storage buffers as `Uniform` variables whose struct carries `BufferBlock`; newer targets use the
+ *   `StorageBuffer` storage class, so both forms are accepted.
+ *
+ * @param module The compiled stage; its flag is written from the declarations found.
+ */
+void describeBatchDrawDeclaration(SpirvModule& module)
+{
+    module.batch_draw_declared = false;
+    constexpr std::uint32_t kHeaderWords = 5U;
+    constexpr std::uint32_t kMagicNumber = 0x07230203U;
+    constexpr std::uint32_t kOpDecorate          = 71U;
+    constexpr std::uint32_t kOpVariable          = 59U;
+    constexpr std::uint32_t kOpTypePointer       = 32U;
+    constexpr std::uint32_t kDecorationBlock     = 2U;
+    constexpr std::uint32_t kDecorationBufferBlock = 3U;
+    constexpr std::uint32_t kDecorationBinding   = 33U;
+    constexpr std::uint32_t kDecorationDescriptorSet = 34U;
+    constexpr std::uint32_t kStorageClassUniform = 2U;
+    constexpr std::uint32_t kStorageClassStorageBuffer = 12U;
+
+    const std::vector<std::uint32_t>& words = module.words;
+    if (words.size() <= kHeaderWords || words[0] != kMagicNumber) {
+        return;
+    }
+    std::map<std::uint32_t, std::uint32_t> descriptor_sets;
+    std::map<std::uint32_t, std::uint32_t> bindings;
+    std::map<std::uint32_t, std::uint32_t> pointer_pointee;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> uniform_variables; // (pointee type, variable id)
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> storage_variables; // (pointee type, variable id)
+    std::map<std::uint32_t, bool> buffer_blocks;
+
+    for (std::size_t offset = kHeaderWords; offset < words.size();) {
+        const std::uint32_t instruction = words[offset];
+        const std::uint32_t count       = instruction >> 16U;
+        const std::uint32_t opcode      = instruction & 0xffffU;
+        if (count == 0U || offset + count > words.size()) {
+            return;
+        }
+        switch (opcode) {
+        case kOpDecorate:
+            if (count >= 3U) {
+                const std::uint32_t target     = words[offset + 1U];
+                const std::uint32_t decoration = words[offset + 2U];
+                if (decoration == kDecorationBufferBlock) {
+                    buffer_blocks[target] = true;
+                }
+                else if (decoration == kDecorationBlock) {
+                    buffer_blocks[target] = false;
+                }
+                else if (count >= 4U && decoration == kDecorationDescriptorSet) {
+                    descriptor_sets[target] = words[offset + 3U];
+                }
+                else if (count >= 4U && decoration == kDecorationBinding) {
+                    bindings[target] = words[offset + 3U];
+                }
+            }
+            break;
+        case kOpTypePointer:
+            if (count >= 4U) {
+                pointer_pointee[words[offset + 1U]] = words[offset + 3U];
+            }
+            break;
+        case kOpVariable:
+            if (count >= 4U) {
+                const std::uint32_t pointer_type = words[offset + 1U];
+                const std::uint32_t variable     = words[offset + 2U];
+                const std::uint32_t storage      = words[offset + 3U];
+                const std::uint32_t pointee      = pointer_pointee.count(pointer_type) != 0U ? pointer_pointee[pointer_type] : 0U;
+                if (storage == kStorageClassStorageBuffer) {
+                    storage_variables.emplace_back(pointee, variable);
+                }
+                else if (storage == kStorageClassUniform) {
+                    uniform_variables.emplace_back(pointee, variable);
+                }
+            }
+            break;
+        default:
+            break;
+        }
+        offset += count;
+    }
+
+    const auto is_set_one_binding_zero = [&descriptor_sets, &bindings](const std::uint32_t id) {
+        const auto set = descriptor_sets.find(id);
+        const auto binding = bindings.find(id);
+        return set != descriptor_sets.end() && binding != bindings.end() && set->second == 1U && binding->second == 0U;
+    };
+    for (const auto& [pointee, variable] : storage_variables) {
+        (void)pointee;
+        if (is_set_one_binding_zero(variable)) {
+            module.batch_draw_declared = true;
+            return;
+        }
+    }
+    for (const auto& [pointee, variable] : uniform_variables) {
+        if (is_set_one_binding_zero(variable) && buffer_blocks[pointee]) {
+            module.batch_draw_declared = true;
+            return;
+        }
+    }
+}
+
 } // namespace
 
 namespace
@@ -193,6 +301,7 @@ bool compileWithDefines(const vn::graphics::ShaderStage& stage,
     // input locations of an earlier compilation when this one fails before `describeInputLocations` can replace them.
     out.input_locations.clear();
     out.input_locations_known = false;
+    out.batch_draw_declared   = false;
 
     if (stage.source.empty()) {
         why = vn::String(u8"the stage carries no GLSL source");
@@ -264,6 +373,7 @@ bool compileWithDefines(const vn::graphics::ShaderStage& stage,
     }
     // ONLY A VERTEX STAGE DECLARES VERTEX INPUTS: reading every stage's `Input` variables reported a
     // fragment stage's location-5 varying as a vertex-input location; a non-vertex stage owns none, known and empty.
+    describeBatchDrawDeclaration(out);
     if (stage.type == vn::graphics::ShaderStageType::Vertex) {
         describeInputLocations(out);
     }

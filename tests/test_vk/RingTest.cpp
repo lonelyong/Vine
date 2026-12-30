@@ -977,6 +977,47 @@ TEST(VkFrameHeadTest, TheGrowthWitnessCountsOnlyStorageBeyondTheRetainedCapacity
     EXPECT_EQ(head.storageGrows(), reserved + 1U) << "a pass beyond the reserved capacity was not counted";
 }
 
+TEST(VkFrameHeadTest, ABatchPacketReusesItsPlanRecordAndRunStorage)
+{
+    FrameHead head;
+    const auto open = [&head]() -> FrameHead::Packet& {
+        head.beginFrame(1U);
+        FrameHead::Pass&   pass   = head.beginPass(1U);
+        FrameHead::Packet& packet = pass.packets().front();
+        (void)head.beginBatchPlans(packet, 1U);
+        (void)head.beginRecordPlans(packet, 2U);
+        (void)head.appendBatchRun(packet);
+        (void)head.appendFallbackPlan(packet);
+        (void)head.appendFallbackDraw(packet);
+        return packet;
+    };
+
+    FrameHead::Packet& first = open();
+    const FrameHead::BatchPlan* const  batch_data    = first.batchPlans().data();
+    const FrameHead::RecordPlan* const record_data   = first.recordPlans().data();
+    const FrameHead::BatchRun* const   run_data      = first.batchRuns().data();
+    const FrameHead::DrawPlan* const   fallback_data = first.fallbackPlans().data();
+    const vn::graphics::DrawItem* const draw_data    = first.fallbackDraws().data();
+    const std::uint64_t                 grown         = head.storageGrows();
+    ASSERT_GT(grown, 0U) << "the counter never saw the first frame grow anything, so this case would prove nothing";
+
+    for (int steady = 0; steady < 3; ++steady) {
+        head.clear();
+        FrameHead::Packet& next = open();
+        ASSERT_EQ(next.batchPlans().size(), 1U);
+        ASSERT_EQ(next.recordPlans().size(), 2U);
+        ASSERT_EQ(next.batchRuns().size(), 1U);
+        ASSERT_EQ(next.fallbackPlans().size(), 1U);
+        ASSERT_EQ(next.fallbackDraws().size(), 1U);
+        EXPECT_EQ(next.batchPlans().data(), batch_data);
+        EXPECT_EQ(next.recordPlans().data(), record_data);
+        EXPECT_EQ(next.batchRuns().data(), run_data);
+        EXPECT_EQ(next.fallbackPlans().data(), fallback_data);
+        EXPECT_EQ(next.fallbackDraws().data(), draw_data);
+        EXPECT_EQ(head.storageGrows(), grown) << "the growth witness moved on a frame whose batch storage fits";
+    }
+}
+
 TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
 {
     // I-02's witness at its widest scope: the file note promises a steady frame "resolves without growing the

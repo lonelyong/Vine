@@ -145,6 +145,12 @@ BufferState bufferVertexInputRead() noexcept
                         VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT };
 }
 
+BufferState bufferBatchRead() noexcept
+{
+    return BufferState{ VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                        VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT };
+}
+
 VkBufferMemoryBarrier2 bufferBarrierBetween(const VkBuffer     buffer,
                                             const VkDeviceSize offset,
                                             const VkDeviceSize size,

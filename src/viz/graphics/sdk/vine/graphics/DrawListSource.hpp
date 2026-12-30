@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "View.hpp"
+#include "DrawBatch.hpp"
 #include "DrawItem.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -46,6 +47,22 @@ class VN_GRAPHICS_API DrawListSource {
      *         draws this view names the same list.
      */
     virtual std::shared_ptr<const std::vector<DrawItem>> collectDrawItems(const View& view) const = 0;
+
+    /**
+     * @brief Collects the batch selection @p view draws from this source, when the source provides one.
+     *
+     * @details
+     * - ADDITIVE BATCH PATH: the expansion asks this method only when the backend advertises
+     *   `Features::Feature::BatchedDraws`; a source that does not support batches leaves the default answer (null) and
+     *   the expansion falls back to @ref collectDrawItems. A source may also answer null for a specific view whose
+     *   content needs the legacy path (for example an instanced draw in this version).
+     * - The answer is shared and immutable, like a command list: every pass of a frame naming the same view receives
+     *   the same list, and the packet carries only this payload (never both batches and commands).
+     *
+     * @param view The view to collect for.
+     * @return The batch selection, or null when this source/view must use legacy commands.
+     */
+    virtual std::shared_ptr<const DrawBatchList> collectDrawBatches(const View& view) const;
 };
 
 VN_GRAPHICS_NS_END

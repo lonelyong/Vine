@@ -11,7 +11,9 @@
 #include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetPolicy.hpp>
+#include <vine/graphics/Capabilities.hpp>
 #include <vine/graphics/RenderTarget.hpp>
+#include <vine/graphics/ShaderAbi.hpp>
 
 namespace
 {
@@ -251,4 +253,22 @@ TEST(TargetPolicyTest, ColourAndDepthWrappersKeepTheirColumnsAndStateInStep)
     depth.clear();
     EXPECT_FALSE(depth.isOwned());
     EXPECT_FALSE(depth.isBorrowed());
+}
+
+TEST(TargetPolicyTest, BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange)
+{
+    DeviceFacts facts = basicFacts();
+    const auto supported = [](const DeviceFacts& candidate) {
+        return vn::backend_vk::capabilitiesFromFacts(candidate, false).features.supports(
+          vn::graphics::Features::Feature::BatchedDraws);
+    };
+    EXPECT_FALSE(supported(facts));
+    facts.multi_draw_indirect = true;
+    EXPECT_FALSE(supported(facts)) << "multiDrawIndirect alone is not enough";
+    facts.draw_indirect_first_instance = true;
+    EXPECT_TRUE(supported(facts));
+    facts.max_storage_buffer_range = sizeof(vn::graphics::VineDrawBlock) - 1U;
+    EXPECT_FALSE(supported(facts)) << "a storage range below one record cannot hold the batch buffer";
+    facts.max_storage_buffer_range = sizeof(vn::graphics::VineDrawBlock);
+    EXPECT_TRUE(supported(facts));
 }

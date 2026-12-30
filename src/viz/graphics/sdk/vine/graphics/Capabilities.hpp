@@ -45,6 +45,8 @@ struct VN_GRAPHICS_API Features {
         AnisotropicFiltering,
         /// The device reports what its own memory pool holds, so a HUD or a budget gate can show memory use.
         MemoryUsage,
+        /// The backend executes scene draw packets through the batch content path (batch recipes + indirect draws).
+        BatchedDraws,
     };
 
     /// The features this backend answers TRUE, one bit per Feature (see supports / bit).

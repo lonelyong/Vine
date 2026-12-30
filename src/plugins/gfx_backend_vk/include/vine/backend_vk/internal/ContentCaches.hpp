@@ -167,6 +167,10 @@ class VN_BACKEND_VK_API ContentCaches final {
     VkPipelineLayout contentPipelineLayout() const noexcept;
     /** @brief Gets the one-set pipeline layout every full-screen pipeline is built with. */
     VkPipelineLayout fullscreenPipelineLayout() const noexcept;
+    /** @brief Gets the batch draw-record storage-buffer layout. */
+    VkDescriptorSetLayout batchDrawSetLayout() const noexcept;
+    /** @brief Gets the pipeline layout every batch content pipeline is built with. */
+    VkPipelineLayout batchContentPipelineLayout() const noexcept;
 
     /** @brief Gets how many `VkPipeline` objects these caches built over their lifetime. */
     std::uint64_t pipelinesCreated() const noexcept;

@@ -28,6 +28,14 @@ void applyMaterialSidesTo(RenderState& state, const std::optional<bool>& sides) 
 
 } // namespace
 
+void applyMaterialSides(RenderState& authored_state, const MaterialDescription* const material) noexcept
+{
+    if (material == nullptr) {
+        return;
+    }
+    applyMaterialSidesTo(authored_state, material->values().double_sided);
+}
+
 DrawItem::DrawItem(sptr<Geometry> g, MaterialBinding m, const Mat4d& model, std::uint32_t primitive_index)
   : geometry(std::move(g))
   , description(geometry != nullptr ? geometry->description() : sptr<const GeometryDescription>{})
@@ -53,10 +61,7 @@ DrawItem::DrawItem(sptr<Geometry> g, MaterialBinding m, const Mat4d& model, std:
 
 void DrawItem::applyMaterialSides() noexcept
 {
-    if (material_description == nullptr) {
-        return;
-    }
-    applyMaterialSidesTo(authored_state, material_description->values().double_sided);
+    vn::graphics::applyMaterialSides(authored_state, material_description.get());
 }
 
 sptr<const MaterialDescription> DrawItem::materialDescription() const

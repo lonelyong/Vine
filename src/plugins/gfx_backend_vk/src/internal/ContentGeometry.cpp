@@ -6,7 +6,6 @@
 #include <limits>
 #include <memory>
 #include <span>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -26,6 +25,198 @@ namespace
 {
 
 using detail::vertexFormatOf;
+
+} // namespace
+
+
+namespace
+{
+
+/**
+ * @brief A dense open-addressed table from ContentRef to GeometryEntry, with tombstones for erasure.
+ *
+ * @details
+ * - ONE FLAT VECTOR, so a lookup is a hash probe over contiguous slots rather than a node chase; growth rehashes at
+ *   a 70% load (tombstones included) and erasure marks a tombstone (reclaimed on a later insert or same-size rehash).
+ */
+class GeometryTable final {
+  public:
+    using EntryPtr = std::shared_ptr<ContentGeometry::GeometryEntry>;
+
+    struct Slot {
+        vn::graphics::ContentRef key{};
+        EntryPtr                 entry{};
+        bool                     occupied{ false };
+        bool                     tombstone{ false };
+    };
+
+    static constexpr std::size_t kInitialCapacity = 16U;
+
+    EntryPtr* find(const vn::graphics::ContentRef& key) noexcept
+    {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t       slot = hashOf(key) & mask;
+        for (;;) {
+            Slot& current = slots_[slot];
+            if (current.occupied && current.key == key) {
+                return &current.entry;
+            }
+            if (!current.occupied && !current.tombstone) {
+                return nullptr;
+            }
+            slot = (slot + 1U) & mask;
+        }
+    }
+
+    const EntryPtr* find(const vn::graphics::ContentRef& key) const noexcept
+    {
+        if (slots_.empty()) {
+            return nullptr;
+        }
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t       slot = hashOf(key) & mask;
+        for (;;) {
+            const Slot& current = slots_[slot];
+            if (current.occupied && current.key == key) {
+                return &current.entry;
+            }
+            if (!current.occupied && !current.tombstone) {
+                return nullptr;
+            }
+            slot = (slot + 1U) & mask;
+        }
+    }
+
+    EntryPtr& insert(const vn::graphics::ContentRef& key, EntryPtr value)
+    {
+        if (slots_.empty()) {
+            slots_.assign(kInitialCapacity, Slot{});
+        }
+        if ((count_ + tombstones_ + 1U) * 10U >= slots_.size() * 7U) {
+            const bool grow = (count_ + 1U) * 10U >= slots_.size() * 4U;
+            rehash(slots_.size() * (grow ? 2U : 1U));
+        }
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t       slot = hashOf(key) & mask;
+        std::size_t       first_tombstone = std::numeric_limits<std::size_t>::max();
+        for (;;) {
+            Slot& current = slots_[slot];
+            if (current.occupied && current.key == key) {
+                current.entry = std::move(value);
+                return current.entry;
+            }
+            if (current.tombstone && first_tombstone == std::numeric_limits<std::size_t>::max()) {
+                first_tombstone = slot;
+            }
+            if (!current.occupied && !current.tombstone) {
+                const std::size_t target = first_tombstone != std::numeric_limits<std::size_t>::max() ? first_tombstone : slot;
+                Slot&             chosen = slots_[target];
+                if (chosen.tombstone) {
+                    --tombstones_;
+                }
+                chosen.key       = key;
+                chosen.entry     = std::move(value);
+                chosen.occupied  = true;
+                chosen.tombstone = false;
+                ++count_;
+                return chosen.entry;
+            }
+            slot = (slot + 1U) & mask;
+        }
+    }
+
+    bool erase(const vn::graphics::ContentRef& key) noexcept
+    {
+        if (slots_.empty()) {
+            return false;
+        }
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t       slot = hashOf(key) & mask;
+        for (;;) {
+            Slot& current = slots_[slot];
+            if (current.occupied && current.key == key) {
+                current.entry.reset();
+                current.key       = vn::graphics::ContentRef{};
+                current.occupied  = false;
+                current.tombstone = true;
+                --count_;
+                ++tombstones_;
+                return true;
+            }
+            if (!current.occupied && !current.tombstone) {
+                return false;
+            }
+            slot = (slot + 1U) & mask;
+        }
+    }
+
+    template <class Fn>
+    void forEach(Fn&& fn) const
+    {
+        for (const Slot& slot : slots_) {
+            if (slot.occupied) {
+                fn(slot.key, slot.entry);
+            }
+        }
+    }
+
+    template <class Fn>
+    void forEachMutable(Fn&& fn)
+    {
+        for (Slot& slot : slots_) {
+            if (slot.occupied) {
+                fn(slot.key, slot.entry);
+            }
+        }
+    }
+
+    void clear() noexcept
+    {
+        slots_.clear();
+        count_      = 0U;
+        tombstones_ = 0U;
+    }
+
+  private:
+    static std::size_t hashOf(const vn::graphics::ContentRef& key) noexcept
+    {
+        std::size_t hash = key.id.bits() ^ (key.revision * 0x9E3779B97F4A7C15ULL);
+        hash ^= hash >> 30U;
+        hash *= 0xbf58476d1ce4e5b9ULL;
+        hash ^= hash >> 27U;
+        hash *= 0x94d049bb133111ebULL;
+        hash ^= hash >> 31U;
+        return hash;
+    }
+
+    void rehash(const std::size_t capacity)
+    {
+        std::vector<Slot> next(capacity > kInitialCapacity ? capacity : kInitialCapacity);
+        const std::size_t mask = next.size() - 1U;
+        for (Slot& slot : slots_) {
+            if (!slot.occupied) {
+                continue;
+            }
+            std::size_t index = hashOf(slot.key) & mask;
+            while (next[index].occupied) {
+                index = (index + 1U) & mask;
+            }
+            next[index].occupied = true;
+            next[index].key      = slot.key;
+            next[index].entry    = std::move(slot.entry);
+        }
+        slots_      = std::move(next);
+        tombstones_ = 0U;
+    }
+
+  private:
+    std::vector<Slot> slots_{};
+    std::size_t       count_{ 0U };
+    std::size_t       tombstones_{ 0U };
+};
 
 } // namespace
 
@@ -49,8 +240,7 @@ struct ContentGeometry::Impl {
     StreamCache streams{};
 
     /// One entry per geometry IDENTITY (`ContentRef`: the geometry's id and the revision its shape was read at); the
-    /// entry NAMES the description it was built from (a lease, see GeometryEntry / C8).
-    using GeometryTable = std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<GeometryEntry>>;
+    /// entry NAMES the description it was built from (a lease, see GeometryEntry / C8). Dense open-addressed table.
     GeometryTable geometries;
 
     /**
@@ -58,8 +248,8 @@ struct ContentGeometry::Impl {
      *
      * @details
      * - IT AGREES WITH @c geometries AT ALL TIMES: an entry exists there while its key is `Resident` (published), and
-     *   a key leaves the table when its entry does (`releaseGeometry` forgets, `destroyAll` clears). The map stays the
-     *   TRUTH - a table that names a key this map does not hold is repaired, never trusted (see `ensureGeometry`).
+     *   a key leaves the table when its entry does (`releaseGeometry` forgets, `destroyAll` clears). The geometry table stays the
+     *   TRUTH - a residency row that names a key this table does not hold is repaired, never trusted (see `ensureGeometry`).
      * - ITS OWN LOCK, SO THE ADMISSION DOES NOT NEED THIS CACHE'S: a competitor asks before it needs the tables. The
      *   order is always cache-lock-then-table-lock (see the class note).
      */
@@ -101,12 +291,11 @@ struct ContentGeometry::Impl {
             return use_quick ? quick.find(upload.get()) != quick.end()
                              : std::find(withdrawn.begin(), withdrawn.end(), upload.get()) != withdrawn.end();
         };
-        for (auto& [description, entry] : geometries) {
-            (void)description;
+        geometries.forEachMutable([&](const vn::graphics::ContentRef&, std::shared_ptr<GeometryEntry>& entry) {
             const bool binds =
                 std::any_of(entry->streams.begin(), entry->streams.end(), names) || std::any_of(entry->indices.begin(), entry->indices.end(), names);
             if (!binds) {
-                continue;
+                return;
             }
             auto replacement = std::make_shared<GeometryEntry>(*entry);
             for (ChannelBinding& binding : replacement->streams) {
@@ -120,7 +309,7 @@ struct ContentGeometry::Impl {
                 }
             }
             entry = std::move(replacement);
-        }
+        });
     }
 
     /// The stream uploads are made inside a geometry fill, and every one of them needs the same three things: the
@@ -161,8 +350,6 @@ struct ContentGeometry::Impl {
                                                 const StreamRecord&                                      record,
                                                 vn::String&                                              why)
     {
-        // ONE IDENTITY FOR THE WHOLE CALL (`ref()`): the frame's memo, the residency table and this cache's table are
-        // asked the same key, so no two of them can disagree about which value is being resolved (`G1`).
         const vn::graphics::ContentRef ref = description->ref();
         if (GeometryEntry* const known = admissions.entryOf(ref)) {
             return known;
@@ -171,78 +358,91 @@ struct ContentGeometry::Impl {
             why = *remembered;
             return nullptr;
         }
+        return resolveGeometryDecision(description, ref, residency.admit(ref, admissions.session()), admissions, record, why);
+    }
 
-        ResidencyClaims::Decision decision = residency.admit(ref, admissions.session());
+    GeometryEntry* resolveGeometryDecision(const vn::sptr<const vn::graphics::GeometryDescription>& description,
+                                           const vn::graphics::ContentRef&                         ref,
+                                           ResidencyClaims::Decision                               decision,
+                                           FrameAdmissions&                                       admissions,
+                                           const StreamRecord&                                    record,
+                                           vn::String&                                            why)
+    {
         if (decision.kind == ResidencyClaims::Decision::Kind::Use) {
-            const auto found = geometries.find(ref);
-            if (found != geometries.end() && !found->second->failed) {
-                // THE KEY IS THE IDENTITY (`C8`), so a hit needs no identity comparison: the row found under this ref is
-                // this value's row, whatever address the value that built it lived at. The lease is re-stated for the
-                // live value, so the frame-end sweep does not end a row this frame just used when a host re-described
-                // one identity (a revision set back).
-                found->second->source = description;
-                // A RESIDENT ENTRY IS DRAWN AS IT STANDS, unless it is not this description's row: a binding that
-                // stopped naming the upload of the bytes it reads (a byte edit, an announced release, a segment that
-                // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
-                // steady frame pays nothing here (see `bindingsCurrent`).
-                if (!bindingsCurrent(*found->second, description) && republish(found->second, description, record, why) == nullptr) {
-                    // The failed republish left a failed cache row; the residency key must not remain Resident over it
-                    //, or no later frame could not re-admit the key and observe the remembered refusal.
+            std::shared_ptr<GeometryEntry>* const found = geometries.find(ref);
+            if (found != nullptr && !(*found)->failed) {
+                (*found)->source = description;
+                if (!bindingsCurrent(**found, description) && republish(*found, description, record, why) == nullptr) {
                     (void)residency.forget(ref);
                     admissions.noteRefused(ref, why);
                     return nullptr;
                 }
-                admissions.noteUsed(ref, *found->second);
-                admissions.borrow(found->second);
-                return found->second.get();
+                admissions.noteUsed(ref, **found);
+                admissions.borrow(*found);
+                return found->get();
             }
-            // THE TABLE AND THE TABLES DISAGREE: a key the table called usable that this cache does not hold cannot be
-            // used, and refusing the draw would charge the host for a bookkeeping slip. The cache is the truth, so
-            // the key is forgotten and asked again - one turn, which answers Build and builds it.
             (void)residency.forget(ref);
             return ensureGeometry(description, admissions, record, why);
         }
 
         if (decision.kind == ResidencyClaims::Decision::Kind::Build) {
-            auto found = geometries.find(ref);
-            if (found != geometries.end() && found->second->failed) {
-                // THE REFUSAL WAS REPORTED WHEN IT HAPPENED AND ITS SENTENCE IS KEPT: the claim is left to `decision`,
-                // whose destructor returns the key to Absent, so the answer is "broken" without pretending the key is
-                // resident. The frame memo keeps both the answer and the sentence for every later command of this head.
-                why = found->second->failure;
+            std::shared_ptr<GeometryEntry>* const found = geometries.find(ref);
+            if (found != nullptr && (*found)->failed) {
+                why = (*found)->failure;
                 admissions.noteRefused(ref, why);
                 return nullptr;
             }
-            // THE ENTRY IS A SHARED OBJECT FROM THE MOMENT IT IS PUBLISHABLE (see borrow): a frame that resolves it
-            // keeps it alive while a host may already be releasing it. The empty placeholder is filed for this key
-            // BEFORE the fill so `republish` can replace it; the replacement is the one that carries the shape.
-            if (found == geometries.end()) {
-                found = geometries.emplace(ref, std::make_shared<GeometryEntry>()).first;
+            std::shared_ptr<GeometryEntry>* slot = found;
+            if (slot == nullptr) {
+                slot = &geometries.insert(ref, std::make_shared<GeometryEntry>());
             }
-            std::shared_ptr<GeometryEntry>& slot = found->second;
-            // THE FILL IS THE CLAIM'S. A failure here leaves `decision` owning the ticket, so the key returns to
-            // Absent at once - the next frame may try again instead of finding it Uploading forever (`P1`, `R4`).
-            if (republish(slot, description, record, why) == nullptr) {
+            if (republish(*slot, description, record, why) == nullptr) {
                 admissions.noteRefused(ref, why);
                 return nullptr;
             }
-            admissions.noteUsed(ref, *slot);
-            admissions.borrow(slot);
+            admissions.noteUsed(ref, **slot);
+            admissions.borrow(*slot);
             admissions.noteClaim(std::move(decision.claim));
-            return slot.get();
+            return slot->get();
         }
 
-        // COPY: another driver is building this key, so this frame gets its own bindings and keeps none of them (see
-        // the class note and `FrameAdmissions`). The copy is NOT inserted into the tables: a second entry under one key
-        // would be a second thing every later frame could find. ITS UPLOADS ARE THE TABLE'S, though (see `ensureStream`),
-        // so a copy that fills a missing upload hands every later reader the same bytes. A frame-owned refusal is kept
-        // in the frame's memo with its sentence so later commands of this head do not repeat the fill.
         GeometryEntry copy = shapedFor(description);
         if (!fillStreams(copy, description, record, why)) {
             admissions.noteRefused(ref, why);
             return nullptr;
         }
         return admissions.noteCopy(ref, std::move(copy));
+    }
+
+    void ensureGeometryBatch(const std::span<const vn::sptr<const vn::graphics::GeometryDescription>> descriptions,
+                             FrameAdmissions&                                                       admissions,
+                             const StreamRecord&                                                    record)
+    {
+        std::vector<vn::sptr<const vn::graphics::GeometryDescription>> pending;
+        std::vector<vn::graphics::ContentRef>                          refs;
+        pending.reserve(descriptions.size());
+        refs.reserve(descriptions.size());
+        for (const vn::sptr<const vn::graphics::GeometryDescription>& description : descriptions) {
+            if (description == nullptr) {
+                continue;
+            }
+            const vn::graphics::ContentRef ref = description->ref();
+            if (admissions.entryOf(ref) != nullptr || admissions.failureOf(ref) != nullptr) {
+                continue;
+            }
+            pending.push_back(description);
+            refs.push_back(ref);
+        }
+        if (pending.empty()) {
+            return;
+        }
+        std::vector<ResidencyClaims::Decision> decisions;
+        residency.admitMany(refs, admissions.session(), decisions);
+        vn::String why;
+        for (std::size_t index = 0U; index < pending.size(); ++index) {
+            why.clear();
+            (void)resolveGeometryDecision(pending[index], refs[index], std::move(decisions[index]), admissions, record, why);
+        }
     }
 
     /**
@@ -477,17 +677,17 @@ struct ContentGeometry::Impl {
      *   that ends an entry whose SHAPE nobody but this cache names (`sweepUnheldGeometries`).
      * - THE CLAIM IS FORGOTTEN FIRST, so after the withdrawal the table agrees with this cache (F4): a claim still in
      *   flight over the key becomes STALE and cannot resurrect what nobody names any more (see
-     *   `ResidencyClaims::forget`), and the next frame finds `Absent` instead of a key this map does not hold.
+     *   `ResidencyClaims::forget`), and the next frame finds `Absent` instead of a key this geometry table does not hold.
      * - NOTHING IS PARKED, BECAUSE THIS ENTRY OWNS NO VULKAN OBJECT (`GeometryEntry`): it holds shares of uploads that
      *   live in their own table, so a frame that resolved it keeps exactly what it resolved, and the bytes leave only
      *   when the stream sweep finds them unheld - which can be this same frame end.
      *
      * @param entry The table iterator for the entry this withdraws (erased by this call).
      */
-    void withdrawGeometry(GeometryTable::iterator entry)
+    void withdrawGeometry(const vn::graphics::ContentRef& key)
     {
-        (void)residency.forget(entry->first);
-        geometries.erase(entry);
+        (void)residency.forget(key);
+        (void)geometries.erase(key);
     }
 
     /**
@@ -514,20 +714,21 @@ struct ContentGeometry::Impl {
      */
     std::uint32_t sweepUnheldGeometries()
     {
-        std::uint32_t withdrawn = 0;
-        for (auto entry = geometries.begin(); entry != geometries.end();) {
-            auto next = entry;
-            ++next;
-            // THE LEASE IS THE WHOLE PROBE (see the note above): every table row is built by `make_shared`, so the
-            // cache's share is never null.
-            if (entry->second->source.expired()) {
-                withdrawGeometry(entry);
-                ++withdrawn;
+        expired_geometries.clear();
+        geometries.forEach([this](const vn::graphics::ContentRef& key, const std::shared_ptr<GeometryEntry>& entry) {
+            if (entry->source.expired()) {
+                expired_geometries.push_back(key);
             }
-            entry = next;
+        });
+        for (const vn::graphics::ContentRef& key : expired_geometries) {
+            withdrawGeometry(key);
         }
+        const std::uint32_t withdrawn = static_cast<std::uint32_t>(expired_geometries.size());
+        expired_geometries.clear();
         return withdrawn;
     }
+
+    std::vector<vn::graphics::ContentRef> expired_geometries{};
 
     /** @brief Forgets every geometry entry (the uploads it named are `streams`'). */
     void destroyGeometries() noexcept
@@ -614,6 +815,18 @@ ContentGeometry::GeometryEntry* ContentGeometry::ensureGeometry(const vn::sptr<c
     return impl->ensureGeometry(description, admissions, record, why);
 }
 
+void ContentGeometry::ensureGeometryBatch(const std::span<const vn::sptr<const vn::graphics::GeometryDescription>> descriptions,
+                                         FrameAdmissions&                                                       admissions,
+                                         const VkCommandBuffer                                                  commands,
+                                         const ContentBatchId                                                   batch,
+                                         const ContentLock::Lock&                                               held,
+                                         BarrierTally* const                                                    tally)
+{
+    (void)held;
+    const Impl::StreamRecord record{ commands, batch, tally };
+    impl->ensureGeometryBatch(descriptions, admissions, record);
+}
+
 std::shared_ptr<const ContentGeometry::StreamEntry> ContentGeometry::resolveInstanceStream(const vn::BufferSlice<float>& transforms,
                                                                                           const VkCommandBuffer         commands,
                                                                                           const ContentBatchId          batch,
@@ -682,8 +895,8 @@ std::size_t ContentGeometry::releaseGeometry(const vn::sptr<const vn::graphics::
     // THE KEY IS THE VALUE'S OWN IDENTITY (`ref()`), read from the LIVE description the host named: the release answers
     // for what the object left, not for what it moved on to (see `cachedDescription()`, `D8`).
     const vn::graphics::ContentRef ref   = description->ref();
-    const auto                     found = impl->geometries.find(ref);
-    if (found == impl->geometries.end()) {
+    const auto* const              found = impl->geometries.find(ref);
+    if (found == nullptr) {
         // THE KEY IS FORGOTTEN EVEN WHEN NOTHING WAS RESIDENT (F4): after an announcement the table must agree with the
         // cache, or the next frame would find a key it may not claim. A claim still in flight over it becomes stale and
         // cannot resurrect what the host let go (see ResidencyClaims::forget).
@@ -715,7 +928,7 @@ std::size_t ContentGeometry::releaseGeometry(const vn::sptr<const vn::graphics::
     }
     (void)impl->streams.releaseBuffers(named_buffers);
     // THE ENTRY LEAVES LAST, so nothing this call did is undone by its own withdrawal.
-    (void)impl->withdrawGeometry(found);
+    impl->withdrawGeometry(ref);
     return 1;
 }
 

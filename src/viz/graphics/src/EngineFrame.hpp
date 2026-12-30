@@ -81,6 +81,8 @@ struct EngineFrame {
     /// The frame token the per-view memos are keyed by (the same number the content's scenes were told, see
     /// Scene::setContentFrame): one frame of grace, and 0 means "no frame is open".
     std::uint64_t content_frame = 0;
+    /// Whether the attached backend advertised `Features::Feature::BatchedDraws` when this frame was built.
+    bool batched_draws = false;
     /// This frame's id: what a host names to `RenderEngine::waitForFrame`. Monotonic, one per frame the engine built.
     std::uint64_t number = 0;
     /// One pass the engine half has to answer: its index in the pass table (the pass_costs row) and its index in

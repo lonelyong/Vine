@@ -45,4 +45,16 @@ void packDrawBlock(const vn::math::Mat4d& model,
     }
 }
 
+void packBatchView(const vn::math::Mat4d& folded_projection, const vn::math::Mat4d& view, VineBatchView& out) noexcept
+{
+    const vn::math::Mat4d clip_from_world = folded_projection * view;
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            const std::size_t index = static_cast<std::size_t>(column) * 4U + static_cast<std::size_t>(row);
+            out.clip_from_world[index] = static_cast<float>(clip_from_world(row, column));
+            out.view[index]            = static_cast<float>(view(row, column));
+        }
+    }
+}
+
 VN_GRAPHICS_NS_END

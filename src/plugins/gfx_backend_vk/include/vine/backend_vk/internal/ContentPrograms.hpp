@@ -156,10 +156,14 @@ class VN_BACKEND_VK_API ContentPrograms final {
     VkDescriptorSetLayout drawSetLayout() const noexcept;
     /** @brief Gets set 0's layout of a full-screen program. */
     VkDescriptorSetLayout fullscreenSetLayout() const noexcept;
-    /** @brief Gets the two-set pipeline layout every content pipeline is built with. */
+    /** @brief Gets the two-set pipeline layout every legacy content pipeline is built with. */
     VkPipelineLayout contentPipelineLayout() const noexcept;
     /** @brief Gets the one-set pipeline layout every full-screen pipeline is built with. */
     VkPipelineLayout fullscreenPipelineLayout() const noexcept;
+    /** @brief Gets the batch draw-record storage-buffer layout (set 1 of a batch content pipeline). */
+    VkDescriptorSetLayout batchDrawSetLayout() const noexcept;
+    /** @brief Gets the pipeline layout every batch content pipeline is built with. */
+    VkPipelineLayout batchContentPipelineLayout() const noexcept;
 
     /**
      * @brief Gets (or compiles) one program text under one VARIANT.
@@ -180,7 +184,8 @@ class VN_BACKEND_VK_API ContentPrograms final {
     [[nodiscard]] ProgramEntry* ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                               const vn::graphics::ProgramVariant&                           variant,
                                               vn::String&                                                   why,
-                                              const ContentLock::Lock&                                      held);
+                                              const ContentLock::Lock&                                      held,
+                                              bool                                                          batch_draw = false);
 
     /**
      * @brief Marks the vertex-input attributes the compiled program's vertex stage actually reads.
@@ -212,7 +217,8 @@ class VN_BACKEND_VK_API ContentPrograms final {
                                                                         vn::graphics::Topology                topology,
                                                                         vn::String&                           why,
                                                                         PipelineFailure&                      failure,
-                                                                        const ContentLock::Lock&              held);
+                                                                        const ContentLock::Lock&              held,
+                                                                        bool                                  batch_draw = false);
 
     /**
      * @brief Gets (or builds) the pipeline of a FULL-SCREEN draw: the engine's full-screen vertex stage + the draw's

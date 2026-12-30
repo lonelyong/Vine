@@ -1,5 +1,7 @@
 #include <vine/graphics/MaterialInstance.hpp>
 
+#include "ContentChange.hpp"
+
 #include <optional>
 #include <utility>
 
@@ -30,6 +32,7 @@ void assignOverride(const MaterialParameterId item, T& slot, const T& value, Mat
     slot = value;
     mask.add(item);
     ++revision;
+    detail::announceContentValueChange();
 }
 
 } // namespace
@@ -74,6 +77,7 @@ void MaterialInstance::setParent(sptr<Material> parent)
     // The values behind the two pointers may differ even when the KIND is the same, so a swap is an edit: the
     // next resolution compares this number, sees the move and recomputes.
     ++own_revision_;
+    detail::announceContentValueChange();
 }
 
 void MaterialInstance::setBaseColor(const Colorf& color)
@@ -140,6 +144,7 @@ void MaterialInstance::setTexture(TextureSlot slot, sptr<Texture> texture, const
     binding.sampler = sampler;
     overrides_mask_.add(item);
     ++own_revision_;
+    detail::announceContentValueChange();
 }
 
 bool MaterialInstance::hasOverride(MaterialParameterId item) const
@@ -159,6 +164,7 @@ void MaterialInstance::clearOverride(MaterialParameterId item)
     }
     overrides_mask_.remove(item);
     ++own_revision_;
+    detail::announceContentValueChange();
 }
 
 const MaterialParameters& MaterialInstance::resolved() const noexcept

@@ -18,8 +18,8 @@ void StateNode::setDepth(const DepthState& state)
     if (state_.depth.has_value() && *state_.depth == state) {
         return;
     }
-    announceContentChange();
     state_.depth = state;
+    announceContentChange();
 }
 
 void StateNode::clearDepth()
@@ -27,8 +27,8 @@ void StateNode::clearDepth()
     if (!state_.depth.has_value()) {
         return;
     }
-    announceContentChange();
     state_.depth.reset();
+    announceContentChange();
 }
 
 std::optional<DepthState> StateNode::depth() const
@@ -41,8 +41,8 @@ void StateNode::setCullMode(CullMode mode)
     if (state_.cullMode.has_value() && *state_.cullMode == mode) {
         return;
     }
-    announceContentChange();
     state_.cullMode = mode;
+    announceContentChange();
 }
 
 void StateNode::clearCullMode()
@@ -50,8 +50,8 @@ void StateNode::clearCullMode()
     if (!state_.cullMode.has_value()) {
         return;
     }
-    announceContentChange();
     state_.cullMode.reset();
+    announceContentChange();
 }
 
 std::optional<CullMode> StateNode::cullMode() const
@@ -64,8 +64,8 @@ void StateNode::setBlend(const BlendState& state)
     if (state_.blend.has_value() && *state_.blend == state) {
         return;
     }
-    announceContentChange();
     state_.blend = state;
+    announceContentChange();
 }
 
 void StateNode::clearBlend()
@@ -73,8 +73,8 @@ void StateNode::clearBlend()
     if (!state_.blend.has_value()) {
         return;
     }
-    announceContentChange();
     state_.blend.reset();
+    announceContentChange();
 }
 
 std::optional<BlendState> StateNode::blend() const
@@ -87,8 +87,8 @@ void StateNode::setPolygonMode(PolygonMode mode)
     if (state_.polygonMode.has_value() && *state_.polygonMode == mode) {
         return;
     }
-    announceContentChange();
     state_.polygonMode = mode;
+    announceContentChange();
 }
 
 void StateNode::clearPolygonMode()
@@ -96,8 +96,8 @@ void StateNode::clearPolygonMode()
     if (!state_.polygonMode.has_value()) {
         return;
     }
-    announceContentChange();
     state_.polygonMode.reset();
+    announceContentChange();
 }
 
 std::optional<PolygonMode> StateNode::polygonMode() const
@@ -110,8 +110,8 @@ void StateNode::setPolygonOffset(const PolygonOffset& offset)
     if (state_.polygonOffset.has_value() && *state_.polygonOffset == offset) {
         return;
     }
-    announceContentChange();
     state_.polygonOffset = offset;
+    announceContentChange();
 }
 
 void StateNode::clearPolygonOffset()
@@ -119,8 +119,8 @@ void StateNode::clearPolygonOffset()
     if (!state_.polygonOffset.has_value()) {
         return;
     }
-    announceContentChange();
     state_.polygonOffset.reset();
+    announceContentChange();
 }
 
 std::optional<PolygonOffset> StateNode::polygonOffset() const
@@ -133,8 +133,8 @@ void StateNode::setPointSize(float size)
     if (state_.pointSize.has_value() && *state_.pointSize == size) {
         return;
     }
-    announceContentChange();
     state_.pointSize = size;
+    announceContentChange();
 }
 
 void StateNode::clearPointSize()
@@ -142,8 +142,8 @@ void StateNode::clearPointSize()
     if (!state_.pointSize.has_value()) {
         return;
     }
-    announceContentChange();
     state_.pointSize.reset();
+    announceContentChange();
 }
 
 std::optional<float> StateNode::pointSize() const
@@ -156,8 +156,8 @@ void StateNode::setLineWidth(float width)
     if (state_.lineWidth.has_value() && *state_.lineWidth == width) {
         return;
     }
-    announceContentChange();
     state_.lineWidth = width;
+    announceContentChange();
 }
 
 void StateNode::clearLineWidth()
@@ -165,8 +165,8 @@ void StateNode::clearLineWidth()
     if (!state_.lineWidth.has_value()) {
         return;
     }
-    announceContentChange();
     state_.lineWidth.reset();
+    announceContentChange();
 }
 
 std::optional<float> StateNode::lineWidth() const
@@ -189,8 +189,8 @@ void StateNode::clearRenderState()
     if (state_.empty()) {
         return;
     }
-    announceContentChange();
     state_ = RenderState();
+    announceContentChange();
 }
 
 void StateNode::setProgram(sptr<ShaderProgram> program)
@@ -198,8 +198,8 @@ void StateNode::setProgram(sptr<ShaderProgram> program)
     if (program_.get() == program.get()) {
         return;
     }
-    announceContentChange();
     program_ = std::move(program);
+    announceContentChange();
 }
 
 void StateNode::clearProgram()
@@ -207,8 +207,8 @@ void StateNode::clearProgram()
     if (program_ == nullptr) {
         return;
     }
-    announceContentChange();
     program_.reset();
+    announceContentChange();
 }
 
 sptr<ShaderProgram> StateNode::program() const
@@ -221,8 +221,8 @@ void StateNode::setMaterial(MaterialBinding material)
     if (material_ == material) {
         return;
     }
-    announceContentChange();
     material_ = std::move(material);
+    announceContentChange();
 }
 
 void StateNode::clearMaterial()
@@ -230,8 +230,8 @@ void StateNode::clearMaterial()
     if (material_.empty()) {
         return;
     }
-    announceContentChange();
     material_ = {};
+    announceContentChange();
 }
 
 MaterialBinding StateNode::material() const

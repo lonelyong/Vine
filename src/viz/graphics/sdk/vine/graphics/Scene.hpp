@@ -29,6 +29,7 @@ class SceneRows;      // The private test/diagnostic door onto those rows (see s
 using vn::geom::spatial::Aabbd;
 
 class Camera;
+class DrawBatchList;
 class LightRig;
 struct DrawItem;
 
@@ -368,6 +369,21 @@ class VN_GRAPHICS_API Scene : public Object {
      * @return The shared list of collected render commands (empty when there is nothing to draw).
      */
     std::shared_ptr<const std::vector<DrawItem>> collectDrawItems(const View& view) const;
+
+    /**
+     * @brief Collects the batch selection for one explicit view (the batch-path content query).
+     *
+     * @details
+     * - THREAD [CONTENT THREAD]: selects from the scene's current publication like @ref collectDrawItems, but emits
+     *   the compact batch list (recipes + records + ordered batches) a batch-capable backend executes.
+     * - It answers null when the view must use the legacy path (instanced content in this version), exactly like
+     *   `DrawListSource::collectDrawBatches`; callers then fall back to @ref collectDrawItems.
+     * - This query builds the selection directly; frames use the memoised `DrawListSource::collectDrawBatches`.
+     *
+     * @param view The view this picture is collected for.
+     * @return The batch list, or null when the view needs legacy commands.
+     */
+    std::shared_ptr<const DrawBatchList> collectDrawBatches(const View& view) const;
 
     /**
      * @brief Publishes the scene's current rows as an immutable snapshot, or answers why it did not.

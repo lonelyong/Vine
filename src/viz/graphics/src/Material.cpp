@@ -5,6 +5,8 @@
 
 #include <vine/graphics/MaterialDescription.hpp>
 
+#include "ContentChange.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 namespace
@@ -30,6 +32,7 @@ void assignIfChanged(T& field, const T& value, std::uint64_t& revision)
     }
     field = value;
     ++revision;
+    detail::announceContentValueChange();
 }
 
 } // namespace
@@ -159,6 +162,7 @@ void Material::setTexture(TextureSlot slot, sptr<Texture> texture, const Sampler
     binding.texture = std::move(texture);
     binding.sampler = sampler;
     ++revision_;
+    detail::announceContentValueChange();
 }
 
 void Material::clearTexture(TextureSlot slot)

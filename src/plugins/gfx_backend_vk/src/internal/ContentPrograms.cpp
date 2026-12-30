@@ -152,13 +152,24 @@ VkPipelineLayout ContentPrograms::fullscreenPipelineLayout() const noexcept
     return impl->pipelines.fullscreenPipelineLayout();
 }
 
+VkDescriptorSetLayout ContentPrograms::batchDrawSetLayout() const noexcept
+{
+    return impl->pipelines.batchDrawSetLayout();
+}
+
+VkPipelineLayout ContentPrograms::batchContentPipelineLayout() const noexcept
+{
+    return impl->pipelines.batchContentPipelineLayout();
+}
+
 ContentPrograms::ProgramEntry* ContentPrograms::ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                                               const vn::graphics::ProgramVariant&                           variant,
                                                               vn::String&                                                   why,
-                                                              const ContentLock::Lock&                                      held)
+                                                              const ContentLock::Lock&                                      held,
+                                                              const bool                                                    batch_draw)
 {
     (void)held;
-    return impl->programs.ensureProgram(description, variant, why);
+    return impl->programs.ensureProgram(description, variant, why, batch_draw);
 }
 
 void ContentPrograms::filterVertexLayoutForProgram(const ProgramEntry& program, VertexLayoutKey& layout) noexcept
@@ -174,10 +185,11 @@ std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureContentP
                                                                                         const vn::graphics::Topology          topology,
                                                                                         vn::String&                           why,
                                                                                         PipelineFailure&                      failure,
-                                                                                        const ContentLock::Lock&              held)
+                                                                                        const ContentLock::Lock&              held,
+                                                                                        const bool                            batch_draw)
 {
     (void)held;
-    return impl->pipelines.ensureContentPipeline(program, identity, vertex_layout, variant, compatibility, topology, why, failure);
+    return impl->pipelines.ensureContentPipeline(program, identity, vertex_layout, variant, compatibility, topology, why, failure, batch_draw);
 }
 
 std::shared_ptr<ContentPrograms::PipelineHandle> ContentPrograms::ensureFullscreenPipeline(const ProgramEntry&              fragment,

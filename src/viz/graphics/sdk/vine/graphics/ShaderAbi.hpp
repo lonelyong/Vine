@@ -126,6 +126,26 @@ struct alignas(16) VinePushRange {
 };
 
 /**
+ * @brief The 128-byte push range a BATCH content draw hands its batch program: the view facts shared by every record.
+ *
+ * @details
+ * - IT IS THE BATCH ABI'S PACKET CONSTANT: in the batch path the per-draw values (`VineDrawBlock`) travel in the
+ *   set 1 binding 0 storage buffer (`VineDrawRecords`, indexed by `gl_InstanceIndex`), because push constants and
+ *   dynamic descriptor offsets are command-buffer state and cannot vary inside one indirect draw.
+ * - `clip_from_world` is the pass' projection folded into the device's clip convention (`foldToDeviceClip`) TIMES the
+ *   packet's `view`: the built-in batch vertex stages compute `clip_from_world * (record.model * position)` and
+ *   `view * (record.model * position)` for the view position, so the record still states only the placement.
+ * - `view` lets a host batch stage reconstruct `view * record.model` from `VineDrawRecords[gl_InstanceIndex].model`.
+ * - Same 128-byte size and 16-byte alignment as `VinePushRange`: Vulkan guarantees 128 bytes of push constants, so no
+ *   device limit has to be queried.
+ * - Column-major, like every matrix in this ABI.
+ */
+struct alignas(16) VineBatchView {
+    std::array<float, 16> clip_from_world{}; // Folded projection * view, column-major.
+    std::array<float, 16> view{};            // World -> view, column-major.
+};
+
+/**
  * @brief The clip-space z of the FAR plane in the convention `VinePushRange::projection` produces.
  *
  * @details
@@ -307,6 +327,9 @@ struct alignas(16) VineShadowBlock {
 static_assert(sizeof(VinePushRange) == 128u, "the push range is two mat4 - the device's guaranteed minimum");
 static_assert(alignof(VinePushRange) == 16u, "the push range must stay std140 / root-constant aligned");
 static_assert(offsetof(VinePushRange, model_view) == 64u, "std140: the second matrix follows the first");
+static_assert(sizeof(VineBatchView) == 128u, "the batch view push is two mat4, the same 128-byte device floor");
+static_assert(alignof(VineBatchView) == 16u, "the batch view must stay root-constant aligned");
+static_assert(offsetof(VineBatchView, view) == 64u, "the view matrix follows clip_from_world");
 static_assert(sizeof(VineDrawBlock) == 128u, "VineDrawBlock must be 1 mat4 + 1 vec4 + 1 std140 mat3");
 static_assert(alignof(VineDrawBlock) == 16u, "VineDrawBlock must stay std140 / D3D-cbuffer aligned");
 static_assert(offsetof(VineDrawBlock, params) == 64u, "VineDrawBlock std140 offset");

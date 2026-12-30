@@ -234,6 +234,10 @@ struct VN_BACKEND_VK_API PipelineKey {
     /// per topology enum value (`Topology.hpp`), so the exact value is the honest key.
     vn::graphics::Topology topology{ vn::graphics::Topology::Triangles };
 
+    /// Whether the pipeline uses the batch content ABI (storage-buffer draw records + VineBatchView push) instead of
+    /// the legacy dynamic uniform draw block + VinePushRange.
+    bool batch_draw{ false };
+
     /** @brief Compares the whole key. */
     bool operator==(const PipelineKey& other) const noexcept;
 };

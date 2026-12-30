@@ -2,6 +2,7 @@
 #include "graphics_global.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 #include <vine/Object.hpp>
@@ -19,6 +20,13 @@ using vn::geom::spatial::Aabbd;
 using vn::math::Mat4d;
 
 class Group;
+
+namespace detail
+{
+class NodeChangeObserver;
+class NodeSubscription;
+class ScenePublisher;
+} // namespace detail
 
 /// Every layer: the default on the pass side (a mask that states nothing draws every layer), so a scene whose
 /// nodes say nothing about layers is drawn exactly as it was before layers existed.
@@ -423,7 +431,17 @@ class VN_GRAPHICS_API Node : public Object {
     // Both caches' recompute counters (see cacheStats): observability only, never read by a walk.
     mutable NodeCacheStats cache_stats_;
 
+    // The root-scoped change observers: lazily allocated on a node that is observed as a tree root. The list holds
+    // borrowed observer pointers; the observer's owner detaches it in its destructor (see ContentChange.hpp). The
+    // out-of-line cell keeps the public Node layout unchanged.
+    class ChangeObservers;
+    void attachChangeObserver(detail::NodeChangeObserver& observer) const;
+    void detachChangeObserver(detail::NodeChangeObserver& observer) const;
+    void notifyChangeObservers(NodeId changed) const noexcept;
+    mutable std::unique_ptr<ChangeObservers> change_observers_;
+
     friend class Group;
+    friend class detail::NodeSubscription;
 };
 
 VN_GRAPHICS_NS_END

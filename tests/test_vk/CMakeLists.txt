@@ -5,6 +5,7 @@ set(TEST_NAME test_vk)
 add_executable(${TEST_NAME}
         BackendMechanismTest.cpp
         BackendTest.cpp
+        BatchDrawTest.cpp
         BackgroundTest.cpp
         BarrierPlanTest.cpp
         BuiltinProgramTest.cpp

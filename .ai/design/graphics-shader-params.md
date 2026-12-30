@@ -143,6 +143,17 @@ each computing the factor of the matrix it owns (`G14`), and the pixel witness
 the backend contract closure, so `VN_RENDER_BACKEND_ABI_VERSION` moves when the block grows. Rejected options: the push range, a
 reintroduced view block, a per-instance attribute, a fragment-stage transform and a scale-shape variant (§7 D6-D8 and the ADR).
 
+2.10 **The batch content ABI is an opt-in delivery of the same block** (`G1` `G4` `G14`): a program compiled with
+`VN_BATCH_DRAW` (the built-in forward/G-buffer/depth/skybox stages and any host program that opts in) declares set 1
+binding 0 as a read-only std430 storage buffer `VineDrawRecords` of 128-byte `VineDrawBlock` records, indexed by
+`gl_InstanceIndex`; the packet receives a 128-byte `VineBatchView` push (`clip_from_world = folded_projection * view`,
+`view`) instead of per-draw `VinePushRange`. `ShaderAbi.hpp` owns both struct layouts and `packBatchView`; `ContentAbi.hpp`
+owns the binding number; `vine_params.glsl` declares the storage buffer under `#ifdef VN_BATCH_DRAW` beside the legacy
+std140 block. Legacy host programs keep `VinePushRange` + `VineDrawBlock` unchanged; the backend reflects the vertex stage's
+SPIR-V to choose the batch pipeline layout (`ProgramStore`). Built-in fragment stages receive the record's opacity through a
+flat location-4 varying because a fragment stage cannot index the vertex-stage record buffer. The existing
+`VineDrawBlock` bytes, normal matrix and material/light/shadow blocks are untouched.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -159,6 +170,7 @@ reintroduced view block, a per-instance attribute, a fragment-stage transform an
 | F8 | Gates | Fragment list, expansion agreement (unknown `vn_` names optional) | partly implemented |
 | F9 | P0 equivalence | Bytes, interfaces, tests all unchanged | implemented |
 | F10 | Host-program contract | `VinePushRange` in the SDK states the two matrices and their conventions; the backend aliases it and fills it; the unbound `VineViewBlock` is gone (2.8) | implemented |
+| F11 | Batch content ABI | `VineBatchView` + `VineDrawRecords` (set 1 binding 0, std430, 128 B stride) for `VN_BATCH_DRAW` programs; legacy block/push ABI unchanged and remains the fallback | implemented |
 
 ### 3.2 F1 shared fragment
 
@@ -234,6 +246,21 @@ reserved set/binding range; a user-defined block may only land outside the reser
 - Unknown `vn_` names: added as needed (optional, not a P0 precondition);
 - Equivalence: P0 changes no byte and no interface, `DrawBlockTest` / `StateNodeTest` unchanged.
 
+### 3.8 F10–F11 host contract and batch ABI
+
+- **Behaviour**: the legacy host contract remains `VinePushRange` (two matrices, 128 B) + set 1 binding 0 std140
+  `VineDrawBlock`; `VineBatchView` (two matrices, 128 B) + set 1 binding 0 std430 `VineDrawRecords` is additive and
+  selected only when a program's vertex stage declares the record binding. `packBatchView(folded_projection, view, out)`
+  writes `clip_from_world` and `view` column-major; `packDrawBlock` stays the one packer of the per-record block.
+- **Constraints**: `C7`, `C8`; the storage buffer range is bounded at frame head against `maxStorageBufferRange`; the
+  GLSL binding table is checked by `scripts/check_vk_bindings.py` against `ContentAbi.hpp` (both `VineDrawBlock` and
+  `VineDrawRecords` at `kDrawSet` / `kDrawBinding`).
+- **Acceptance**: `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
+  `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
+  `scripts/vn_shader_check.sh` (compiles every `VN_BATCH_DRAW` combination) and `scripts/check_vk_bindings.py`.
+- **Caveat**: the storage-buffer array element stride is 128 B (static_assert in `ShaderAbi.hpp` / `ContentAbi.hpp`); a
+  shader indexing the wrong instance reads another record's model/opacity/normal.
+
 ## 4. Public Interface
 
 ### 4.1 The shared fragment's contract
@@ -244,8 +271,9 @@ the **only** shader-side declaration besides the C++ structs; any shader copying
 
 ### 4.2 C++ types
 
-The block structs (four in `ShaderAbi.hpp`, `VineLightsBlock` in `LightAbi.hpp`, see §3.3) and the push range
-(`VinePushRange`, the host program's whole contract, §2.8), the `ParameterBuffer` enum, `ParameterRef{buffer, offset, type}`, `find()`.
+The block structs (four in `ShaderAbi.hpp`, `VineLightsBlock` in `LightAbi.hpp`, see §3.3), the push ranges
+(`VinePushRange` for the legacy host contract, §2.8; `VineBatchView` for batch programs, §2.10), `packBatchView`, the
+`ParameterBuffer` enum, `ParameterRef{buffer, offset, type}`, `find()`.
 
 ### 4.3 Runtime API
 
@@ -258,6 +286,7 @@ The block structs (four in `ShaderAbi.hpp`, `VineLightsBlock` in `LightAbi.hpp`,
 | `packedSlotOf(lights, id)` | The slot a light takes under the same rule (matched by `LightValue::id`); the shadow block's `params.w` names it with this, avoiding a second slot derivation |
 | `packMaterialBlock(values, present_slots, out)` | Fills resolved material values into `VineMaterialBlock` field by field (including `params2` = normal scale and occlusion strength; two-sidedness is a render-state fact and is not in the block); no clamping or rewriting, the slot mask is given by the caller (otherwise a slot that failed to upload would make the shader sample the stand-in) |
 | `packDrawBlock(model, model_view, opacity, point_size, out)` | Fills the model matrix (column-major), the effective opacity, the point size and the draw placement's normal matrix (`transpose(inverse(mat3(model_view)))`, §2.9) into `VineDrawBlock`; the reserved words `params.z/w` are always written 0. A zero-determinant `model_view` packs the original upper 3x3 (deterministic; the collapsed placement's picture is undefined, `graphics-material.md` N7) |
+| `packBatchView(folded_projection, view, out)` | Fills `VineBatchView` with `folded_projection * view` (`clip_from_world`) and `view`, column-major, for a batch packet's 128-byte push constant |
 
 ### 4.4 How a user shader uses it
 
@@ -344,6 +373,8 @@ ask this ABI yet - [ADR-2026-11-26](../decisions/ADR-2026-11-26-host-program-con
 | T8 | The draw block's normal matrix is the inverse transpose of the draw placement, and the block's size/offsets are pinned | `ShaderAbiTest.DrawBlockIsOneMatrixPlusTheParameterSlot` (updated: 128 B, `normal` at 80) + `DrawBlockTest` (packed normal columns, non-uniform scale, zero-determinant fallback) |
 | T9 | Both content vertex stages read `vn_draw.normal` through `vine_normal.glsl` and no placed path calls `inverse(`; an instanced draw composes the instance factor | `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (updated) + `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixel witness, singular placement included) |
 | T10 | `vnEvaluateLight` reads the stored unit directions without re-normalising and keeps the zero-length guards; the contract is stated on the block | `EmbeddedShadersTest.TheLightEvaluationReadsTheStoredUnitDirectionsWithoutRenormalising` |
+| T11 | Batch binding and layout: the GLSL storage buffer and the C++ `VineDrawRecords` / `VineBatchView` / `VineDrawBlock` layouts agree, and reflection enters the batch ABI only for a vertex stage that declares it | `scripts/check_vk_bindings.py`, `scripts/vn_shader_check.sh`, `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding` |
+| T12 | Batch shaders draw the legacy picture for a same-recipe scene | `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels` |
 
 ## 9. Status and Evolution
 
@@ -361,7 +392,9 @@ see [ADR](../decisions/ADR-2026-10-24-light-block-typed-lights.md).
 `transpose(inverse(mat3(model_view)))`, the content vertex stages apply it in one `mat3 * vec3`, and `vnEvaluateLight`
 reads the stored unit directions without re-normalising (zero-length guards kept). `VN_RENDER_BACKEND_ABI_VERSION` was
 40u for that batch (39u when it landed). The C++ inverse transpose goes through `Matrix3x3::inverted()`, whose adjugate was transposed - fixed in the same
-batch (`Matrix3x3Test.invertIsTheTrueInverseNotItsTranspose`).
+batch (`Matrix3x3Test.invertIsTheTrueInverseNotItsTranspose`). The additive batch ABI (`VineBatchView` + `VineDrawRecords`,
+F11 / §2.10) landed with the 42u ABI: built-in stages compile the `VN_BATCH_DRAW` branch, host programs without it keep
+the legacy ABI, and `scripts/check_vk_bindings.py` checks both declarations.
 
 ### 9.2 Known gaps / backlog
 

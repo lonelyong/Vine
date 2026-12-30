@@ -33,7 +33,8 @@ void RenderPass::execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<Pr
         const ScenePublishResult published = scene->publish();
         detail::bindSceneDraws(description, publications.sourceFor(*scene, published.snapshot));
     }
-    detail::expandPass(description);
+    detail::expandPass(description,
+                       backend->capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws));
     backend->executor().executeFrame(singlePassFrame(this, /*order*/ 0, /*inputs*/ {}, std::move(description)), present_to);
 }
 

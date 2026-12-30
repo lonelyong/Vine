@@ -71,6 +71,7 @@
 | 管线缓存文件 | `DeviceDesc::cache_directory` → `PipelineCacheFile`，按设备键读写；拒绝即丢弃并报告 | F12 |
 | GPU 计时 | 设备能写时间戳时 `Features::Feature::GpuTimings` 为真；每 pass 时间来自时间戳，`FrameReport::timing` 是本后端**测到的**数 | F13 |
 | 内存数字 | `Features::Feature::MemoryUsage` 为真时，`FrameReport::memory`（`DeviceMemory`）报池的 used / reserved / peak / free / largest free run（字节）；**是本后端池的账**——不是整卡 VRAM，也不是本帧上传 | F10 |
+| 批量绘制 | 设备同时支持 `multiDrawIndirect`、`drawIndirectFirstInstance` 且存储缓冲范围足够时 `Features::Feature::BatchedDraws` 为真；同一配方记录使用 `VineBatchView` 推送 + set 1 binding 0 的 `VineDrawRecords` 存储缓冲，每个 run 一次间接绘制；无此能力的设备或未声明批量记录的宿主程序走原有逐绘制回退 | F16 / `vk-backend.md` §2.35 |
 | 验证层 | validation + debug utils **可用即开**（只影响诊断量，不影响契约） | F14 |
 | 平台 | Linux/X11、Win32 | F3 |
 | 渲染通道 | **动态渲染**（Vulkan 1.3）：附件、载入/清除策略与 MRT/MSAA resolve 都是每个附件的字段，没有 `VkRenderPass` / `VkFramebuffer` 对象 | F4 |
@@ -84,6 +85,7 @@
 | 能力 | `vk` | 证据（`test_vk`，真设备；无设备的用例在 `test_graphics`） |
 | --- | --- | --- |
 | 内容绘制（索引/非索引、点/线/三角） | ✅ | `VkContentDrawTest`、`VkVertexInputTest` |
+| 批量绘制（`DrawBatchList` + 间接绘制；无特性时回退） | ✅ | `VkBatchDrawTest`、`TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange` |
 | MRT、深度附件、逐附件清屏 | ✅ | `VkContentTargetTest` |
 | MSAA（目标属性）与深度 resolve | ✅ | `VkMsaaTest` |
 | 借用深度（`shareDepth`） | ✅ | `VkContentTargetTest` |

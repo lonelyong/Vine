@@ -47,8 +47,8 @@ struct BarrierTally;
  *   geometry, and the copies are bounded: at most one per competitor, only on the frame in which two drivers
  *   first draw the same thing (`.ai/design/graphics-sessions.md` §2.4).
  * - THE TABLE AGREES WITH `geometries` AT ALL TIMES: an entry exists there while its key is `Resident`, and a
- *   key leaves the table when its entry does (`releaseGeometry` forgets, `destroy` clears). The map stays the
- *   TRUTH - a table that names a key this map does not hold is repaired, never trusted (see `ensureGeometry`).
+ *   key leaves the table when its entry does (`releaseGeometry` forgets, `destroy` clears). The geometry table stays the
+ *   TRUTH - a residency row that names a key this table does not hold is repaired, never trusted (see `ensureGeometry`).
  * - TWO OWNERS, ONE BINDING (`G1` / `G5`): `StreamCache` owns the uploaded bytes (`VkBuffer`s, upload batches,
  *   release/sweep and stream progress), while this unit owns geometry revisions, their channel/index bindings and the
  *   admission table that decides who may build a geometry. A binding names a `StreamCache::StreamEntry`; when that
@@ -213,6 +213,29 @@ class VN_BACKEND_VK_API ContentGeometry final {
                    vn::String&                                              why,
                    const ContentLock::Lock&                                 held,
                    BarrierTally*                                          tally = nullptr);
+
+    /**
+     * @brief Admits a batch of unique geometry descriptions with ONE residency-table lock acquisition.
+     *
+     * @details
+     * - Each description's resolution is stored in @p admissions (entry or refusal), exactly like @ref ensureGeometry.
+     *   The caller deduplicates the list; duplicates already resolved in @p admissions are skipped.
+     * - A geometry that resolves is borrowed for the frame; a Build claim is kept in @p admissions for publishAll at
+     *   completion evidence; a refusal is remembered in @p admissions.
+     *
+     * @param descriptions Unique geometry descriptions of the batch (borrowed).
+     * @param admissions   This frame's admissions memo.
+     * @param commands     The frame's command buffer for any stream upload.
+     * @param batch        The driver's upload batch.
+     * @param held         The content lock proof.
+     * @param tally        Receives the barriers any copies recorded, or null.
+     */
+    void ensureGeometryBatch(std::span<const vn::sptr<const vn::graphics::GeometryDescription>> descriptions,
+                             FrameAdmissions&                                                   admissions,
+                             VkCommandBuffer                                                    commands,
+                             ContentBatchId                                                     batch,
+                             const ContentLock::Lock&                                           held,
+                             BarrierTally*                                                      tally = nullptr);
 
     /**
      * @brief Resolves an INSTANCE stream: the per-instance model matrices a command reads at locations 12-15.

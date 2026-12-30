@@ -15,6 +15,19 @@ VN_GRAPHICS_NS_BEGIN
 using vn::math::Mat4d;
 
 /**
+ * @brief Applies a material's two-sided statement to @p authored_state when the content stated no explicit cull mode.
+ *
+ * @details
+ * - THE ONE MATERIAL-SIDES RULE: `DrawItem::applyMaterialSides` and the batch planner both call this, so a material's
+ *   `double_sided` value cannot be applied by one path and missed by the other.
+ * - A null @p material means the engine's default material (states nothing) and leaves the state untouched.
+ *
+ * @param authored_state The state to update.
+ * @param material       The material description whose statement is applied, or null.
+ */
+VN_GRAPHICS_API void applyMaterialSides(RenderState& authored_state, const MaterialDescription* material) noexcept;
+
+/**
  * @brief A single geometry rendering instruction.
  *
  * @details

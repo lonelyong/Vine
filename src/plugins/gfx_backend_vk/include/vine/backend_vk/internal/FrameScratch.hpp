@@ -16,6 +16,8 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
+struct BarrierTally;
+
 namespace detail {
 
 /// @brief The ring's first capacity (256 KiB of constants): a small frame's slices fit without a rebuild, while a
@@ -100,7 +102,8 @@ class VN_BACKEND_VK_API FrameScratch final {
                               VkDescriptorSetLayout  content_set_layout,
                               VkDescriptorSetLayout  draw_set_layout,
                               VkDescriptorSetLayout  fullscreen_set_layout,
-                              std::uint32_t          max_cached_sets = detail::kMaxCachedSets);
+                              std::uint32_t          max_cached_sets = detail::kMaxCachedSets,
+                              VkDescriptorSetLayout  batch_draw_set_layout = VK_NULL_HANDLE);
 
     /** @brief Destroys every object this scratch owns (idempotent; safe before @ref create). */
     void destroy() noexcept;
@@ -217,6 +220,50 @@ class VN_BACKEND_VK_API FrameScratch final {
 
     /** @brief The per-draw set: one handle per ring generation (its only binding is the ring's draw block). */
     [[nodiscard]] VkDescriptorSet drawSetFor();
+
+    /**
+     * @brief Byte layout of one frame's packed batch records and indirect commands in the frame batch data buffer.
+     */
+    struct BatchFrameLayout {
+        VkDeviceSize records_offset{ 0 };          ///< Byte offset of the VineDrawBlock record array.
+        VkDeviceSize indexed_commands_offset{ 0 }; ///< Byte offset of the VkDrawIndexedIndirectCommand array.
+        VkDeviceSize draw_commands_offset{ 0 };    ///< Byte offset of the VkDrawIndirectCommand array.
+        VkDeviceSize total_bytes{ 0 };             ///< Used bytes of the frame batch data buffer.
+        std::byte*   staging{ nullptr };           ///< Writable host staging base for this frame (null on failure).
+    };
+
+    /**
+     * @brief Opens one frame's batch data: ensures the retained staging/device buffers hold the frame's demand.
+     *
+     * @param record_count          VineDrawBlock records this frame packs.
+     * @param indexed_command_count Indexed indirect commands this frame packs.
+     * @param draw_command_count    Non-indexed indirect commands this frame packs.
+     * @param layout                Receives the byte layout and staging pointer on success.
+     * @return true when the buffers can hold the demand.
+     */
+    [[nodiscard]] bool beginBatchData(std::size_t         record_count,
+                                      std::size_t         indexed_command_count,
+                                      std::size_t         draw_command_count,
+                                      BatchFrameLayout&   layout);
+
+    /**
+     * @brief Copies this frame's packed batch bytes from staging to device memory and records the read barrier.
+     *
+     * @param commands The frame command buffer (outside any rendering instance).
+     * @param tally    Receives the copy barrier, or null.
+     */
+    void commitBatchData(VkCommandBuffer commands, BarrierTally* tally = nullptr) noexcept;
+
+    /** @brief Gets the frame batch data device buffer (null when no batch data was opened). */
+    VkBuffer batchDataBuffer() const noexcept;
+    /** @brief Gets the generation token of @ref batchDataBuffer. */
+    ResourceToken batchDataToken() const noexcept;
+    /** @brief Gets the storage-buffer descriptor set bound to this frame's batch record region. */
+    [[nodiscard]] VkDescriptorSet batchSetFor(VkDeviceSize record_bytes);
+    /** @brief Gets how many batch data buffer generations were created (capacity growth witness). */
+    std::uint64_t batchBufferBuilds() const noexcept;
+    /** @brief Gets the bytes copied to the device batch buffer in the most recent frame. */
+    VkDeviceSize batchDataBytes() const noexcept;
 
     /** @brief Rings this scratch created, cumulative (one in a steady session). */
     std::uint64_t ringBuilds() const noexcept;

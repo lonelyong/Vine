@@ -163,6 +163,16 @@ VkPipelineLayout ContentCaches::fullscreenPipelineLayout() const noexcept
     return programs_.fullscreenPipelineLayout();
 }
 
+VkDescriptorSetLayout ContentCaches::batchDrawSetLayout() const noexcept
+{
+    return programs_.batchDrawSetLayout();
+}
+
+VkPipelineLayout ContentCaches::batchContentPipelineLayout() const noexcept
+{
+    return programs_.batchContentPipelineLayout();
+}
+
 std::uint64_t ContentCaches::pipelinesCreated() const noexcept
 {
     const ContentLock::Lock held = lock();

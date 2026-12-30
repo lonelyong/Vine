@@ -110,7 +110,8 @@ class VN_BACKEND_VK_API DescriptorSetCache final {
                               VkDescriptorSetLayout  content_layout,
                               VkDescriptorSetLayout  draw_layout,
                               VkDescriptorSetLayout  fullscreen_layout,
-                              std::uint32_t          max_cached_sets = detail::kMaxCachedSets);
+                              std::uint32_t          max_cached_sets = detail::kMaxCachedSets,
+                              VkDescriptorSetLayout  batch_layout = VK_NULL_HANDLE);
 
     /** @brief Frees every cached set and destroys the pool (idempotent; resets the witnesses and frame counter). */
     void destroy() noexcept;
@@ -167,6 +168,19 @@ class VN_BACKEND_VK_API DescriptorSetCache final {
      * @return The set, or `VK_NULL_HANDLE` when the pool cannot serve it.
      */
     [[nodiscard]] VkDescriptorSet drawSetFor(VkBuffer ring_buffer, ResourceToken ring_token);
+
+    /**
+     * @brief Gets the batch draw-record set bound to @p record_buffer (one storage-buffer binding at binding 0).
+     *
+     * @param record_buffer The frame batch data buffer's record region.
+     * @param record_token  Generation token of @p record_buffer.
+     * @param range         Bytes of the record region the storage descriptor exposes.
+     * @return The set, or `VK_NULL_HANDLE` when the batch layout or pool is unavailable.
+     */
+    [[nodiscard]] VkDescriptorSet batchSetFor(VkBuffer record_buffer, ResourceToken record_token, VkDeviceSize range);
+
+    /** @brief Frees the cached batch draw-record set (the batch data buffer it names is being replaced). */
+    void clearBatchSet() noexcept;
 
     /** @brief Descriptor sets this cache BUILT, cumulative (a cache miss, not a draw). */
     std::uint64_t setBuilds() const noexcept;

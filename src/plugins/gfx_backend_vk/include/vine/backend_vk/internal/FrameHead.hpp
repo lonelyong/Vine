@@ -109,6 +109,17 @@ class FrameHead final {
             return std::span<const T>(slots_.data(), count_);
         }
 
+        /** @brief Clears one live entry in place when it owns `clear()`, otherwise resets it by assignment. */
+        static void clearEntry(T& entry) noexcept
+        {
+            if constexpr (requires { entry.clear(); }) {
+                entry.clear();
+            }
+            else {
+                entry = T{};
+            }
+        }
+
         /**
          * @brief Opens @p count slots, clearing what an earlier frame left in them; the storage is kept.
          *
@@ -122,17 +133,40 @@ class FrameHead final {
                 slots_.resize(count);
             }
             for (std::size_t index = 0; index < count; ++index) {
-                slots_[index].clear();
+                clearEntry(slots_[index]);
             }
             count_ = count;
             return grew;
+        }
+
+        /**
+         * @brief Appends one cleared entry and answers it; storage is retained across frames.
+         *
+         * @param grew Receives whether the underlying storage had to allocate a new element; optional.
+         * @return The new live entry, cleared for this frame.
+         */
+        T& append(bool* const grew = nullptr)
+        {
+            if (grew != nullptr) {
+                *grew = false;
+            }
+            if (count_ == slots_.size()) {
+                const bool allocates = slots_.size() == slots_.capacity();
+                slots_.emplace_back();
+                if (grew != nullptr) {
+                    *grew = allocates;
+                }
+            }
+            T& slot = slots_[count_++];
+            clearEntry(slot);
+            return slot;
         }
 
         /** @brief Releases the live entries in place, keeping the slot storage for the next frame. */
         void clear() noexcept
         {
             for (std::size_t index = 0; index < count_; ++index) {
-                slots_[index].clear();
+                clearEntry(slots_[index]);
             }
             count_ = 0;
         }
@@ -277,6 +311,86 @@ class FrameHead final {
         }
     };
 
+    /// One resolved batch recipe of a packet (index-parallel to DrawBatchList::batches()).
+    struct BatchPlan {
+        VkPipeline                          pipeline{ VK_NULL_HANDLE };
+        vn::graphics::ResolvedCommandState  resolved{};
+        std::uint32_t                       color_attachments{ 0 };
+        std::uint32_t                       material_entry{ kNoMaterial };
+        vn::graphics::ProgramVariant        variant{};
+        bool                                transparent{ false };
+        bool                                batch_abi{ false };
+        std::uint32_t                       record_begin{ 0 };
+        std::uint32_t                       record_count{ 0 };
+        std::uint32_t                       fallback_begin{ 0 };
+        std::uint32_t                       fallback_count{ 0 };
+        std::uint32_t                       run_begin{ 0 }; ///< First BatchRun owned by this recipe.
+        std::uint32_t                       run_count{ 0 }; ///< Consecutive BatchRuns owned by this recipe.
+
+        void clear() noexcept
+        {
+            pipeline          = VK_NULL_HANDLE;
+            resolved          = {};
+            color_attachments = 0;
+            material_entry    = kNoMaterial;
+            variant           = {};
+            transparent       = false;
+            batch_abi         = false;
+            record_begin      = 0;
+            record_count      = 0;
+            fallback_begin    = 0;
+            fallback_count    = 0;
+            run_begin         = 0;
+            run_count         = 0;
+        }
+    };
+
+    /// One resolved batch record's geometry/stream facts; index-parallel to DrawBatchList::records().
+    struct RecordPlan {
+        std::uint32_t geometry_plan{ kNoGeometryPlan };
+        VkBuffer      index_buffer{ VK_NULL_HANDLE };
+        VkDeviceSize  index_offset{ 0 };
+        std::uint32_t index_count{ 0 };
+        std::uint32_t first_index{ 0 };
+        std::uint32_t vertex_count{ 0 };
+
+        void clear() noexcept
+        {
+            geometry_plan = kNoGeometryPlan;
+            index_buffer  = VK_NULL_HANDLE;
+            index_offset  = 0;
+            index_count   = 0;
+            first_index   = 0;
+            vertex_count  = 0;
+        }
+    };
+
+    /// One consecutive run of batch records that share every bound command-recorder state.
+    struct BatchRun {
+        std::uint32_t batch_plan{ 0 };
+        std::uint32_t record_begin{ 0 };
+        std::uint32_t record_count{ 0 };
+        std::uint32_t geometry_plan{ kNoGeometryPlan };
+        VkBuffer      index_buffer{ VK_NULL_HANDLE };
+        VkDeviceSize  index_offset{ 0 };
+        bool          indexed{ false };
+        bool          reverses_winding{ false };
+        VkDeviceSize  command_offset{ 0 };
+
+        void clear() noexcept
+        {
+            batch_plan       = 0;
+            record_begin     = 0;
+            record_count     = 0;
+            geometry_plan    = kNoGeometryPlan;
+            index_buffer     = VK_NULL_HANDLE;
+            index_offset     = 0;
+            indexed          = false;
+            reverses_winding = false;
+            command_offset   = 0;
+        }
+    };
+
     /**
      * @brief ONE DRAW PACKET of the frame: its plans (one per command; a full-screen packet has exactly one).
      *
@@ -314,15 +428,102 @@ class FrameHead final {
             return plan_slots_.begin(count);
         }
 
+        /** @brief Gets the batch recipe plans, index-parallel to the packet's DrawBatchList::batches(). */
+        std::span<BatchPlan> batchPlans() noexcept
+        {
+            return batch_plan_slots_.items();
+        }
+        /** @brief Gets the batch recipe plans for a const reader. */
+        std::span<const BatchPlan> batchPlans() const noexcept
+        {
+            return batch_plan_slots_.items();
+        }
+        /** @brief Gets the batch record plans, index-parallel to DrawBatchList::records(). */
+        std::span<RecordPlan> recordPlans() noexcept
+        {
+            return record_plan_slots_.items();
+        }
+        /** @brief Gets the batch record plans for a const reader. */
+        std::span<const RecordPlan> recordPlans() const noexcept
+        {
+            return record_plan_slots_.items();
+        }
+        /** @brief Gets the batch runs, in derived batch order. */
+        std::span<BatchRun> batchRuns() noexcept
+        {
+            return batch_run_slots_.items();
+        }
+        /** @brief Gets the batch runs for a const reader. */
+        std::span<const BatchRun> batchRuns() const noexcept
+        {
+            return batch_run_slots_.items();
+        }
+        /** @brief Gets legacy fallback plans for recipes whose program stayed on the legacy ABI. */
+        std::span<DrawPlan> fallbackPlans() noexcept
+        {
+            return fallback_plan_slots_.items();
+        }
+        /** @brief Gets legacy fallback plans for a const reader. */
+        std::span<const DrawPlan> fallbackPlans() const noexcept
+        {
+            return fallback_plan_slots_.items();
+        }
+        /** @brief Gets legacy fallback commands paired by index with fallbackPlans(). */
+        std::span<vn::graphics::DrawItem> fallbackDraws() noexcept
+        {
+            return fallback_draw_slots_.items();
+        }
+        /** @brief Gets legacy fallback commands for a const reader. */
+        std::span<const vn::graphics::DrawItem> fallbackDraws() const noexcept
+        {
+            return fallback_draw_slots_.items();
+        }
+
+        /** @brief Opens @p count batch recipe slots, clearing what an earlier frame left. */
+        bool beginBatchPlans(const std::size_t count)
+        {
+            return batch_plan_slots_.begin(count);
+        }
+        /** @brief Opens @p count batch record slots, clearing what an earlier frame left. */
+        bool beginRecordPlans(const std::size_t count)
+        {
+            return record_plan_slots_.begin(count);
+        }
+        /** @brief Appends one cleared batch run slot; @p grew receives whether the slot storage allocated. */
+        BatchRun& appendBatchRun(bool* const grew = nullptr)
+        {
+            return batch_run_slots_.append(grew);
+        }
+        /** @brief Appends one cleared legacy fallback plan slot; @p grew receives whether the storage allocated. */
+        DrawPlan& appendFallbackPlan(bool* const grew = nullptr)
+        {
+            return fallback_plan_slots_.append(grew);
+        }
+        /** @brief Appends one cleared legacy fallback command slot; @p grew receives whether the storage allocated. */
+        vn::graphics::DrawItem& appendFallbackDraw(bool* const grew = nullptr)
+        {
+            return fallback_draw_slots_.append(grew);
+        }
+
         /** @brief Releases what the live plans name and the refusal; the plan storage keeps its capacity. */
         void clear() noexcept
         {
             plan_slots_.clear();
+            batch_plan_slots_.clear();
+            record_plan_slots_.clear();
+            batch_run_slots_.clear();
+            fallback_plan_slots_.clear();
+            fallback_draw_slots_.clear();
             refusal.clear();
         }
 
       private:
-        SlotStorage<DrawPlan> plan_slots_{}; ///< Reused plan storage (see beginPlans).
+        SlotStorage<DrawPlan>              plan_slots_{}; ///< Reused plan storage (see beginPlans).
+        SlotStorage<BatchPlan>             batch_plan_slots_{}; ///< Reused batch recipe storage.
+        SlotStorage<RecordPlan>            record_plan_slots_{}; ///< Reused batch record storage.
+        SlotStorage<BatchRun>              batch_run_slots_{}; ///< Reused batch run storage.
+        SlotStorage<DrawPlan>              fallback_plan_slots_{}; ///< Reused legacy fallback plans.
+        SlotStorage<vn::graphics::DrawItem> fallback_draw_slots_{}; ///< Reused legacy fallback commands.
     };
 
     /**
@@ -479,6 +680,69 @@ class FrameHead final {
             ++storage_grows_;
         }
         return packet.plans();
+    }
+
+    /**
+     * @brief Opens @p count batch recipe slots on @p packet and counts storage growth like @ref beginPlans.
+     *
+     * @param packet The pass slot's packet to resolve into.
+     * @param count  Batch plans to open (one per `DrawBatchList::batches()` entry).
+     * @return The batch plans to fill; valid until the next beginFrame or begin operation on this packet.
+     */
+    std::span<BatchPlan> beginBatchPlans(Packet& packet, const std::size_t count)
+    {
+        if (packet.beginBatchPlans(count)) {
+            ++storage_grows_;
+        }
+        return packet.batchPlans();
+    }
+
+    /**
+     * @brief Opens @p count record slots on @p packet and counts storage growth like @ref beginPlans.
+     *
+     * @param packet The pass slot's packet to resolve into.
+     * @param count  Record plans to open (one per `DrawBatchList::records()` entry).
+     * @return The record plans to fill; valid until the next beginFrame or begin operation on this packet.
+     */
+    std::span<RecordPlan> beginRecordPlans(Packet& packet, const std::size_t count)
+    {
+        if (packet.beginRecordPlans(count)) {
+            ++storage_grows_;
+        }
+        return packet.recordPlans();
+    }
+
+    /** @brief Appends one cleared batch run slot and counts storage growth. */
+    BatchRun& appendBatchRun(Packet& packet)
+    {
+        bool grew = false;
+        BatchRun& run = packet.appendBatchRun(&grew);
+        if (grew) {
+            ++storage_grows_;
+        }
+        return run;
+    }
+
+    /** @brief Appends one cleared legacy fallback plan slot and counts storage growth. */
+    DrawPlan& appendFallbackPlan(Packet& packet)
+    {
+        bool grew = false;
+        DrawPlan& plan = packet.appendFallbackPlan(&grew);
+        if (grew) {
+            ++storage_grows_;
+        }
+        return plan;
+    }
+
+    /** @brief Appends one cleared legacy fallback command slot and counts storage growth. */
+    vn::graphics::DrawItem& appendFallbackDraw(Packet& packet)
+    {
+        bool grew = false;
+        vn::graphics::DrawItem& draw = packet.appendFallbackDraw(&grew);
+        if (grew) {
+            ++storage_grows_;
+        }
+        return draw;
     }
 
     /**

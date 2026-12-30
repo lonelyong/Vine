@@ -470,6 +470,50 @@ TEST(SnapshotTest, AnEditBelowAStateNodeKeepsWhatTheStateNodeContributes)
     EXPECT_EQ(command.material.asset(), material);
 }
 
+TEST(SnapshotTest, AVisibleEditBesideAHiddenChildStaysIncremental)
+{
+    Scene scene;
+    auto  root    = vn::make_shared<Group>();
+    auto  visible = placed(0.0, 0.0, 0.0);
+    auto  hidden  = placed(0.5, 0.0, 0.0);
+    visible->addChild(triangle());
+    hidden->setVisible(false);
+    root->addChild(visible);
+    root->addChild(hidden);
+    scene.setRoot(root);
+    ASSERT_TRUE(scene.publish().posted());
+
+    const auto before = vn::graphics::detail::SceneRows::snapshot(scene);
+    visible->setMatrix(vn::math::translate(0.25, 0.25, 0.0));
+    ASSERT_TRUE(scene.publish().posted());
+    const auto after = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(before.get(), after.get());
+    EXPECT_EQ(after->version.table, before->version.table)
+        << "a hidden sibling states no row; it must not make an ordinary edit fall back to a full rebuild";
+    EXPECT_NE(after->version.selection, before->version.selection);
+}
+
+TEST(SnapshotTest, ARebuildDoesNotReplayTheEditsItAlreadyIncorporated)
+{
+    Scene scene;
+    auto  root   = vn::make_shared<Group>();
+    auto  hidden = placed(0.0, 0.0, 0.0);
+    hidden->setVisible(false);
+    root->addChild(hidden);
+    scene.setRoot(root);
+    ASSERT_TRUE(scene.publish().posted());
+
+    const std::uint64_t before = scene.contentBakeCount();
+    hidden->setMatrix(vn::math::translate(1.0, 0.0, 0.0));
+    ASSERT_TRUE(scene.publish().posted());
+    const std::uint64_t after_rebuild = scene.contentBakeCount();
+    EXPECT_GT(after_rebuild, before) << "an edit to a hidden node forces the conservative table rebuild";
+
+    (void)scene.publish();
+    EXPECT_EQ(scene.contentBakeCount(), after_rebuild)
+        << "the rebuild already incorporated every pending edit; its inbox must be armed empty";
+}
+
 TEST(SnapshotTest, MeasureWhatASnapshotKeepsResident)
 {
     // K2: the snapshot must not cost more than 3x the row table it copies (N3's target is 2x). The measured delta
@@ -493,9 +537,6 @@ TEST(SnapshotTest, MeasureWhatASnapshotKeepsResident)
     std::size_t row_bytes = 0U;
     for (const auto& chunk : snapshot->chunks) {
         row_bytes += chunk->capacity() * sizeof(vn::graphics::detail::Row);
-        for (const auto& row : *chunk) {
-            row_bytes += row.own.body.draws.capacity() * sizeof(vn::graphics::detail::ResolvedDraw);
-        }
     }
 
     const std::size_t snapshot_bytes = after >= before ? after - before : 0U;
@@ -605,10 +646,11 @@ TEST(DrawListBakeTest, ARefreshClassifiesWhatMoved)
     leaf->setLayers(1U << 3U);
     EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RefoldSubtree) << "a layer declaration is part of it too";
 
-    // EVERYTHING ELSE changes the row's meaning: only a rebuilt table can carry it.
+    // A body edit is representable in the compact value row (content slots/range), so it re-folds the row's subtree
+    // without rebuilding the table; only an invalid row index still asks for the conservative rebuild.
     auto material = vn::make_shared<vn::graphics::Material>();
     leaf->setMaterial(material);
-    EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RebuildTable) << "a new material cannot be replayed";
+    EXPECT_EQ(refreshRow(bake, leaf_index), RowRefresh::RefoldSubtree) << "a body edit refreshes in place now";
 
     // An index that names no row cannot be refreshed: the conservative answer is the rebuild.
     EXPECT_EQ(refreshRow(bake, static_cast<std::uint32_t>(bake.rows.size())), RowRefresh::RebuildTable);

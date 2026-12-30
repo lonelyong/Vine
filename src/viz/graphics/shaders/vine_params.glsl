@@ -80,12 +80,30 @@ const uint VN_ALPHA_MODE_BLEND  = 2u;
 //
 // It is its OWN set (1) because it is bound PER DRAWABLE with a dynamic offset: the scene shares one buffer
 // and one descriptor set, and each draw selects its slot.
+//
+// THE BATCH ABI (`VN_BATCH_DRAW`): the same 128-byte block travels in a std430 storage-buffer array indexed by
+// `gl_InstanceIndex` (firstInstance is the record index), because a push constant or dynamic offset cannot vary inside
+// one indirect draw. The struct's layout matches `VineDrawBlock` byte for byte; built-in shaders select this branch,
+// host programs that keep the legacy declarations above stay on the legacy path.
+#ifdef VN_BATCH_DRAW
+struct VineDrawRecord
+{
+    mat4 model;
+    vec4 params;
+    mat3 normal;
+};
+layout(set = 1, binding = 0, std430) readonly buffer VineDrawRecords
+{
+    VineDrawRecord vn_draw_records[];
+};
+#else
 layout(set = 1, binding = 0, std140) uniform VineDrawBlock
 {
     mat4 model;
     vec4 params;
     mat3 normal;
 } vn_draw;
+#endif
 #endif
 
 #ifdef VN_PARAM_LIGHTS

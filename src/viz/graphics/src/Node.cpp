@@ -6,11 +6,102 @@
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 
+#include "ContentChange.hpp"
 #include "LayerEpoch.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
 VN_OBJECT_META_IMPL(Node, vn::Object);
+
+/** @brief Root-scoped observer list; allocated only on a node observed as a scene root. */
+class Node::ChangeObservers
+{
+  public:
+    std::vector<detail::NodeChangeObserver*> observers{};
+};
+
+void Node::attachChangeObserver(detail::NodeChangeObserver& observer) const
+{
+    if (change_observers_ == nullptr) {
+        change_observers_ = std::make_unique<ChangeObservers>();
+    }
+    std::vector<detail::NodeChangeObserver*>& list = change_observers_->observers;
+    if (std::find(list.begin(), list.end(), &observer) == list.end()) {
+        list.push_back(&observer);
+    }
+}
+
+void Node::detachChangeObserver(detail::NodeChangeObserver& observer) const
+{
+    if (change_observers_ == nullptr) {
+        return;
+    }
+    std::vector<detail::NodeChangeObserver*>& list = change_observers_->observers;
+    list.erase(std::remove(list.begin(), list.end(), &observer), list.end());
+    if (list.empty()) {
+        change_observers_.reset();
+    }
+}
+
+namespace detail
+{
+
+NodeSubscription::NodeSubscription(Node& root, NodeChangeObserver& observer) noexcept
+  : root_(&root)
+  , observer_(&observer)
+{}
+
+NodeSubscription NodeSubscription::attach(Node& root, NodeChangeObserver& observer)
+{
+    NodeSubscription subscription(root, observer);
+    root.attachChangeObserver(observer);
+    return subscription;
+}
+
+NodeSubscription::NodeSubscription(NodeSubscription&& other) noexcept
+  : root_(other.root_)
+  , observer_(other.observer_)
+{
+    other.root_     = nullptr;
+    other.observer_ = nullptr;
+}
+
+NodeSubscription& NodeSubscription::operator=(NodeSubscription&& other) noexcept
+{
+    if (this != &other) {
+        if (root_ != nullptr && observer_ != nullptr) {
+            root_->detachChangeObserver(*observer_);
+        }
+        root_     = other.root_;
+        observer_ = other.observer_;
+        other.root_     = nullptr;
+        other.observer_ = nullptr;
+    }
+    return *this;
+}
+
+NodeSubscription::~NodeSubscription()
+{
+    if (root_ != nullptr && observer_ != nullptr) {
+        root_->detachChangeObserver(*observer_);
+    }
+}
+
+} // namespace detail
+
+void Node::notifyChangeObservers(const NodeId changed) const noexcept
+{
+    if (change_observers_ == nullptr) {
+        return;
+    }
+    // The callback only records @p changed (see NodeChangeObserver): observers are borrowed, and the owner detaches
+    // them explicitly. No callback runs from this node's destructor.
+    for (detail::NodeChangeObserver* const observer : change_observers_->observers) {
+        if (observer != nullptr) {
+            observer->nodeChanged(changed);
+        }
+    }
+}
 
 void Node::invalidateBounds() noexcept
 {
@@ -18,10 +109,13 @@ void Node::invalidateBounds() noexcept
     // box and every ancestor's union may now be stale, and the content announcement must reach the root as well, so
     // ONE walk up the chain does both. Only UP: a subtree box lives in the node's own frame (see subtreeBounds), so
     // nothing below this node depended on what changed here.
+    Node* root = this;
     for (Node* node = this; node != nullptr; node = node->parent_) {
+        root = node;
         ++node->content_epoch_;
         ++node->bounds_stamp_;
     }
+    root->notifyChangeObservers(id_);
 }
 
 void Node::announceContentChange() noexcept
@@ -29,9 +123,12 @@ void Node::announceContentChange() noexcept
     // Scoped to the ROOT SUBTREE, not the process: every ancestor carries a count of the edits below it, so a Scene
     // reading its root's value learns about its own content only. A node still cannot reach its Scene (there is no
     // back-pointer, deliberately); the root is the value both ends can see.
+    Node* root = this;
     for (Node* node = this; node != nullptr; node = node->parent_) {
+        root = node;
         ++node->content_epoch_;
     }
+    root->notifyChangeObservers(id_);
 }
 
 std::uint64_t Node::contentEpoch() const noexcept
@@ -138,8 +235,8 @@ void Node::setVisible(bool visible)
     if (visible_ == visible) {
         return; // re-stating the same flag is not an edit: keep the memo and publication stable
     }
-    announceContentChange();
     visible_ = visible;
+    announceContentChange();
 }
 
 std::optional<std::uint32_t> Node::layers() const
@@ -152,9 +249,9 @@ void Node::setLayers(std::uint32_t layers)
     if (layers_.has_value() && *layers_ == layers) {
         return; // same declaration: resolved layers below are unchanged
     }
-    announceContentChange();
-    detail::announceLayerChange();
     layers_ = layers;
+    detail::announceLayerChange();
+    announceContentChange();
 }
 
 void Node::clearLayers()
@@ -162,9 +259,9 @@ void Node::clearLayers()
     if (!layers_.has_value()) {
         return; // already inheriting: nothing to withdraw
     }
-    announceContentChange();
-    detail::announceLayerChange();
     layers_.reset();
+    detail::announceLayerChange();
+    announceContentChange();
 }
 
 std::optional<int> Node::drawOrder() const
@@ -177,8 +274,8 @@ void Node::setDrawOrder(int order)
     if (draw_order_.has_value() && *draw_order_ == order) {
         return;
     }
-    announceContentChange();
     draw_order_ = order;
+    announceContentChange();
 }
 
 void Node::clearDrawOrder()
@@ -186,8 +283,8 @@ void Node::clearDrawOrder()
     if (!draw_order_.has_value()) {
         return;
     }
-    announceContentChange();
     draw_order_.reset();
+    announceContentChange();
 }
 
 float Node::opacity() const

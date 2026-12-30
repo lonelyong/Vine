@@ -21,6 +21,7 @@
 #include <vine/backend_vk/internal/EpochTable.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/graphics/ContentId.hpp>
+#include <vine/graphics/DrawBatch.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/ImageInput.hpp>
 #include <vine/graphics/MaterialDescription.hpp>
@@ -79,6 +80,11 @@ class VN_BACKEND_VK_API ContentPlanner final {
         ContentBatchId           batch{ 0 };  ///< The driver recording the uploads (see ContentBatchId).
         FrameAdmissions&         admissions;  ///< This frame's residency book.
         BarrierTally*            tally{ nullptr }; ///< Receives the barriers the uploads record, or null.
+        /// Whether the device offers the batch indirect features; false forces batch packets onto legacy fallback.
+        bool                     batch_draw_supported{ true };
+        /// Maximum records one indirect command may issue (`VkPhysicalDeviceLimits::maxDrawIndirectCount`); a run never
+        /// crosses it, so the recorder's one indirect call per run stays within the device limit.
+        std::uint32_t            max_draw_indirect_count{ 0xFFFFFFFFU };
     };
 
     /**
@@ -151,6 +157,28 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                       FrameHead::DrawPlan&                         plan,
                                       ContentRefusal&                              refusal,
                                       const ResolveContext&                        context);
+
+    /**
+     * @brief Resolves one BATCH scene packet into batch recipe/record/run plans (with legacy fallback plans for
+     *        recipes whose program does not opt into the batch content ABI).
+     *
+     * @param draw            The batch draw packet (reads draw.batches).
+     * @param pass            The pass drawing it (selection, state, program override).
+     * @param default_program Default program when a recipe names none.
+     * @param compatibility   Destination pipeline compatibility.
+     * @param head            The frame head receiving shared material/geometry plans.
+     * @param packet          The packet slot receiving batch/record/run/fallback plans.
+     * @param refusal         Receives the first refusal.
+     * @param context         Shared frame-head resolution inputs.
+     */
+    void planBatchPacket(const vn::graphics::DrawPacket&                                 draw,
+                         const vn::graphics::PassDraw&                                 pass,
+                         const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
+                         const RenderPassCompatibility&                                compatibility,
+                         FrameHead&                                                    head,
+                         FrameHead::Packet&                                            packet,
+                         ContentRefusal&                                               refusal,
+                         const ResolveContext&                                         context);
 
     /**
      * @brief Resolves the frame-level texture facts once per head and reports the shadow-sampler refusal.
@@ -286,6 +314,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
     struct ProgramLookupKey {
         vn::graphics::ContentRef program{};
         std::uint32_t            variant{ 0U };
+        bool                     batch_draw{ false };
 
         friend bool operator==(const ProgramLookupKey&, const ProgramLookupKey&) noexcept = default;
     };
@@ -310,6 +339,8 @@ class VN_BACKEND_VK_API ContentPlanner final {
         vn::graphics::Topology          topology{ vn::graphics::Topology::Triangles };
         /// The complete effective vertex-input layout (bindings, input rates, attributes, offsets) for this recipe.
         VertexLayoutKey                 vertex_layout{};
+        /// Whether the pipeline uses the batch content ABI (storage-buffer draw records + VineBatchView push).
+        bool                            batch_draw{ false };
 
         friend bool operator==(const PipelineLookupKey&, const PipelineLookupKey&) noexcept = default;
     };
@@ -346,7 +377,8 @@ class VN_BACKEND_VK_API ContentPlanner final {
     ContentPrograms::ProgramEntry* resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                                                 const vn::graphics::ProgramVariant&                           variant,
                                                                 vn::String&                                                   why,
-                                                                const ContentLock::Lock&                                      held);
+                                                                const ContentLock::Lock&                                      held,
+                                                                bool                                                          batch_draw = false);
 
     /**
      * @brief Answers a pipeline memo hit (resolved handle or remembered refusal) for @p key when it is still valid.
@@ -420,6 +452,31 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                               VkPipeline&                                               pipeline,
                                               vn::String&                                               why,
                                               ContentPrograms::PipelineFailure&                         failure);
+
+    /**
+     * @brief Resolves the content pipeline for an explicit vertex layout and ABI mode.
+     */
+    bool resolveContentPipelineLayout(const ContentPrograms::ProgramEntry&   program,
+                                      const vn::graphics::ContentRef&       identity,
+                                      const VertexLayoutKey&                layout,
+                                      const vn::graphics::ProgramVariant&   variant,
+                                      bool                                  batch_draw,
+                                      const RenderPassCompatibility&        compatibility,
+                                      vn::graphics::Topology                topology,
+                                      const ResolveContext&                 context,
+                                      VkPipeline&                           pipeline,
+                                      vn::String&                           why,
+                                      ContentPrograms::PipelineFailure&     failure);
+
+    /**
+     * @brief Resolves the material entry for an explicit program variant.
+     */
+    void resolveTexturesForVariant(const vn::sptr<const vn::graphics::MaterialDescription>& material,
+                                   const vn::graphics::ProgramVariant&                       variant,
+                                   FrameHead&                                                head,
+                                   std::uint32_t&                                            material_entry,
+                                   ContentRefusal&                                           refusal,
+                                   const ResolveContext&                                     context);
 
     /**
      * @brief Gets the full-screen pipeline for one recipe, memoized once per head.

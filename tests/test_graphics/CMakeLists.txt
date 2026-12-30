@@ -17,6 +17,7 @@ set(SRC_FILE_LIST
 	ShaderAbiTest.cpp
 	LightBlockTest.cpp
 	DrawBlockTest.cpp
+	DrawBatchTest.cpp
 	MaterialBlockTest.cpp
 	SceneBuildTest.cpp
 	MeshShapeTest.cpp

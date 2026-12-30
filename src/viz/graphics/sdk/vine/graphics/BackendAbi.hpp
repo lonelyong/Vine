@@ -236,8 +236,15 @@
  *      engine's report is in flight on a shared device. LAYOUT MOVED for both classes: `Diagnostics` is one shared
  *      handle, and `RenderDevice` gained a mutex and the snapshot member (the raw `route_` indirection is gone). No
  *      virtual slot moved - a 40u module still holds the old inline route list and must be rebuilt.
+ * 42u - the additive batch draw seam and scene publication redesign: `DrawBatch.hpp` adds the backend-neutral
+ *      `DrawBatchLayoutEntry` / `DrawBatchLayout` / `DrawBatchRecipe` / `DrawBatchRecord` / `DrawBatch` / `DrawBatchList`
+ *      values; `DrawPacket` gains `batches` and `DrawListSource` gains virtual `collectDrawBatches`; `Features::Feature`
+ *      gains `BatchedDraws`; `ShaderAbi.hpp` gains `VineBatchView` and `packBatchView`; `StateResolution.hpp` gains
+ *      `isOpaqueOrderIndependent`, `DrawItem.hpp` gains `applyMaterialSides`, and `Node.hpp` gains the root-scoped
+ *      change-observer subscription. LAYOUT AND VTABLE MOVED: `DrawPacket` grew a shared payload, `DrawListSource`'s
+ *      virtual table grew a slot, and the new values are read by value by a backend, so a 41u module must be rebuilt.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 41u
+#define VN_RENDER_BACKEND_ABI_VERSION 42u
 
 VN_GRAPHICS_NS_BEGIN
 

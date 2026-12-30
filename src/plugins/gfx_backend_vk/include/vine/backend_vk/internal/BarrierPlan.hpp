@@ -275,6 +275,13 @@ BufferState bufferWriteAfterTransfer() noexcept;
 BufferState bufferVertexInputRead() noexcept;
 
 /**
+ * @brief Gets the state a frame batch data buffer is read in: vertex shader storage reads and indirect-command reads.
+ *
+ * @return The batch-buffer read state after the frame-head staging copy.
+ */
+BufferState bufferBatchRead() noexcept;
+
+/**
  * @brief Builds the barrier that moves @p buffer from @p from to @p to.
  *
  * @details

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include <vine/SmallVector.hpp>
@@ -24,6 +25,7 @@
 #include <vine/graphics/graphics_global.hpp>
 
 #include "Frustum.hpp"
+#include "SceneContent.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -34,36 +36,6 @@ namespace detail
 {
 
 class DerivedStreamCache;
-
-/**
- * @brief ONE DRAW a leaf row names, resolved: what the select needs to emit a command, and none of the arithmetic.
- *
- * @details
- * - A row with N primitives carries N of these; a container carries none. Resolving them on the PRODUCING side is
- *   what lets the select run without asking a geometry anything: the fold that used to happen per primitive, per
- *   pass, now happens once per description.
- * - `drawn` is false for a primitive whose visible instance prefix is zero: not a draw this frame, but the row keeps
- *   it (an edit may make it one again without changing the description).
- * - Equality is EXACT and defaulted: a field added here joins the comparison automatically, which is what the
- *   change test needs (see RowRefresh).
- */
-struct ResolvedDraw {
-    std::uint32_t        primitive_index{ 0 };                 ///< Which primitive of the geometry this draw is.
-    MaterialBinding material{};                                 ///< Resolved: primitive, else geometry, else inherited.
-    /// The same material's values as a value (see MaterialBinding::description), taken where the values were read: what
-    /// a command hands a backend, so recording never reads the live material.
-    sptr<const MaterialDescription> material_description{};
-    sptr<ShaderProgram>  program{};                            ///< Resolved the same way.
-    /// The same program's text as a value (see ShaderProgramDescription), taken where the values were read: what a
-    /// command hands a backend, so recording never reads the live program.
-    sptr<const ShaderProgramDescription> program_description{};
-    BufferSlice<float> instance_transforms{};                ///< Null for a non-instanced draw.
-    std::uint32_t      first_instance{ 0 };
-    std::uint32_t      instance_count{ 0 };                  ///< 0 for a plain draw (see DrawItem).
-    bool               drawn{ true };
-
-    bool operator==(const ResolvedDraw& other) const noexcept = default;
-};
 
 /**
  * @brief The facts the FOLD resolves for one row: what the row draws with, and what its children inherit from it.
@@ -91,13 +63,10 @@ struct ResolvedRow {
     std::uint32_t layers{ kDefaultLayer };
     std::int32_t draw_order{ 0 };
     RenderState state{};
-    MaterialBinding material{};
-    /// The resolved material's values (see `material`): from the row that owned it, by pointer copy - a material EDIT
-    /// is a new value at the next publish, never a live re-read in the middle of a frame.
-    sptr<const MaterialDescription> material_description{};
-    sptr<ShaderProgram> program{};
-    /// The resolved program's text as a value (see `program`), copied for the same reason the material's values are.
-    sptr<const ShaderProgramDescription> program_description{};
+    /// The content-table slot of this row's inherited material (0 = engine default / no material).
+    std::uint32_t material_slot{ 0 };
+    /// The content-table slot of this row's inherited program (0 = no program).
+    std::uint32_t program_slot{ 0 };
     /// This subtree's box in this row's OWN frame (the frame `local` consumes): a leaf's own bounds, or the union of
     /// its children's boxes placed by their `local`. For a per-view row it does NOT cover the orientations the
     /// placement may choose - that bound is in the PARENT frame, see world_box.
@@ -116,6 +85,9 @@ struct ResolvedRow {
     /// from this one). Two causes: a per-view placement that can grow without a finite limit (screen scaling with no
     /// finite maximum), and a leaf that states no box at all.
     bool unbounded{ false };
+    /// At least one leaf below this row answers only in WORLD space (a custom Geometry subclass); moving an ancestor
+    /// must re-read that leaf's own bound before the fold converts it.
+    bool contains_world_leaf{ false };
 
     /**
      * @brief Whether @p other is the same answer, field for field.
@@ -147,7 +119,7 @@ struct RowLinks {
     /// 0-based row index of the parent, or `kNoParent` for the table's first row.
     std::uint32_t parent{ kNoParent };
     std::uint32_t end{ 0 };         ///< One past this row's subtree: the index a walk continues at after it.
-    std::uint32_t child_count{ 0 }; ///< How many child rows this row has (an invisible child states none).
+    std::uint32_t child_count{ 0 }; ///< Direct `Group::children()` count (invisible children state no row but still count).
 
     bool operator==(const RowLinks& other) const noexcept = default;
 };
@@ -162,9 +134,9 @@ struct RowLinks {
  *   re-fold re-derives from values alone, `body` is what changes the row's meaning. A new field joins one of them
  *   deliberately, and each group compares as a whole (defaulted equality), so no hand-written field list exists
  *   anywhere in the classification.
- * - THE CONTENT VALUES ARE TAKEN WITH THE NODE (`material_description`, `program_description`, `description`): the
- *   fold copies value pointers, so nothing downstream has to ask a live object for its values on a thread that does
- *   not own it (see `.ai/design/graphics-threading.md`).
+ * - THE CONTENT VALUES ARE TAKEN WITH THE NODE INTO `SceneContent` SLOTS: geometry, material and program descriptions
+ *   are copied once into the bake's immutable content tables, so nothing downstream has to ask a live object for its
+ *   values on a thread that does not own it (see `.ai/design/graphics-threading.md`).
  */
 struct RowOwn {
     /**
@@ -198,32 +170,21 @@ struct RowOwn {
         bool owns_state{ false };
         /// The render state this node contributes; merged into the inherited one when `owns_state`.
         RenderState state{};
-        /// The material this node names, or an empty binding when it names none (its draws inherit).
-        MaterialBinding material{};
-        /// The material's values, taken with it: a material edit is a new value at the next publish, never a live
-        /// re-read in the middle of a frame.
-        sptr<const MaterialDescription> material_description{};
-        /// The program this node names, or null when it names none (its draws inherit).
-        sptr<ShaderProgram> program{};
-        /// The program's text, taken with it for the same reason the material's values are.
-        sptr<const ShaderProgramDescription> program_description{};
+        /// The material this node names as a slot into SceneContent::materials (0 = inherit/none).
+        std::uint32_t material_slot{ 0 };
+        /// The program this node names as a slot into SceneContent::programs (0 = inherit/none).
+        std::uint32_t program_slot{ 0 };
         /// The leaf's own bound as the NODE states it, in the leaf's OWN frame, when it can answer there.
         std::optional<Aabbd> local_box{};
-        /// The leaf's own bound as the NODE states it, in WORLD space, for the leaves that cannot state one in their
-        /// own frame (a Geometry subclass may place itself in ways only it knows - see Node::subtreeBounds).
-        ///
-        /// The fold converts it with the row's own placement, so every box downstream lives in one frame and the cull
-        /// above the row still works. `refreshBoxes` re-reads it and compares, which is why such a row is a content-side
-        /// one: a side that owns no node keeps the value it was told (see SceneBake::nodes).
+        /// The leaf's own bound in world space, for leaves that can only answer in world space.
         std::optional<Aabbd> world_box{};
         /// The node states no box that can be trusted: the fold marks this subtree (and every ancestor) unbounded.
         bool unbounded{ false };
-        sptr<Geometry> geometry{}; ///< The command's payload (a share, never dereferenced here).
-        /// The same geometry's shape as an immutable value (see Geometry::description): what a command hands a backend,
-        /// so describing streams never reads the live object. Shared by every draw of this row, stable per revision.
-        sptr<const GeometryDescription> description{};
-        /// ONE entry per primitive, resolved at read time (see ResolvedDraw): what the select emits, with no arithmetic.
-        std::vector<ResolvedDraw> draws{};
+        /// The leaf's index into SceneContent::geometries, or kNoGeometrySlot for a container/non-geometry leaf.
+        std::uint32_t geometry_slot{ kNoGeometrySlot };
+        /// The range of primitive bindings in SceneContent::draws this leaf owns.
+        std::uint32_t draw_begin{ 0 };
+        std::uint32_t draw_count{ 0 };
 
         bool operator==(const Body& other) const noexcept = default;
     };
@@ -256,7 +217,13 @@ struct Row {
     RowOwn        own{};
     ResolvedRow   resolved{};
     std::uint64_t resolved_serial{ 0 };
+
+    /// Whether every published fact of two rows is equal (the snapshot chunk-sharing test).
+    bool operator==(const Row& other) const noexcept = default;
 };
+
+/// Rows per snapshot chunk. The bake and the snapshot share the constant so dirty-row tracking names the same unit.
+inline constexpr std::size_t kSnapshotRowsPerChunk = 32U;
 
 /**
  * @brief THE ROW TABLE of one scene: every node's own facts in walk order, plus the bookkeeping the incremental edit
@@ -295,6 +262,30 @@ struct SceneBake {
     /// `ScenePublisher::ensureRows`): a fresh table that started over at 1 would hand a row a number a previous
     /// publication already used for a different value, and the share test would serve that different value.
     std::uint64_t next_serial{ 1 };
+
+    /// The immutable-content tables this bake currently references (chunks are shared with published snapshots).
+    SceneContent content{};
+    /// Identity dedup maps for content slots; content-side build/refresh bookkeeping only (a snapshot drops them).
+    std::unordered_map<const void*, std::uint32_t> material_slots{};
+    std::unordered_map<const void*, std::uint32_t> program_slots{};
+
+    /// Chunks touched since the last snapshot publication. A row write marks its fixed-size chunk; `makeSceneSnapshot`
+    /// copies only marked chunks and shares the rest, so an edit costs O(changed chunks) instead of O(rows).
+    std::vector<std::uint32_t> dirty_chunks{};
+    /// One byte per chunk: whether `dirty_chunks` already names it (dedup).
+    std::vector<std::uint8_t> dirty_chunk_flags{};
+
+    /** @brief Marks the fixed-size snapshot chunk containing @p index as changed. */
+    void markRowDirty(std::uint32_t index) noexcept;
+    /** @brief Marks every chunk changed (a fresh build). */
+    void markAllRowsDirty() noexcept;
+    /** @brief Clears the dirty set after a snapshot consumed it. */
+    void clearDirtyRows() noexcept;
+    /** @brief Gets the chunks touched since the last publication. */
+    std::span<const std::uint32_t> dirtyChunks() const noexcept
+    {
+        return dirty_chunks;
+    }
 };
 
 /**
@@ -374,10 +365,12 @@ std::uint32_t refreshBoxes(SceneBake& bake, DerivedStreamCache* cache = nullptr)
  * - A MIRROR has no live objects (see the class note), so it does not refresh: its rows carry the values they were
  *   published with, which is exactly the one-publication lag every content fact has.
  *
- * @param bake The table to refresh; its rows are edited in place.
+ * @param bake              The table to refresh; its rows are edited in place.
+ * @param selection_changed Receives whether a material alpha mode moved, which changes transparent sorting and
+ *                          therefore invalidates selection data; optional.
  * @return How many rows' values changed (0 when nothing moved).
  */
-std::uint32_t refreshValues(SceneBake& bake);
+std::uint32_t refreshValues(SceneBake& bake, bool* selection_changed = nullptr);
 
 /**
  * @brief What re-reading one row's own facts found, and therefore what the table needs.
@@ -409,7 +402,7 @@ enum class RowRefresh
  * @param cache Optional scene-owned derived cache consulted for Geometry leaf bounds; null keeps per-leaf calls.
  * @return What the caller has to do (see RowRefresh).
  */
-RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache = nullptr);
+RowRefresh refreshRow(SceneBake& bake, std::uint32_t index, DerivedStreamCache* cache = nullptr, bool* content_changed = nullptr);
 
 /**
  * @brief ONE command's place in the order a frame draws it: THE total order `sortCollected` sorts by.
@@ -487,6 +480,26 @@ struct SortKey {
 SortKey makeSortKey(const DrawItem& command, std::uint32_t layers, const Aabbd& box, const Mat4d& view, std::uint64_t tie);
 
 /**
+ * @brief Builds the sort key from the resolved facts directly (the batch path has no DrawItem to read).
+ *
+ * @param transparent Whether the draw belongs in the transparent queue.
+ * @param draw_order  The row's resolved draw order.
+ * @param layers      The row's resolved layer mask.
+ * @param box         The row's world box (or the fallback origin when invalid).
+ * @param model       The draw placement.
+ * @param view        The world-to-view matrix.
+ * @param tie         The row-and-primitive tie.
+ * @return The key.
+ */
+SortKey makeSortKeyFor(bool          transparent,
+                       std::int32_t  draw_order,
+                       std::uint32_t layers,
+                       const Aabbd&  box,
+                       const Mat4d&  model,
+                       const Mat4d&  view,
+                       std::uint64_t tie);
+
+/**
  * @brief Reorders @p commands into the order a frame draws them in, in place.
  *
  * @details
@@ -521,26 +534,57 @@ struct Selection {
 };
 
 /**
- * @brief Selects one view's commands from a walk-ordered row range, through an accessor.
+ * @brief ONE selected draw of one view: the row/content facts the command builders read.
  *
  * @details
- * - THE WHOLE VIEW HALF IN ONE CALL: layer prune, frustum cull, per-view placement, command construction and the
- *   total order. A caller asks a view one question and receives the list a frame draws.
- * - The accessor is what lets the one algorithm run over a flat `SceneBake` and over the chunked `SceneSnapshot`
- *   without materialising either into the other's layout; `row_at(index)` must be stable for the duration of the
- *   call.
- * - A pruned subtree is skipped by jumping to its `RowLinks::end`, so the walk visits only the rows a view can draw.
+ * - THE SHARED WALK'S ANSWER (`G1`): `selectRows` turns it into a `DrawItem`, and the batch selector turns it into a
+ *   `DrawBatchRecord` plus recipe facts, so layer pruning, frustum culling and per-view placement have one owner.
+ * - Every reference points into the snapshot/table passed to the walk and is valid for the callback only.
+ */
+struct SelectedDrawInfo {
+    const Row&          row;
+    std::uint32_t       row_index;
+    std::uint32_t       draw_ordinal;
+    const DrawBinding&  draw;
+    const GeometrySlot& geometry;
+    const MaterialSlot& material;
+    const ProgramSlot&  program;
+    const Mat4d&        world;
+    const Aabbd&        sort_box;
+    std::uint32_t       material_slot;
+    std::uint32_t       program_slot;
+    float               opacity;
+    bool                view_resolved;
+
+    /** @brief Whether this draw reads an instance stream (the batch path leaves instanced draws to the legacy path). */
+    bool isInstanced() const noexcept
+    {
+        return draw.instance_transforms.values != nullptr && draw.instance_count != 0U;
+    }
+};
+
+/**
+ * @brief Walks one view's visible draws and hands each to @p emit (the ONE selection walk).
  *
  * @tparam RowAt Callable `const Row&(std::uint32_t)`.
+ * @tparam Emit  Callable `void(const SelectedDrawInfo&)`.
  *
- * @param row_count Number of rows to walk.
- * @param row_at    Accessor answering one row.
- * @param frustum   The view's frustum.
- * @param view      The view being drawn (its layer mask is the content selection).
- * @return The commands, in draw order, and whether the viewport took part (see Selection).
+ * @param row_count      Number of rows to walk.
+ * @param row_at         Accessor answering one row.
+ * @param content        Immutable content tables the rows reference.
+ * @param frustum        The view's frustum.
+ * @param view           The view being drawn.
+ * @param viewport_used  Receives whether a reached placement declares `ViewAndViewport`.
+ * @param emit           Receives every draw a legacy select would emit, in walk order (not draw order).
  */
-template <class RowAt>
-Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frustum, const View& view)
+template <class RowAt, class Emit>
+void forEachSelectedDraw(std::uint32_t      row_count,
+                         RowAt              row_at,
+                         const SceneContent& content,
+                         const Frustum&     frustum,
+                         const View&        view,
+                         bool&              viewport_used,
+                         Emit&&             emit)
 {
     // The rows are in walk order, so the rows currently being resolved form the ancestor chain, deepest last. A row
     // whose placement was resolved for THIS view hands its world down; every other row is already placed by the fold.
@@ -553,11 +597,6 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
     // ordinary assembly, and the vector in the repo only grows past it for a pathological hierarchy - which is why this
     // is a SmallVector and not a std::vector: a collection happens per view per frame, and it must not allocate.
     vn::SmallVector<OpenRow, 32U> open;
-
-    Selection            selection;
-    std::vector<SortKey> keys;
-    selection.commands.reserve(row_count);
-    keys.reserve(row_count);
 
     for (std::uint32_t index = 0; index < row_count;) {
         while (!open.empty() && open.back().end <= index) {
@@ -577,7 +616,7 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
             // billboards at their authored scale, silently. The declaration is the widest answer, which is what a cache
             // key has to cover.
             if (row.own.fold.placement->declaredDependence() == ViewDependence::ViewAndViewport) {
-                selection.viewport_used = true;
+                viewport_used = true;
             }
             const ViewDependence dependence = localToWorldForView(*row.own.fold.placement, parent_world, view, world);
             if (dependence == ViewDependence::None) {
@@ -610,51 +649,97 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
         if (resolved) {
             open.push_back(OpenRow{ row.links.end, true, world });
         }
-        if (!row.own.body.draws.empty()) {
+        if (row.own.body.draw_count != 0U) {
             const float effective = std::clamp(row.resolved.opacity, 0.0f, 1.0f);
             // The box the key's representative point is taken from: the one this view resolved for a per-view row,
             // otherwise the box the fold published.
             const Aabbd sort_box = resolved ? row.resolved.local_box.transformed(world) : row.resolved.world_box;
-            for (const ResolvedDraw& draw : row.own.body.draws) {
+            const GeometrySlot& geometry = content.geometries.at(row.own.body.geometry_slot);
+            for (std::uint32_t ordinal = 0; ordinal < row.own.body.draw_count; ++ordinal) {
+                const DrawBinding& draw = content.draws.at(row.own.body.draw_begin + ordinal);
                 if (!draw.drawn) {
                     continue;
                 }
-                const MaterialBinding material = !draw.material.empty() ? draw.material : row.resolved.material;
-                const sptr<const MaterialDescription> material_description =
-                    draw.material_description != nullptr ? draw.material_description : row.resolved.material_description;
-                const sptr<ShaderProgram> program = draw.program != nullptr ? draw.program : row.resolved.program;
-                const sptr<const ShaderProgramDescription> program_description =
-                    draw.program_description != nullptr ? draw.program_description : row.resolved.program_description;
-                // THE SNAPSHOT IS THE ONLY SOURCE: the convenience constructor would call
-                // Geometry::description() / MaterialBinding::description() on the live objects, minting a value from a
-                // thread that owns no content (and a value this command does not keep). Every field below comes
-                // from the row or the publication, so the select stays a pure read.
-                DrawItem& cmd            = selection.commands.emplace_back();
-                cmd.geometry             = row.own.body.geometry;
-                cmd.description          = row.own.body.description;
-                cmd.primitive_index      = draw.primitive_index;
-                cmd.material             = material;
-                cmd.model_matrix         = world;
-                cmd.node                 = row.identity;
-                cmd.material_description = material_description;
-                cmd.opacity              = effective;
-                cmd.draw_order           = row.resolved.draw_order;
-                cmd.authored_state       = row.resolved.state;
-                cmd.applyMaterialSides();
-                cmd.program              = program;
-                cmd.program_description  = program_description;
-                cmd.instance_transforms  = draw.instance_transforms;
-                cmd.first_instance       = draw.first_instance;
-                cmd.instance_count       = draw.instance_count;
-                keys.push_back(makeSortKey(selection.commands.back(),
-                                           row.resolved.layers,
-                                           sort_box,
-                                           view.camera.view,
-                                           (static_cast<std::uint64_t>(index) << 32U) | draw.primitive_index));
+                const std::uint32_t material_slot = draw.material_slot != 0U ? draw.material_slot : row.resolved.material_slot;
+                const std::uint32_t program_slot  = draw.program_slot != 0U ? draw.program_slot : row.resolved.program_slot;
+                const MaterialSlot& material      = content.materials.at(material_slot);
+                const ProgramSlot&  program       = content.programs.at(program_slot);
+                emit(SelectedDrawInfo{ row,
+                                       index,
+                                       ordinal,
+                                       draw,
+                                       geometry,
+                                       material,
+                                       program,
+                                       world,
+                                       sort_box,
+                                       material_slot,
+                                       program_slot,
+                                       effective,
+                                       resolved });
             }
         }
         ++index;
     }
+}
+
+/**
+ * @brief Selects one view's commands from a walk-ordered row range, through an accessor.
+ *
+ * @details
+ * - THE WHOLE VIEW HALF IN ONE CALL: layer prune, frustum cull, per-view placement, command construction and the
+ *   total order. A caller asks a view one question and receives the list a frame draws.
+ * - The accessor is what lets the one algorithm run over a flat `SceneBake` and over the chunked `SceneSnapshot`
+ *   without materialising either into the other's layout; `row_at(index)` must be stable for the duration of the
+ *   call.
+ * - A pruned subtree is skipped by jumping to its `RowLinks::end`, so the walk visits only the rows a view can draw.
+ *
+ * @tparam RowAt Callable `const Row&(std::uint32_t)`.
+ *
+ * @param row_count Number of rows to walk.
+ * @param row_at    Accessor answering one row.
+ * @param content   Immutable content tables the rows reference.
+ * @param frustum   The view's frustum.
+ * @param view      The view being drawn (its layer mask is the content selection).
+ * @return The commands, in draw order, and whether the viewport took part (see Selection).
+ */
+template <class RowAt>
+Selection selectRows(std::uint32_t row_count, RowAt row_at, const SceneContent& content, const Frustum& frustum, const View& view)
+{
+    Selection            selection;
+    std::vector<SortKey> keys;
+    selection.commands.reserve(row_count);
+    keys.reserve(row_count);
+
+    forEachSelectedDraw(row_count, row_at, content, frustum, view, selection.viewport_used,
+                        [&selection, &keys, &view](const SelectedDrawInfo& selected) {
+                            const Row& row = selected.row;
+                            // THE SNAPSHOT IS THE ONLY SOURCE: every field below comes from the row or the snapshot's
+                            // immutable content tables, so the select stays a pure read and no live object is touched.
+                            DrawItem& cmd            = selection.commands.emplace_back();
+                            cmd.geometry             = selected.geometry.geometry;
+                            cmd.description          = selected.geometry.description;
+                            cmd.primitive_index      = selected.draw.primitive_index;
+                            cmd.material             = selected.material.binding;
+                            cmd.material_description = selected.material.description;
+                            cmd.model_matrix         = selected.world;
+                            cmd.node                 = row.identity;
+                            cmd.opacity              = selected.opacity;
+                            cmd.draw_order           = row.resolved.draw_order;
+                            cmd.authored_state       = row.resolved.state;
+                            cmd.program              = selected.program.program;
+                            cmd.program_description  = selected.program.description;
+                            cmd.instance_transforms  = selected.draw.instance_transforms;
+                            cmd.first_instance       = selected.draw.first_instance;
+                            cmd.instance_count       = selected.draw.instance_count;
+                            cmd.applyMaterialSides();
+                            keys.push_back(makeSortKey(selection.commands.back(),
+                                                       row.resolved.layers,
+                                                       selected.sort_box,
+                                                       view.camera.view,
+                                                       (static_cast<std::uint64_t>(selected.row_index) << 32U) |
+                                                         selected.draw.primitive_index));
+                        });
 
     // THE DRAW ORDER: the walk order is not the draw order. One reordering, here, so the result is a property of the
     // commands rather than of the walk that collected them (see SortKey and sortCollected).

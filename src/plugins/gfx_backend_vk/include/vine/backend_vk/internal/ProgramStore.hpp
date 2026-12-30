@@ -42,6 +42,8 @@ struct ProgramEntry {
     std::vector<std::uint32_t> vertex_locations;
     /// Whether @c vertex_locations is the module's own answer; false keeps every geometry channel declared.
     bool vertex_locations_known{ false };
+    /// Whether the compiled VERTEX stage declares the batch draw-record storage buffer (set 1 binding 0).
+    bool batch_abi{ false };
     bool failed{ false };
     /// The first failure's sentence; non-empty exactly when @c failed is true.
     vn::String failure{};
@@ -113,7 +115,8 @@ class ProgramStore final {
      */
     [[nodiscard]] ProgramEntry* ensureProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                               const vn::graphics::ProgramVariant&                           variant,
-                                              vn::String&                                                   why);
+                                              vn::String&                                                   why,
+                                              bool                                                          batch_draw = false);
 
     /**
      * @brief Ends every program revision whose last non-cache holder went.
@@ -154,10 +157,11 @@ class ProgramStore final {
     struct ProgramKey {
         vn::graphics::ContentRef program{};
         std::uint32_t            variant{ 0 };
+        bool                     batch_draw{ false };
 
         bool operator==(const ProgramKey& other) const noexcept
         {
-            return program == other.program && variant == other.variant;
+            return program == other.program && variant == other.variant && batch_draw == other.batch_draw;
         }
     };
 
@@ -165,7 +169,8 @@ class ProgramStore final {
     struct ProgramKeyHash {
         std::size_t operator()(const ProgramKey& key) const noexcept
         {
-            return std::hash<vn::graphics::ContentRef>{}(key.program) ^ (static_cast<std::size_t>(key.variant) << 4U);
+            return std::hash<vn::graphics::ContentRef>{}(key.program) ^ (static_cast<std::size_t>(key.variant) << 4U) ^
+                   (key.batch_draw ? static_cast<std::size_t>(0x9e3779b9U) : 0U);
         }
     };
 
@@ -175,7 +180,7 @@ class ProgramStore final {
     VolkDeviceTable        empty_table_{};
     VkDevice               device_{ VK_NULL_HANDLE };
 
-    std::unordered_map<vn::graphics::ContentRef, std::vector<std::uint32_t>> program_variants_{};
+    std::unordered_map<vn::graphics::ContentRef, std::vector<ProgramKey>> program_variants_{};
     std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash>             programs_{};
     std::vector<vn::graphics::ContentRef>                                    ended_programs_{};
     std::uint64_t                                                            program_builds_{ 0 };

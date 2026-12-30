@@ -1,13 +1,19 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include <vine/graphics/View.hpp>
+#include <vine/graphics/CameraSnapshot.hpp>
+#include <vine/graphics/DrawBatch.hpp>
 #include <vine/graphics/DrawListSource.hpp>
 #include <vine/graphics/DrawItem.hpp>
+#include <vine/graphics/Viewport.hpp>
 
+#include "DrawBatchSelection.hpp"
 #include "DrawListMemo.hpp"
 #include "SceneSnapshot.hpp"
 
@@ -45,10 +51,12 @@ class SnapshotSource final : public vn::graphics::DrawListSource
      * @pre @p snapshot is the immutable publication this source answers for (never empty; the empty picture is a
      *      snapshot with zero rows, not a null value).
      *
-     * @param snapshot The immutable publication.
+     * @param snapshot    The immutable publication.
+     * @param batch_cache Optional per-scene selection-payload cache shared across value-only publications.
      */
-    explicit SnapshotSource(SceneSnapshotPtr snapshot) noexcept
+    explicit SnapshotSource(SceneSnapshotPtr snapshot, std::shared_ptr<BatchSelectionCache> batch_cache = {}) noexcept
       : snapshot_(std::move(snapshot))
+      , batch_cache_(std::move(batch_cache))
     {}
 
     SnapshotSource(const SnapshotSource&)            = delete;
@@ -71,6 +79,12 @@ class SnapshotSource final : public vn::graphics::DrawListSource
     /** @brief Gets how many lists this source has collected. */
     std::uint64_t memoStores() const noexcept;
 
+    /** @brief Gets how many batch selections this source has answered from its memo. */
+    std::uint64_t batchMemoHits() const noexcept;
+
+    /** @brief Gets how many batch selections this source has built. */
+    std::uint64_t batchMemoStores() const noexcept;
+
   public:
     /**
      * @brief Collects the commands @p view draws from the current snapshot (see DrawListSource).
@@ -81,9 +95,39 @@ class SnapshotSource final : public vn::graphics::DrawListSource
     std::shared_ptr<const std::vector<vn::graphics::DrawItem>> collectDrawItems(
         const vn::graphics::View& view) const override;
 
+    /**
+     * @brief Collects the batch selection @p view draws from the current snapshot.
+     *
+     * @details
+     * - Memoised by `(camera value, viewport when sensitive, layer mask, selection_revision)`: a value-only publication
+     *   keeps the selection revision, while a view or structure change misses and re-selects. A null answer (an
+     *   instanced view in this version) is remembered too so repeated passes fall back to the legacy path without
+     *   re-walking.
+     *
+     * @param view The view to collect for.
+     * @return The batch list, or null when the view needs legacy commands.
+     */
+    std::shared_ptr<const vn::graphics::DrawBatchList> collectDrawBatches(
+        const vn::graphics::View& view) const override;
+
+  private:
+    struct BatchMemoEntry {
+        vn::graphics::CameraSnapshot            camera{};
+        vn::graphics::Viewport                  viewport{};
+        std::uint64_t                           revision{ 0 };
+        std::uint32_t                           layer_mask{ 0 };
+        bool                                    viewport_sensitive{ false };
+        std::shared_ptr<const vn::graphics::DrawBatchList> batches{};
+        std::uint64_t                           last_used_frame{ 0 };
+    };
+
   private:
     SceneSnapshotPtr snapshot_{};
+    std::shared_ptr<detail::BatchSelectionCache> batch_cache_{};
     mutable DrawListMemo memo_;
+    mutable std::vector<BatchMemoEntry> batch_memo_;
+    mutable std::atomic<std::uint64_t> batch_hits_{ 0 };
+    mutable std::atomic<std::uint64_t> batch_stores_{ 0 };
     std::uint64_t        frame_{ 0 };
 };
 

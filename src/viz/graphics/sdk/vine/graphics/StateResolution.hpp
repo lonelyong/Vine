@@ -144,4 +144,27 @@ VN_GRAPHICS_API ResolvedCommandState resolveRenderState(const RenderState& autho
  */
 VN_GRAPHICS_API ResolvedRenderState applyStateDefaults(const RenderState& state, bool transparent = false);
 
+/**
+ * @brief Whether an opaque draw's resolved state makes its order independent of other opaque depth-tested draws.
+ *
+ * @details
+ * - THE ONE ORDER PREDICATE the batch derivation reads: a draw may be grouped by recipe within its
+ *   `(draw_order, layer, opaque)` segment only when it is opaque, writes depth with the test enabled, uses the strict
+ *   closer comparison, and has blending disabled. Under that state the depth buffer chooses the winner regardless of
+ *   command order (equal-depth ties are already the document's ambiguous class - see `Node::setDrawOrder`).
+ * - It resolves the state through @ref resolveRenderState first, so pass overrides and defaults enter exactly as they
+ *   do for the recorder. A pass that disables depth must not use pre-grouped batch order; the expansion falls back to
+ *   legacy commands for it.
+ *
+ * @param authored       The state the content authored.
+ * @param pass           The pass' state overrides/policy.
+ * @param data_topology  The primitive's topology (or the pass' override, as resolved).
+ * @param transparent    Whether the draw is in the transparent queue.
+ * @return true when the resolved state is opaque, unblended, depth-tested, depth-writing and strict.
+ */
+VN_GRAPHICS_API bool isOpaqueOrderIndependent(const RenderState& authored,
+                                              const PassRenderState& pass,
+                                              Topology data_topology,
+                                              bool transparent);
+
 VN_GRAPHICS_NS_END

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -257,6 +258,31 @@ std::uint64_t ContentDraw::materialPacks() const noexcept
 std::uint64_t ContentDraw::contentSetReuses() const noexcept
 {
     return content_set_reuses_;
+}
+
+std::uint64_t ContentDraw::batchCount() const noexcept
+{
+    return batch_count_;
+}
+
+std::uint64_t ContentDraw::batchRuns() const noexcept
+{
+    return batch_runs_;
+}
+
+std::uint64_t ContentDraw::indirectDraws() const noexcept
+{
+    return indirect_draws_;
+}
+
+std::uint64_t ContentDraw::batchRecords() const noexcept
+{
+    return batch_records_;
+}
+
+std::uint64_t ContentDraw::fallbackDraws() const noexcept
+{
+    return fallback_draws_;
 }
 
 void ContentDraw::bindPipeline(const VolkDeviceTable& table, const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
@@ -517,10 +543,20 @@ void ContentDraw::record(const DrawScope&                         scope,
     if (lights != nullptr) {
         *lights = LightCounts{};
     }
-
     if (!caches_.ready() || !scratch_.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE || draw.commands == nullptr) {
         return;
     }
+    recordContentCommands(scope, draw, *draw.commands, plans, out, lights, false);
+}
+
+void ContentDraw::recordContentCommands(const DrawScope&                           scope,
+                                         const vn::graphics::DrawPacket&            draw,
+                                         const std::span<const vn::graphics::DrawItem> command_items,
+                                         const std::span<const FrameHead::DrawPlan> plans,
+                                         ContentRefusal&                            out,
+                                         LightCounts* const                         lights,
+                                         const bool                                 count_fallback)
+{
     // NO CAMERA MEANS NO DRAW (see DrawPacket::camera): the pass issues nothing, and that is not a failure.
     if (!draw.view.camera.present) {
         return;
@@ -533,7 +569,7 @@ void ContentDraw::record(const DrawScope&                         scope,
     }
     // ONE PLAN PER COMMAND IS THE FRAME HEAD'S CONTRACT (see FrameHead::DrawPlan): a caller that resolved only
     // some of them would record a draw nobody resolved, so this call refuses rather than guessing.
-    if (plans.size() < draw.commands->size()) {
+    if (plans.size() < command_items.size()) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::PlanMissing),
                    vn::String(u8"vk: the frame head did not resolve every command of this draw packet"));
@@ -541,7 +577,7 @@ void ContentDraw::record(const DrawScope&                         scope,
     }
     // THE 1x1 WHITE STAND-IN was made at the frame head (see ContentPlanner::resolveTextures), outside the render
     // pass - the only place its copy is legal. A frame without one binds nothing, so it records nothing.
-    if (draw.commands->empty()) {
+    if (command_items.empty()) {
         return; // nothing named, nothing drawn (not a refusal: the call is simply empty)
     }
     if (scope.head->stand_in_view == VK_NULL_HANDLE) {
@@ -552,25 +588,7 @@ void ContentDraw::record(const DrawScope&                         scope,
     }
 
     // THE PASS' RECTANGLE comes with the scope (see DrawScope::forPass): it is a pass fact, resolved once.
-    const FrameHead& head = *scope.head;
-    const CallSetup  setup = setupCall(scope, draw);
-    const VkCommandBuffer commands = setup.commands;
-    const VolkDeviceTable& table = caches_.table();
-    const VkPipelineLayout content_layout = caches_.contentPipelineLayout();
-
-    const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
-        out.refuse(kind, code, std::move(text));
-    };
-
-    // THE PACKET FACTS ARE RESOLVED ONCE FOR EVERY COMMAND IT RECORDS (see setupCall): the lights and the shadow
-    // belong to the draw packet, not to one command, so a per-command pack would invert the camera and scan the
-    // lights again for each command of the same packet. The layout is the table's SAMPLED ROW, taken once: every slot
-    // of every draw is in the same usage (see BarrierPlan).
-    const VkImageLayout sampled_layout = setup.sampled_layout;
-    const VkImageView   shadow_view    = setup.shadow_view;
-    const VkSampler     shadow_sampler = setup.shadow_sampler;
-    // THE CAMERA IS THE PACKET'S TOO: folding its projection is one matrix product for the whole packet, not one per
-    // command (see pushConstantsOf and foldToDeviceClip).
+    const CallSetup setup = setupCall(scope, draw);
     const vn::math::Mat4d folded_projection = foldToDeviceClip(draw.view.camera.projection);
     // THE PACKET'S CONSTANTS ARE WRITTEN ONCE (see FrameScratch): the light and shadow blocks belong to the packet,
     // not to one of its commands, so every draw slice shares this packet slice through its dynamic offsets.
@@ -582,9 +600,35 @@ void ContentDraw::record(const DrawScope&                         scope,
         return;
     }
     writePacketSlice(packet_slice, setup.lights_block, setup.shadow_block);
+    recordContentCommandsUsing(scope, draw, command_items, plans, out, lights, count_fallback, setup, packet_slice, folded_projection);
+}
 
-    for (std::size_t command_index = 0; command_index < draw.commands->size(); ++command_index) {
-        const vn::graphics::DrawItem& command = (*draw.commands)[command_index];
+void ContentDraw::recordContentCommandsUsing(const DrawScope&                           scope,
+                                             const vn::graphics::DrawPacket&            draw,
+                                             const std::span<const vn::graphics::DrawItem> command_items,
+                                             const std::span<const FrameHead::DrawPlan> plans,
+                                             ContentRefusal&                            out,
+                                             LightCounts* const                         lights,
+                                             const bool                                 count_fallback,
+                                             const CallSetup&                           setup,
+                                             const VkDeviceSize                         packet_slice,
+                                             const vn::math::Mat4d&                     folded_projection)
+{
+    const FrameHead&       head          = *scope.head;
+    const VkCommandBuffer  commands      = setup.commands;
+    const VolkDeviceTable& table         = caches_.table();
+    const VkPipelineLayout content_layout = caches_.contentPipelineLayout();
+    const VkImageLayout    sampled_layout = setup.sampled_layout;
+    const VkImageView      shadow_view    = setup.shadow_view;
+    const VkSampler        shadow_sampler = setup.shadow_sampler;
+
+    const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
+        out.refuse(kind, code, std::move(text));
+    };
+
+
+    for (std::size_t command_index = 0; command_index < command_items.size(); ++command_index) {
+        const vn::graphics::DrawItem& command = command_items[command_index];
         const FrameHead::DrawPlan&         plan    = plans[command_index];
         // A COMMAND THE HEAD COULD NOT RESOLVE IS SKIPPED, AND THE HEAD ALREADY SAID WHY (see planCommand): the
         // draw packet's refusal carries that reason, and a later command still records.
@@ -763,11 +807,17 @@ void ContentDraw::record(const DrawScope&                         scope,
             if (lights != nullptr) {
                 *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
             }
+            if (count_fallback) {
+                ++fallback_draws_;
+            }
             table.vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
         }
         else if (plan.vertex_count > 0U) {
             if (lights != nullptr) {
                 *lights = setup.packed_lights;
+            }
+            if (count_fallback) {
+                ++fallback_draws_;
             }
             table.vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);
         }
@@ -775,6 +825,295 @@ void ContentDraw::record(const DrawScope&                         scope,
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::NothingToDraw),
                    vn::String(u8"vk: a draw named neither an index stream nor vertices"));
+        }
+    }
+}
+
+void ContentDraw::recordBatchPacket(const DrawScope&                              scope,
+                                    const vn::graphics::DrawPacket&               draw,
+                                    std::span<const FrameHead::BatchPlan>         batch_plans,
+                                    std::span<const FrameHead::BatchRun>          runs,
+                                    std::span<const vn::graphics::DrawItem>       fallback_commands,
+                                    std::span<const FrameHead::DrawPlan>          fallback_plans,
+                                    VkBuffer                                      batch_buffer,
+                                    VkDescriptorSet                               batch_set,
+                                    ContentRefusal* const                         refusal,
+                                    LightCounts* const                            lights)
+{
+    ContentRefusal  local;
+    ContentRefusal& out = refusal != nullptr ? *refusal : local;
+    out.clear();
+    if (lights != nullptr) {
+        *lights = LightCounts{};
+    }
+    if (!caches_.ready() || !scratch_.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE) {
+        return;
+    }
+    if (!draw.view.camera.present) {
+        return;
+    }
+    if (draw.kind != vn::graphics::DrawKind::Scene) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::WrongPath),
+                   vn::String(u8"vk: a full-screen draw reached the batch content path"));
+        return;
+    }
+
+    bool has_work = false;
+    for (const FrameHead::BatchPlan& plan : batch_plans) {
+        if (plan.fallback_count != 0U || plan.run_count != 0U) {
+            has_work = true;
+            break;
+        }
+    }
+    if (!has_work) {
+        return;
+    }
+    if (scope.head->stand_in_view == VK_NULL_HANDLE) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::StandInMissing),
+                   vn::String(u8"vk: the 1x1 stand-in every absent texture slot binds could not be made"));
+        return;
+    }
+    if (fallback_plans.size() < fallback_commands.size()) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::PlanMissing),
+                   vn::String(u8"vk: the frame head did not resolve every command of this draw packet"));
+        return;
+    }
+
+    const CallSetup       setup             = setupCall(scope, draw);
+    const vn::math::Mat4d folded_projection = foldToDeviceClip(draw.view.camera.projection);
+    VkDeviceSize          packet_slice      = 0;
+    if (!scratch_.reservePacketSlice(packet_slice)) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::UniformRingFull),
+                   vn::String(u8"vk: the frame's uniform ring is full; this batch packet was skipped"));
+        return;
+    }
+    writePacketSlice(packet_slice, setup.lights_block, setup.shadow_block);
+
+    bool pushed_view = false;
+    for (const FrameHead::BatchPlan& plan : batch_plans) {
+        if (plan.fallback_count != 0U) {
+            const std::size_t begin = plan.fallback_begin;
+            const std::size_t count = plan.fallback_count;
+            if (begin > fallback_commands.size() || count > fallback_commands.size() - begin ||
+                begin > fallback_plans.size() || count > fallback_plans.size() - begin) {
+                out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::PlanMissing),
+                           vn::String(u8"vk: a batch fallback plan range is out of bounds"));
+                continue;
+            }
+            recordContentCommandsUsing(scope,
+                                       draw,
+                                       fallback_commands.subspan(begin, count),
+                                       fallback_plans.subspan(begin, count),
+                                       out,
+                                       lights,
+                                       true,
+                                       setup,
+                                       packet_slice,
+                                       folded_projection);
+            // A legacy command pushes the 128-byte legacy range over the batch view; the next batch run must push
+            // VineBatchView again before binding its batch pipeline.
+            pushed_view = false;
+        }
+        if (plan.run_count != 0U) {
+            const std::size_t begin = plan.run_begin;
+            const std::size_t count = plan.run_count;
+            if (begin > runs.size() || count > runs.size() - begin) {
+                out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::PlanMissing),
+                           vn::String(u8"vk: a batch run range is out of bounds"));
+                continue;
+            }
+            if (batch_buffer == VK_NULL_HANDLE || batch_set == VK_NULL_HANDLE) {
+                out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
+                           vn::String(u8"vk: the frame's batch record buffer is unavailable"));
+                continue;
+            }
+            recordBatchRunsUsing(scope,
+                                 draw,
+                                 batch_plans,
+                                 runs.subspan(begin, count),
+                                 batch_buffer,
+                                 batch_set,
+                                 out,
+                                 lights,
+                                 setup,
+                                 packet_slice,
+                                 folded_projection,
+                                 pushed_view);
+        }
+    }
+}
+
+void ContentDraw::recordBatchRunsUsing(const DrawScope&                       scope,
+                                       const vn::graphics::DrawPacket&        draw,
+                                       std::span<const FrameHead::BatchPlan>  batch_plans,
+                                       std::span<const FrameHead::BatchRun>   runs,
+                                       const VkBuffer                         batch_buffer,
+                                       const VkDescriptorSet                  batch_set,
+                                       ContentRefusal&                        out,
+                                       LightCounts* const                     lights,
+                                       const CallSetup&                       setup,
+                                       const VkDeviceSize                     packet_slice,
+                                       const vn::math::Mat4d&                 folded_projection,
+                                       bool&                                  pushed_view)
+{
+    if (runs.empty() || batch_buffer == VK_NULL_HANDLE || batch_set == VK_NULL_HANDLE) {
+        return;
+    }
+
+    const FrameHead&       head                   = *scope.head;
+    const VkCommandBuffer  commands               = setup.commands;
+    const VolkDeviceTable& table                  = caches_.table();
+    const VkPipelineLayout batch_layout_constants = caches_.batchContentPipelineLayout();
+    const VkImageLayout    sampled_layout         = setup.sampled_layout;
+    const VkImageView      shadow_view            = setup.shadow_view;
+    const VkSampler        shadow_sampler         = setup.shadow_sampler;
+    const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
+        out.refuse(kind, code, std::move(text));
+    };
+
+    vn::graphics::VineBatchView view_push{};
+    vn::graphics::packBatchView(folded_projection, draw.view.camera.view, view_push);
+    std::uint32_t last_counted_batch = std::numeric_limits<std::uint32_t>::max();
+
+    for (const FrameHead::BatchRun& run : runs) {
+        if (run.record_count == 0U || run.batch_plan >= batch_plans.size() || run.geometry_plan == FrameHead::kNoGeometryPlan) {
+            continue;
+        }
+        const FrameHead::BatchPlan& plan = batch_plans[run.batch_plan];
+        if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE || plan.material_entry == FrameHead::kNoMaterial) {
+            continue;
+        }
+        const FrameHead::Material& material_plan = head.materials()[plan.material_entry];
+        if (plan.variant.cube_texcoord && !material_plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
+            out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::StandInMissing),
+                       vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
+            continue;
+        }
+        MaterialState& material_state = material_states_[plan.material_entry];
+        if (!material_state.slice_reserved) {
+            VkDeviceSize material_slice = 0;
+            if (!scratch_.reserveMaterialSlice(material_slice)) {
+                refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::UniformRingFull),
+                       vn::String(u8"vk: the frame's uniform ring is full; this batch draw was skipped"));
+                continue;
+            }
+            vn::graphics::VineMaterialBlock material_block{};
+            if (material_plan.description != nullptr) {
+                vn::graphics::packMaterialBlock(material_plan.description->values(), material_plan.texture_flags, material_block);
+            }
+            writeMaterialSlice(material_slice, material_block);
+            material_state.slice          = material_slice;
+            material_state.slice_reserved = true;
+            ++material_packs_;
+        }
+        const VkDeviceSize material_slice = material_state.slice;
+
+        VkDescriptorSet content_set = VK_NULL_HANDLE;
+        if (material_state.set_attempted && material_state.set_shadow_view == shadow_view &&
+            material_state.set_shadow_sampler == shadow_sampler && material_state.set_shadow_view_token == setup.shadow_view_token &&
+            material_state.set_shadow_sampler_token == setup.shadow_sampler_token) {
+            content_set = material_state.content_set;
+            if (content_set != VK_NULL_HANDLE) {
+                ++content_set_reuses_;
+            }
+        }
+        else {
+            std::array<SampledBinding, kTextureSlots> slots{};
+            for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
+                const FrameHead::SlotBinding& binding = material_plan.slots[slot_index];
+                slots[slot_index].view          = binding.view;
+                slots[slot_index].view_token    = binding.view_token;
+                slots[slot_index].sampler       = binding.sampler;
+                slots[slot_index].sampler_token = binding.sampler_token;
+                slots[slot_index].layout        = sampled_layout;
+            }
+            content_set = scratch_.contentSetFor(slots, shadow_view, setup.shadow_view_token, shadow_sampler, setup.shadow_sampler_token);
+            material_state.content_set              = content_set;
+            material_state.set_shadow_view          = shadow_view;
+            material_state.set_shadow_sampler       = shadow_sampler;
+            material_state.set_shadow_view_token    = setup.shadow_view_token;
+            material_state.set_shadow_sampler_token = setup.shadow_sampler_token;
+            material_state.set_attempted            = true;
+        }
+        if (content_set == VK_NULL_HANDLE) {
+            refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
+                   vn::String(u8"vk: the descriptor cache could not hand out a set"));
+            continue;
+        }
+
+        bindPipeline(table, commands, plan.pipeline);
+        const DynamicState dynamic = resolveDynamicState(plan.resolved);
+        recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, run.reverses_winding);
+
+        const VkDescriptorSet sets[2]{ content_set, batch_set };
+        const std::uint32_t offsets[3]{ static_cast<std::uint32_t>(material_slice),
+                                        static_cast<std::uint32_t>(packet_slice),
+                                        static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()) };
+        table.vkCmdBindDescriptorSets(commands,
+                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                      batch_layout_constants,
+                                      0U,
+                                      2U,
+                                      sets,
+                                      3U,
+                                      offsets);
+        if (!pushed_view) {
+            table.vkCmdPushConstants(commands,
+                                     batch_layout_constants,
+                                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
+                                     0U,
+                                     sizeof(view_push),
+                                     &view_push);
+            pushed_view = true;
+        }
+
+        bind_buffers_.clear();
+        bind_offsets_.clear();
+        const FrameHead::GeometryPlan& geometry_plan = head.geometryPlan(run.geometry_plan);
+        for (const FrameHead::DrawPlan::VertexBinding& stream : geometry_plan.vertex_streams) {
+            bind_buffers_.push_back(stream.buffer);
+            bind_offsets_.push_back(stream.offset);
+        }
+        if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
+            if (!bind_buffers_.empty()) {
+                table.vkCmdBindVertexBuffers(
+                  commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
+                ++buffer_binds_;
+            }
+            bound_buffers_ = bind_buffers_;
+            bound_offsets_ = bind_offsets_;
+        }
+        if (run.indexed) {
+            if (recorded_.index_buffer != run.index_buffer || recorded_.index_offset != run.index_offset) {
+                table.vkCmdBindIndexBuffer(commands, run.index_buffer, run.index_offset, VK_INDEX_TYPE_UINT32);
+                recorded_.index_buffer = run.index_buffer;
+                recorded_.index_offset = run.index_offset;
+                ++buffer_binds_;
+            }
+            table.vkCmdDrawIndexedIndirect(commands, batch_buffer, run.command_offset, run.record_count, sizeof(VkDrawIndexedIndirectCommand));
+        }
+        else {
+            table.vkCmdDrawIndirect(commands, batch_buffer, run.command_offset, run.record_count, sizeof(VkDrawIndirectCommand));
+        }
+        if (last_counted_batch != run.batch_plan) {
+            ++batch_count_;
+            last_counted_batch = run.batch_plan;
+        }
+        ++batch_runs_;
+        ++indirect_draws_;
+        batch_records_ += run.record_count;
+        if (lights != nullptr) {
+            *lights = setup.packed_lights;
         }
     }
 }

@@ -631,6 +631,8 @@ bool DeviceCore::SessionOpen::choosePhysicalDevice()
     wanted_features_.wideLines         = available_features.wideLines;
     wanted_features_.samplerAnisotropy = available_features.samplerAnisotropy;
     wanted_features_.independentBlend  = available_features.independentBlend;
+    wanted_features_.multiDrawIndirect = available_features.multiDrawIndirect;
+    wanted_features_.drawIndirectFirstInstance = available_features.drawIndirectFirstInstance;
 
     has_swapchain_              = chosen.has_swapchain;
     has_creation_feedback_      = chosen.has_creation_feedback;
@@ -791,6 +793,8 @@ void DeviceCore::SessionOpen::assembleFacts()
     facts.wide_lines                 = wanted_features_.wideLines == VK_TRUE;
     facts.sampler_anisotropy         = wanted_features_.samplerAnisotropy == VK_TRUE;
     facts.independent_blend          = wanted_features_.independentBlend == VK_TRUE;
+    facts.multi_draw_indirect        = wanted_features_.multiDrawIndirect == VK_TRUE;
+    facts.draw_indirect_first_instance = wanted_features_.drawIndirectFirstInstance == VK_TRUE;
     facts.sampler_mirror_clamp_to_edge = has_mirror_clamp_to_edge_;
     facts.creation_feedback          = has_creation_feedback_;
 
@@ -824,6 +828,8 @@ void DeviceCore::SessionOpen::assembleFacts()
     facts.max_sampler_lod_bias = properties.limits.maxSamplerLodBias;
     facts.max_line_width = (facts.wide_lines && properties.limits.lineWidthRange[1] > 0.0F) ? properties.limits.lineWidthRange[1] : 1.0F;
     facts.max_sampler_count = properties.limits.maxSamplerAllocationCount;
+    facts.max_draw_indirect_count = properties.limits.maxDrawIndirectCount;
+    facts.max_storage_buffer_range = properties.limits.maxStorageBufferRange;
     facts.uniform_alignment = properties.limits.minUniformBufferOffsetAlignment != 0U
                                   ? static_cast<std::uint32_t>(properties.limits.minUniformBufferOffsetAlignment)
                                   : detail::kDefaultUniformAlignment;

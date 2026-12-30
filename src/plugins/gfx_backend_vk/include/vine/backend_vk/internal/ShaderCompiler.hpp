@@ -32,6 +32,9 @@ struct SpirvModule {
     /// Whether @c input_locations is the module's own answer; false when the words could not be read as SPIR-V.
     bool input_locations_known{ false };
 
+    /// Whether the module declares a storage-buffer descriptor at content set 1 binding 0 (`VineDrawRecords`).
+    bool batch_draw_declared{ false };
+
     /**
      * @brief Answers whether the stage declares @p location as a vertex input.
      *

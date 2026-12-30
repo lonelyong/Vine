@@ -722,6 +722,7 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // being answered belongs to the next frame instead of tearing this one in half (design 2.12).
     frame.width             = surface_->width();
     frame.height            = surface_->height();
+    frame.batched_draws     = capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws);
     const detail::SurfaceLedger::FrameTarget binding = surface_->frameTarget();
     frame.target            = binding.target;
     frame.target_generation = binding.generation;
@@ -1199,7 +1200,7 @@ void RenderEngine::expandFrameValue(detail::EngineFrame& frame)
         FrameDescription::Pass& described = frame.description.passes[ordered.description_index];
         const auto              started   = std::chrono::steady_clock::now();
         if (described.draw.has_value()) {
-            detail::expandPass(*described.draw);
+            detail::expandPass(*described.draw, frame.batched_draws);
         }
         const std::uint64_t micros =
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());

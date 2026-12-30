@@ -1,16 +1,20 @@
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <utility>
 
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentBatch.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -159,6 +163,12 @@ std::size_t ContentPlanner::MaterialLookupHash::operator()(const MaterialLookupK
     return detail::mixHash(identity ^ (key.has_material ? 1U : 0U));
 }
 
+std::size_t ContentPlanner::ProgramLookupHash::operator()(const ProgramLookupKey& key) const noexcept
+{
+    return detail::mixHash(mixContentRef(key.program) ^ (static_cast<std::uint64_t>(key.variant) * 0xC2B2AE3D27D4EB4FULL) ^
+                          (key.batch_draw ? 0x9E3779B97F4A7C15ULL : 0U));
+}
+
 std::uint64_t ContentPlanner::materialResolutions() const noexcept
 {
     return material_resolutions_;
@@ -172,11 +182,6 @@ std::uint64_t ContentPlanner::programResolutions() const noexcept
 std::uint64_t ContentPlanner::pipelineResolutions() const noexcept
 {
     return pipeline_resolutions_;
-}
-
-std::size_t ContentPlanner::ProgramLookupHash::operator()(const ProgramLookupKey& key) const noexcept
-{
-    return detail::mixHash(mixContentRef(key.program) ^ (static_cast<std::uint64_t>(key.variant) * 0xC2B2AE3D27D4EB4FULL));
 }
 
 std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupKey& key) const noexcept
@@ -209,7 +214,7 @@ std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupK
                                  (static_cast<std::uint64_t>(slot.binding) << 8U) ^ (static_cast<std::uint64_t>(slot.offset) << 20U));
     }
     layout = detail::mixHash(layout ^ key.vertex_layout.active_attributes);
-    return detail::mixHash(hash ^ layout);
+    return detail::mixHash(hash ^ layout ^ (key.batch_draw ? 0x517CC1B727220A95ULL : 0U));
 }
 
 void ContentPlanner::openHead(const FrameHead& head)
@@ -226,9 +231,10 @@ void ContentPlanner::openHead(const FrameHead& head)
 ContentPrograms::ProgramEntry* ContentPlanner::resolveProgram(const vn::sptr<const vn::graphics::ShaderProgramDescription>& description,
                                                               const vn::graphics::ProgramVariant&                           variant,
                                                               vn::String&                                                   why,
-                                                              const ContentLock::Lock&                                      held)
+                                                              const ContentLock::Lock&                                      held,
+                                                              const bool                                                    batch_draw)
 {
-    const ProgramLookupKey key{ description->ref(), variant.bits() };
+    const ProgramLookupKey key{ description->ref(), variant.bits(), batch_draw };
     if (ProgramMemoEntry* const known = program_entries_.find(key); known != nullptr) {
         if (known->entry == nullptr) {
             why = known->failure;
@@ -237,7 +243,7 @@ ContentPrograms::ProgramEntry* ContentPlanner::resolveProgram(const vn::sptr<con
     }
     ++program_resolutions_;
     vn::String                           refusal;
-    ContentPrograms::ProgramEntry* const entry = programs_.ensureProgram(description, variant, refusal, held);
+    ContentPrograms::ProgramEntry* const entry = programs_.ensureProgram(description, variant, refusal, held, batch_draw);
     ProgramMemoEntry                     memo{ entry, {} };
     if (entry == nullptr) {
         why          = refusal;
@@ -313,6 +319,23 @@ bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&
                                             vn::String&                                               why,
                                             ContentPrograms::PipelineFailure&                         failure)
 {
+    VertexLayoutKey layout;
+    fillVertexLayout(*geometry, instanced, layout);
+    return resolveContentPipelineLayout(program, identity, layout, variant, false, compatibility, topology, context, pipeline, why, failure);
+}
+
+bool ContentPlanner::resolveContentPipelineLayout(const ContentPrograms::ProgramEntry&   program,
+                                                  const vn::graphics::ContentRef&       identity,
+                                                  const VertexLayoutKey&                layout,
+                                                  const vn::graphics::ProgramVariant&   variant,
+                                                  const bool                            batch_draw,
+                                                  const RenderPassCompatibility&        compatibility,
+                                                  const vn::graphics::Topology          topology,
+                                                  const ResolveContext&                 context,
+                                                  VkPipeline&                           pipeline,
+                                                  vn::String&                           why,
+                                                  ContentPrograms::PipelineFailure&     failure)
+{
     pipeline = VK_NULL_HANDLE;
     PipelineLookupKey& key = pipeline_key_scratch_;
     key.kind               = vn::graphics::DrawKind::Scene;
@@ -320,7 +343,8 @@ bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&
     key.compatibility      = compatibility;
     key.variant            = variant.bits();
     key.topology           = topology;
-    fillVertexLayout(*geometry, instanced, key.vertex_layout);
+    key.batch_draw         = batch_draw;
+    key.vertex_layout      = layout;
     ContentPrograms::filterVertexLayoutForProgram(program, key.vertex_layout);
     if (tryPipelineMemo(key, context, pipeline, why, failure)) {
         return pipeline != VK_NULL_HANDLE;
@@ -328,7 +352,7 @@ bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&
 
     ++pipeline_resolutions_;
     const std::shared_ptr<ContentPrograms::PipelineHandle> handle = programs_.ensureContentPipeline(
-      program, identity, key.vertex_layout, variant, compatibility, topology, why, failure, context.held);
+      program, identity, key.vertex_layout, variant, compatibility, topology, why, failure, context.held, batch_draw);
     if (handle == nullptr) {
         storePipelineFailure(key, failure, why);
         return false;
@@ -353,6 +377,7 @@ bool ContentPlanner::resolveFullscreenPipeline(const ContentPrograms::ProgramEnt
     key.compatibility      = compatibility;
     key.variant            = 0U;
     key.topology           = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
+    key.batch_draw         = false;
     key.vertex_layout.bindings.clear();
     key.vertex_layout.attributes.clear();
     key.vertex_layout.active_attributes = 0U;
@@ -638,6 +663,16 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
                                      ContentRefusal&                                          refusal,
                                      const ResolveContext&                                    context)
 {
+    resolveTexturesForVariant(material, plan.variant, head, plan.material_entry, refusal, context);
+}
+
+void ContentPlanner::resolveTexturesForVariant(const vn::sptr<const vn::graphics::MaterialDescription>& material,
+                                               const vn::graphics::ProgramVariant&                       variant,
+                                               FrameHead&                                                head,
+                                               std::uint32_t&                                            material_entry,
+                                               ContentRefusal&                                           refusal,
+                                               const ResolveContext&                                     context)
+{
     resolveFrameTextures(head, refusal, context);
 
     // ONE MATERIAL ENTRY PER DECLARATION PER HEAD (see FrameHead::Material): the slot array is resolved on the first
@@ -645,15 +680,15 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
     // by openHead when the frame serial changes, so its epoch keeps the storage across frames.
     const MaterialLookupKey key = material != nullptr ? MaterialLookupKey{ material->ref(), true } : MaterialLookupKey{};
     if (const std::uint32_t* const known = material_entries_.find(key); known != nullptr) {
-        plan.material_entry = *known;
+        material_entry = *known;
     }
     else {
         const std::uint32_t index = head.addMaterial(material);
         FrameHead::Material& entry = head.materialAt(index);
         // THE FALLBACK IS THE STAND-IN for every slot the material does not name (or whose texture cannot be served);
         // the BaseColor slot uses the cube stand-in when the variant samples directions.
-        const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
-        const ResourceToken base_stand_in_token = plan.variant.cube_texcoord ? head.stand_in_cube_view_token : head.stand_in_view_token;
+        const VkImageView base_stand_in = variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
+        const ResourceToken base_stand_in_token = variant.cube_texcoord ? head.stand_in_cube_view_token : head.stand_in_view_token;
         for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
             const bool base = slot == kBaseColorSlot;
             entry.slots[slot].view        = base ? base_stand_in : head.stand_in_view;
@@ -713,10 +748,10 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
         }
         (void)material_entries_.insertOrAssign(key, index);
         ++material_resolutions_;
-        plan.material_entry = index;
+        material_entry = index;
     }
 
-    const FrameHead::Material& resolved = head.materials()[plan.material_entry];
+    const FrameHead::Material& resolved = head.materials()[material_entry];
     if (resolved.refusal.isRefused()) {
         // The material's first refusal travels with every packet whose plan names this entry (first reason wins in
         // the packet's draft, as everywhere else).
@@ -773,6 +808,315 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
             }
         }
         ++plan.import_count;
+    }
+}
+
+
+namespace
+{
+
+struct BatchContentRefHash {
+    std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
+    {
+        std::uint64_t hash = ref.id.bits() ^ (ref.revision * 0x9E3779B97F4A7C15ULL);
+        hash ^= hash >> 30U;
+        hash *= 0xbf58476d1ce4e5b9ULL;
+        hash ^= hash >> 27U;
+        hash *= 0x94d049bb133111ebULL;
+        hash ^= hash >> 31U;
+        return static_cast<std::size_t>(hash);
+    }
+};
+
+/**
+ * @brief The program variant of one batch recipe: the same switches as variantOf, read from the recipe layout.
+ */
+vn::graphics::ProgramVariant batchVariantOf(const vn::graphics::DrawBatchRecipe&                         recipe,
+                                            const vn::sptr<const vn::graphics::MaterialDescription>& material) noexcept
+{
+    vn::graphics::ProgramVariant variant;
+    if (material != nullptr) {
+        const vn::graphics::MaterialParameters& values = material->values();
+        variant.textured = std::any_of(values.textures.begin(), values.textures.end(),
+                                       [](const vn::graphics::TextureSlotBinding& slot) { return slot.texture != nullptr; });
+        const vn::graphics::TextureSlotBinding& base_color =
+          values.textures[static_cast<std::size_t>(vn::graphics::TextureSlot::BaseColor)];
+        variant.cube_texcoord = base_color.texture != nullptr && base_color.texture->kind() == vn::graphics::Texture::Kind::Cube;
+    }
+    for (const vn::graphics::DrawBatchLayoutEntry& attribute : recipe.vertex_layout.attributes) {
+        if (attribute.location == vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Color)) {
+            variant.vertex_color = true;
+        }
+    }
+    variant.instanced = false;
+    return variant;
+}
+
+/**
+ * @brief Builds the backend's VertexLayoutKey from a batch recipe's compact layout.
+ */
+VertexLayoutKey vertexLayoutOfBatch(const vn::graphics::DrawBatchLayout& layout)
+{
+    VertexLayoutKey out;
+    out.bindings.reserve(layout.attributes.size());
+    out.attributes.reserve(layout.attributes.size());
+    std::uint32_t binding = 0U;
+    for (const vn::graphics::DrawBatchLayoutEntry& attribute : layout.attributes) {
+        out.bindings.push_back(VertexLayoutBinding{ binding, attribute.components * static_cast<std::uint32_t>(sizeof(float)), VertexInputRate::Vertex });
+        out.attributes.push_back(VertexLayoutSlot{ attribute.location, attribute.components, binding, 0U });
+        ++binding;
+    }
+    out.active_attributes = out.attributes.size() >= 64U ? ~std::uint64_t{ 0U } : ((std::uint64_t{ 1U } << out.attributes.size()) - 1U);
+    return out;
+}
+
+} // namespace
+
+void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&                                 draw,
+                                     const vn::graphics::PassDraw&                                 pass,
+                                     const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
+                                     const RenderPassCompatibility&                                compatibility,
+                                     FrameHead&                                                    head,
+                                     FrameHead::Packet&                                            packet,
+                                     ContentRefusal&                                               refusal,
+                                     const ResolveContext&                                         context)
+{
+    openHead(head);
+    const std::shared_ptr<const vn::graphics::DrawBatchList> batches = draw.batches;
+    if (batches == nullptr) {
+        return;
+    }
+    const std::span<const vn::graphics::DrawBatch>      batch_span  = batches->batches();
+    const std::span<const vn::graphics::DrawBatchRecord> record_span = batches->records();
+    (void)head.beginBatchPlans(packet, batch_span.size());
+    (void)head.beginRecordPlans(packet, record_span.size());
+    if (batch_span.empty()) {
+        return;
+    }
+
+    // ONE RESIDENCY ADMISSION PER PACKET: deduplicate the geometry identities the batch records name, then admit the
+    // missing ones in one `ResidencyClaims::admitMany` table lock. Each record later resolves through the frame's memo.
+    if (!record_span.empty()) {
+        std::vector<vn::sptr<const vn::graphics::GeometryDescription>> unique;
+        std::unordered_set<vn::graphics::ContentRef, BatchContentRefHash> seen;
+        unique.reserve(record_span.size());
+        for (const vn::graphics::DrawBatch& batch : batch_span) {
+            if (batch.records.empty()) {
+                continue;
+            }
+            if (pass.selection == vn::graphics::PassSelection::Opaque && batch.recipe.transparent) {
+                continue; // the pass asked for opaque content only: nothing of this batch is resolved or uploaded
+            }
+            for (const vn::graphics::DrawBatchRecord& record : batch.records) {
+                vn::sptr<const vn::graphics::GeometryDescription> geometry = batches->geometryDescription(record.geometry_slot);
+                if (geometry == nullptr) {
+                    continue;
+                }
+                const vn::graphics::ContentRef ref = geometry->ref();
+                if (context.admissions.entryOf(ref) != nullptr || context.admissions.failureOf(ref) != nullptr) {
+                    continue;
+                }
+                if (seen.insert(ref).second) {
+                    unique.push_back(std::move(geometry));
+                }
+            }
+        }
+        if (!unique.empty()) {
+            geometry_.ensureGeometryBatch(unique, context.admissions, context.commands, context.batch, context.held, context.tally);
+        }
+    }
+
+    for (std::size_t batch_index = 0U; batch_index < batch_span.size(); ++batch_index) {
+        const vn::graphics::DrawBatch& batch = batch_span[batch_index];
+        FrameHead::BatchPlan&          plan  = packet.batchPlans()[batch_index];
+        if (batch.records.empty()) {
+            continue;
+        }
+        const std::size_t begin_index = record_span.empty() ? 0U : static_cast<std::size_t>(batch.records.data() - record_span.data());
+        plan.record_begin            = static_cast<std::uint32_t>(begin_index);
+        plan.record_count            = static_cast<std::uint32_t>(batch.records.size());
+        plan.transparent             = batch.recipe.transparent;
+        if (pass.selection == vn::graphics::PassSelection::Opaque && batch.recipe.transparent) {
+            continue; // the pass asked for opaque content only: nothing failed
+        }
+
+        const vn::graphics::DrawBatchRecipe& recipe = batch.recipe;
+        vn::sptr<const vn::graphics::ShaderProgramDescription> stated_program =
+          pass.program_override_description != nullptr ? pass.program_override_description : batches->programDescription(recipe.program_slot);
+        const vn::sptr<const vn::graphics::ShaderProgramDescription> program_description =
+          stated_program != nullptr ? stated_program : default_program;
+        if (program_description == nullptr) {
+            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::NoProgram),
+                           vn::String(u8"vk: a batch draw named no program and the device has no default content program"));
+            continue;
+        }
+
+        const vn::sptr<const vn::graphics::MaterialDescription> material = batches->materialDescription(recipe.material_slot);
+        const vn::graphics::ProgramVariant variant = batchVariantOf(recipe, material);
+
+        plan.variant = variant;
+        const auto emit_legacy_fallback = [&]() {
+            // LEGACY FALLBACK PER RECIPE: a host program that does not declare the batch draw-record binding (or a
+            // device without the indirect features) keeps the legacy push-range + dynamic draw-block ABI. Its records
+            // are planned through the existing per-command resolver and recorded through the legacy content recorder.
+            plan.batch_abi      = false;
+            plan.fallback_begin = static_cast<std::uint32_t>(packet.fallbackPlans().size());
+            const vn::graphics::MaterialBinding material_binding = batches->materialBinding(recipe.material_slot);
+            for (std::size_t offset = 0U; offset < batch.records.size(); ++offset) {
+                const vn::graphics::DrawBatchRecord& record = batch.records[offset];
+                vn::graphics::DrawItem item;
+                item.description          = batches->geometryDescription(record.geometry_slot);
+                item.primitive_index      = record.primitive_index;
+                item.material             = material_binding;
+                item.material_description = material;
+                item.program_description  = batches->programDescription(recipe.program_slot);
+                item.model_matrix         = record.model_matrix;
+                item.opacity              = record.opacity;
+                item.authored_state       = recipe.authored_state;
+                vn::graphics::applyMaterialSides(item.authored_state, material.get());
+                vn::graphics::DrawItem& stored_item = head.appendFallbackDraw(packet);
+                stored_item                         = std::move(item);
+                FrameHead::DrawPlan& fallback_plan = head.appendFallbackPlan(packet);
+                (void)planCommand(stored_item, pass, default_program, compatibility, head, fallback_plan, refusal, context);
+                ++plan.fallback_count;
+            }
+        };
+        if (!context.batch_draw_supported) {
+            emit_legacy_fallback();
+            continue;
+        }
+
+        vn::String                           build_why;
+        ContentPrograms::ProgramEntry* const batch_program =
+          resolveProgram(program_description, variant, build_why, context.held, /*batch_draw*/ true);
+        if (batch_program == nullptr) {
+            refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                           contentRefusalCode(ContentRefusalCause::ProgramRefused),
+                           build_why.empty() ? vn::String(u8"vk: the batch content program could not be compiled") : std::move(build_why));
+            continue;
+        }
+
+        if (!batch_program->batch_abi) {
+            emit_legacy_fallback();
+            continue;
+        }
+
+        // BATCH ABI PATH: resolve the recipe's pipeline, state and material once, then each record's geometry/streams.
+        vn::graphics::RenderState authored = recipe.authored_state;
+        vn::graphics::applyMaterialSides(authored, material.get());
+        plan.resolved = vn::graphics::resolveRenderState(authored, pass.state, recipe.topology, recipe.transparent);
+        plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
+        const VertexLayoutKey layout = vertexLayoutOfBatch(recipe.vertex_layout);
+        vn::String                       pipeline_why;
+        ContentPrograms::PipelineFailure pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused };
+        if (!resolveContentPipelineLayout(*batch_program,
+                                          program_description->ref(),
+                                          layout,
+                                          variant,
+                                          true,
+                                          compatibility,
+                                          plan.resolved.topology,
+                                          context,
+                                          plan.pipeline,
+                                          pipeline_why,
+                                          pipeline_failure))
+        {
+            refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
+                           contentRefusalCode(pipeline_failure == ContentPrograms::PipelineFailure::StageMissing
+                                                ? ContentRefusalCause::ProgramStageMissing
+                                                : ContentRefusalCause::PipelineRefused),
+                           pipeline_why.empty() ? vn::String(u8"vk: the batch content pipeline could not be built") : std::move(pipeline_why));
+            continue;
+        }
+        plan.batch_abi = true;
+        resolveTexturesForVariant(material, variant, head, plan.material_entry, refusal, context);
+
+        std::size_t open_run = std::numeric_limits<std::size_t>::max();
+        for (std::size_t offset = 0U; offset < batch.records.size(); ++offset) {
+            const std::size_t                       record_index = begin_index + offset;
+            const vn::graphics::DrawBatchRecord&    record       = batch.records[offset];
+            FrameHead::RecordPlan&                  record_plan  = packet.recordPlans()[record_index];
+            const vn::sptr<const vn::graphics::GeometryDescription> geometry =
+              batches->geometryDescription(record.geometry_slot);
+            if (geometry == nullptr) {
+                refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                               contentRefusalCode(ContentRefusalCause::NoGeometry),
+                               vn::String(u8"vk: a batch record carried no geometry description"));
+                open_run = std::numeric_limits<std::size_t>::max();
+                continue;
+            }
+            const std::span<const vn::graphics::Primitive> primitives = geometry->primitives();
+            if (record.primitive_index >= primitives.size()) {
+                refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                               contentRefusalCode(ContentRefusalCause::PrimitiveAbsent),
+                               vn::String(u8"vk: a batch record named a primitive its geometry does not have"));
+                open_run = std::numeric_limits<std::size_t>::max();
+                continue;
+            }
+            ContentGeometry::GeometryEntry* const streams = context.admissions.entryOf(geometry->ref());
+            if (streams == nullptr) {
+                const vn::String* const remembered = context.admissions.failureOf(geometry->ref());
+                refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                               contentRefusalCode(ContentRefusalCause::GeometryRefused),
+                               remembered != nullptr && !remembered->empty()
+                                 ? *remembered
+                                 : vn::String(u8"vk: a batch geometry's streams could not be uploaded"));
+                open_run = std::numeric_limits<std::size_t>::max();
+                continue;
+            }
+            geometry_bindings_scratch_.clear();
+            geometry_bindings_scratch_.reserve(streams->streams.size());
+            for (const ContentGeometry::ChannelBinding& binding : streams->streams) {
+                geometry_bindings_scratch_.push_back(FrameHead::GeometryBinding{
+                  binding.upload.get(),
+                  binding.upload != nullptr ? binding.upload->slice.buffer : VK_NULL_HANDLE,
+                  static_cast<VkDeviceSize>(binding.offset),
+                  binding.vertex_count,
+                });
+            }
+            record_plan.geometry_plan = head.geometryPlanFor(geometry_bindings_scratch_);
+            record_plan.vertex_count  = streams->vertex_count;
+            if (record.primitive_index < streams->indices.size()) {
+                const ContentGeometry::IndexBinding& index = streams->indices[record.primitive_index];
+                record_plan.index_buffer                   = index.upload != nullptr ? index.upload->slice.buffer : VK_NULL_HANDLE;
+                record_plan.index_offset                   = index.offset;
+                record_plan.index_count                    = index.count;
+                record_plan.first_index                    = index.first_index;
+            }
+            const bool indexed          = record_plan.index_buffer != VK_NULL_HANDLE;
+            const bool reverses_winding = record.reverses_winding;
+            const auto opens_run = [&]() {
+                if (open_run == std::numeric_limits<std::size_t>::max()) {
+                    return true;
+                }
+                const FrameHead::BatchRun& previous = packet.batchRuns()[open_run];
+                const std::uint32_t max_records =
+                  context.max_draw_indirect_count != 0U ? context.max_draw_indirect_count : std::numeric_limits<std::uint32_t>::max();
+                return previous.geometry_plan != record_plan.geometry_plan || previous.index_buffer != record_plan.index_buffer ||
+                       previous.index_offset != record_plan.index_offset || previous.indexed != indexed ||
+                       previous.reverses_winding != reverses_winding || previous.record_count >= max_records;
+            };
+            if (opens_run()) {
+                if (plan.run_count == 0U) {
+                    plan.run_begin = static_cast<std::uint32_t>(packet.batchRuns().size());
+                }
+                FrameHead::BatchRun& run = head.appendBatchRun(packet);
+                run.batch_plan           = static_cast<std::uint32_t>(batch_index);
+                run.record_begin         = static_cast<std::uint32_t>(record_index);
+                run.record_count         = 1U;
+                run.geometry_plan        = record_plan.geometry_plan;
+                run.index_buffer         = record_plan.index_buffer;
+                run.index_offset         = record_plan.index_offset;
+                run.indexed              = indexed;
+                run.reverses_winding     = reverses_winding;
+                open_run                 = packet.batchRuns().size() - 1U;
+                ++plan.run_count;
+            }
+            else {
+                ++packet.batchRuns()[open_run].record_count;
+            }
+        }
     }
 }
 

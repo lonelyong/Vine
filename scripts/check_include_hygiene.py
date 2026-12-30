@@ -217,6 +217,7 @@ SEAM_SHARED_HEADERS = frozenset((
     "DepthRange.hpp",
     "Diagnostics.hpp",
     "DrawAbi.hpp",
+    "DrawBatch.hpp",
     "DrawKind.hpp",
     "FrameDescription.hpp",
     "FrameReport.hpp",

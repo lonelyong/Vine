@@ -104,6 +104,12 @@ class PipelineStore final {
         return fullscreen_set_layout_;
     }
 
+    /** @brief Gets the batch draw-record storage-buffer layout (set 1 of a batch content pipeline). */
+    VkDescriptorSetLayout batchDrawSetLayout() const noexcept
+    {
+        return batch_draw_set_layout_;
+    }
+
     /** @brief Gets the two-set pipeline layout every content pipeline is built with. */
     VkPipelineLayout contentPipelineLayout() const noexcept
     {
@@ -114,6 +120,12 @@ class PipelineStore final {
     VkPipelineLayout fullscreenPipelineLayout() const noexcept
     {
         return fullscreen_pipeline_layout_;
+    }
+
+    /** @brief Gets the two-set pipeline layout every batch content pipeline is built with. */
+    VkPipelineLayout batchContentPipelineLayout() const noexcept
+    {
+        return batch_content_pipeline_layout_;
     }
 
     /**
@@ -136,7 +148,8 @@ class PipelineStore final {
                                                                         const RenderPassCompatibility&        compatibility,
                                                                         vn::graphics::Topology                topology,
                                                                         vn::String&                           why,
-                                                                        PipelineFailure&                      failure);
+                                                                        PipelineFailure&                      failure,
+                                                                        bool                                  batch_draw = false);
 
     /**
      * @brief Gets (or builds) the pipeline of a full-screen draw.
@@ -235,8 +248,10 @@ class PipelineStore final {
     VkDescriptorSetLayout content_set_layout_{ VK_NULL_HANDLE };
     VkDescriptorSetLayout draw_set_layout_{ VK_NULL_HANDLE };
     VkDescriptorSetLayout fullscreen_set_layout_{ VK_NULL_HANDLE };
+    VkDescriptorSetLayout batch_draw_set_layout_{ VK_NULL_HANDLE };
     VkPipelineLayout      content_pipeline_layout_{ VK_NULL_HANDLE };
     VkPipelineLayout      fullscreen_pipeline_layout_{ VK_NULL_HANDLE };
+    VkPipelineLayout      batch_content_pipeline_layout_{ VK_NULL_HANDLE };
     VkPipelineCache       pipeline_cache_{ VK_NULL_HANDLE };
 
     /// One lookup key rebuilt in place across commands and frames (the key's vectors keep capacity).

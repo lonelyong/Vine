@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,6 +21,7 @@
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
 #include <vine/backend_vk/internal/DeviceChoice.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/DeviceCore.hpp>
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
@@ -33,6 +36,7 @@
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/backend_vk/internal/WindowTarget.hpp>
 #include <vine/graphics/Capabilities.hpp>
+#include <vine/graphics/DrawAbi.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/ImageInput.hpp>
@@ -279,7 +283,9 @@ bool FrameDriver::createScratch()
                          owner_.caches.uniformAlignment(),
                          owner_.caches.contentSetLayout(),
                          owner_.caches.drawSetLayout(),
-                         owner_.caches.fullscreenSetLayout())) {
+                         owner_.caches.fullscreenSetLayout(),
+                         detail::kMaxCachedSets,
+                         owner_.caches.batchDrawSetLayout())) {
         return false;
     }
     // THE COORDINATOR MINTS THE BATCH ID (see ContentUploadBatches::open): the driver holds the handle while its
@@ -377,6 +383,12 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.program_resolutions  = planner_.programResolutions();
     numbers.pipeline_resolutions = planner_.pipelineResolutions();
     numbers.debug_labels         = debug_labels_;
+    numbers.batches              = recorder_.batchCount();
+    numbers.batch_runs           = recorder_.batchRuns();
+    numbers.indirect_draws       = recorder_.indirectDraws();
+    numbers.batch_records        = recorder_.batchRecords();
+    numbers.fallback_draws       = recorder_.fallbackDraws();
+    numbers.batch_buffer_bytes   = static_cast<std::uint64_t>(scratch_.batchDataBytes());
     return numbers;
 }
 
@@ -829,7 +841,12 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
     // THE RESOLUTION CONTEXT IS ONE VALUE FOR EVERY VERB THIS HEAD RUNS (see ContentPlanner::ResolveContext): the
     // same lock proof, command buffer, upload batch, admissions book and tally reach planCommand / planFullscreen /
     // resolveTextures / resolveImports, so no call can pair one frame's command buffer with another's batch.
-    const ContentPlanner::ResolveContext resolve_context{ cache_lock, commands_, uploadBatch(), frame_admissions, &workspace_.tally };
+    const DeviceFacts* const facts = owner_.facts();
+    const bool batch_draw_supported = facts != nullptr && batchedDrawsSupported(*facts);
+    const std::uint32_t max_draw_indirect_count =
+      facts != nullptr && facts->max_draw_indirect_count != 0U ? facts->max_draw_indirect_count : std::numeric_limits<std::uint32_t>::max();
+    const ContentPlanner::ResolveContext resolve_context{ cache_lock, commands_, uploadBatch(), frame_admissions, &workspace_.tally,
+                                                          batch_draw_supported, max_draw_indirect_count };
     // THE DEFAULT PROGRAM IS A VALUE FOR THIS RESOLUTION (see program_mutex): a host may announce another one while
     // this runs, and a head that read the field twice could compile two variants of one answer.
     vn::sptr<const vn::graphics::ShaderProgramDescription> head_program;
@@ -873,6 +890,10 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
                     const std::uint32_t slot_capacity = detail::kFullscreenSamplerBindings - used;
                     planner_.resolveImports(pass_head.entry->inputs, slot_capacity, head, plan, packet.refusal, resolve_context);
                 }
+                continue;
+            }
+            if (description.batches != nullptr) {
+                planner_.planBatchPacket(description, pass_draw, head_program, pass_head.target.compatibility(), head, packet, packet.refusal, resolve_context);
                 continue;
             }
             if (description.commands == nullptr) {
@@ -991,6 +1012,132 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     return presentFrame(completed);
 }
 
+bool FrameDriver::packBatchFrame()
+{
+    FrameHead& head = workspace_.head;
+    std::size_t record_count = 0U;
+    std::size_t indexed_command_count = 0U;
+    std::size_t draw_command_count = 0U;
+    for (const FrameHead::Pass& pass : head.passes()) {
+        if (pass.draw == nullptr) {
+            continue;
+        }
+        const std::span<const FrameHead::Packet> packets = pass.packets();
+        for (std::size_t packet_index = 0U; packet_index < pass.draw->packets.size() && packet_index < packets.size(); ++packet_index) {
+            const DrawPacket& description = pass.draw->packets[packet_index];
+            if (description.batches == nullptr) {
+                continue;
+            }
+            const FrameHead::Packet& packet = packets[packet_index];
+            for (const FrameHead::BatchRun& run : packet.batchRuns()) {
+                if (run.record_count == 0U || run.batch_plan >= packet.batchPlans().size()) {
+                    continue;
+                }
+                const FrameHead::BatchPlan& plan = packet.batchPlans()[run.batch_plan];
+                if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE) {
+                    continue;
+                }
+                record_count += run.record_count;
+                if (run.indexed) {
+                    indexed_command_count += run.record_count;
+                }
+                else {
+                    draw_command_count += run.record_count;
+                }
+            }
+        }
+    }
+    if (record_count == 0U) {
+        return true;
+    }
+    const VkDeviceSize record_bytes = static_cast<VkDeviceSize>(record_count) * sizeof(vn::graphics::VineDrawBlock);
+    if (const DeviceFacts* facts = owner_.facts(); facts != nullptr && record_bytes > facts->max_storage_buffer_range) {
+        return false;
+    }
+    FrameScratch::BatchFrameLayout layout;
+    if (!scratch_.beginBatchData(record_count, indexed_command_count, draw_command_count, layout) || layout.staging == nullptr) {
+        return false;
+    }
+    std::byte* const records_base = layout.staging + layout.records_offset;
+    std::byte* const indexed_base = layout.staging + layout.indexed_commands_offset;
+    std::byte* const draw_base    = layout.staging + layout.draw_commands_offset;
+    std::size_t      record_cursor  = 0U;
+    std::size_t      indexed_cursor = 0U;
+    std::size_t      draw_cursor    = 0U;
+
+    for (FrameHead::Pass& pass : head.passes()) {
+        if (pass.draw == nullptr) {
+            continue;
+        }
+        const std::span<FrameHead::Packet> packets = pass.packets();
+        for (std::size_t packet_index = 0U; packet_index < pass.draw->packets.size() && packet_index < packets.size(); ++packet_index) {
+            const DrawPacket& description = pass.draw->packets[packet_index];
+            if (description.batches == nullptr) {
+                continue;
+            }
+            FrameHead::Packet& packet = packets[packet_index];
+            const std::span<const vn::graphics::DrawBatchRecord> records = description.batches->records();
+            for (FrameHead::BatchRun& run : packet.batchRuns()) {
+                if (run.record_count == 0U || run.batch_plan >= packet.batchPlans().size()) {
+                    continue;
+                }
+                FrameHead::BatchPlan& plan = packet.batchPlans()[run.batch_plan];
+                if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE) {
+                    continue;
+                }
+                const std::size_t first_command = run.indexed ? indexed_cursor : draw_cursor;
+                for (std::uint32_t offset = 0U; offset < run.record_count; ++offset) {
+                    const std::size_t record_index = static_cast<std::size_t>(run.record_begin) + offset;
+                    if (record_index >= records.size() || record_index >= packet.recordPlans().size()) {
+                        continue;
+                    }
+                    FrameHead::RecordPlan& record_plan = packet.recordPlans()[record_index];
+                    if (record_plan.geometry_plan == FrameHead::kNoGeometryPlan) {
+                        continue;
+                    }
+                    const std::uint32_t slot = static_cast<std::uint32_t>(record_cursor++);
+                    const vn::graphics::DrawBatchRecord& record = records[record_index];
+                    const vn::math::Mat4d model_view = description.view.camera.view * record.model_matrix;
+                    vn::graphics::VineDrawBlock block{};
+                    (void)vn::graphics::packDrawBlock(record.model_matrix, model_view, record.opacity, plan.resolved.state.pointSize, block);
+                    std::memcpy(records_base + static_cast<VkDeviceSize>(slot) * sizeof(block), &block, sizeof(block));
+                    if (run.indexed) {
+                        VkDrawIndexedIndirectCommand command{};
+                        command.indexCount    = record_plan.index_count;
+                        command.instanceCount = 1U;
+                        command.firstIndex    = record_plan.first_index;
+                        command.vertexOffset  = 0;
+                        command.firstInstance = slot;
+                        std::memcpy(indexed_base + indexed_cursor * sizeof(command), &command, sizeof(command));
+                        ++indexed_cursor;
+                    }
+                    else {
+                        VkDrawIndirectCommand command{};
+                        command.vertexCount   = record_plan.vertex_count;
+                        command.instanceCount = 1U;
+                        command.firstVertex   = 0U;
+                        command.firstInstance = slot;
+                        std::memcpy(draw_base + draw_cursor * sizeof(command), &command, sizeof(command));
+                        ++draw_cursor;
+                    }
+                }
+                run.command_offset = run.indexed
+                                       ? layout.indexed_commands_offset + static_cast<VkDeviceSize>(first_command) * sizeof(VkDrawIndexedIndirectCommand)
+                                       : layout.draw_commands_offset + static_cast<VkDeviceSize>(first_command) * sizeof(VkDrawIndirectCommand);
+            }
+        }
+    }
+    // Count and fill must agree exactly: a run whose count names commands that were not written would make the GPU
+    // read uninitialised indirect data. Refuse the frame instead of issuing a partial run.
+    if (record_cursor != record_count || indexed_cursor != indexed_command_count || draw_cursor != draw_command_count) {
+        return false;
+    }
+    scratch_.commitBatchData(commands_, &workspace_.tally);
+    frame_batch_buffer_ = scratch_.batchDataBuffer();
+    frame_batch_set_    = scratch_.batchSetFor(record_bytes);
+    return frame_batch_set_ != VK_NULL_HANDLE;
+}
+
 bool FrameDriver::recordFrame(FrameRun& run)
 {
     // ONE COMMAND BUFFER, ONE FENCE, ONE WAIT. The buffer is THIS DRIVER'S (see create): beginning it resets what the
@@ -1062,10 +1209,23 @@ bool FrameDriver::recordFrame(FrameRun& run)
             if (!vn::graphics::packetDraws(description)) {
                 continue;
             }
-            ++slice_counts.packet_slices;
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
+                ++slice_counts.packet_slices;
                 continue;
             }
+            if (description.batches != nullptr) {
+                const FrameHead::Packet& packet = packets[packet_index];
+                if (!packet.fallbackPlans().empty() || !packet.batchRuns().empty()) {
+                    ++slice_counts.packet_slices;
+                }
+                for (const FrameHead::DrawPlan& plan : packet.fallbackPlans()) {
+                    if (plan.pipeline != VK_NULL_HANDLE) {
+                        ++slice_counts.draw_slices;
+                    }
+                }
+                continue;
+            }
+            ++slice_counts.packet_slices;
             for (const FrameHead::DrawPlan& plan : packets[packet_index].plans()) {
                 if (plan.pipeline == VK_NULL_HANDLE) {
                     continue; // the recorder skips exactly this plan before reserving any slice
@@ -1079,6 +1239,17 @@ bool FrameDriver::recordFrame(FrameRun& run)
     // stated starts empty, so the first draw of every frame states its own; its material state vector is sized to the
     // head's material entries so each draw indexes it directly.
     recorder_.beginFrame(workspace_.head.materials().size());
+    frame_batch_buffer_ = VK_NULL_HANDLE;
+    frame_batch_set_    = VK_NULL_HANDLE;
+    if (!packBatchFrame()) {
+        owner_.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                       DiagnosticCategory::SubmissionFailed,
+                                       u8"vk.frame.batch_failed",
+                                       u8"vk: the frame's batch draw records could not be staged; the frame was skipped"));
+        rewindUnrunFrame();
+        run.settleUploadBatch(ContentBatchVerdict::Refused);
+        return false;
+    }
     // The pass count was taken from the frame's shape above (a pass whose draws were all skipped is still a pass
     // that ran); what the loop below adds is the draw packets this backend actually recorded.
 
@@ -1405,6 +1576,18 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
                 source = ContentDraw::FullscreenSource::fromTarget(*source_entry);
             }
             recorder_.recordFullscreen(scope, description, packet.plans().front(), source, &refusal, &lights);
+        }
+        else if (description.batches != nullptr) {
+            recorder_.recordBatchPacket(scope,
+                                        description,
+                                        packet.batchPlans(),
+                                        packet.batchRuns(),
+                                        packet.fallbackDraws(),
+                                        packet.fallbackPlans(),
+                                        frame_batch_buffer_,
+                                        frame_batch_set_,
+                                        &refusal,
+                                        &lights);
         }
         else {
             recorder_.record(scope, description, packet.plans(), &refusal, &lights);

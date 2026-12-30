@@ -130,4 +130,17 @@ ResolvedCommandState resolveRenderState(const RenderState& authored, const PassR
     return resolved;
 }
 
+bool isOpaqueOrderIndependent(const RenderState& authored,
+                              const PassRenderState& pass,
+                              const Topology data_topology,
+                              const bool transparent)
+{
+    if (transparent) {
+        return false;
+    }
+    const ResolvedCommandState resolved = resolveRenderState(authored, pass, data_topology, false);
+    const ResolvedRenderState& state    = resolved.state;
+    return state.depth.test && state.depth.write && state.depth.compare == CompareOp::Less && !state.blend.enabled;
+}
+
 VN_GRAPHICS_NS_END

@@ -1,5 +1,7 @@
 ﻿#include <vine/graphics/ShaderProgram.hpp>
 
+#include "ContentChange.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 VN_OBJECT_META_IMPL(ShaderProgram, vn::Object);
@@ -86,18 +88,21 @@ void ShaderProgram::addStage(const ShaderStage& stage)
 {
     stages_.push_back(stage);
     ++revision_;
+    detail::announceContentValueChange();
 }
 
 void ShaderProgram::clearStages()
 {
     stages_.clear();
     ++revision_;
+    detail::announceContentValueChange();
 }
 
 void ShaderProgram::replaceStages(const std::vector<ShaderStage>& stages)
 {
     stages_ = stages;
     ++revision_;
+    detail::announceContentValueChange();
 }
 
 bool ShaderProgram::setStage(std::size_t index, const ShaderStage& stage)
@@ -107,6 +112,7 @@ bool ShaderProgram::setStage(std::size_t index, const ShaderStage& stage)
     }
     stages_[index] = stage;
     ++revision_;
+    detail::announceContentValueChange();
     return true;
 }
 

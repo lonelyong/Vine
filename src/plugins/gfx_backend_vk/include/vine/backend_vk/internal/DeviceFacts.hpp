@@ -42,6 +42,8 @@ struct VN_BACKEND_VK_API DeviceFacts {
     bool creation_feedback{ false };
     bool depth_resolve_supported{ false };
     bool timestamps_supported{ false }; ///< The chosen queue family writes timestamps with a positive period.
+    bool multi_draw_indirect{ false };   ///< VkPhysicalDeviceFeatures::multiDrawIndirect was offered and enabled.
+    bool draw_indirect_first_instance{ false }; ///< Vulkan 1.1 drawIndirectFirstInstance was offered and enabled.
 
     /// Timestamp clock facts (see `queueWritesTimestamps`).
     std::uint32_t timestamp_valid_bits{ 0 };
@@ -57,6 +59,9 @@ struct VN_BACKEND_VK_API DeviceFacts {
     float         max_line_width{ 1.0F };
     std::uint32_t max_sampler_count{ 0U };
     std::uint32_t uniform_alignment{ 256U };
+    /// `VkPhysicalDeviceLimits::maxDrawIndirectCount` (max records one `vkCmdDraw*Indirect` may issue).
+    std::uint32_t max_draw_indirect_count{ 0xFFFFFFFFU };
+    VkDeviceSize  max_storage_buffer_range{ 128U * 1024U * 1024U };
 
     /// Memory facts.
     VkPhysicalDeviceMemoryProperties memory{};
@@ -79,6 +84,9 @@ struct VN_BACKEND_VK_API DeviceFacts {
     /** @brief Gets the optimal-tiling format features recorded for @p format (0 when untracked). */
     std::uint32_t optimalTilingFeatures(VkFormat format) const noexcept;
 };
+
+/** @brief Answers whether @p facts offers everything the batch indirect path needs (features + record storage range). */
+bool batchedDrawsSupported(const DeviceFacts& facts) noexcept;
 
 /** @brief Fills the format masks in @p facts from one physical device (queries each tracked format once). */
 void fillDeviceFormatFacts(VkPhysicalDevice physical, DeviceFacts& facts) noexcept;
