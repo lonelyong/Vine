@@ -47,12 +47,19 @@ constexpr bool isDisplayedElementKind(const ElementKind kind) noexcept
 struct BrepDisplayPlacement {
     vn::sptr<vn::graphics::Geometry> geometry; ///< Drawn geometry leaf.
     std::uint32_t                    node{ 0 }; ///< Model node that placed the entry.
-    std::uint32_t                    entry{ 0 }; ///< Model entry index the leaf draws.
+    std::uint32_t                    entry{ 0 }; ///< Model entry index in the current revision; refreshed on reconcile.
     ElementKind                      kind{ ElementKind::Face }; ///< Display table the leaf draws (Face or Edge).
     PlacedBody                       owner{}; ///< Placed body owning the element; resolved by `BrepDisplayMap::build()`.
 };
 
-/// One tessellated element's triangle/segment span inside one placement's entry stream.
+/**
+ * @brief One tessellated element's triangle/segment span inside one placement's entry stream.
+ *
+ * @details
+ * - `first_ordinal` is the first triangle (face) or line-segment (edge) ordinal in the entry's stream and `count` its
+ *   length; `element` is the stable source id at that face/edge ordinal, while owner and kind come from the
+ *   placement row.
+ */
 struct BrepDisplayRange {
     std::uint32_t       first_ordinal{ 0 };
     std::uint32_t       count{ 0 };
@@ -413,7 +420,17 @@ class BrepDisplayMap {
                                 vn::brep::BodyId body, ElementKind kind, vn::brep::ElementId element,
                                 Visitor&& visitor) const;
 
-    /// Derives one body/kind's entry range tables from its resolved source topology and projection map.
+    /**
+     * @brief Derives one body/kind's entry range tables from its resolved source topology and projection map.
+     *
+     * @details
+     * - Untessellated records are skipped; ranges are grouped by absolute model entry and sorted by first ordinal so
+     *   `resolve()` can binary-search them. Called once per body/kind by `ensureKindTable()`.
+     *
+     * @param body_table Resolved source/map context to derive from; borrowed.
+     * @param kind       Element kind (Face or Edge).
+     * @return The materialized range tables; empty when the body is unresolved.
+     */
     [[nodiscard]] static KindTable deriveKindTable(const BodyTable& body_table, ElementKind kind);
 
     /// Materializes and returns the shared range table of one body/kind on first use.

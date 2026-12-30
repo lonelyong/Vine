@@ -493,7 +493,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     void setNodeVisible(const vn::brep::OccurrencePath& path, bool visible)
     {
         const std::optional<std::uint32_t> node = projectedNodeIndex(path);
-        if (!node.has_value() || !scene_.hasNode(*node)) {
+        if (!node.has_value()) {
             return;
         }
         if (visible) {
@@ -502,7 +502,12 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         else {
             hidden_.insert(path);
         }
-        scene_.setNodeVisible(*node, visible);
+        // Record the view-owned flag even before the scene has been built/activated; the next scene build's
+        // applyHiddenVisibility() consumes it. The scene node update is skipped only when the current build has no
+        // node group for this projected path.
+        if (scene_.hasNode(*node)) {
+            scene_.setNodeVisible(*node, visible);
+        }
         const SelectionChange change = pruneSelectionVisibility();
         applySelectionChange(change, false);
         if (control_ != nullptr) {

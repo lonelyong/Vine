@@ -39,7 +39,7 @@ enum class HighlightState : std::uint8_t
     Partial,
 };
 
-/// One selected element's triangle/segment span inside a placement's entry stream.
+/// One selected triangle/segment ordinal run inside a placement's entry stream; adjacent runs are coalesced.
 struct HighlightSpan {
     std::uint32_t first_ordinal{ 0 };
     std::uint32_t count{ 0 };
@@ -216,11 +216,12 @@ struct BrepHighlightContext {
  *
  * @details
  * - A fully selected placement or a selected occurrence node switches the leaf's material binding to one view-owned
- *   `MaterialInstance` cached per complete base source material binding (asset/instance identity, revisions and
- *   override state), shared by every highlighted leaf of that base material in this view. The clone inherits or
- *   copies the base material's shading, culling and alpha state before applying highlight values. A partially
- *   selected placement gets one overlay geometry sharing the leaf's position/normal channels with the selected
- *   triangle or segment indices. Overlays carry the dedicated overlay layer so the pick mask excludes them.
+ *   highlight binding: a `MaterialInstance` cached per complete base source material binding (asset/instance
+ *   identity, revisions and override state), shared by every highlighted leaf of that base material in this view, or
+ *   the view's fallback `Material` when the base binding is empty. The clone inherits or copies the base material's
+ *   shading, culling and alpha state before applying highlight values. A partially selected placement gets one
+ *   overlay geometry sharing the leaf's position/normal channels with the selected triangle or segment indices.
+ *   Overlays carry the dedicated overlay layer so the pick mask excludes them.
  * - When @ref BrepHighlightContext carries the scenes it mutates, one edit batch brackets every material rebind and
  *   overlay node on both the face and split edge scenes, so one publication follows the whole selection change.
  * - The class mutates only view-owned presentation: original bindings are restored and overlays detached on clear.
@@ -287,10 +288,32 @@ class BrepHighlight {
         }
     };
 
+    /**
+     * @brief Attaches one view-owned overlay geometry for a partially selected placement.
+     *
+     * @details
+     * - Shares the leaf's position/normal channels as slices, owns a new index buffer and one primitive, sets the
+     *   dedicated overlay layer on a wrapping StateNode (excluded from picking) and applies the placement-appropriate
+     *   polygon offset. The overlay is parented under the leaf's model-node group and remembered for removal.
+     *
+     * @param context  Current highlight context (scenes and split-edge state).
+     * @param leaf     Placement geometry whose channels are shared.
+     * @param node     Model node index owning the placement.
+     * @param indices  Selected triangle or line indices copied into the overlay buffer.
+     * @param topology Primitive topology (Triangles for face chunks, Lines for edge chunks).
+     * @param material Highlight binding applied to the overlay.
+     * @return true when the overlay was attached.
+     */
     bool addOverlay(const BrepHighlightContext& context, const vn::sptr<vn::graphics::Geometry>& leaf,
                     std::uint32_t node, std::vector<std::uint32_t> indices, vn::graphics::Topology topology,
                     vn::graphics::MaterialBinding material);
 
+    /**
+     * @brief Builds one overlay per partially selected placement from the planned ordinal spans.
+     *
+     * @param context Current highlight context; borrowed.
+     * @param plan    Placement highlight plan; only Partial rows with selected spans produce an overlay.
+     */
     void appendElementOverlays(const BrepHighlightContext& context, const std::vector<PlacementHighlight>& plan);
 
     void applyNodeHighlight(const BrepHighlightContext& context, std::uint32_t node);
@@ -355,7 +378,7 @@ inline void BrepHighlight::apply(const BrepHighlightContext& context)
                 continue;
             }
             const vn::sptr<vn::graphics::Geometry>& leaf = placements[highlight.placement].geometry;
-            if (leaf != nullptr) {
+            if (leaf != nullptr && !highlighted_leaves_.contains(leaf.get())) {
                 setLeafHighlighted(leaf, elementHighlightBinding(*leaf));
             }
         }
@@ -428,7 +451,10 @@ inline void BrepHighlight::applyNodeHighlight(const BrepHighlightContext& contex
         collectSubtreeLeaves(*context.edge_nodes[node], overlay_leaves_, leaves);
     }
     for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
-        if (leaf != nullptr) {
+        // A leaf can already be highlighted by an ancestor or overlapping selected occurrence in this same apply;
+        // its material is then the view's highlight instance, not the base binding. Recomputing the cache key from
+        // that instance would mint a second highlight binding for the same leaf (and split backend material identity).
+        if (leaf != nullptr && !highlighted_leaves_.contains(leaf.get())) {
             setLeafHighlighted(leaf, elementHighlightBinding(*leaf));
         }
     }
@@ -437,13 +463,11 @@ inline void BrepHighlight::applyNodeHighlight(const BrepHighlightContext& contex
 inline void BrepHighlight::setLeafHighlighted(const vn::sptr<vn::graphics::Geometry>& leaf,
                                                vn::graphics::MaterialBinding material)
 {
-    if (leaf == nullptr) {
+    if (leaf == nullptr || highlighted_leaves_.contains(leaf.get())) {
         return;
     }
-    if (!highlighted_leaves_.contains(leaf.get())) {
-        highlighted_.emplace_back(leaf, leaf->material());
-        highlighted_leaves_.insert(leaf.get());
-    }
+    highlighted_.emplace_back(leaf, leaf->material());
+    highlighted_leaves_.insert(leaf.get());
     leaf->setMaterial(std::move(material));
 }
 

@@ -44,6 +44,9 @@ vn::async::Task<vn::appfw::CommandResult> FrameSelectionCommand::execute(vn::app
     std::vector<vn::brep::OccurrencePath> occurrences;
     const std::span<const vn::brep::OccurrencePath> selected_occurrences = view->selection().selectedOccurrences();
     occurrences.assign(selected_occurrences.begin(), selected_occurrences.end());
+    for (const PlacedBody& body : view->selection().selectedBodies()) {
+        occurrences.push_back(body.occurrence);
+    }
     view->selection().forEachSelectedOwner([&](const PlacedBody& owner) {
         occurrences.push_back(owner.occurrence);
     });

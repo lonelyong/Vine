@@ -55,6 +55,7 @@
 #include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brep/Topology.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
@@ -839,6 +840,58 @@ TEST(BrepStudioTest, DisplayModePrunesOccurrenceWhenNoShownGeometryRemains)
     fixture.view_->setDisplayMode(BrepDisplayMode::Face);
     EXPECT_TRUE(fixture.view_->isOccurrenceVisible(path));
     fixture.view_->selectOccurrence(path, SelectionMode::Replace);
+    EXPECT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+}
+
+TEST(BrepStudioTest, FaceOnlyDisplayModeDoesNotUnhideAHiddenRootNode)
+{
+    BoxScene scene = makeBoxScene(1, 4.0, false);
+    if (scene.assembly == nullptr || scene.display == nullptr) {
+        GTEST_SKIP() << "a face-only projection needs the backend";
+    }
+    BrepScene built;
+    built.build(scene.assembly, scene.display, BrepDisplayMode::Face);
+    ASSERT_TRUE(built.hasRoots());
+    built.setNodeVisible(0u, false);
+    EXPECT_FALSE(built.hasVisibleNode(0u));
+    built.setDisplayMode(BrepDisplayMode::EdgeAndFace);
+    EXPECT_FALSE(built.hasVisibleNode(0u))
+      << "switching display mode changes only the kind-root wrapper, never the hidden model root group";
+    built.setDisplayMode(BrepDisplayMode::Face);
+    EXPECT_FALSE(built.hasVisibleNode(0u));
+    built.setNodeVisible(0u, true);
+    EXPECT_TRUE(built.hasVisibleNode(0u));
+}
+
+TEST(BrepStudioTest, OccurrenceVisibilityRequiresAVisiblePlacementInItsSubtree)
+{
+    BrepStudioFixture fixture;
+    ASSERT_NE(fixture.open(makeBoxScene(2)), nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    const vn::brep::OccurrencePath root_path;
+    const vn::brep::OccurrencePath first  = BrepStudioFixture::nodePath(1u);
+    const vn::brep::OccurrencePath second = BrepStudioFixture::nodePath(2u);
+
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    fixture.view_->selectOccurrence(root_path, SelectionMode::Replace);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+
+    fixture.view_->setNodeVisible(first, false);
+    EXPECT_TRUE(fixture.view_->isOccurrenceVisible(root_path))
+      << "the root occurrence still has another visible descendant placement";
+    EXPECT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+
+    fixture.view_->setNodeVisible(second, false);
+    EXPECT_FALSE(fixture.view_->isOccurrenceVisible(root_path))
+      << "hiding every descendant occurrence leaves no visible placement in the root subtree";
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty())
+      << "an occurrence whose whole subtree is hidden is pruned like a directly hidden occurrence";
+    fixture.view_->selectOccurrence(root_path, SelectionMode::Replace);
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty());
+
+    fixture.view_->setNodeVisible(first, true);
+    EXPECT_TRUE(fixture.view_->isOccurrenceVisible(root_path));
+    fixture.view_->selectOccurrence(root_path, SelectionMode::Replace);
     EXPECT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
 }
 
@@ -1638,6 +1691,141 @@ TEST(BrepStudioTest, SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapB
       << "the cumulative range-table counter records only materialization, not map rebuilds";
 }
 
+TEST(BrepStudioTest, SceneReconcileRefreshesEntryIndicesWhenAnEarlierEntryShifts)
+{
+    BoxScene scene = makeTwoPartBoxScene();
+    if (scene.assembly == nullptr || scene.display == nullptr) {
+        GTEST_SKIP() << "a two-part projection needs the backend";
+    }
+
+    BrepScene built;
+    built.build(scene.assembly, scene.display);
+    ASSERT_TRUE(built.hasRoots());
+
+    const auto placement_index = [](const BrepDisplayMap& map, const vn::brep::PartId part,
+                                    const ElementKind kind) -> std::uint32_t {
+        for (std::uint32_t index = 0u; index < map.placements().size(); ++index) {
+            const BrepDisplayPlacement& placement = map.placements()[index];
+            if (placement.owner.part == part && placement.kind == kind) {
+                return index;
+            }
+        }
+        return static_cast<std::uint32_t>(map.placements().size());
+    };
+    const auto                                         part_one = vn::brep::PartId(1u);
+    const auto                                         part_two = vn::brep::PartId(2u);
+    const BrepDisplayMap&                              before   = built.displayMap();
+    const std::uint32_t                                face_before = placement_index(before, part_two, ElementKind::Face);
+    const std::uint32_t                                edge_before = placement_index(before, part_two, ElementKind::Edge);
+    ASSERT_LT(face_before, before.placements().size());
+    ASSERT_LT(edge_before, before.placements().size());
+    const vn::sptr<vn::graphics::Geometry> face_geometry = before.placements()[face_before].geometry;
+    const vn::sptr<vn::graphics::Geometry> edge_geometry = before.placements()[edge_before].geometry;
+    const std::uint32_t                    face_entry    = before.placements()[face_before].entry;
+    const std::uint32_t                    edge_entry    = before.placements()[edge_before].entry;
+
+    const vn::brep::AssemblyBodyRecord* part_two_body = nullptr;
+    for (const vn::brep::AssemblyBodyRecord& body : scene.display->topology->bodies()) {
+        if (body.part == part_two) {
+            part_two_body = &body;
+            break;
+        }
+    }
+    ASSERT_NE(part_two_body, nullptr);
+    ASSERT_FALSE(part_two_body->entries.empty());
+    const std::uint32_t insert_at =
+      *std::min_element(part_two_body->entries.begin(), part_two_body->entries.end());
+
+    // Insert one unrelated entry before part 2, shifting every part-2 entry index by one while its mesh pointers
+    // (and therefore what BrepScene sees as a retained source identity) stay unchanged.
+    std::vector<vn::models::Model::Entry> revised_entries(
+      scene.display->model->meshes().begin(), scene.display->model->meshes().end());
+    ASSERT_LT(insert_at, revised_entries.size());
+    vn::models::Model::Entry dummy;
+    dummy.mesh = cloneDisplayMesh(*scene.display->model->meshes()[insert_at].mesh);
+    revised_entries.insert(revised_entries.begin() + static_cast<std::ptrdiff_t>(insert_at), std::move(dummy));
+
+    const auto rebase_records = [insert_at](const std::vector<vn::brep::ElementRecord>& records) {
+        std::vector<vn::brep::ElementRecord> rebased = records;
+        for (vn::brep::ElementRecord& record : rebased) {
+            if (record.span.has_value() && record.span->entry >= insert_at) {
+                record.span->entry += 1u;
+            }
+        }
+        return rebased;
+    };
+    std::vector<vn::brep::AssemblyBodyRecord> revised_bodies;
+    revised_bodies.reserve(scene.display->topology->bodies().size());
+    for (const vn::brep::AssemblyBodyRecord& old : scene.display->topology->bodies()) {
+        vn::brep::AssemblyBodyRecord body = old;
+        bool                         shifted = false;
+        for (std::uint32_t& entry : body.entries) {
+            if (entry >= insert_at) {
+                entry += 1u;
+                shifted = true;
+            }
+        }
+        if (body.part == part_one) {
+            body.entries.push_back(insert_at);
+        }
+        if (shifted) {
+            body.topology_map = vn::make_shared<vn::brep::TopologyMap>(
+              rebase_records(old.topology_map->faces()), rebase_records(old.topology_map->edges()));
+        }
+        revised_bodies.push_back(std::move(body));
+    }
+    std::vector<vn::brep::AssemblyNodeRecord> revised_node_records(
+      scene.display->topology->nodeRecords().begin(), scene.display->topology->nodeRecords().end());
+    auto revised_topology =
+      vn::make_shared<vn::brep::AssemblyTopology>(revised_bodies, revised_node_records);
+
+    std::vector<vn::models::Model::Node> revised_nodes(scene.display->model->nodes().begin(),
+                                                         scene.display->model->nodes().end());
+    for (std::size_t node_index = 0u; node_index < revised_nodes.size(); ++node_index) {
+        vn::models::Model::Node& node = revised_nodes[node_index];
+        for (std::uint32_t& entry : node.meshes) {
+            if (entry >= insert_at) {
+                entry += 1u;
+            }
+        }
+        if (node_index < revised_node_records.size() && revised_node_records[node_index].part == part_one) {
+            node.meshes.push_back(insert_at);
+        }
+    }
+    auto revised_model = vn::make_shared<vn::models::Model>();
+    revised_model->setRoot(scene.display->model->root());
+    revised_model->setNodes(std::move(revised_nodes));
+    revised_model->setMeshes(std::move(revised_entries));
+    auto revised      = vn::make_shared<vn::brep::TessellatedAssembly>();
+    revised->model    = std::move(revised_model);
+    revised->topology = std::move(revised_topology);
+    ASSERT_TRUE(revised->matches(*scene.assembly));
+
+    built.build(scene.assembly, revised);
+    ASSERT_TRUE(built.hasRoots());
+    const BrepDisplayMap& after      = built.displayMap();
+    const std::uint32_t   face_after = placement_index(after, part_two, ElementKind::Face);
+    const std::uint32_t   edge_after = placement_index(after, part_two, ElementKind::Edge);
+    ASSERT_LT(face_after, after.placements().size());
+    ASSERT_LT(edge_after, after.placements().size());
+    const BrepDisplayPlacement& face_placement = after.placements()[face_after];
+    const BrepDisplayPlacement& edge_placement = after.placements()[edge_after];
+    EXPECT_EQ(face_placement.geometry.get(), face_geometry.get());
+    EXPECT_EQ(edge_placement.geometry.get(), edge_geometry.get());
+    EXPECT_EQ(face_placement.entry, face_entry + 1u);
+    EXPECT_EQ(edge_placement.entry, edge_entry + 1u);
+    EXPECT_EQ(face_placement.owner.occurrence, BrepStudioFixture::nodePath(2u));
+    ASSERT_TRUE(face_placement.owner.part.isValid());
+    EXPECT_EQ(face_placement.owner.part, part_two);
+    ASSERT_TRUE(edge_placement.owner.part.isValid());
+    EXPECT_EQ(edge_placement.owner.part, part_two);
+    ASSERT_FALSE(after.placementRanges(face_after).empty());
+    ASSERT_FALSE(after.placementRanges(edge_after).empty());
+    const std::optional<ElementAddress> face_address = after.addressAt(face_after, 0u);
+    ASSERT_TRUE(face_address.has_value());
+    EXPECT_EQ(face_address->owner.part, part_two);
+}
+
 TEST(BrepStudioTest, SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind)
 {
     for (const bool faces : { true, false }) {
@@ -2116,6 +2304,14 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
     fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(1u));
     const auto framed = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
     EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success);
+
+    fixture.view_->clearSelection();
+    fixture.view_->selectBody(PlacedBody{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
+                                         vn::brep::BodyId(1u) },
+                              SelectionMode::Replace);
+    const auto body_framed = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
+    EXPECT_EQ(body_framed.status(), vn::appfw::CommandStatus::Success)
+      << "frame_selection frames a selected placed body through its occurrence";
 }
 
 TEST(BrepStudioTest, StructurePanelShowsTreeSelectionAndHidesElements)

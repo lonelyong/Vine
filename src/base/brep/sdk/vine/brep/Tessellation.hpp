@@ -318,8 +318,9 @@ struct VN_BREP_API TessellatedAssembly {
      * @details
      * - Requires both `model` and `topology` non-null, the sidecar to fit the model (`matchesModel()`) and describe
      *   the source expansion (`matchesAssembly()`), and every model node to carry the name and local transform of the
-     *   source occurrence its node record names. This is the one pairing check a document, opener or export calls;
-     *   comparing only table counts would accept a projection of a differently placed or renamed revision.
+     *   source occurrence its node record names (the root node carries the root definition's name and the identity
+     *   transform). This is the one pairing check a document, opener or export calls; comparing only table counts
+     *   would accept a projection of a differently placed or renamed revision.
      *
      * @param assembly Source assembly snapshot the projection must describe; borrowed.
      * @return true when this value is the paired display projection of @p assembly.
@@ -332,8 +333,9 @@ struct VN_BREP_API TessellatedAssembly {
  *
  * @details
  * - Each shared part definition is tessellated once; shared assembly definitions are expanded into model subtrees
- *   per occurrence path, where repeated placements of a part reference the same chunk entries. Assembly nodes keep
- *   their names/children and no entries; each occurrence path is unique in the projected model.
+ *   per occurrence path, where repeated placements of a part reference the same chunk entries. The root and
+ *   assembly nodes keep their names/children and carry no entries; each occurrence path is unique in the projected
+ *   model, and a part-occurrence node refers to all chunk entries of the bodies in its part.
  * - The model node table reflects expanded placements while entries stay bounded by chunk budgets across source
  *   bodies; no face or edge becomes a model node. `AssemblyTopology` pairs every body record with stable part/body
  *   ids and its `TopologyMap`, and every model node with its occurrence path and part id.

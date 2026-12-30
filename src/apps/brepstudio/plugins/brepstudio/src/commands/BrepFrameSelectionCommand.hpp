@@ -11,8 +11,9 @@ namespace brepstudio
  * @brief Frames the selected part/body context in the view (`frame_selection`).
  *
  * @details
- * - Reads view selection: every selected occurrence path and every occurrence containing selected elements is
- *   framed as one union box. Commands only move the camera and change no document content.
+ * - Reads view selection: every selected occurrence path, every selected placed body's occurrence path and every
+ *   occurrence containing selected elements is framed as one union box. Commands only move the camera and change no
+ *   document content.
  */
 class FrameSelectionCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;

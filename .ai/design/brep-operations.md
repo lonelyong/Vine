@@ -2,7 +2,7 @@
 
 > **Status**: current (all three interfaces, both branches and the OpenCASCADE bodies are in place; the backend branch
 > is verified in a build with OpenCASCADE 8.0.2, see 9.1)
-> **Last verified**: 2026-12-28
+> **Last verified**: 2026-12-30
 > **Scope**: `src/base/brep`: where the runtime operations on a B-rep live (tessellation into a model, building a
 > solid from a primitive, and progress/cancellation of runtime operations) and what their contract is.
 > Excludes the data definition of `BrepShape` (see `graphics-geometry.md` §3.5), STEP/IGES reading and writing (see
@@ -39,9 +39,10 @@ hold up:
   capability and every operation returns an empty value.
 - Building a solid from a parametric primitive lives with tessellation in `brep` and shares the same backend link: one
   primitive becomes a solid that can be tessellated and exported.
-- A solid tessellates into the generic `models::Model` structure the display path consumes - one solid node over
-  bounded face/edge chunk entries paired with a `brep::TopologyMap` sidecar - and directly into one `TriangleMesh`.
-  Edges use the generic `models::LineMesh` family as independent line segments.
+- A B-rep assembly/body projects into the generic `models::Model` structure the display path consumes - an expanded
+  occurrence tree (a root assembly node plus one node per occurrence path) whose part-occurrence nodes refer to
+  bounded face/edge chunk entries, paired with `AssemblyTopology` and per-body `brep::TopologyMap` sidecars - and
+  directly into one `TriangleMesh`. Edges use the generic `models::LineMesh` family as independent line segments.
 
 ### 1.3 Non-goals
 
@@ -294,8 +295,9 @@ flowchart LR
 - **Constraint** (C1): the result is in the source body's own space, with no placement, scaling or transform applied.
 - **Constraint** (C2): vertices are not welded across a face seam - the two faces meeting on an edge each hold their
   own copy, because their normals differ; indices are wound by each face's own orientation.
-- **Constraint** (C5): the projected model holds one solid/part occurrence node over bounded face/edge chunk entries;
-  no face or edge gets its own node or mesh; a chunk owns contiguous buffers and never splits an element.
+- **Constraint** (C5): the projected model holds the expanded occurrence tree (root plus one node per occurrence
+  path) with part-occurrence nodes referring to bounded face/edge chunk entries of their part's bodies; no face,
+  edge or body gets its own node or mesh; a chunk owns contiguous buffers and never splits an element.
 - **Requirement** (R1): no backend, an invalid/empty source graph, both element options false, or nothing the options
   asked for produced geometry -> a null projection/mesh; to tell the build-level cause from the input-level one, ask
   `hasBackend()` first.
@@ -308,10 +310,10 @@ flowchart LR
   triangulation, so every drawn edge segment coincides with a face-mesh edge; free edges and edge-only requests fall
   back to curve discretization.
 - **Acceptance** (T1): `TessellationTest` covers "capability false + null result" in a build without the backend.
-- **Acceptance** (T8): a one-body assembly projection has one occurrence node over bounded face chunk entries and a
-  topology map listing six face and twelve edge records; face spans partition the face triangle stream, and edge
-  records carry no span unless `edges` is true; `compute_normals == false` leaves no normal channel; `faces == false`
-  with `edges == true` emits line chunks only.
+- **Acceptance** (T8): a one-body assembly projection has a root node plus one part-occurrence node over bounded
+  face chunk entries and a per-body topology map listing six face and twelve edge records; face spans partition the
+  face triangle stream, and edge records carry no span unless `edges` is true; `compute_normals == false` leaves no
+  normal channel; `faces == false` with `edges == true` emits line chunks only.
 - **Caveat** (N2): `deflection` and `angle` are **backend-independent** parts of the contract; the remaining
   sizes are compared within tolerance where the geometry is approximate.
 
@@ -420,12 +422,17 @@ The complete contract is in the header comments; this page records ownership and
   in the other.
   How to detect it: the `TopoDS_Shape` from the two calls is not the same object.
   How to prevent it: a caller that needs reuse holds on to the returned pointer itself.
-- **P9**: A tessellated model is one solid node over bounded chunk entries paired with a topology map.
-  How it fails: a consumer expects one face node/entry per face, or treats a chunk entry as a face/part.
-  How to detect it: `nodes().size() == 1`, `nodes()[root].children` is empty and `meshes()` is a bounded chunk list;
-  element identity lives in `topology_map->faces()` / `edges()` and `ElementSpan.entry`.
-  How to prevent it: read geometry through the root's `meshes` list and element identity through the topology map;
-  product part counts count the drawing node, not chunk entries.
+- **P9**: A tessellated assembly is an expanded occurrence tree (a root assembly node plus one node per occurrence
+  path) over bounded chunk entries, paired with `AssemblyTopology` and per-body topology maps; only part-occurrence
+  nodes carry entries, and no face, edge or body gets its own node or mesh.
+  How it fails: a consumer expects one face/body node or entry per face/body, or treats a chunk entry as a face or
+  part.
+  How to detect it: a one-body, one-occurrence projection has two model nodes - the root with no entries and its
+  part-occurrence child whose `meshes` list names the body's bounded chunk entries; element identity lives in the
+  body's `topology_map->faces()` / `edges()` and `ElementSpan.entry`.
+  How to prevent it: read geometry through the part-occurrence node's `meshes` list (each entry a chunk), resolve
+  element identity through the per-body topology map and `AssemblyTopology`, and count product parts from the
+  source/occurrence structure, not from chunk entries.
 - **P10**: Concurrent tessellation calls share OCCT's mutable triangulation attachment.
   How it fails: two threads mesh the same source shape (or shapes sharing subshapes) at once and one cleans the other's
   triangulation; the crash/heap corruption appears intermittent and is not prevented by an immutable `Body`.
@@ -483,7 +490,7 @@ The complete contract is in the header comments; this page records ownership and
 | T5 | for each of the five primitives, "build → tessellate → the bounding box equals the analytic size" (the ellipsoid within a tolerance) | `tests/test_brep/ConstructionTest.cpp` |
 | T6 | an invalid size or an unknown type → an empty handle; `name()` is inherited | `tests/test_brep/ConstructionTest.cpp` |
 | T7 | both the tessellation and the construction cases branch on the capability, so builds with and without the backend both pass (`P6`) | `tests/test_brep` |
-| T8 | a one-body assembly projection has one occurrence node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks; face chunks group spatially separated faces into localized bounds | `Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`, `BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`; malformed-graph cases are `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs` |
+| T8 | a one-body assembly projection has a root node plus one part-occurrence node over bounded face chunk entries paired with a per-body topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks; face chunks group spatially separated faces into localized bounds | `Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`, `BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`; malformed-graph cases are `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs` |
 | T9 | with faces and edges requested, every rendered edge segment coincides with an edge of the tessellated face mesh on a curved solid | `Tessellation.edgesCoincideWithTessellatedFaceBoundaries` |
 | T10 | long tessellation reports progress through a borrowed `ProgressRange` and returns null when cancelled | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `tests/test_brep/TessellationTest.cpp` |
 | T11 | an uninitialized (huge/out-of-box) triangulation node and an out-of-range triangle index are repaired in place with node/triangle counts unchanged; a clean triangulation is untouched | `Tessellation.anUninitializedTriangulationNodeIsRepairedWithoutChangingCounts`, `Tessellation.aTriangulationNamingANodeOutsideItsListIsRepaired` |

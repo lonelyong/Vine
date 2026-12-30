@@ -51,8 +51,8 @@ class BrepScenePartition {
     struct NodeLeaf {
         /// Identity of the source entry a placement draws; two placements reuse a leaf only when both halves match.
         struct SourceKey {
-            const vn::models::Mesh*     mesh{ nullptr };     ///< Source entry mesh; keeps the reuse key alive.
-            const vn::models::Material* material{ nullptr }; ///< Source entry material; part of the reuse key.
+            const vn::models::Mesh*     mesh{ nullptr };     ///< Source entry mesh address; the retained row keeps it alive.
+            const vn::models::Material* material{ nullptr }; ///< Source entry material address; part of the reuse key.
 
             friend bool operator==(const SourceKey&, const SourceKey&) = default;
         };
@@ -75,7 +75,7 @@ class BrepScenePartition {
 
         vn::sptr<const vn::models::Mesh>     mesh;       ///< Source entry mesh; keeps the reuse key alive.
         vn::sptr<const vn::models::Material> material;   ///< Source entry material; part of the reuse key.
-        std::uint32_t                        entry{ 0 }; ///< Model entry index in the current revision.
+        std::uint32_t                        entry{ 0 }; ///< Model entry index in the current revision; refreshed on reindex.
         vn::sptr<vn::graphics::Geometry>     geometry;   ///< Built placement leaf.
 
         /// @return Source identity used to match this leaf against a revised entry.
@@ -157,10 +157,10 @@ class BrepScenePartition {
     void setNodeVisible(std::uint32_t index, bool visible);
 
     /**
-     * @brief Returns the scene node the camera frames for @p index when this kind draws.
+     * @brief Returns the scene node the camera frames for @p index when this kind's root is visible.
      *
      * @param index Model node index.
-     * @return Borrowed scene node, or empty when this kind is hidden or has no node at @p index.
+     * @return Scene node handle, or empty when this kind is hidden or has no node at @p index.
      */
     [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
@@ -203,7 +203,8 @@ class BrepScenePartition {
      *
      * @details
      * - Copies the build's model-node scene table and retains every built geometry leaf in model-node order; the
-     *   caller installs the final root and attaches the build's leaf list to its scene.
+     *   caller wraps/installs the build's root as the final scene root (the leaves already live under its node
+     *   groups, so nothing is re-attached).
      *
      * @param model       Model the build converted.
      * @param build       Conversion result of this partition's entries.
@@ -216,9 +217,14 @@ class BrepScenePartition {
      * @brief Plans this partition's next leaf rows against the retained table.
      *
      * @details
-     * - An unchanged node keeps its previous row verbatim (`reused`); a changed node matches each revised entry to an
-     *   old leaf by source `(mesh, material)` identity through an O(old + new) index, keeping repeated placements in
-     *   order. Entries whose leaf is not retained become conversion slots in `missing`.
+     * - An unchanged node keeps its previous row verbatim (`reused`) only when its included entries have the same
+     *   source `(mesh, material)` identities in the same order **and** the same model entry indices; a changed node
+     *   matches each revised entry to an old leaf by source identity through an O(old + new) index, keeping repeated
+     *   placements in order. Entries whose leaf is not retained become conversion slots in `missing`.
+     * - A node whose entry identities match in order but whose entry indices shifted (an earlier body gained or lost
+     *   chunks) refreshes its row in one linear pass: its `Geometry` leaves are retained, its entry rows receive the
+     *   new indices, and the node's child list does not change. A source-identity-only fast path would leave stale
+     *   indices for `BrepDisplayMap` to resolve against the wrong body entry.
      *
      * @param model Model revision to plan.
      * @param plan  Receives the plan; previous leaf rows are left untouched.

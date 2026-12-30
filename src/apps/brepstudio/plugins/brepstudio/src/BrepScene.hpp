@@ -41,10 +41,12 @@ namespace brepstudio
  * - A content revision shares unchanged body revisions and chunk meshes with the previous projection. When the
  *   model's node structure is unchanged, `build()` reconciles the existing partitions in place: a placement whose
  *   entry mesh and source material are still the same keeps its `Geometry` leaf (and with it its local bounds, lazy
- *   pick tree and material binding), a changed entry is converted once and cloned for all of its placements, and
- *   only the affected node groups are relinked. A newly converted leaf reuses the converted binding a retained leaf
- *   already holds for the same source material and scene partition, so material identity stays one object across the
- *   revision. A structural change (open, reload, or a different product tree) rebuilds from `sceneFromModel()` as
+ *   pick tree and material binding) even when an earlier body's chunk change shifts its model entry index, while
+ *   the retained placement row receives the new entry index; a changed entry is converted once and cloned for all of
+ *   its placements, and only the affected node groups are relinked. A newly converted leaf reuses the converted
+ *   binding a retained leaf already holds for the same source material and scene partition, so material identity
+ *   stays one object across the revision. A structural change (open, reload, or a different product tree) rebuilds
+ *   from `sceneFromModel()` as
  *   before. The view restores highlight material overrides before calling `build()` so retained leaves and newly
  *   converted leaves keep the conversion's base material binding.
  * - Installing roots into the view, lighting, selection/highlight and document state stay with `BrepRenderView`.
@@ -154,11 +156,13 @@ class BrepScene {
      * @brief Answers whether @p index draws a geometry kind the current display mode shows.
      *
      * @details
-     * - Used by occurrence visibility/selection so a node with only hidden kinds (for example an edge-less projection
-     *   in `Edge` mode) is treated like a hidden occurrence.
+     * - Used by occurrence visibility/selection so a node with only hidden kinds, no tessellated geometry of its own,
+     *   or only hidden descendants (for example an edge-less part in `Edge` mode, or an assembly whose children are
+     *   all hidden) is treated like a hidden occurrence.
      *
      * @param index Model node index.
-     * @return true when a face or edge node exists under a visible display-mode root.
+     * @return true when a visible placement exists at @p index or in its visible descendant subtree under a visible
+     *         display-mode root.
      */
     [[nodiscard]] bool hasVisibleNode(std::uint32_t index) const noexcept;
 
@@ -174,7 +178,8 @@ class BrepScene {
      * @brief Returns the visible scene node the camera should frame for @p index.
      *
      * @param index Model node index.
-     * @return A face or edge scene node shown by the current display mode, else empty.
+     * @return A face or edge scene node shown by the current display mode with visible geometry at or below @p index,
+     *         else empty.
      */
     [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
@@ -206,6 +211,9 @@ class BrepScene {
 
     /// Answers whether @p model and @p topology keep the previous build's node hierarchy and source placement paths.
     [[nodiscard]] bool structureMatches(const vn::models::Model& model, const vn::brep::AssemblyTopology& topology) const noexcept;
+
+    /// Answers whether @p index has a visible leaf in @p partition, including through visible descendant nodes.
+    [[nodiscard]] bool partitionHasVisibleGeometry(const BrepScenePartition& partition, std::uint32_t index) const noexcept;
 
     /// Records the built model node hierarchy and source placement paths for the next reconciliation.
     void rememberStructure(const vn::models::Model& model, const vn::brep::AssemblyTopology& topology);
@@ -451,9 +459,15 @@ inline void BrepScene::buildFull(vn::sptr<const vn::brep::Assembly>             
         edge_root = edge_state;
     }
     vn::sptr<vn::graphics::Node> face_root = builds[kFacePartition].root;
-    if (split) {
+    if (builds[kFacePartition].root != nullptr) {
+        // THE KIND ROOT IS ALWAYS A WRAPPER, even when the face scene is the only scene (no split): display-mode
+        // visibility switches this wrapper, so it can never overwrite the model root node's own visibility flag
+        // (hiding the root occurrence would otherwise be undone by the next display-mode change in a face-only
+        // projection, where no wrapper existed and root_ was the model root group itself).
         auto face_state = vn::make_shared<vn::graphics::StateNode>();
-        face_state->setPolygonOffset(kFaceDepthOffset);
+        if (split) {
+            face_state->setPolygonOffset(kFaceDepthOffset);
+        }
         face_state->addChild(builds[kFacePartition].root);
         face_root = face_state;
     }
@@ -474,10 +488,46 @@ inline bool BrepScene::hasNode(const std::uint32_t index) const noexcept
     return false;
 }
 
+inline bool BrepScene::partitionHasVisibleGeometry(const BrepScenePartition& partition,
+                                                   const std::uint32_t          index) const noexcept
+{
+    if (index >= structure_.size() || !partition.isVisible()) {
+        return false;
+    }
+    const std::span<const vn::sptr<vn::graphics::Node>> nodes = partition.nodes();
+    if (index >= nodes.size() || nodes[index] == nullptr || !nodes[index]->isVisible()) {
+        return false;
+    }
+    // A hidden ancestor group hides this subtree even when this node's own flag is still true; walk to the
+    // partition root so only nodes with a visible path from the root count.
+    for (const vn::graphics::Node* node = nodes[index].get(); node != nullptr; node = node->parent()) {
+        if (!node->isVisible()) {
+            return false;
+        }
+    }
+    const std::span<const std::vector<BrepScenePartition::NodeLeaf>> leaves = partition.leaves();
+    if (index < leaves.size()) {
+        for (const BrepScenePartition::NodeLeaf& leaf : leaves[index]) {
+            if (leaf.geometry != nullptr && leaf.geometry->isVisible()) {
+                return true;
+            }
+        }
+    }
+    for (const std::uint32_t child : structure_[index].children) {
+        if (partitionHasVisibleGeometry(partition, child)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool BrepScene::hasVisibleNode(const std::uint32_t index) const noexcept
 {
+    if (index >= structure_.size()) {
+        return false;
+    }
     for (const BrepScenePartition& partition : partitions_) {
-        if (partition.isVisible() && partition.hasNode(index)) {
+        if (partitionHasVisibleGeometry(partition, index)) {
             return true;
         }
     }
@@ -493,7 +543,13 @@ inline void BrepScene::setNodeVisible(const std::uint32_t index, const bool visi
 
 inline vn::sptr<vn::graphics::Node> BrepScene::nodeForFrame(const std::uint32_t index) const
 {
+    if (index >= structure_.size()) {
+        return {};
+    }
     for (const BrepScenePartition& partition : partitions_) {
+        if (!partitionHasVisibleGeometry(partition, index)) {
+            continue;
+        }
         if (const vn::sptr<vn::graphics::Node> node = partition.nodeForFrame(index); node != nullptr) {
             return node;
         }

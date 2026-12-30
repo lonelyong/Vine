@@ -48,7 +48,7 @@ struct ElementRecord {
 };
 
 /**
- * @brief The B-rep topology sidecar for one solid: ordered face and edge element-record tables.
+ * @brief The B-rep topology sidecar for one body: ordered face and edge element-record tables.
  *
  * @details
  * - The map is the derived display projection of the source `Topology`'s face and edge tables; source `Topology`

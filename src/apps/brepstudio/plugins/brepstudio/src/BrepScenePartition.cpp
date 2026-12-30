@@ -104,10 +104,11 @@ bool BrepScenePartition::plan(const vn::models::Model& model, Plan& plan) const
     plan.reused.assign(model.nodes().size(), 0u);
     plan.missing.clear();
     for (std::size_t node_index = 0u; node_index < model.nodes().size(); ++node_index) {
-        const vn::models::Model::Node& node       = model.nodes()[node_index];
-        const std::vector<NodeLeaf>&   old_node   = leaves_[node_index];
-        bool                           unchanged  = true;
-        std::size_t                    old_cursor = 0u;
+        const vn::models::Model::Node& node               = model.nodes()[node_index];
+        const std::vector<NodeLeaf>&   old_node           = leaves_[node_index];
+        bool                           same_source_order  = true;
+        bool                           same_entry_indices = true;
+        std::size_t                    old_cursor         = 0u;
         for (const std::uint32_t entry_index : node.meshes) {
             if (entry_index >= model.meshes().size()) {
                 return false;
@@ -116,16 +117,43 @@ bool BrepScenePartition::plan(const vn::models::Model& model, Plan& plan) const
             if (entry.mesh == nullptr || entryKind(entry) != kind_) {
                 continue;
             }
+            // THE ENTRY INDEX IS PART OF THE RETAINED ROW, not just an identity detail: inserting or removing chunks
+            // in an earlier body shifts every later body's absolute model entry indices while its chunk mesh pointers
+            // stay identical (`TessellationCache` reuses unchanged bodies). A source-identity-only match would keep
+            // the old index here, and `BrepDisplayMap` would then resolve the placement against the wrong entry (or
+            // no body at all).
             if (old_cursor >= old_node.size() || old_node[old_cursor].mesh.get() != entry.mesh.get() ||
-                old_node[old_cursor].material.get() != entry.material.get() || old_node[old_cursor].geometry == nullptr)
+                old_node[old_cursor].material.get() != entry.material.get() ||
+                old_node[old_cursor].geometry == nullptr)
             {
-                unchanged = false;
+                same_source_order = false;
                 break;
+            }
+            if (old_node[old_cursor].entry != entry_index) {
+                same_entry_indices = false;
             }
             ++old_cursor;
         }
-        if (unchanged && old_cursor == old_node.size()) {
-            plan.reused[node_index] = 1u;
+        if (same_source_order && old_cursor == old_node.size()) {
+            if (same_entry_indices) {
+                plan.reused[node_index] = 1u;
+                continue;
+            }
+            // Reindex-only change: every source identity and its order still match, so retain every Geometry leaf
+            // and copy its row with the current entry index. This avoids the hash-indexed changed-node path and its
+            // per-node allocations when an earlier body's chunk change shifts many later occurrences.
+            std::vector<NodeLeaf>& target = plan.leaves[node_index];
+            target.reserve(old_node.size());
+            std::size_t cursor = 0u;
+            for (const std::uint32_t entry_index : node.meshes) {
+                const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+                if (entry.mesh == nullptr || entryKind(entry) != kind_) {
+                    continue;
+                }
+                NodeLeaf leaf = old_node[cursor++];
+                leaf.entry    = entry_index;
+                target.push_back(std::move(leaf));
+            }
             continue;
         }
 
@@ -284,7 +312,11 @@ bool BrepScenePartition::validate(const vn::models::Model& model, const Plan& pl
             return false;
         }
         for (const NodeLeaf& leaf : leaves) {
-            if (leaf.geometry == nullptr) {
+            if (leaf.geometry == nullptr || leaf.mesh == nullptr || leaf.entry >= model.meshes().size()) {
+                return false;
+            }
+            const vn::models::Model::Entry& entry = model.meshes()[leaf.entry];
+            if (entry.mesh.get() != leaf.mesh.get() || entry.material.get() != leaf.material.get()) {
                 return false;
             }
         }

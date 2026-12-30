@@ -3,8 +3,8 @@
 > **Status**: current (generic model/topology-map/chunk/picking foundations implemented; BrepStudio's product display is
 > `BrepScene`/`BrepDisplayMap`/`BrepSelection`/`BrepHighlight`/`BrepPickTool`; MeshStudio's former
 > B-rep read path and ordinal element-display modules are removed by `ADR-2026-12-27-meshstudio-is-mesh-only.md`)
-> **Last verified**: 2026-12-28
-> **Scope**: how a B-rep solid becomes a generic `models::Model` and a rendered, selectable picture: `models::Model`
+> **Last verified**: 2026-12-30
+> **Scope**: how a B-rep assembly/body becomes a generic `models::Model` and a rendered, selectable picture: `models::Model`
 > stays topology-free, B-rep face/edge identity lives in a revision-local `brep::TopologyMap` sidecar, tessellation
 > emits bounded chunk entries and ordinary `Geometry` placements, and the product B-rep display lives in
 > BrepStudio over its source/projection addresses. It excludes STEP/IGES/BREP I/O
@@ -25,12 +25,13 @@
 
 ### 1.1 Problem and background
 
-A B-rep solid can become a `models::Model` without one node/mesh per face: tessellation emits one solid node over a
-bounded number of ordinary `Model::Entry` chunks (triangle chunks for faces, `LineMesh` chunks for edges), and
-`graphics::sceneFromModel()` turns each node/entry placement into one ordinary `Geometry` leaf sharing the entry's
-buffers. A per-face node representation does not survive the 7,000-face / 200,000-triangle case observed at about
-8 FPS, and certainly not a 200,000-face + 200,000-edge model: it creates one `Model::Node`, one `Model::Entry`, one
-`Mesh` (with five empty buffers) and one draw per face.
+A B-rep assembly can become a `models::Model` without one node/mesh per face: tessellation emits the expanded
+occurrence tree (a root assembly node plus one node per occurrence path) whose part-occurrence nodes refer to a
+bounded number of ordinary `Model::Entry` chunks per body (triangle chunks for faces, `LineMesh` chunks for edges),
+and `graphics::sceneFromModel()` turns each node/entry placement into one ordinary `Geometry` leaf sharing the
+entry's buffers. A per-face node representation does not survive the 7,000-face / 200,000-triangle case observed at
+about 8 FPS, and certainly not a 200,000-face + 200,000-edge model: it creates one `Model::Node`, one `Model::Entry`,
+one `Mesh` (with five empty buffers) and one draw per face.
 
 Two boundaries must stay intact while this is fixed:
 
@@ -49,8 +50,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 - Keep `models::Model` topology-free: `Node`, `Entry`, `Mesh` and `Material` only; no face/edge fields and no new
   model type.
-- Give a large B-rep model a bounded model object count: a solid/body node refers to ordinary model entries, each
-  carrying a bounded face or edge chunk.
+- Give a large B-rep model a bounded model object count: an expanded part-occurrence node refers to ordinary model
+  entries, each carrying a bounded face or edge chunk of that part's bodies.
 - Keep B-rep face/edge identity in a `brep::TopologyMap` sidecar: ordered face and edge records with optional
   `ElementSpan`s into one paired model revision; never vertex bytes and never fields on `Model`.
 - Display each placement of a chunk entry as an ordinary `Geometry` leaf sharing the entry's mesh buffers; no
@@ -78,12 +79,13 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 1.4 One-paragraph conclusion
 
-> `models::Model` stays generic and carries a solid/body as a node over bounded chunk `Entry`s; a revision-local
-> `brep::TopologyMap` sidecar covers a body's face/edge ordinals and maps tessellated elements to an `ElementSpan`
-> (entry and local element range); each placement of a chunk entry becomes one ordinary `Geometry` leaf; BrepStudio
-> owns the product display map, selection domains, highlight and picking over its source/projection model;
-> `graphics` supplies only generic scene geometry, lazy BVH triangle picking and a generic line query, never a
-> per-face node or a `Geometry` subclass.
+> `models::Model` stays generic and carries the expanded occurrence tree: the root and assembly nodes carry no
+> entries, and each part-occurrence node refers to bounded chunk `Entry`s of that part's bodies. A revision-local
+> `brep::TopologyMap` sidecar per body covers that body's face/edge ordinals and maps tessellated elements to an
+> `ElementSpan` (entry and local element range); each placement of a chunk entry becomes one ordinary `Geometry`
+> leaf; BrepStudio owns the product display map, selection domains, highlight and picking over its
+> source/projection model; `graphics` supplies only generic scene geometry, lazy BVH triangle picking and a generic
+> line query, never a per-face node or a `Geometry` subclass.
 
 ## 2. Design Points
 
@@ -94,8 +96,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   | Word | Owner | Meaning here |
   | --- | --- | --- |
   | model | `models` | `models::Model`: a placement tree of `Node`s referring to `Entry`s of `Mesh` + `Material` |
-  | entry | `models` | one `Mesh` + one `Material`; a bounded face or edge slice of a solid is an ordinary `Entry` |
-  | chunk | none (a role) | the role an `Entry` plays when a solid spans several entries; no `Chunk` class exists |
+  | entry | `models` | one `Mesh` + one `Material`; a bounded face or edge slice of a body is an ordinary `Entry` |
+  | chunk | none (a role) | the role an `Entry` plays when a body's projection spans several entries; no `Chunk` class exists |
   | topology map | `brep` | `brep::TopologyMap`: ordered face/edge element records with optional `ElementSpan`s for one body/model revision; the face/edge display sidecar of `brep::Topology`, not the full B-rep handle (`BrepShape`) and not `graphics::Topology` |
   | element record | `brep` | one face or edge record in `TopologyMap`: table position is its display ordinal, plus an optional `ElementSpan`; never coordinates or buffers |
   | display element | product | one B-rep face or edge with an element record; BrepStudio addresses it by its source `ElementAddress` over occurrence/part/body/element ids |
@@ -106,8 +108,10 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 2.2 The generic model stays topology-free
 
-- **What**: `models::Model` remains a node tree over entries of `Mesh` + `Material`, and a B-rep solid is one node
-  referring to bounded chunk entries. `SceneBuild::leaf_entries` records each leaf's `(node, entry)` reference.
+- **What**: `models::Model` remains a node tree over entries of `Mesh` + `Material`; a projected B-rep assembly
+  expands to the root assembly node plus one node per occurrence path (names, local transforms, children), and
+  each part-occurrence node refers to bounded chunk entries of that part's bodies. `SceneBuild::leaf_entries`
+  records each leaf's `(node, entry)` reference.
 - **Why**: `G13`, `G2`, `G5` - every loader, exporter, operation, viewer and `SceneBuild` would otherwise pay for
   B-rep vocabulary or need two model types.
 - **Boundary**: no face/edge ids, adjacency, topology maps or backend handles enter `models::Model`, `Model::Entry`,
@@ -115,8 +119,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 2.3 B-rep topology is a topology-map sidecar, not a Model field or subclass
 
-- **What**: `brep::TopologyMap` owns ordered face and edge element-record tables for one model revision. Only
-  tessellated elements have an optional `ElementSpan`; a record stores no coordinates or buffers.
+- **What**: `brep::TopologyMap` owns ordered face and edge element-record tables for one body in one model revision.
+  Only tessellated elements have an optional `ElementSpan`; a record stores no coordinates or buffers.
   `TopologyMap::matchesModel()` checks every span against the paired model's triangle/segment counts.
 - **Why**: `G13` - topology identity belongs to the modelling/B-rep side and stays distinct from generic geometry;
   the model and the geometry remain reusable by mesh products.
@@ -126,15 +130,18 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   `BrepShape` or `Geometry`. MeshStudio carries no topology map at all
   (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
-### 2.4 A chunk is a role of Entry, and the solid node owns the entries
+### 2.4 A chunk is a role of Entry, and the part-occurrence node owns the entries
 
-- **What**: tessellation emits one solid/body node referring to bounded face chunks (`TriangleMesh`) and, when
-  requested, edge chunks (`LineMesh` independent segments); `brep::TessellationCache` reuses per-body projections.
-  Before greedy packing, faces and edges are ordered by the Morton code of their own bounds, so each chunk covers a
-  local region of the body instead of an arbitrary topological slice.
-- **Why**: `G10`, `G1` - draw, model-object and scene-row counts stay bounded by chunk count, not face/edge count;
-  the solid is still one ordinary model node and its chunks are ordinary entries. Spatial packing makes a chunk's
-  AABB useful for frustum culling, per-draw BVH rejection and line-pick bounds rejection.
+- **What**: tessellation emits the expanded occurrence-node tree: the root assembly node and assembly nodes carry
+  no entries, and each part-occurrence node refers to bounded face chunks (`TriangleMesh`) and, when requested, edge
+  chunks (`LineMesh` independent segments) of that part's bodies; `brep::TessellationCache` reuses per-body
+  projections. There is no node per body or per element: body identity lives in `AssemblyTopology` and the per-body
+  `TopologyMap`s, and every element span names its body's chunk entry. Before greedy packing, faces and edges are
+  ordered by the Morton code of their own bounds, so each chunk covers a local region of the body instead of an
+  arbitrary topological slice.
+- **Why**: `G10`, `G1` - draw, model-object and scene-row counts stay bounded by chunk count, not face/edge or body
+  count; a part occurrence is one ordinary model node whose body chunks are ordinary entries. Spatial packing makes
+  a chunk's AABB useful for frustum culling, per-draw BVH rejection and line-pick bounds rejection.
 - **Boundary**: a chunk is not a user-level part; product structure (part/body/occurrence) lives in the B-rep source
   graph (`brep-source.md` 2.3), never in chunk entry ranges. Chunk budgets are policy values, not public ABI: face
   triangle and edge segment budgets are both 65,536 per chunk, kept from the 2026-12-29 200,000-face/400,000-edge
@@ -154,14 +161,18 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   implemented in `BrepScenePartition.cpp`; `BrepScene` owns root state wrapping, structure matching, display mode and
   the display map, so adding a displayed kind touches one partition type rather than duplicate face/edge state. A
   placement is matched by its model node and source `(mesh, material)` identity, so an unchanged body's `Geometry`
-  leaf keeps its local-bounds cache, lazy pick tree and base material binding; a changed entry is converted once
-  through `sceneFromModel()` and cloned for all of its placements, and only affected node groups are relinked. A
-  changed node's old row is indexed by source `(mesh, material)` identity so reuse is O(old + new) rather than
+  leaf keeps its local-bounds cache, lazy pick tree and base material binding; when an earlier body's chunk change
+  shifts its absolute model entry index, the placement takes the changed path and refreshes its retained row's entry
+  index while keeping the same `Geometry` leaf. A changed entry is converted once through `sceneFromModel()` and
+  cloned for all of its placements, and only affected node groups are relinked. A changed node's old row is indexed
+  by source `(mesh, material)` identity so reuse is O(old + new) rather than
   quadratic in a multi-chunk part; a changed entry reuses the converted binding a retained leaf already holds for the
   same source material and scene partition, keeping one graphics material per source material and partition across
   the revision, while a source material no retained leaf holds is converted by the synthetic build instead of being
   discarded. A projection with only one element kind reconciles its present tree and keeps the absent partition's
-  rows empty. A structural change (open, reload or a different product tree) falls back to a full build.
+  rows empty; the kind scene root is a dedicated state wrapper even when only one kind exists, so display-mode
+  visibility never aliases a model node's own visibility flag (hiding the root occurrence must survive a mode
+  switch). A structural change (open, reload or a different product tree) falls back to a full build.
 - **Why**: `G10`, `G1`, `G11` - no display-side arena copy, model clone or per-element draw is needed at the target
   scale; shared entries still render once per placement and pick by placement identity, while an edit's display cost
   stays tied to changed chunks and placements instead of revalidating and discarding the whole scene and its derived
@@ -187,7 +198,10 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   and element counts; a bulk element visit resolves that context once per owner/kind and reuses it across the element
   span, which is what the highlight planner and hidden-selection pruning call. `BrepSelection` selects all visible
   elements by gathering and sorting once per owner (no per-element insertion into a growing sorted vector) and
-  exposes per-owner counts and zero-copy id spans for the highlight planner.
+  exposes per-owner counts and zero-copy id spans for the highlight planner. Occurrence visibility checks the node
+  subtree: an occurrence is visible only while it has a visible placement at the node or in its visible descendant
+  subtree under the current display-mode roots, so a mixed-kind projection, a hidden descendant, or an
+  ancestor-hidden node prunes and refuses occurrence selection consistently with placement picking.
 - **Why**: `G1`, `G4`, `G10`, `G12`, `G13` - selection is view state; source identities are stable across edits
   while display ordinals are revision-local; shared lazy range tables keep display-map build O(placements + entries)
   per revision and table memory O(elements of queried bodies) instead of O(occurrences x elements) or a full scan of
@@ -205,7 +219,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   highlighted leaf of that base material; it clones the base shading, culling and alpha state before applying
   highlight values, and the view brackets rebinding on both the face and split edge scenes in one edit batch. A
   selected occurrence covers its descendant placements, so selecting an assembly branch highlights the parts under
-  it. The planner is driven by the selected bodies/owners/elements: it visits only affected placements, detects a
+  it; overlapping selected occurrences reuse the first binding for an already highlighted leaf instead of re-keying
+  the cache from the highlight instance. The planner is driven by the selected bodies/owners/elements: it visits only affected placements, detects a
   complete body selection from the per-owner count (marking all its placements `All` without walking every element),
   otherwise visits each owner/kind's selected id span through the display map's bulk lookup, and coalesces sorted
   spans. Placement visibility is sampled once per affected placement (the view's walk up the node chain is not
@@ -238,8 +253,9 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 2.9 Model and topology map are one revision-paired value
 
-- **What**: a `brep::TopologyMap` describes one model revision; `brep::AssemblyTopology`/`TessellatedAssembly` pair
-  per-body maps with the source snapshot and projection (`TessellatedAssembly::matches()` checks the pair). Source
+- **What**: a `brep::TopologyMap` describes one body in one model revision; `brep::AssemblyTopology` /
+  `TessellatedAssembly` pair per-body maps with the source snapshot and projection (`TessellatedAssembly::matches()`
+  checks the pair). Source
   edits return a new
   `Body` revision, fresh topology/map and an explicit `ElementMap` (`brep-source.md` 2.6); the document installs the
   new source+projection pair atomically.
@@ -276,7 +292,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | Generic topology-free model | `models::Model`/`Node`/`Entry`/`Mesh` carry no face/edge vocabulary; a solid/body node refers to bounded chunk entries | in place |
+| F1 | Generic topology-free model | `models::Model`/`Node`/`Entry`/`Mesh` carry no face/edge vocabulary; the expanded occurrence tree has root plus one node per occurrence path, and part-occurrence nodes refer to bounded chunk entries of their bodies | in place |
 | F2 | B-rep topology-map sidecar | `brep::TopologyMap` owns ordered face/edge records with optional `ElementSpan`s and `matchesModel()` | in place |
 | F3 | Chunked face/edge tessellation | `tessellateToAssembly()` emits bounded face chunks and optional `LineMesh` edge chunks with per-body `TopologyMap`s | in place |
 | F4 | Display placements and element mapping | ordinary `Geometry` placements; BrepStudio's display map resolves hits to occurrence/part/body/element addresses; MeshStudio's `MeshScene` maps its mesh leaves to `(node, entry)` | in place (BrepStudio product mapping; MeshStudio mesh mapping) |
@@ -287,16 +303,17 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 3.2 F1 Generic topology-free model
 
-- **Behaviour**: `models::Model` holds nodes, entries, meshes and materials; a large B-rep solid/body is one node
-  whose `meshes` list references bounded chunk entries. No face/edge id, adjacency or backend handle is a model field.
+- **Behaviour**: `models::Model` holds nodes, entries, meshes and materials; a projected B-rep assembly has a root
+  node plus one node per occurrence path, and each part-occurrence node's `meshes` list references bounded chunk
+  entries of that part's bodies. No face/edge id, adjacency or backend handle is a model field.
 - **Constraints**: `C1`, `C4`.
 - **Requirements**: `R1`, `R7`.
 - **Acceptance**: `T1`, `T3`.
 
 ### 3.3 F2 B-rep topology-map sidecar
 
-- **Behaviour**: `brep::TopologyMap` has ordered face and edge record tables for one model revision; a record's
-  table position is its ordinal and its optional `ElementSpan` names one entry and local triangle/segment range.
+- **Behaviour**: `brep::TopologyMap` has ordered face and edge record tables for one body in one model revision; a
+  record's table position is its ordinal and its optional `ElementSpan` names one entry and local triangle/segment range.
   `matchesModel()` checks every span against the paired model.
 - **Constraints**: `C2`, `C3`.
 - **Requirements**: `R5`.
@@ -304,8 +321,10 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 3.4 F3 Chunked face/edge tessellation
 
-- **Behaviour**: B-rep tessellation emits one solid node over bounded face chunks (`TriangleMesh`) and, when
-  requested, edge chunks (`LineMesh` independent segments). Within a body, faces/edges are ordered by spatial
+- **Behaviour**: B-rep tessellation emits the expanded assembly occurrence nodes (root plus one per occurrence path)
+  over bounded face chunks (`TriangleMesh`) and, when requested, edge chunks (`LineMesh` independent segments); only
+  part-occurrence nodes refer to entries, and their entries belong to the part's bodies. Within a body, faces/edges
+  are ordered by spatial
   bounds before greedy chunk packing, so chunks cover local regions while topology ordinals and spans stay unchanged.
   Chunking preserves the direct face-tessellation geometry (`tessellateToMesh` remains the merged-triangle path);
   edge chunks coincide with face-mesh boundaries when both are tessellated. `brep`'s tessellation cache reuses
@@ -379,13 +398,13 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `models::Model` | root index, `Node` tree, `Entry` list; node references entries | a solid/body node references multiple chunk entries |
-| `models::Model::Node` | name, local transform, child list, entry index list | one node per solid/body; no face/edge node |
+| `models::Model` | root index, `Node` tree, `Entry` list; node references entries | expanded assembly root plus occurrence nodes; a part-occurrence node references multiple chunk entries of its part's bodies |
+| `models::Model::Node` | name, local transform, child list, entry index list | root plus one node per occurrence path; body identity lives in `AssemblyTopology`; no face/edge/body node |
 | `models::Model::Entry` | `sptr<Mesh> mesh` + `sptr<Material> material` | a chunk is an ordinary entry; no topology field |
 | `models::Mesh` / `TriangleMesh` / `LineMesh` | vertex channels, optional indices, triangle/segment topology | face chunks are `TriangleMesh`; edge chunks are `LineMesh`; no face/edge vocabulary |
 | `brep::BrepShape` | owned B-rep handle; validity query | topology map is a separate sidecar |
 | `brep::tessellateToAssembly` / `brep::tessellateToMesh` / `brep::TessellationOptions` / `brep::TessellationCache` | B-rep tessellation entry points, options and derived cache | `tessellateToAssembly` returns `sptr<brep::TessellatedAssembly>` pairing the expanded model + `AssemblyTopology`/per-body `TopologyMap`s; `tessellateToMesh` is the flat merged-triangle path for one `BrepShape` |
-| `brep::TopologyMap` | ordered face/edge element records with optional `ElementSpan`s; `matchesModel()` | revision-local display sidecar; no coordinates or buffers |
+| `brep::TopologyMap` | ordered face/edge element records with optional `ElementSpan`s; `matchesModel()` | per-body revision-local display sidecar; no coordinates or buffers |
 | `graphics::Geometry` / `graphics::Primitive` | channel set + draw description | ordinary placement geometry; no B-rep subclass |
 | `graphics::SceneBuild` / `sceneFromModel` | model -> scene node tree; `leaf_entries` + `leaves` parallel; filtered overload builds only included entry indices without a model copy | one `Geometry` leaf (placement) per included node reference to a chunk entry |
 | `graphics::Picker` / `RayIntersectionResult` / `pickLine` | triangle hit or line/segment hit with primitive/ordinal facts | lazy per-draw BVH and generic line query with bounds reject/local-space conformal walk; no selection state |
@@ -538,8 +557,8 @@ The complete signatures and contracts live in the headers; this page records own
 
 ### 6.10 P10 A chunk entry is mistaken for a product part
 
-- **How it fails**: a structure panel or count treats each chunk entry/node as a user part, so one solid/body shows
-  dozens/hundreds of parts; or product structure is encoded in chunk order.
+- **How it fails**: a structure panel or count treats each chunk entry/node as a user part, so one part occurrence
+  shows dozens/hundreds of parts; or product structure is encoded in chunk order.
 - **How to detect it**: part counts change when chunk budgets change; structure rows follow entries rather than
   source parts/bodies.
 - **How to prevent it**: product structure comes from the B-rep source graph (BrepStudio); MeshStudio counts entries and nodes of its generic mesh model
@@ -576,10 +595,10 @@ time with no triangle/segment BVH build.
 | --- | --- | --- |
 | T1 | Generic `Model` stays topology-free; mesh loaders/exporters/`SceneBuild` tests unchanged; MeshStudio is mesh-only with no B-rep dependency | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_meshstudio` (`MeshOperationsTest.DoesNotClaimBrepFileExtensions`), `tests/test_gui/MeshSceneTest.cpp` |
 | T2 | Topology map covers all face/edge ordinals, `matchesModel()` checks span ranges against the paired model, and untessellated records carry no span | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`) |
-| T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match the direct mesh; spatial packing groups far-apart clusters into localized chunks; edge chunks use `Lines` pairs and coincide with face boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.edgesCoincideWithTessellatedFaceBoundaries`), `tests/test_brepstudio/BrepStudioKitTest.cpp` (`BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`) |
-| T4 | Filtered `SceneBuild` reuses the model tree without copying and converts a shared entry once before cloning its placements; chunk placements map leaves to model entries and element records; BrepStudio's per-kind `BrepScenePartition` retains unchanged placement leaves and node groups across a revision (including one-kind projections and per-partition converted material identity, and converts a new source material instead of dropping it) and `BrepDisplayMap` builds placement/owner indexes eagerly while materializing shared per-body/kind range tables lazily on first query, resolves hits to occurrence/part/body/element addresses and back to placements through the node-entry index and bulk owner-resolved lookups; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`, `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily`, `BrepStudioTest.SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind`, `BrepStudioTest.SceneReconcileKeepsConvertedMaterialIdentityPerPartition`, `BrepStudioTest.SceneReconcileConvertsANewSourceMaterialForChangedEntries`, `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
-| T5 | BrepStudio selection uses stable owner/address identity, placement/body/element groups, pure Remove, visibility pruning and edit retargeting; shared framework mechanics drive the state machine | `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_appfw/SelectionTest.cpp` |
-| T6 | Product highlight switches material for all-selected placements, creates at most one overlay for partial placements with coalesced spans, samples placement visibility once per placement, lets a selected assembly occurrence highlight its descendant placements, preserves base culling/alpha, and hides/restores without touching shared mesh bytes | `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.HighlightPlanSamplesPlacementVisibilityOncePerPlacement`), `tests/test_gui/MeshStudioTest.cpp` |
+| T3 | B-rep tessellation emits the expanded assembly node tree (root plus one node per occurrence path) and bounded chunk entries; only part-occurrence nodes carry entries; no per-face or per-body node/mesh; per-face triangle counts match the direct mesh; spatial packing groups far-apart clusters into localized chunks; edge chunks use `Lines` pairs and coincide with face boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.edgesCoincideWithTessellatedFaceBoundaries`), `tests/test_brepstudio/BrepStudioKitTest.cpp` (`BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`) |
+| T4 | Filtered `SceneBuild` reuses the model tree without copying and converts a shared entry once before cloning its placements; chunk placements map leaves to model entries and element records; BrepStudio's per-kind `BrepScenePartition` retains unchanged placement leaves and node groups across a revision (including one-kind projections, shifted entry indices, and per-partition converted material identity, and converts a new source material instead of dropping it) and `BrepDisplayMap` builds placement/owner indexes eagerly while materializing shared per-body/kind range tables lazily on first query, resolves hits to occurrence/part/body/element addresses and back to placements through the node-entry index and bulk owner-resolved lookups; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`, `SceneBuildTest.ASharedEntryIsConvertedOnceAndClonedForEachPlacement`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.SceneReusesUnchangedPlacementsAcrossARevisionAndDisplayMapBuildsRangesLazily`, `BrepStudioTest.SceneReconcileRefreshesEntryIndicesWhenAnEarlierEntryShifts`, `BrepStudioTest.SceneReusesUnchangedPlacementsWhenTheProjectionHasOneKind`, `BrepStudioTest.SceneReconcileKeepsConvertedMaterialIdentityPerPartition`, `BrepStudioTest.SceneReconcileConvertsANewSourceMaterialForChangedEntries`, `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulkLookup`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
+| T5 | BrepStudio selection uses stable owner/address identity, placement/body/element groups, pure Remove, visibility pruning (including hidden descendant subtrees and hidden display-mode kinds) and edit retargeting; shared framework mechanics drive the state machine | `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.OccurrenceVisibilityRequiresAVisiblePlacementInItsSubtree`, `BrepStudioTest.FaceOnlyDisplayModeDoesNotUnhideAHiddenRootNode`, `BrepStudioTest.DisplayModePrunesOccurrenceWhenNoShownGeometryRemains`), `tests/test_appfw/SelectionTest.cpp` |
+| T6 | Product highlight switches material for all-selected placements, creates at most one overlay for partial placements with coalesced spans, samples placement visibility once per placement, lets a selected assembly occurrence highlight its descendant placements, keeps one binding per base material even with overlapping selected occurrences, preserves base culling/alpha, and hides/restores without touching shared mesh bytes | `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.AssemblyOccurrenceHighlightCoversDescendantPlacements`, `BrepStudioTest.PartialHighlightPlanVisitsSharedOccurrencePlacementsThroughTheBulkLookup`, `BrepStudioTest.HighlightPlanSamplesPlacementVisibilityOncePerPlacement`), `tests/test_brepstudio/BrepHighlightTest.cpp` (`BrepHighlightTest.OverlappingSelectedOccurrencesKeepOneHighlightBindingPerBaseMaterial`, `BrepHighlightTest.BaseInstancePropertiesArePreservedByTheHighlightBinding`), `tests/test_gui/MeshStudioTest.cpp` |
 | T7 | Picking uses lazy per-draw triangle BVHs only for draws whose bounds the ray reaches, prunes container subtrees by cached bounds with top-down transforms, finds known elements and occurrence/body owners through the product display map (including visible edge hits in Edge mode and edge silhouettes), excludes hidden placements and overlay layers, and edge picking uses the generic line query through conformal, non-uniform and singular placements | `tests/test_graphics/PickerTest.cpp` (`PickerTest.ALinePickHonorsConformalAndNonUniformPlacements`, `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`, `PickerTest.APickPrunesASubtreeWhoseCachedBoxMissesTheRay`, `PickerTest.ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance`, `PickerTest.APickAccumulatesNestedTransforms`), `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.OccurrenceAndBodyPickingUseTheVisibleEdgeSceneInEdgeMode`), `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
 | T8 | Source edits return new immutable body revisions/topology/element maps; BrepStudio rejects stale source/projection pairs and installs coherent revisions; MeshStudio has no topology-map pair | `tests/test_brepstudio/BrepStudioKitTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_brep/BrepSourceTest.cpp`, `tests/test_gui/MeshStudioTest.*` |
 | T9 | Edge element records exist without an `ElementSpan` when `edges` is false; `edges` produces `LineMesh` chunks with `Lines` pairs and edge spans; line entries are omitted from triangle export | `tests/test_brep/TessellationTest.cpp`, `tests/test_graphics/MeshShapeTest.cpp`, `tests/test_meshio/MeshIoTest.cpp` |

@@ -388,6 +388,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         if (row->kind == RowKind::Body) {
             view->selectBody(PlacedBody{ row->path, row->part, row->body }, mode);
             anchor_path_ = row->path;
+            syncRowSelection();
             return;
         }
 
@@ -421,12 +422,17 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
                     view->selectOccurrence(path, mode == SelectionMode::Remove ? SelectionMode::Remove
                                                                                 : SelectionMode::Add);
                 }
+                syncRowSelection();
                 return;
             }
         }
 
         view->selectOccurrence(row->path, mode);
         anchor_path_ = row->path;
+        // QTreeWidget changes its own selection before emitting itemClicked. If the view refuses a hidden or
+        // untessellated occurrence/body click, no selectionChanged fires; mirror the view's unchanged state back so
+        // the tree does not show a selection the view does not hold.
+        syncRowSelection();
     }
 
     void onItemChanged(QTreeWidgetItem* item)

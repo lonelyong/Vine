@@ -208,6 +208,48 @@ TEST(BrepHighlightTest, BaseInstancePropertiesArePreservedByTheHighlightBinding)
     EXPECT_EQ(base_instance->resolved().alpha_mode, vn::graphics::AlphaMode::Blend);
 }
 
+TEST(BrepHighlightTest, OverlappingSelectedOccurrencesKeepOneHighlightBindingPerBaseMaterial)
+{
+    HighlightScene scene = buildHighlightScene(2, true);
+    if (scene.assembly == nullptr || scene.display == nullptr || scene.face_scene == nullptr) {
+        GTEST_SKIP() << "a solid highlight scene needs the backend";
+    }
+    ASSERT_TRUE(scene.scene.splitEdgeScene());
+    const BrepDisplayMap& map = scene.scene.displayMap();
+    const vn::rptr<const vn::brep::AssemblyTopology> topology = map.topology();
+    ASSERT_NE(topology, nullptr);
+
+    BrepSelection selection;
+    (void)selection.selectOccurrence(vn::brep::OccurrencePath(), brepstudio::SelectionMode::Replace);
+    (void)selection.selectOccurrence(vn::brep::OccurrencePath({ vn::brep::OccurrenceId(1u) }),
+                                     brepstudio::SelectionMode::Add);
+    ASSERT_EQ(selection.occurrenceCount(), 2u);
+
+    std::vector<std::uint32_t> selected_nodes;
+    for (const vn::brep::OccurrencePath& path :
+         { vn::brep::OccurrencePath(), vn::brep::OccurrencePath({ vn::brep::OccurrenceId(1u) }) }) {
+        const std::optional<std::uint32_t> node = topology->nodeIndex(path);
+        ASSERT_TRUE(node.has_value());
+        selected_nodes.push_back(*node);
+    }
+    BrepHighlightContext context = makeContext(scene, selection, [](std::uint32_t) { return true; });
+    context.selected_node_indices    = selected_nodes;
+
+    BrepHighlight highlight;
+    highlight.apply(context);
+    for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
+        const std::vector<vn::sptr<vn::graphics::Geometry>> leaves = placementsOfKind(map, kind);
+        ASSERT_FALSE(leaves.empty());
+        std::unordered_set<const vn::graphics::MaterialInstance*> instances;
+        for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
+            ASSERT_TRUE(leaf->material().isInstance());
+            instances.insert(leaf->material().instance().get());
+        }
+        EXPECT_EQ(instances.size(), 1u)
+          << "overlapping selected ancestor/descendant occurrences reuse one highlight binding per base material";
+    }
+}
+
 TEST(BrepHighlightTest, HighlightBindingCountIsBoundedByCompleteBaseMaterials)
 {
     HighlightScene scene = buildHighlightScene(4, false);
