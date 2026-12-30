@@ -17,7 +17,10 @@ class WeldVerticesCommand : public vn::appfw::Command {
   public:
     vn::String group() const override;
     vn::String description() const override;
-    vn::appfw::CommandFlags flags() const override { return vn::appfw::CommandFlags::Undoable; }
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning | vn::appfw::CommandFlags::Undoable;
+    }
     vn::appfw::CommandRequirements requirements() const override;
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;

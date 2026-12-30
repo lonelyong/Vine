@@ -20,9 +20,9 @@ vn::String DeleteTrianglesOperation::name() const
     return vn::String(u8"delete_triangles");
 }
 
-OperationResult DeleteTrianglesOperation::apply(vn::models::Model& model, vn::progress::ProgressRange) const
+OperationResult DeleteTrianglesOperation::apply(vn::models::Model& model, vn::progress::ProgressRange progress) const
 {
-    return deleteTriangles(model, triangles_);
+    return deleteTriangles(model, triangles_, std::move(progress));
 }
 
 } // namespace meshstudio::kit

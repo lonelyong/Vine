@@ -343,6 +343,21 @@ struct WeldOptions {
 MESHSTUDIO_KIT_API OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options);
 
 /**
+ * @brief Welds coincident vertices with progress and cancellation.
+ *
+ * Same algorithm as the range-less overload; weights work by vertex and face-corner counts and leaves the model
+ * untouched when the run is stopped.
+ *
+ * @param model    Model to transform in place.
+ * @param options  Weld distance and merge rule.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` with `changed`; `ok == false` for an invalid tolerance or total collapse; cancellation is `ok` with
+ *         `changed == false`.
+ */
+MESHSTUDIO_KIT_API OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options,
+                                                vn::progress::ProgressRange progress);
+
+/**
  * @brief Removes vertices no face corner of an indexed mesh references.
  *
  * @param model Model to transform in place.
@@ -351,12 +366,30 @@ MESHSTUDIO_KIT_API OperationResult weldVertices(vn::models::Model& model, const 
 MESHSTUDIO_KIT_API OperationResult compactVertices(vn::models::Model& model);
 
 /**
+ * @brief Removes unreferenced vertices with progress and cancellation.
+ *
+ * @param model    Model to transform in place.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` with `changed`; cancellation is `ok` with `changed == false` and leaves the model untouched.
+ */
+MESHSTUDIO_KIT_API OperationResult compactVertices(vn::models::Model& model, vn::progress::ProgressRange progress);
+
+/**
  * @brief Reverses every face's winding and negates each mesh entry's normal channel.
  *
  * @param model Model to transform in place.
  * @return `ok` with `changed`; `ok == false` when the model holds no mesh with faces.
  */
 MESHSTUDIO_KIT_API OperationResult flipNormals(vn::models::Model& model);
+
+/**
+ * @brief Reverses face winding and negates normals with progress and cancellation.
+ *
+ * @param model    Model to transform in place.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` with `changed`; cancellation is `ok` with `changed == false` and leaves the model untouched.
+ */
+MESHSTUDIO_KIT_API OperationResult flipNormals(vn::models::Model& model, vn::progress::ProgressRange progress);
 
 /**
  * @brief Renames one node of a model.
@@ -415,6 +448,20 @@ struct TriangleRef {
 MESHSTUDIO_KIT_API OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles);
 
 /**
+ * @brief Removes triangles with progress and cancellation.
+ *
+ * Same algorithm as the range-less overload; weights work by the triangle counts of the affected entries and
+ * leaves the model untouched when the run is stopped.
+ *
+ * @param model     Model to transform in place.
+ * @param triangles Triangles to remove.
+ * @param progress  Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` with `changed`; cancellation is `ok` with `changed == false`.
+ */
+MESHSTUDIO_KIT_API OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles,
+                                                   vn::progress::ProgressRange progress);
+
+/**
  * @brief How much of a model a merge flattens.
  *
  * @note
@@ -471,6 +518,21 @@ struct MergeResult {
  * @return The operation result and the merged node's index; `ok == false` with a diagnostic on refusal.
  */
 MESHSTUDIO_KIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options = {});
+
+/**
+ * @brief Flattens node subtrees with progress and cancellation.
+ *
+ * Same algorithm as the range-less overload; reports across placement baking and per-material compaction and leaves
+ * the model untouched when the run is stopped.
+ *
+ * @param model    Model to transform in place.
+ * @param roots    Node indices to flatten; empty means the model root.
+ * @param options  Scope choice.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return The merge result; cancellation reports `ok == true`, `changed == false` and the cancellation message.
+ */
+MESHSTUDIO_KIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots,
+                                          const MergeOptions& options, vn::progress::ProgressRange progress);
 
 /**
  * @brief Applies operations to a model in order, reporting the chain as one progress scale.

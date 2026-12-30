@@ -45,11 +45,13 @@
 #include "commands/CompactVerticesCommand.hpp"
 #include "commands/ExportCommand.hpp"
 #include "commands/FlipNormalsCommand.hpp"
+#include "commands/GenerateNormalsCommand.hpp"
 #include "commands/HideSelectedCommand.hpp"
 #include "commands/ClearSelectionCommand.hpp"
 #include "commands/InvertSelectionCommand.hpp"
 #include "commands/MeshRedoEditCommand.hpp"
 #include "commands/MeshUndoEditCommand.hpp"
+#include "commands/MergeCommand.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
 #include "commands/RenameNodeCommand.hpp"
 #include "commands/SelectAllCommand.hpp"
@@ -201,6 +203,12 @@ struct WorkbenchHost {
         delete host;
     }
 };
+
+vn::appfw::CommandResult runMeshCommand(vn::appfw::CommandManager& commands, const vn::String& name,
+                                        const vn::appfw::CommandTarget& target = {})
+{
+    return vn::appfw::MainThreadDispatcher::runToCompletion(commands.executeCommandAsync(name, target));
+}
 
 void setCameraLookingDownZ(meshstudio::MeshRenderView& view)
 {
@@ -590,22 +598,43 @@ TEST(MeshStudioWorkbenchTest, CleanupCommandsCommitThroughTheWorkbenchAndUndo)
     ASSERT_TRUE(commands.registerCommand<meshstudio::WeldVerticesCommand>(vn::String(u8"weld_vertices")));
     const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&host.window);
 
-    const auto compacted = commands.executeCommandAndWait(vn::String(u8"compact_vertices"), target);
+    const auto compacted = runMeshCommand(commands, vn::String(u8"compact_vertices"), target);
     EXPECT_EQ(compacted.status(), vn::appfw::CommandStatus::Success) << compacted.message().as_std_str();
     EXPECT_EQ(host.document->vertexCount(), 3u);
     EXPECT_TRUE(host.document->isDirty());
     ASSERT_TRUE(host.document->undo());
     EXPECT_EQ(host.document->vertexCount(), 4u);
 
-    const auto flipped = commands.executeCommandAndWait(vn::String(u8"flip_normals"), target);
+    const auto flipped = runMeshCommand(commands, vn::String(u8"flip_normals"), target);
     EXPECT_EQ(flipped.status(), vn::appfw::CommandStatus::Success) << flipped.message().as_std_str();
     EXPECT_TRUE(host.document->isDirty());
     ASSERT_TRUE(host.document->undo());
     EXPECT_FALSE(host.document->isDirty());
 
-    const auto welded = commands.executeCommandAndWait(vn::String(u8"weld_vertices"), target);
+    const auto welded = runMeshCommand(commands, vn::String(u8"weld_vertices"), target);
     EXPECT_EQ(welded.status(), vn::appfw::CommandStatus::Success) << welded.message().as_std_str();
     EXPECT_FALSE(host.document->isDirty()) << "no duplicates: weld is a clean no-op";
+}
+
+TEST(MeshStudioWorkbenchTest, ScalableEditCommandsDeclareLongRunningAndUndoable)
+{
+    const auto check = [](const vn::appfw::CommandFlags flags) {
+        EXPECT_TRUE(vn::testFlag(flags, vn::appfw::CommandFlags::LongRunning));
+        EXPECT_TRUE(vn::testFlag(flags, vn::appfw::CommandFlags::Undoable));
+    };
+    check(meshstudio::SimplifyCommand{}.flags());
+    check(meshstudio::GenerateNormalsCommand{}.flags());
+    check(meshstudio::DeleteTrianglesCommand{}.flags());
+    check(meshstudio::MergeCommand{}.flags());
+    check(meshstudio::WeldVerticesCommand{}.flags());
+    check(meshstudio::CompactVerticesCommand{}.flags());
+    check(meshstudio::FlipNormalsCommand{}.flags());
+
+    // Undo/redo are document snapshot moves: the view rebuild is a reaction, so they are not LongRunning.
+    EXPECT_FALSE(vn::testFlag(meshstudio::MeshUndoEditCommand{}.flags(), vn::appfw::CommandFlags::LongRunning));
+    EXPECT_FALSE(vn::testFlag(meshstudio::MeshRedoEditCommand{}.flags(), vn::appfw::CommandFlags::LongRunning));
+    // A trivial metadata edit also stays synchronous.
+    EXPECT_FALSE(vn::testFlag(meshstudio::RenameNodeCommand{}.flags(), vn::appfw::CommandFlags::LongRunning));
 }
 
 TEST(MeshStudioWorkbenchTest, ExportVisibleScopeExportsOnlyUnhiddenNodes)
@@ -809,7 +838,7 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
 
     // An edit enables Undo; undo enables Redo and disables Undo again.
     host.view->selectTriangle(1u, 0u);
-    const auto deleted = commands.executeCommandAndWait(vn::String(u8"delete_triangles"), vn::appfw::gui::resolveCommandTarget(&host.window));
+    const auto deleted = runMeshCommand(commands, vn::String(u8"delete_triangles"), vn::appfw::gui::resolveCommandTarget(&host.window));
     ASSERT_EQ(deleted.status(), vn::appfw::CommandStatus::Success) << deleted.message().as_std_str();
     available(u8"undo_edit");
     unavailable(u8"redo_edit");

@@ -1355,6 +1355,132 @@ TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
     EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "a run cancelled before it started authors nothing";
 }
 
+TEST(MeshOperationsContextTest, WeldVerticesReportsAMonotonicFractionThatReachesOne)
+{
+    auto          model = makeSoupModel(6000);
+    ProgressTrace trace;
+
+    const kit::OperationResult result = kit::weldVertices(*model, kit::WeldOptions{ 0.0 }, trace.start());
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    const std::vector<double>& positions = trace.positions();
+    ASSERT_FALSE(positions.empty()) << "a run with vertices reports where it is";
+    for (std::size_t index = 1; index < positions.size(); ++index) {
+        EXPECT_LE(positions[index - 1], positions[index]) << "fraction went backwards at report " << index;
+        EXPECT_GE(positions[index], 0.0);
+        EXPECT_LE(positions[index], 1.0);
+    }
+    EXPECT_DOUBLE_EQ(positions.back(), 1.0) << "a completed run ends its scale";
+}
+
+TEST(MeshOperationsContextTest, ProgressAwareEditsCancelWithoutTouchingTheModel)
+{
+    const auto wrap = [](vn::sptr<vn::models::Mesh> mesh) {
+        auto model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node node;
+        node.meshes = { 0u };
+        vn::models::Model::Entry entry;
+        entry.mesh = std::move(mesh);
+        model->setNodes({ node });
+        model->setMeshes({ entry });
+        model->setRoot(0u);
+        return model;
+    };
+
+    // Weld: cancel at the first progress report.
+    {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                             vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 } });
+        mesh->setIndices({ 0u, 1u, 2u, 3u, 4u, 5u });
+        auto model = wrap(mesh);
+        const auto before = model->meshes()[0].mesh;
+        ProgressTrace trace;
+        trace.stopOnFirstReport();
+        const auto result = kit::weldVertices(*model, kit::WeldOptions{ 0.0 }, trace.start());
+        EXPECT_TRUE(result.ok) << result.message.as_std_str();
+        EXPECT_FALSE(result.changed);
+        EXPECT_EQ(model->meshes()[0].mesh.get(), before.get());
+        EXPECT_EQ(model->meshes()[0].mesh->vertexCount(), 6u);
+    }
+
+    // Compact: an already-requested stop does nothing and reports nothing.
+    {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                             vn::math::Vec3f{ 9, 9, 9 } });
+        mesh->setIndices({ 0u, 1u, 2u });
+        auto model = wrap(mesh);
+        const auto before = model->meshes()[0].mesh;
+        ProgressTrace trace;
+        trace.source().request_stop();
+        const auto result = kit::compactVertices(*model, trace.start());
+        EXPECT_TRUE(result.ok);
+        EXPECT_FALSE(result.changed);
+        EXPECT_EQ(model->meshes()[0].mesh.get(), before.get());
+        EXPECT_EQ(model->meshes()[0].mesh->vertexCount(), 4u);
+    }
+
+    // Flip normals: the cancelled run keeps the original winding and normal channel.
+    {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 } });
+        mesh->setIndices({ 0u, 1u, 2u });
+        mesh->setNormals({ vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 }, vn::math::Vec3f{ 0, 0, 1 } });
+        auto model = wrap(mesh);
+        const auto before = model->meshes()[0].mesh;
+        ProgressTrace trace;
+        trace.stopOnFirstReport();
+        const auto result = kit::flipNormals(*model, trace.start());
+        EXPECT_TRUE(result.ok);
+        EXPECT_FALSE(result.changed);
+        EXPECT_EQ(model->meshes()[0].mesh.get(), before.get());
+        EXPECT_EQ(model->meshes()[0].mesh->triangleAt(0u).value()[0], 0u);
+        EXPECT_NEAR(model->meshes()[0].mesh->normals()[0].z, 1.0f, 1.0e-6f);
+    }
+
+    // Delete triangles: the staged index stream is dropped, so every triangle stays.
+    {
+        auto model = makeSoupModel(2);
+        const auto before = model->meshes()[0].mesh;
+        const std::array<kit::TriangleRef, 1> selected{{{ 0u, 0u }}};
+        ProgressTrace trace;
+        trace.stopOnFirstReport();
+        const auto result = kit::deleteTriangles(*model, selected, trace.start());
+        EXPECT_TRUE(result.ok);
+        EXPECT_FALSE(result.changed);
+        EXPECT_EQ(model->meshes()[0].mesh.get(), before.get());
+        EXPECT_EQ(model->meshes()[0].mesh->triangleCount(), 2u);
+    }
+
+    // Merge: the cancelled run keeps the node hierarchy and entries.
+    {
+        auto model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node root;
+        root.children = { 1u, 2u };
+        vn::models::Model::Node left;
+        left.meshes = { 0u };
+        vn::models::Model::Node right;
+        right.meshes = { 1u };
+        vn::models::Model::Entry first;
+        first.mesh = makeTriangleSoup(1u);
+        vn::models::Model::Entry second;
+        second.mesh = makeTriangleSoup(1u);
+        model->setNodes({ root, left, right });
+        model->setMeshes({ first, second });
+        model->setRoot(0u);
+        const auto left_before = model->meshes()[0].mesh;
+        ProgressTrace trace;
+        trace.stopOnFirstReport();
+        const kit::MergeResult result =
+          kit::mergeNodes(*model, std::span<const std::uint32_t>{}, kit::MergeOptions{ kit::MergeScope::Model }, trace.start());
+        EXPECT_TRUE(result.result.ok);
+        EXPECT_FALSE(result.result.changed);
+        EXPECT_EQ(model->nodes().size(), 3u);
+        EXPECT_EQ(model->meshes().size(), 2u);
+        EXPECT_EQ(model->meshes()[0].mesh.get(), left_before.get());
+    }
+}
+
 // A conversion's postcondition is the WRITTEN FILE, so a run the caller stops must answer not-ok and write nothing -
 // and it must say "stopped", not "broken": the fact is read from the run's own range, never from a step's message
 // (ADR-2026-12-05 D14; meshstudio.md C16 / T32).

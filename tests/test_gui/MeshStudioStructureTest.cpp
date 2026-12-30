@@ -23,6 +23,7 @@
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
@@ -45,6 +46,12 @@
 
 namespace
 {
+
+vn::appfw::CommandResult runMeshCommand(vn::appfw::CommandManager& commands, const vn::String& name,
+                                        const vn::appfw::CommandTarget& target = {})
+{
+    return vn::appfw::MainThreadDispatcher::runToCompletion(commands.executeCommandAsync(name, target));
+}
 
 QString summaryText(const meshstudio::MeshRenderView& view)
 {
@@ -358,14 +365,14 @@ TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTh
     ASSERT_EQ(vn::appfw::gui::targetView(target), view);
 
     // Nothing selected: understood, not a failure.
-    const auto refused = commands.executeCommandAndWait(vn::String(u8"delete_triangles"), target);
+    const auto refused = runMeshCommand(commands, vn::String(u8"delete_triangles"), target);
     EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_EQ(document->triangleCount(), 2u);
 
     // The left part's only triangle goes: its entry has no triangle left and is pruned, the right entry is remapped.
     view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
     ASSERT_EQ(view->selectedTriangles().size(), 1u);
-    const auto ran = commands.executeCommandAndWait(vn::String(u8"delete_triangles"), target);
+    const auto ran = runMeshCommand(commands, vn::String(u8"delete_triangles"), target);
     EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success);
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(document->triangleCount(), 1u);
@@ -378,7 +385,7 @@ TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTh
     EXPECT_EQ(document->model()->nodes()[2].meshes[0], 0u);
 
     // No target view (a console host): NotApplicable, not a crash.
-    const auto headless = commands.executeCommandAndWait(vn::String(u8"delete_triangles"));
+    const auto headless = runMeshCommand(commands, vn::String(u8"delete_triangles"));
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
 }
 
@@ -409,13 +416,13 @@ TEST(MeshStudioStructureTest, MergeTheSelectedNodeAndSelectTheMergedNode)
     ASSERT_EQ(vn::appfw::gui::targetView(target), view);
 
     // No selected part: the default `selection` scope has nothing to flatten.
-    const auto refused = commands.executeCommandAndWait(vn::String(u8"merge"), target);
+    const auto refused = runMeshCommand(commands, vn::String(u8"merge"), target);
     EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
 
     // Select the ROOT: flattening it really replaces the hierarchy (an isolated child with no transform and one
     // entry is the documented no-op).
     view->selectNode(0u);
-    const auto ran = commands.executeCommandAndWait(vn::String(u8"merge"), target);
+    const auto ran = runMeshCommand(commands, vn::String(u8"merge"), target);
     EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success) << ran.message().as_std_str();
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(document->triangleCount(), 2u) << "the merge keeps every triangle";
@@ -432,7 +439,7 @@ TEST(MeshStudioStructureTest, MergeTheSelectedNodeAndSelectTheMergedNode)
     EXPECT_EQ(merged_mesh->triangleCount(), 2u);
 
     // A headless run cannot answer the `selection` scope.
-    const auto headless = commands.executeCommandAndWait(vn::String(u8"merge"));
+    const auto headless = runMeshCommand(commands, vn::String(u8"merge"));
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
 }
 
@@ -507,7 +514,7 @@ TEST(MeshStudioStructureTest, MergeCommandFlattensSeveralSelectedNodesIntoOne)
 
     const std::uint32_t children[] = { 1u, 2u };
     view->selectNodes(children, meshstudio::SelectionMode::Replace);
-    const auto ran = commands.executeCommandAndWait(vn::String(u8"merge"), target);
+    const auto ran = runMeshCommand(commands, vn::String(u8"merge"), target);
     EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success) << ran.message().as_std_str();
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(document->triangleCount(), 2u) << "both selected subtrees are merged";

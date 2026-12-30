@@ -9,15 +9,30 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "MeshEdit.hpp"
+#include "OperationDetail.hpp"
 
 namespace meshstudio::kit
 {
 
-OperationResult flipNormals(vn::models::Model& model)
+OperationResult flipNormals(vn::models::Model& model, vn::progress::ProgressRange progress)
 {
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
-    bool                                   changed = false;
+    std::size_t                           total_work = 0u;
+    for (const vn::models::Model::Entry& entry : entries) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh == nullptr || !detail::faceLayoutOf(*mesh).has_value()) {
+            continue;
+        }
+        const std::size_t corners = mesh->hasIndices() ? mesh->indices().size() : mesh->vertexCount();
+        total_work += corners + mesh->vertexCount();
+    }
+
+    detail::WorkMeter meter(std::move(progress), total_work);
+    bool              changed = false;
     for (vn::models::Model::Entry& entry : entries) {
+        if (meter.isCancelled()) {
+            return detail::cancelledResult();
+        }
         auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
         if (mesh == nullptr) {
             continue;
@@ -30,9 +45,12 @@ OperationResult flipNormals(vn::models::Model& model)
         if (!detail::extractFaces(*mesh, *layout, topology)) {
             continue;
         }
-        const auto sizes = detail::faceSizes(*layout, topology);
+        const auto  sizes  = detail::faceSizes(*layout, topology);
         std::size_t cursor = 0u;
         for (const std::uint32_t size : sizes) {
+            if (!meter.tick(size)) {
+                return detail::cancelledResult();
+            }
             std::reverse(topology.corners.begin() + static_cast<std::ptrdiff_t>(cursor),
                          topology.corners.begin() + static_cast<std::ptrdiff_t>(cursor + size));
             cursor += size;
@@ -40,7 +58,10 @@ OperationResult flipNormals(vn::models::Model& model)
         const auto positions = mesh->positions();
         const bool has_uv    = mesh->texcoords().size() == positions.size();
         const bool has_color = mesh->colors().size() == positions.size();
-        auto       normals   = detail::negatedNormals(*mesh);
+        if (!meter.tick(positions.size())) {
+            return detail::cancelledResult();
+        }
+        auto normals = detail::negatedNormals(*mesh);
         const auto fillChannels = [&](vn::models::Mesh& out) {
             out.setName(mesh->name());
             (void)out.setPositionsBuffer(mesh->positionsBuffer());
@@ -78,6 +99,9 @@ OperationResult flipNormals(vn::models::Model& model)
         }
         changed = true;
     }
+    if (!meter.finish()) {
+        return detail::cancelledResult();
+    }
     OperationResult result;
     if (!changed) {
         result.ok      = false;
@@ -89,6 +113,11 @@ OperationResult flipNormals(vn::models::Model& model)
     result.ok      = true;
     result.changed = true;
     return result;
+}
+
+OperationResult flipNormals(vn::models::Model& model)
+{
+    return flipNormals(model, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

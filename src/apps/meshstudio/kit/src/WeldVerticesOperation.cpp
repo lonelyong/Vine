@@ -1,5 +1,7 @@
 #include <meshstudio/kit/WeldVerticesOperation.hpp>
 
+#include <utility>
+
 namespace meshstudio::kit
 {
 WeldVerticesOperation::WeldVerticesOperation(const WeldOptions& options) noexcept
@@ -11,7 +13,6 @@ vn::String WeldVerticesOperation::name() const
 }
 OperationResult WeldVerticesOperation::apply(vn::models::Model& model, vn::progress::ProgressRange progress) const
 {
-    (void)progress;
-    return weldVertices(model, options_);
+    return weldVertices(model, options_, std::move(progress));
 }
 } // namespace meshstudio::kit

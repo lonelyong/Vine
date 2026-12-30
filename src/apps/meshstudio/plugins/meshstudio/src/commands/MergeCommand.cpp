@@ -1,6 +1,9 @@
 #include "MergeCommand.hpp"
 
+#include <cstdint>
 #include <span>
+#include <utility>
+#include <vector>
 
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
@@ -85,19 +88,23 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
         roots.assign(selected_nodes.begin(), selected_nodes.end());
     }
 
-    MeshDocument::EditRequest request = document->beginEdit();
-    if (request.model == nullptr) {
-        co_return noMeshDocument();
-    }
-    const kit::MergeResult merged = kit::mergeNodes(*request.model, roots, options);
-
     // The merge's extra step rides on the commit: the produced node is selected in the scene the broadcast has just
-    // rebuilt.
-    co_return commitMeshEdit(*document, request, merged.result, [view, merged] {
-        if (view != nullptr && merged.node < view->nodeCount()) {
-            view->selectNode(merged.node); // show the result the merge produced
-        }
-    });
+    // rebuilt. The worker writes the node index into this frame's slot; it is read only after the worker completion
+    // resumes this coroutine on the application thread.
+    std::uint32_t merged_node = 0u;
+    co_return co_await runMeshWorkerEdit(
+      context, vn::appfw::translate("meshstudio", "Merging nodes"),
+      vn::appfw::translate("meshstudio", "Building the scene"),
+      [roots = std::move(roots), options, &merged_node](vn::models::Model& working, vn::progress::ProgressRange range) {
+          kit::MergeResult merged = kit::mergeNodes(working, roots, options, std::move(range));
+          merged_node             = merged.node;
+          return merged.result;
+      },
+      [view, &merged_node] {
+          if (view != nullptr && merged_node < view->nodeCount()) {
+              view->selectNode(merged_node); // show the result the merge produced
+          }
+      });
 }
 
 } // namespace meshstudio

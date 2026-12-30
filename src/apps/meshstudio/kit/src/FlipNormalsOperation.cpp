@@ -1,5 +1,7 @@
 #include <meshstudio/kit/FlipNormalsOperation.hpp>
 
+#include <utility>
+
 namespace meshstudio::kit
 {
 vn::String FlipNormalsOperation::name() const
@@ -8,7 +10,6 @@ vn::String FlipNormalsOperation::name() const
 }
 OperationResult FlipNormalsOperation::apply(vn::models::Model& model, vn::progress::ProgressRange progress) const
 {
-    (void)progress;
-    return flipNormals(model);
+    return flipNormals(model, std::move(progress));
 }
 } // namespace meshstudio::kit

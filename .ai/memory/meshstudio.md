@@ -183,6 +183,18 @@
   visible nodes) or its complement; `clearSelection()` clears both sets keeping domain; `Ctrl+A` in the view calls
   `selectAll()` (BrepStudio parity). Empty population / no view / empty selection answers `NotApplicable`. Ribbon
   `Select` group sits between Document and Modify.
+- **Progress-aware edit commands (2026-12-31)**: `simplify`, `generate_normals`, `delete_triangles`, `merge`,
+  `weld_vertices`, `compact_vertices` and `flip_normals` declare `LongRunning | Undoable` and share
+  `runMeshWorkerEdit()` (`commands/MeshCommandSupport.hpp`): working copy captured on the app thread, kit call on a
+  worker under one `OperationProgress` scale (worker 0.8, install 0.2), main-thread resume, cancellation/refusal/
+  stale mapping, commit inside the install stage, optional post-commit action (merge selects the produced node).
+  Kit edit functions have `ProgressRange` overloads backed by internal `WorkMeter` (batched reporting ~16K units,
+  atomic staged cancellation); `DeleteTrianglesOperation` etc forward progress. `MeshDocument::undo()/redo()` stay
+  document-only synchronous snapshot moves with NO view rebuild/progress host - the view rebuild is
+  `MeshRenderView::onDocumentChanged()` (CLI has none); this is intentional ownership (`meshstudio-workbench.md`
+  2.9). `SimplifyCommand` also uses the helper; new stage labels are translated in `meshstudio_zh_CN.ts`;
+  `ScalableEditCommandsDeclareLongRunningAndUndoable` pins the command flags and the new kit cancellation cases
+  live in `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel`.
 - **Plugin layering (2026-12-27, extended 2026-12-30)**: `MeshSelection`, `MeshVisibility`, `MeshFraming` and
   `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility` no graphics);
   `MeshPickTool` owns click/key routing; `MeshScene` builds one generic scene root from

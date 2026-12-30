@@ -30,7 +30,7 @@ class DeleteTrianglesCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::Undoable;
+        return vn::appfw::CommandFlags::LongRunning | vn::appfw::CommandFlags::Undoable;
     }
 
     vn::appfw::CommandRequirements requirements() const override;

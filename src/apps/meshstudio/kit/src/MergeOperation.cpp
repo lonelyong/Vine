@@ -1,5 +1,7 @@
 #include <meshstudio/kit/MergeOperation.hpp>
 
+#include <utility>
+
 namespace meshstudio::kit
 {
 
@@ -18,9 +20,9 @@ vn::String MergeOperation::name() const
     return vn::String(u8"merge");
 }
 
-OperationResult MergeOperation::apply(vn::models::Model& model, vn::progress::ProgressRange) const
+OperationResult MergeOperation::apply(vn::models::Model& model, vn::progress::ProgressRange progress) const
 {
-    return mergeNodes(model, roots_, options_).result;
+    return mergeNodes(model, roots_, options_, std::move(progress)).result;
 }
 
 } // namespace meshstudio::kit

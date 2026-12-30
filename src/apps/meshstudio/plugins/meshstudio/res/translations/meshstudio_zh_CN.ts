@@ -44,12 +44,36 @@
         <translation>保留的三角形比例</translation>
     </message>
     <message>
-        <source>The simplification failed</source>
-        <translation>简化失败</translation>
+        <source>The mesh edit failed</source>
+        <translation>网格编辑失败</translation>
     </message>
     <message>
         <source>Simplifying</source>
         <translation>正在简化</translation>
+    </message>
+    <message>
+        <source>Generating normals</source>
+        <translation>正在生成法线</translation>
+    </message>
+    <message>
+        <source>Deleting triangles</source>
+        <translation>正在删除三角形</translation>
+    </message>
+    <message>
+        <source>Welding vertices</source>
+        <translation>正在焊接顶点</translation>
+    </message>
+    <message>
+        <source>Compacting vertices</source>
+        <translation>正在压缩顶点</translation>
+    </message>
+    <message>
+        <source>Flipping normals</source>
+        <translation>正在翻转法线</translation>
+    </message>
+    <message>
+        <source>Merging nodes</source>
+        <translation>正在合并节点</translation>
     </message>
     <message>
         <source>Triangles</source>

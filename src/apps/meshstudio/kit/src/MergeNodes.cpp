@@ -58,12 +58,15 @@ struct MergeBake {
  * @param entry    Model entry the placement draws (its material selects the group).
  * @param mesh     Mesh to append.
  * @param relative Transform from the mesh's local space to the merge's output space.
+ * @param meter    Progress/cancellation meter of the run.
+ * @return false when the meter observed a stop request (the caller discards the staged bake).
  */
-inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry& entry, const vn::models::Mesh& mesh, const vn::math::Mat4d& relative)
+inline bool appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry& entry, const vn::models::Mesh& mesh,
+                                 const vn::math::Mat4d& relative, WorkMeter& meter)
 {
     const auto positions = mesh.positions();
     if (positions.empty()) {
-        return;
+        return true;
     }
     const auto normals   = mesh.normals();
     const auto texcoords = mesh.texcoords();
@@ -93,6 +96,9 @@ inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry
     // Vectors grow geometrically instead of reserving an exact capacity per placement: a model with many placements
     // would otherwise reallocate (and copy) its whole baked arrays once per node.
     for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
+        if (!meter.tick()) {
+            return false;
+        }
         const vn::math::Vec3f     source = positions[vertex];
         const vn::math::Point3d   placed = relative * vn::math::Point3d(source.x, source.y, source.z);
         bake.positions.emplace_back(static_cast<float>(placed.x), static_cast<float>(placed.y), static_cast<float>(placed.z));
@@ -125,6 +131,9 @@ inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry
 
     const std::size_t triangles = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        if (!meter.tick(3u)) {
+            return false;
+        }
         auto corners = mesh.triangleAt(triangle);
         if (!corners) {
             continue;
@@ -136,12 +145,20 @@ inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry
         group.corners.push_back(base + (*corners)[1]);
         group.corners.push_back(base + (*corners)[2]);
     }
+    return true;
 }
 
 } // namespace detail
 
-MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options)
+MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options,
+                       vn::progress::ProgressRange progress)
 {
+    const auto cancelled_merge = [] {
+        MergeResult cancelled;
+        cancelled.result = detail::cancelledResult();
+        return cancelled;
+    };
+
     MergeResult out;
     const std::vector<vn::models::Model::Node>& nodes = model.nodes();
     const std::size_t                            count = nodes.size();
@@ -367,16 +384,55 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
         }
     }
 
+    std::size_t total_work = 0u;
+    {
+        std::vector<bool> on_path(count, false);
+        const auto        estimate = [&](auto&& self, std::uint32_t index) -> void {
+            if (index >= count || on_path[index]) {
+                return;
+            }
+            on_path[index] = true;
+            for (const std::uint32_t entry_index : nodes[index].meshes) {
+                if (entry_index >= model.meshes().size()) {
+                    continue;
+                }
+                const auto* mesh = vn::obj_cast<vn::models::Mesh>(model.meshes()[entry_index].mesh.get());
+                if (mesh == nullptr || mesh->triangleCount() == 0u) {
+                    continue;
+                }
+                total_work += mesh->positions().size() + static_cast<std::size_t>(mesh->triangleCount()) * 3u * 2u;
+            }
+            for (const std::uint32_t child : nodes[index].children) {
+                if (child < count) {
+                    self(self, child);
+                }
+            }
+            on_path[index] = false;
+        };
+        for (const std::uint32_t root : effective) {
+            estimate(estimate, root);
+        }
+    }
+
+    detail::WorkMeter meter(std::move(progress), total_work);
+    if (meter.isCancelled()) {
+        return cancelled_merge();
+    }
+
     detail::MergeBake bake;
+    bool              bake_cancelled = false;
     {
         std::vector<bool> on_path(count, false);
         const auto        walk_geometry = [&](auto&& self, std::uint32_t index, const vn::math::Mat4d& node_world) -> void {
-            if (index >= count || on_path[index]) {
+            if (index >= count || on_path[index] || bake_cancelled) {
                 return;
             }
             on_path[index] = true;
             const vn::math::Mat4d relative = attach_inverse * node_world;
             for (const std::uint32_t entry_index : nodes[index].meshes) {
+                if (bake_cancelled) {
+                    break;
+                }
                 if (entry_index >= model.meshes().size()) {
                     continue;
                 }
@@ -385,18 +441,25 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
                 if (mesh == nullptr || mesh->triangleCount() == 0u) {
                     continue;
                 }
-                detail::appendMergePlacement(bake, entry, *mesh, relative);
+                if (!detail::appendMergePlacement(bake, entry, *mesh, relative, meter)) {
+                    bake_cancelled = true;
+                }
             }
             for (const std::uint32_t child : nodes[index].children) {
-                if (child < count) {
+                if (!bake_cancelled && child < count) {
                     self(self, child, node_world * nodes[child].transform);
                 }
             }
             on_path[index] = false;
         };
         for (const std::uint32_t root : effective) {
-            walk_geometry(walk_geometry, root, world[root]);
+            if (!bake_cancelled) {
+                walk_geometry(walk_geometry, root, world[root]);
+            }
         }
+    }
+    if (bake_cancelled) {
+        return cancelled_merge();
     }
 
     bool has_triangles = false;
@@ -423,6 +486,7 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     // Each placement's global vertices belong to the one material group its entries use, so one remap table can be
     // filled by every group without clearing it: a group only writes the ids it owns.
     std::vector<std::uint32_t> remap(bake.positions.size(), detail::kNoIndex);
+    bool                       compaction_cancelled = false;
     for (const detail::MergeGroup& group : bake.groups) {
         if (group.corners.empty()) {
             continue;
@@ -445,6 +509,10 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
         }
 
         for (const std::uint32_t global : group.corners) {
+            if (!meter.tick()) {
+                compaction_cancelled = true;
+                break;
+            }
             std::uint32_t& local = remap[global];
             if (local == detail::kNoIndex) {
                 local = static_cast<std::uint32_t>(positions.size());
@@ -460,6 +528,9 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
                 }
             }
             indices.push_back(local);
+        }
+        if (compaction_cancelled) {
+            break;
         }
 
         auto mesh = vn::make_shared<vn::models::TriangleMesh>();
@@ -480,6 +551,9 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
             smoothNormals(*mesh);
         }
         merged_entries.push_back(vn::models::Model::Entry{ std::move(mesh), group.material });
+    }
+    if (compaction_cancelled || !meter.finish()) {
+        return cancelled_merge();
     }
 
     std::vector<vn::models::Model::Node> new_nodes;
@@ -558,6 +632,11 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     out.result.changed = true;
     out.node           = merged_index;
     return out;
+}
+
+MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> roots, const MergeOptions& options)
+{
+    return mergeNodes(model, roots, options, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

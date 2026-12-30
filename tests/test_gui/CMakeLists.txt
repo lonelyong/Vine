@@ -111,6 +111,7 @@ target_sources(${TEST_NAME}
             # own constants, which is what keeps the declared interval from drifting
             # (appfw-command-constraints.md 2.10), so the same code the plugin registers is what the case reads.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/SimplifyCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/GenerateNormalsCommand.cpp
             # `export`: the selected-scope cases drive the same command the plugin registers, so its metadata lives here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ExportCommand.cpp
             # `reload_document`: the cases run it through a REAL command manager (the source record and the

@@ -116,7 +116,9 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 - **What**: `MeshDocument::commitChange()` recomputes the counts, sets the dirty flag and triggers
   `MeshDocument::changed`; `replaceModel()` replaces the model and then calls it. `MeshRenderView` rebuilds its
-  scene and `MeshInfoPanel` re-reads the counts by subscribing to that signal.
+  scene and `MeshInfoPanel` re-reads the counts by subscribing to that signal. Undo/redo restore document snapshots
+  only and announce through the same `changed`; the view rebuild is the view's reaction (a CLI host has none), never
+  part of document history.
 - **Why**: `G1`, `G11` — "the document changed" has one publisher and one meaning. The framework deliberately keeps
   no `dirtyChanged` event (`appfw-document-model.md` D5): a document type raises its own change event and the host
   subscribes, so the product owns the vocabulary and the framework owns only the lifecycle.
@@ -403,7 +405,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   helpers (the band lambda in `runOperations`, another in `convert`, `readMeshFile`'s `×0.8`, `runOnWorker`'s
   monotonic clamp) all re-derived what `ProgressScope::next()` already owns. `G10` - the reader is the one that knows
   where it is, so it owns the split: `MeshLoader` reports byte-level read progress and reports its build per mesh,
-  while `simplify` and `generateNormals` weight their work by triangles.
+  while `simplify` and `generateNormals` weight their work by triangles. Every size-scaling edit command
+  (`simplify`, `generate_normals`, `delete_triangles`, `merge`, `weld_vertices`, `compact_vertices`, `flip_normals`)
+  shares `runMeshWorkerEdit()` with the worker/install stages; the kit's other edit functions expose the same
+  `ProgressRange` overloads and batch their progress (`meshstudio-workbench.md` 2.9). Document undo/redo do not open
+  a progress scale: their content swap is cheap and their view rebuild belongs to the view reaction.
 - **Boundary**: the seam is NOT a second `ProgressHost` - no registry, no stack, no signal - and neither a
   `ProgressIndicator&` nor a `ProgressScope&` appears in a public signature: an indicator OWNS a scale, and a scope
   would push an operation's internal phase split back onto its caller. The kit may depend on the base progress module
@@ -605,7 +611,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | F1 | Console front end | `meshstudio-cli` declares its standalone `convert`, `simplify` and `generate-normals` file actions explicitly, runs them before the host, and boots the framework/plugin/`CommandManager` for session commands in the REPL | in place |
 | F2 | Open a document | `open_document type=mesh input=file:<path>` opens a mesh file through the `mesh` type's registered formats as the current `mesh` document | in place |
 | F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
-| F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
+| F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document on a worker with progress and cancellation | in place |
 | F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|visible\|selected]` serializes the current document, its visible nodes or its selection (`meshstudio-workbench.md` F9) | in place |
 | F6 | Standalone file actions | `convert <input> <output> [--format] [--encoding]`, `simplify <input> <output> [--ratio] [--format] [--encoding]` and `generate-normals <input> <output> [--mode] [--format] [--encoding]` are explicit declared `CliProductAction`s (not commands) composing load → (one operation) → export with framework parsing/help/result/lifecycle (`appfw-cli.md`) | in place |
 | F7 | Content-change broadcast | `commitChange()` pushes the previous snapshot, recounts, derives dirty from the saved baseline and triggers `changed`; view rebuilds, panel refreshes (`meshstudio-workbench.md` F2) | in place |
@@ -616,7 +622,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
 | F13 | Merge nodes | `merge --scope selection\|model` flattens the selected node subtrees or the whole model into one node with one entry per material | in place |
 | F14 | Composable operations | `kit::Operation` and its concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
-| F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
+| F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning`; other scalable edits share `runMeshWorkerEdit()` (`meshstudio-workbench.md` F14) | landed |
 | F16 | Opening progress | `open_document` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `MeshDocumentPayload` | landed |
 | F17 | Files launched with the process | the GUI opens each positional file by running `open_document` once (type `mesh`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
 | F18 | Plugin mesh payload | `meshstudio::kit::MeshDocumentPayload` + the `mesh` type's only opener and `content` callback: a plugin hands over a `Model` and gets the ordinary mesh document, or takes the `Model` of one to write its own format | landed; revision 6 consolidated it as the one payload |
@@ -654,10 +660,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 - **Behaviour**: `simplify [--ratio]` clusters the current document's meshes towards `ratio`; `generate_normals
   [--mode]` replaces each mesh's normal channel (smooth) or rebuilds it as a flat-normal triangle soup (flat).
-  Both declare `document_types = { "mesh" }`, read the resolved mesh document, call the operation on its
-  `models::Model`, and call `commitChange()` only when the operation reports `changed`. `simplify` leaves the model
-  untouched when cancelled and reports no change on a no-op; `generate_normals` stages its normals and commits only a
-  complete, unstopped run (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`).
+  Both declare `document_types = { "mesh" }` and `LongRunning | Undoable`, read the resolved mesh document, run the
+  kit operation on an isolated working copy on a worker under one progress scale through `runMeshWorkerEdit()`, and
+  commit through the install stage only when the operation reports `changed`. `simplify` leaves the model untouched
+  when cancelled and reports no change on a no-op; `generate_normals` stages its normals and commits only a complete,
+  unstopped run (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`).
 - **Constraints**: `C3`, `C4`, `C9`.
 - **Requirements**: `R4`, `R5`, `R10`, `R11`.
 - **Acceptance**: `T4`, `T5`, `T7`, `T11`, `T12`, `T13`.
@@ -918,15 +925,15 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms, boxes only topology-referenced triangle/segment vertices; read-only, cyclic references cut |
 | `simplify` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | vertex clustering, deterministic; a cancelled run leaves the model untouched |
 | `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; smooth replaces the entry's mesh object; a run that changes nothing reports `changed == false`; cancellation leaves the model untouched |
-| `weldVertices` | `Model&` + `WeldOptions` -> `OperationResult` | merges near-coincident vertices per entry; UV/colour seams preserved, normals re-authored, total collapse refused |
-| `compactVertices` | `Model&` -> `OperationResult` | drops unreferenced vertices of indexed meshes, remapping indices and preserving layout/channels |
-| `flipNormals` | `Model&` -> `OperationResult` | reverses face winding and negates normals for triangle/quad/mixed entries |
+| `weldVertices` | `Model&` + `WeldOptions` (+ `ProgressRange`) -> `OperationResult` | merges near-coincident vertices per entry; UV/colour seams preserved, normals re-authored, total collapse refused; progress/cancellation overload staged atomically |
+| `compactVertices` | `Model&` (+ `ProgressRange`) -> `OperationResult` | drops unreferenced vertices of indexed meshes, remapping indices and preserving layout/channels; progress/cancellation overload staged atomically |
+| `flipNormals` | `Model&` (+ `ProgressRange`) -> `OperationResult` | reverses face winding and negates normals for triangle/quad/mixed entries; progress/cancellation overload staged atomically |
 | `renameNode` | `Model&` + node index + name -> `OperationResult` | copies/replaces the node array with the new name; keeps shared meshes/materials; refuses out-of-range node and no-ops on the same name |
 | `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
 | `TriangleRef` | entry index + triangle ordinal | the triangle address |
-| `deleteTriangles` | `Model&` + refs -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries |
+| `deleteTriangles` | `Model&` + refs (+ `ProgressRange`) -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries; progress/cancellation overload staged atomically |
 | `MergeOptions` / `MergeResult` | scope / merged node index | `MergeScope::Selection` or `Model` |
-| `mergeNodes` | `Model&` + roots + options -> `MergeResult` | flatten, bake, group by material |
+| `mergeNodes` | `Model&` + roots + options (+ `ProgressRange`) -> `MergeResult` | flatten, bake, group by material; progress/cancellation overload covers placements and per-material compaction |
 | `Operation` | one configured algorithm: `name()`, `apply(Model&, vn::progress::ProgressRange)` (virtual) and `apply(Model&)` (convenience); no model, no run state | `Operation.hpp`; copy disabled; vtable append-only |
 | `SimplifyOperation` / `GenerateNormalsOperation` / `DeleteTrianglesOperation` / `MergeOperation` / `WeldVerticesOperation` / `CompactVerticesOperation` / `FlipNormalsOperation` / `RenameNodeOperation` | one operation per header; options + accessors; `apply()` calls the function | `kit/sdk/meshstudio/kit/*Operation.hpp` |
 | `runOperations` | `Model&` + `std::span<const Operation* const>` (+ a `ProgressRange`) -> `OperationResult` | in order; stops at the first refusal; `changed` ORed; the chain is one monotonic progress scale; no broadcast |
@@ -945,16 +952,16 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `ReloadDocumentCommand` | `reload_document`, group `Document`, `document_types = {"mesh"}` | re-reads the document's source into the same document; clears history; dynamic availability refuses a source-less or unreadable document before the click (`meshstudio-reload.md`) |
 | `MeshUndoEditCommand` / `MeshRedoEditCommand` | `undo_edit` / `redo_edit`, group `Document`, `document_types = {"mesh"}` | restore the document's previous/undone snapshot; `NotApplicable` on an empty stack, reported before the click by `availability()` (`meshstudio-workbench.md` F2, F13) |
 | `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--ratio` in (0, 1]; computes on a working copy on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
-| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}`, `Undoable` | `--mode smooth\|flat`; edits a working copy |
+| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--mode smooth\|flat`; runs on a working copy on a worker with progress/cancellation |
 | `FrameSelectionCommand` | `frame_selection`, group `View`, `needs_view = true` | frames the selected node set or selected triangles; availability greys it when nothing is selected |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope` (`all` / `visible` / `selected`) | serialization, not save; `visible` reads the view's effective visibility; `selected` covers every selected node subtree or selected triangles |
-| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"mesh"}`, `needs_view = true`, `Undoable` | removes the view's triangle selection from a working copy; availability greys it until a triangle is selected |
+| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"mesh"}`, `needs_view = true`, `LongRunning \| Undoable` | removes the view's triangle selection from a working copy on a worker with progress/cancellation; availability greys it until a triangle is selected |
 | `RenameNodeCommand` | `rename_node`, group `Mesh`, `document_types = {"mesh"}`, `Undoable` | required `node` (Integer >= 0) and `name` (non-empty String); working-copy metadata edit (`meshstudio-workbench.md` F11) |
-| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope`, `Undoable` | `selection` needs a view and merges every selected node subtree; `model` flattens the root |
+| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope`, `LongRunning \| Undoable` | `selection` needs a view and merges every selected node subtree; `model` flattens the root; worker progress and post-commit selection |
 | `HideSelectedCommand` / `ShowAllCommand` | `hide_selected` / `show_all`, group `View`, `needs_view = true` | view-only visibility actions; `hide_selected` hides every selected node (pruning hidden selection), `show_all` refuses when nothing is hidden; availability reports both before the click (`meshstudio-workbench.md` F4, F13) |
 | `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view = true` | view-only selection commands over the active domain's visible population; clear keeps the active domain; availability greys empty populations/selection before the click (`meshstudio-workbench.md` F12, F13) |
 | `MeshAvailabilityRefresh` | refreshes bound command items on current-view selection/domain/visibility changes and `currentViewChanged` | owned by `MeshStudioPlugin`; calls `CommandManager::notifyAvailabilityChanged()` (`meshstudio-workbench.md` 2.8) |
-| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `Undoable` | working-copy cleanup edits (`meshstudio-workbench.md` F6-F8) |
+| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `LongRunning \| Undoable` | working-copy cleanup edits on a worker with progress/cancellation (`meshstudio-workbench.md` F6-F8) |
 
 ### 4.3 Document and view
 
@@ -978,7 +985,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `MeshRenderView::frameNode` / `frameSelection` | frame one node's world box; frame the selected node set's union or the selected triangles' world box | `frame_selection` calls `frameSelection()`; `Escape` clears a non-empty selection |
 | `MeshRenderView::selectionChanged` | `Signal<MeshRenderView&>` | the panel follows the selection through it |
 | `MeshRenderView` | rebuilds its scene on `changed`; wires `MeshPickTool`, `MeshScene`, `MeshSelection`, `MeshVisibility`, `MeshFraming` and `MeshHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
-| `MeshCommandSupport.hpp` | `targetMeshDocument` / `targetMeshView` / `noMeshDocument` / `commitMeshEdit(document, request, result[, after])` / `staleMeshEditRefusal` | one command-side target, working-copy commit and outcome vocabulary (`2.22`, `meshstudio-workbench.md` F1) |
+| `MeshCommandSupport.hpp` | `targetMeshDocument` / `targetMeshView` / `noMeshDocument` / `commitMeshEdit(document, request, result[, after])` / `runMeshWorkerEdit(context, labels, work[, after])` / `staleMeshEditRefusal` | one command-side target, working-copy commit/worker-progress and outcome vocabulary (`2.22`, `meshstudio-workbench.md` F1, F14) |
 | `MeshCloseQuestion` | `closeQuestion()` / `askToQuit()` for the product's dirty-document Save/Discard/Cancel question | installed by the plugin in widget hosts; cleared on unload (`meshstudio-workbench.md` F3) |
 | `MeshInfoPanel` | `Document` (title, type) and `Geometry` (vertices/triangles/meshes) sections with muted captions and right-aligned counts; re-reads on `changed` | follows the current document; shares `MeshPanelStyle.hpp` |
 
@@ -1073,6 +1080,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `C23` Hiding prunes hidden selection with `SelectionMode::Remove` (active domain retained), keeps triangles whose
   entry is still drawn by a visible node, announces `visibilityChanged` after state/pruning, and keeps each row's
   checkbox on its own visibility flag (`N8`).
+- `C24` Every size-scaling edit command runs on a worker under one progress scale and commits in the install stage
+  (`meshstudio-workbench.md` C19); `MeshDocument::undo()`/`redo()` own content snapshots only, never a view rebuild
+  or progress host, and the kit's progress overloads remain atomic on cancellation.
 
 ### 5.2 Requirements
 
@@ -1343,6 +1353,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T44 | selection commands cover the visible active-domain population (nodes or triangles), exclude hidden subtrees, invert within it, clear while keeping the domain, bind `Ctrl+A`, and leave the document clean | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
 | T45 | selection/visibility/history-dependent commands grey out with their refusal before the click, re-ask on view selection/domain/visibility changes, and hiding prunes hidden selection while mirroring the Structure checkboxes | `MeshStudioWorkbenchTest.CommandsGreyOutWhenTheirSelectionVisibilityOrHistoryIsEmpty`, `MeshStudioWorkbenchTest.TheAvailabilityRefreshAnnouncesViewStateChanges`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
 | T46 | cleanup algorithms preserve quad and mixed face layouts, channels and collapsed-face rules; merge bakes every placement of a shared node | `MeshOperationsTest.CompactVerticesPreservesQuadLayoutAndChannels`, `MeshOperationsTest.WeldVerticesPreservesMixedLayoutAndDropsCollapsedFaces`, `MeshOperationsEditTest.MergingTheWholeModelBakesEveryPlacementOfASharedNode` |
+| T47 | progress-aware kit edits report monotonic fractions and cancel atomically; all scalable edit commands declare `LongRunning \| Undoable` and run through `runMeshWorkerEdit()` | `MeshOperationsContextTest.WeldVerticesReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel`, `MeshStudioWorkbenchTest.ScalableEditCommandsDeclareLongRunningAndUndoable`, `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit`, `MeshStudioWorkbenchTest.CleanupCommandsCommitThroughTheWorkbenchAndUndo`, `MeshStudioStructureTest.DeleteTrianglesConsumesTheViewSelectionAndPrunesTheEntry`, `MeshStudioStructureTest.MergeTheSelectedNodeAndSelectTheMergedNode` |
 
 ## 9. Status and Evolution
 
@@ -1505,6 +1516,13 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   and `MeshVisibility::visibleNodes` lists shared DAG nodes once. `MeshDocument::EditRequest` carries its issuing
   `owner`, and `commitEdit()` refuses foreign, empty-document or null-edit requests. Signatures and the kit ABI stay
   7; the behavior changes are confined to the product's algorithms and document protocol.
+
+- Progress-aware edit commands (2026-12-31): `simplify`, `generate_normals`, `delete_triangles`, `merge`,
+  `weld_vertices`, `compact_vertices` and `flip_normals` are `LongRunning | Undoable` and share
+  `runMeshWorkerEdit()` (working copy captured on the application thread, worker stage 0.8, install stage 0.2).
+  The kit operations gain `ProgressRange` overloads with batched `WorkMeter` progress and atomic cancellation
+  (additive symbols; kit ABI stays 7). Undo/redo remain document-owned synchronous snapshot moves with no view
+  rebuild inside; the view reacts to `changed` (`meshstudio-workbench.md` 2.9, C19, F14).
 
 ## 10. References
 

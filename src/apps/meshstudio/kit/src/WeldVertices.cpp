@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "MeshEdit.hpp"
+#include "OperationDetail.hpp"
 
 namespace meshstudio::kit
 {
@@ -91,7 +92,7 @@ bool sameAttributes(const std::span<const vn::math::Vec2f> uv, const bool has_uv
 
 } // namespace
 
-OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options)
+OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options, vn::progress::ProgressRange progress)
 {
     OperationResult result;
     if (!(options.tolerance >= 0.0) || !std::isfinite(options.tolerance)) {
@@ -102,8 +103,22 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
     }
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
-    bool                                   changed = false;
+    std::size_t                           total_work = 0u;
+    for (const vn::models::Model::Entry& entry : entries) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh == nullptr || !detail::faceLayoutOf(*mesh).has_value()) {
+            continue;
+        }
+        const std::size_t corners = mesh->hasIndices() ? mesh->indices().size() : mesh->vertexCount();
+        total_work += 2u * mesh->vertexCount() + corners;
+    }
+
+    detail::WorkMeter meter(std::move(progress), total_work);
+    bool              changed = false;
     for (vn::models::Model::Entry& entry : entries) {
+        if (meter.isCancelled()) {
+            return detail::cancelledResult();
+        }
         auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
         if (mesh == nullptr) {
             continue;
@@ -132,6 +147,9 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
         cells.reserve(positions.size());
         exact.reserve(positions.size());
         for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
+            if (!meter.tick()) {
+                return detail::cancelledResult();
+            }
             std::uint32_t matched = detail::kNoIndex;
             const auto consider = [&](const std::vector<std::uint32_t>& bucket, const bool exact_only) {
                 for (const std::uint32_t candidate : bucket) {
@@ -205,6 +223,9 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
             }
             bool degenerate = false;
             for (std::uint32_t k = 0; k < size; ++k) {
+                if (!meter.tick()) {
+                    return detail::cancelledResult();
+                }
                 const std::uint32_t welded = of_vertex[topology.corners[cursor + k]];
                 if (std::find(mapped.begin(), mapped.end(), welded) != mapped.end()) {
                     degenerate = true;
@@ -237,6 +258,9 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
         vn::models::Vec4fArray new_colors;
         std::uint32_t next = 0u;
         for (std::size_t id = 0; id < sources.size(); ++id) {
+            if (!meter.tick()) {
+                return detail::cancelledResult();
+            }
             if (!used[id]) {
                 continue;
             }
@@ -262,6 +286,9 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
         entry.mesh = std::move(rebuilt);
         changed    = true;
     }
+    if (!meter.finish()) {
+        return detail::cancelledResult();
+    }
     if (!changed) {
         result.ok      = true;
         result.changed = false;
@@ -272,6 +299,11 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
     result.ok      = true;
     result.changed = true;
     return result;
+}
+
+OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options)
+{
+    return weldVertices(model, options, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

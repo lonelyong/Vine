@@ -13,12 +13,11 @@
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
+#include "OperationDetail.hpp"
+
 /// Shared face-topology helpers for the kit's structural mesh operations (triangles/quads/mixed, indexed or not).
 namespace meshstudio::kit::detail
 {
-
-/// Sentinel for an index that names no vertex.
-constexpr std::uint32_t kNoIndex = 0xFFFFFFFFu;
 
 enum class FaceLayout : std::uint8_t
 {

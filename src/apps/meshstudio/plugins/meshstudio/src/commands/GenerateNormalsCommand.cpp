@@ -1,5 +1,7 @@
 #include "GenerateNormalsCommand.hpp"
 
+#include <utility>
+
 #include <vine/appfw/Translation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
@@ -62,11 +64,12 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    MeshDocument::EditRequest request = document->beginEdit();
-    if (request.model == nullptr) {
-        co_return noMeshDocument();
-    }
-    co_return commitMeshEdit(*document, request, kit::generateNormals(*request.model, options));
+    co_return co_await runMeshWorkerEdit(
+      context, vn::appfw::translate("meshstudio", "Generating normals"),
+      vn::appfw::translate("meshstudio", "Building the scene"),
+      [options](vn::models::Model& working, vn::progress::ProgressRange range) {
+          return kit::generateNormals(working, options, std::move(range));
+      });
 }
 
 } // namespace meshstudio

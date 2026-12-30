@@ -1,5 +1,7 @@
 #include <meshstudio/kit/CompactVerticesOperation.hpp>
 
+#include <utility>
+
 namespace meshstudio::kit
 {
 vn::String CompactVerticesOperation::name() const
@@ -8,7 +10,6 @@ vn::String CompactVerticesOperation::name() const
 }
 OperationResult CompactVerticesOperation::apply(vn::models::Model& model, vn::progress::ProgressRange progress) const
 {
-    (void)progress;
-    return compactVertices(model);
+    return compactVertices(model, std::move(progress));
 }
 } // namespace meshstudio::kit

@@ -19,7 +19,7 @@ namespace detail
 {
 
 /// Computes the smooth normal channel without writing it back, so a run can stage or cancel atomically.
-inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh)
+inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh, WorkMeter* meter = nullptr, bool* cancelled = nullptr)
 {
     const auto                   positions = mesh.positions();
     const std::size_t            vertices  = mesh.vertexCount();
@@ -27,6 +27,12 @@ inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh)
 
     const std::size_t triangles = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        if (meter != nullptr && !meter->tick()) {
+            if (cancelled != nullptr) {
+                *cancelled = true;
+            }
+            return {};
+        }
         const auto corners = mesh.triangleAt(triangle);
         if (!corners) {
             continue;
@@ -99,7 +105,8 @@ inline bool sameVec4(const std::span<const vn::math::Vec4f> left, const std::spa
  * @param mesh Mesh to author; must state a triangle topology.
  * @return A new non-indexed triangle mesh carrying flat normals.
  */
-inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh& mesh)
+inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh& mesh, WorkMeter* meter = nullptr,
+                                                         bool* cancelled = nullptr)
 {
     const auto positions = mesh.positions();
     const auto texcoords = mesh.texcoords();
@@ -124,6 +131,12 @@ inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh&
     }
 
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        if (meter != nullptr && !meter->tick()) {
+            if (cancelled != nullptr) {
+                *cancelled = true;
+            }
+            return {};
+        }
         const auto corners = mesh.triangleAt(triangle);
         if (!corners) {
             continue;
@@ -253,8 +266,7 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
         return result;
     }
 
-    // One stage over the whole run, whose local length is the measured triangle work.
-    vn::progress::ProgressScope scope(std::move(progress), {}, static_cast<double>(total_work));
+    detail::WorkMeter meter(std::move(progress), total_work);
 
     // BOTH modes replace entries wholesale with new mesh objects: a smooth edit copies the mesh around the staged
     // normal channel instead of mutating the object an older undo snapshot may share. The staged entry list is
@@ -267,28 +279,32 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
         if (mesh == nullptr || mesh->triangleCount() == 0u) {
             continue; // A point cloud, or a mesh without faces, has no normal to author.
         }
-        if (scope.isCancelled()) {
+        if (meter.isCancelled()) {
             cancelled = true;
             break;
         }
-        const std::size_t triangles = mesh->triangleCount();
         if (options.smooth) {
-            vn::models::Vec3fArray normals = detail::computeSmoothNormals(*mesh);
+            vn::models::Vec3fArray normals = detail::computeSmoothNormals(*mesh, &meter, &cancelled);
+            if (cancelled) {
+                break;
+            }
             if (!detail::sameVec3(mesh->normals(), normals)) {
                 entries[index].mesh = detail::meshWithNormals(*mesh, std::move(normals));
                 changed             = true;
             }
         }
         else {
-            auto flat = detail::flatNormalMesh(*mesh);
+            auto flat = detail::flatNormalMesh(*mesh, &meter, &cancelled);
+            if (cancelled) {
+                break;
+            }
             if (!detail::sameFlatMesh(*mesh, *flat)) {
                 entries[index].mesh = std::move(flat);
                 changed             = true;
             }
         }
-        scope.next(static_cast<double>(triangles));
     }
-    if (!cancelled && scope.isCancelled()) {
+    if (!cancelled && !meter.finish()) {
         cancelled = true; // A stop requested on the last report still cancels the whole run.
     }
     if (cancelled) {

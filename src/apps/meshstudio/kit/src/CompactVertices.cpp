@@ -5,15 +5,30 @@
 #include <vector>
 
 #include "MeshEdit.hpp"
+#include "OperationDetail.hpp"
 
 namespace meshstudio::kit
 {
 
-OperationResult compactVertices(vn::models::Model& model)
+OperationResult compactVertices(vn::models::Model& model, vn::progress::ProgressRange progress)
 {
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
-    bool                                   changed = false;
+    std::size_t                           total_work = 0u;
+    for (const vn::models::Model::Entry& entry : entries) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh == nullptr || !mesh->hasIndices() || !detail::faceLayoutOf(*mesh).has_value()) {
+            continue;
+        }
+        const std::size_t corners = mesh->indices().size();
+        total_work += corners + 2u * mesh->vertexCount();
+    }
+
+    detail::WorkMeter meter(std::move(progress), total_work);
+    bool              changed = false;
     for (vn::models::Model::Entry& entry : entries) {
+        if (meter.isCancelled()) {
+            return detail::cancelledResult();
+        }
         auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
         if (mesh == nullptr || !mesh->hasIndices()) {
             continue;
@@ -30,6 +45,9 @@ OperationResult compactVertices(vn::models::Model& model)
         std::vector<bool>  used(vertices, false);
         std::size_t        used_count = 0u;
         for (const std::uint32_t corner : topology.corners) {
+            if (!meter.tick()) {
+                return detail::cancelledResult();
+            }
             if (!used[corner]) {
                 used[corner] = true;
                 ++used_count;
@@ -42,6 +60,9 @@ OperationResult compactVertices(vn::models::Model& model)
         std::vector<std::uint32_t> remap(vertices, 0u);
         std::uint32_t              next = 0u;
         for (std::size_t vertex = 0; vertex < vertices; ++vertex) {
+            if (!meter.tick()) {
+                return detail::cancelledResult();
+            }
             if (used[vertex]) {
                 remap[vertex] = next++;
             }
@@ -68,6 +89,9 @@ OperationResult compactVertices(vn::models::Model& model)
             new_colors.reserve(used_count);
         }
         for (std::size_t vertex = 0; vertex < vertices; ++vertex) {
+            if (!meter.tick()) {
+                return detail::cancelledResult();
+            }
             if (!used[vertex]) {
                 continue;
             }
@@ -96,6 +120,9 @@ OperationResult compactVertices(vn::models::Model& model)
                                               std::move(offsets), mesh->name());
         changed = true;
     }
+    if (!meter.finish()) {
+        return detail::cancelledResult();
+    }
     OperationResult result;
     result.ok = true;
     if (!changed) {
@@ -106,6 +133,11 @@ OperationResult compactVertices(vn::models::Model& model)
     model.setMeshes(std::move(entries));
     result.changed = true;
     return result;
+}
+
+OperationResult compactVertices(vn::models::Model& model)
+{
+    return compactVertices(model, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

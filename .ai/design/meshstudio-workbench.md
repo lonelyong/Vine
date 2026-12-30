@@ -230,6 +230,34 @@ view signals drive live command availability, greying ribbon items whose selecti
   `merge` (`--scope model` can run without a view) keep their scope-dependent guards in the body; only the fixed
   ribbon verbs join the dynamic check.
 
+### 2.9 Progress belongs to the command, never to document history
+
+- **What**: every edit that can scale with mesh size - `simplify`, `generate_normals`, `delete_triangles`, `merge`,
+  `weld_vertices`, `compact_vertices` and `flip_normals` - declares `CommandFlags::LongRunning | Undoable`.
+  `runMeshWorkerEdit()` in `MeshCommandSupport.hpp` is their one skeleton: it captures the working copy on the
+  application thread, opens one progress scale, runs the kit call on a worker with the worker stage (0.8), resumes on
+  the application thread, maps `Cancelled` / `Failed` / no-op / stale, and commits inside the install stage (0.2)
+  before an optional post-commit action (the merge node selection) runs. The kit operations carry `ProgressRange`
+  overloads backed by an internal batched `WorkMeter`; cancellation is atomic because every operation stages its
+  result locally and writes the model only after the final `finish()` check.
+- **What (undo/redo ownership)**: `MeshDocument::undo()` / `redo()` restore the document's content snapshot only.
+  They know no view, no renderer and no progress host, so a console or test host runs them without any rebuild. The
+  scene rebuild is `MeshRenderView::onDocumentChanged()`, the view's reaction to `changed`; it stays on the
+  application thread because the content world has one writer (`graphics-threading.md` 2.1) and belongs to the view,
+  not to document history. Undo/redo therefore stay synchronous cheap operations with no progress bar of their own
+  and no `LongRunning` flag: the content swap is O(#nodes + #entries), while the presentation cost after `changed`
+  is the view's to measure or optimize. Making undo/redo carry a view-specific progress scale would put a
+  presentation concern inside the document, contradict the CLI path where no view exists, and make the document's
+  history depend on a host capability (`G2`, `G5`, `G13`).
+- **Why**: `G1`, `G4`, `G5` - the worker/progress/cancellation/install protocol has one home, so a new slow edit
+  command only says what its kit call is; `G10`, `G11` - long algorithms report real batched progress and poll the
+  one stop source on the worker, the view rebuild stays inside the install stage so the bar reaches 100 % with the
+  picture, and cancellation or refusal drops the working copy without touching the document (`G3`).
+- **Boundary**: progress is the command layer's through `OperationProgress` / `ProgressRange`; `MeshDocument` has no
+  progress or graphics dependency, the kit never includes appfw, and the view owns only presentation (`N4`).
+  `rename_node` is trivial and remains synchronous; `export` remains synchronous until meshio exposes a progress and
+  stop seam (known gap).
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -249,6 +277,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | F11 | Node rename | `kit::renameNode` / `rename_node`, an undoable node-structure edit, edited from the Properties panel and callable from the console | in place |
 | F12 | Selection commands | `select_all` / `invert_selection` / `clear_selection` act on the active domain's effectively visible population; `Ctrl+A` selects all visible; view state only | in place |
 | F13 | Live command availability | selection/visibility/history-dependent ribbon commands grey out with their refusal reason before the click; the ribbon re-asks when the view's selection, domain, visibility or current view changes | in place |
+| F14 | Progress-aware edit commands | every size-scaling edit runs on a working copy on a worker with one progress scale and atomic cancellation through `runMeshWorkerEdit()`; undo/redo remain document-only with no view rebuild inside | in place |
 
 ### 3.2 F1 Edit request and revision commit
 
@@ -263,7 +292,8 @@ view signals drive live command availability, greying ribbon items whose selecti
 ### 3.3 F2 Document undo/redo and dirty baseline
 
 - **Behaviour**: every accepted edit pushes the previous snapshot on a bounded undo stack (64), clears the redo branch
-  and advances the revision; `undo_edit`/`redo_edit` restore snapshots and announce once; a new committed edit after
+  and advances the revision; `undo_edit`/`redo_edit` restore document snapshots only and announce once, while each
+  view subscribes to `changed` to rebuild its own presentation (a CLI host has no rebuild); a new committed edit after
   undo discards the redo snapshots; dirty follows equality with the saved baseline; `markSaved()` updates the
   baseline; `adoptSourceModel()` clears both history stacks and sets the new baseline.
 - **Constraints**: `C4`, `C5`, `C6`.
@@ -310,11 +340,11 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 - **Behaviour**: `kit::weldVertices`, `kit::compactVertices` and `kit::flipNormals` transform one working copy each
   and are exposed as `weld_vertices` (with `--tolerance`, default 0.0001, non-negative), `compact_vertices` and
-  `flip_normals`; all three declare `CommandFlags::Undoable`. Weld merges vertices within tolerance only when their
-  texture coordinates and colours agree, drops collapsed faces and refuses a tolerance that would remove every face;
-  compact preserves the triangle/quad/mixed face layout and channels; flip reverses each face's corner order and
-  negates valid normals. Each is also an `Operation` subclass (`WeldVerticesOperation`, `CompactVerticesOperation`,
-  `FlipNormalsOperation`).
+  `flip_normals`; all three declare `CommandFlags::LongRunning | Undoable` and progress/cancellation overloads on the
+  kit functions. Weld merges vertices within tolerance only when their texture coordinates and colours agree, drops
+  collapsed faces and refuses a tolerance that would remove every face; compact preserves the triangle/quad/mixed
+  face layout and channels; flip reverses each face's corner order and negates valid normals. Each is also an
+  `Operation` subclass (`WeldVerticesOperation`, `CompactVerticesOperation`, `FlipNormalsOperation`).
 - **Constraints**: `C11`, `C12`.
 - **Requirements**: `R14`, `R15`, `R16`.
 - **Acceptance**: `T17`, `T18`, `T19`.
@@ -392,6 +422,18 @@ view signals drive live command availability, greying ribbon items whose selecti
 - **Requirements**: `R21`.
 - **Acceptance**: `T25`.
 
+### 3.13 F14 Progress-aware edit commands
+
+- **Behaviour**: `simplify`, `generate_normals`, `delete_triangles`, `merge`, `weld_vertices`, `compact_vertices` and
+  `flip_normals` declare `LongRunning | Undoable` and go through `runMeshWorkerEdit()`. The working copy is taken on
+  the application thread, the kit call runs on a worker under one `OperationProgress` scale (worker stage 0.8,
+  install stage 0.2), cancellation maps to `Cancelled`, refusals/no-ops stay clean, and a changed commit is installed
+  on the application thread before the optional merge selection change. `MeshDocument::undo()`/`redo()` remain
+  document-only synchronous snapshot moves and add no progress bar or view rebuild.
+- **Constraints**: `C19`.
+- **Requirements**: `R23`.
+- **Acceptance**: `T26`.
+
 ## 4. Public Interface
 
 ### 4.1 Document and commands
@@ -403,12 +445,14 @@ view signals drive live command availability, greying ribbon items whose selecti
 | `MeshDocument::commitEdit(request, edited)` | Installs only for its owner while the revision matches and both models exist; pushes history, updates dirty, one `changed` | false = refused/stale, nothing changed |
 | `MeshDocument::canUndo` / `canRedo` / `undoDepth` / `redoDepth` / `undo` / `redo` | Bounded history access and transitions | `kMaxHistoryDepth = 64u` |
 | `MeshCommandSupport::commitMeshEdit(document, request, result[, after])` | Maps `OperationResult` to command status and commits a changed working copy | one result mapping |
+| `MeshCommandSupport::runMeshWorkerEdit(context, work_label, install_label, work[, after])` | Captures the working copy, runs the kit call on a worker under one progress scale, resumes on the application thread, maps cancellation/refusal/stale and commits inside the install stage before `after` | the single progress/worker skeleton for scalable edits; no view/document coupling |
 | `MeshCommandSupport::staleMeshEditRefusal()` | The shared `Failed` result for a superseded edit | translated product sentence |
+| `kit::weldVertices` / `compactVertices` / `flipNormals` / `deleteTriangles` / `mergeNodes` `(…, ProgressRange)` | Progress/cancellation overloads staged atomically with batched progress; existing no-range overloads remain | `Operations.hpp`; kit ABI stays 7 (additive) |
 | `meshstudio::closeQuestion()` / `askToQuit()` | Product question wired to `vn::apps::CloseQuestion` and shared quit order | `MeshCloseQuestion.hpp` |
 | `MeshUndoEditCommand` / `MeshRedoEditCommand` | Commands `undo_edit` / `redo_edit`, group `Document` | `NotApplicable` on empty stack |
 | `HideSelectedCommand` / `ShowAllCommand` | Commands `hide_selected` / `show_all`, group `View`, `needs_view` | view state only |
 | `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | Commands `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view`; visible-population selection or clear-keeping-domain | view state only (`F12`) |
-| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | Commands `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `Undoable` | working-copy cleanup edits (`meshstudio::Kit` operations in `Operations.hpp`) |
+| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | Commands `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `LongRunning \| Undoable` | worker edits through `runMeshWorkerEdit()` with progress/cancellation (`meshstudio::Kit` operations in `Operations.hpp`) |
 | `WeldVerticesOperation` / `CompactVerticesOperation` / `FlipNormalsOperation` | Kit `Operation` subclasses wrapping the three cleanup functions | `kit/sdk/meshstudio/kit/*Operation.hpp` |
 | `RenameNodeCommand` | Command `rename_node`, group `Mesh`, `Undoable`; required `node` (int) and `name` (non-empty string); edits a working copy | `RenameNodeCommand.hpp`; dispatch also used by the Properties panel |
 | `kit::renameNode` / `RenameNodeOperation` | Copy-and-replace the node array with the new name, keeping shared meshes/materials; refuses out-of-range node, no-op when unchanged | `Operations.hpp`, `RenameNodeOperation.hpp` |
@@ -477,6 +521,9 @@ view signals drive live command availability, greying ribbon items whose selecti
 - `C18` Hiding prunes selection with `SelectionMode::Remove` (never switching the active domain), keeps triangles whose
   entry is still drawn by a visible node, and fires `visibilityChanged` after the state is final; a row's checkbox
   always states its own visibility flag (`N8` in `meshstudio.md`).
+- `C19` Every scalable edit command runs its kit operation off the application thread under one progress scale and
+  commits in the install stage; document undo/redo owns content snapshots only and never rebuilds a view or opens a
+  progress scale; cancellation leaves the document and history untouched.
 
 ### 5.2 Requirements
 
@@ -529,6 +576,9 @@ view signals drive live command availability, greying ribbon items whose selecti
   from the selection without changing the active domain, fires `visibilityChanged`, and the Structure panel's
   checkboxes follow both Hide/Show All commands and direct view calls; `hide_selected` snapshots the selected node
   list before hiding mutates it.
+- `R23` `simplify`, `generate_normals`, `delete_triangles`, `merge`, `weld_vertices`, `compact_vertices` and
+  `flip_normals` run on a worker with one progress scale and atomic cancellation; the install stage covers the
+  document commit and view rebuild; `undo_edit` / `redo_edit` restore document content only and stay synchronous.
 
 ### 5.3 Invariants
 
@@ -639,6 +689,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | T23 | Node selection is an ordered set mirrored by the structure panel; frame, hide, merge and export act on every selected node; visibility and framing rules are headless-tested | `MeshSelectionTest.NodesFormADeterministicSetWithTheSharedModes`, `MeshStudioStructureTest.ThePanelAndViewCarryAMultiNodeSelectionSet`, `MeshStudioStructureTest.FrameAndHideActOnEverySelectedNode`, `MeshStudioStructureTest.MergeCommandFlattensSeveralSelectedNodesIntoOne`, `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`, `MeshVisibilityTest.*`, `MeshFramingTest.*` |
 | T24 | Selection commands cover the visible active-domain population, exclude hidden subtrees, invert against that population, clear while keeping the domain, bind `Ctrl+A`, and never dirty or spend history | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
 | T25 | Live command availability greys selection/visibility/history-dependent commands with reasons, enables on state changes, refreshes the ribbon on view selection/domain/visibility changes, and hiding prunes selection and mirrors the checkboxes | `MeshStudioWorkbenchTest.CommandsGreyOutWhenTheirSelectionVisibilityOrHistoryIsEmpty`, `MeshStudioWorkbenchTest.TheAvailabilityRefreshAnnouncesViewStateChanges`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
+| T26 | scalable edit commands run on a working copy on a worker with progress and atomic cancellation; a cancelled operation leaves every mesh untouched and undo/redo remain content-only | `MeshOperationsContextTest.WeldVerticesReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel`, `MeshStudioWorkbenchTest.ScalableEditCommandsDeclareLongRunningAndUndoable`, `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit`, `MeshStudioWorkbenchTest.CleanupCommandsCommitThroughTheWorkbenchAndUndo`, `MeshStudioStructureTest.DeleteTrianglesConsumesTheViewSelectionAndPrunesTheEntry`, `MeshStudioStructureTest.MergeTheSelectedNodeAndSelectTheMergedNode` |
 
 ## 9. Status and Evolution
 

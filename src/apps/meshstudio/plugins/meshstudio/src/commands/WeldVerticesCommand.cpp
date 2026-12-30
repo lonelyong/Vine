@@ -1,5 +1,7 @@
 #include "WeldVerticesCommand.hpp"
 
+#include <utility>
+
 #include <vine/appfw/Translation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
@@ -61,11 +63,12 @@ vn::async::Task<vn::appfw::CommandResult> WeldVerticesCommand::execute(vn::appfw
     if (const auto tolerance = context->arguments().value<double>(u8"tolerance"); tolerance.has_value()) {
         options.tolerance = *tolerance;
     }
-    MeshDocument::EditRequest request = document->beginEdit();
-    if (request.model == nullptr) {
-        co_return noMeshDocument();
-    }
-    co_return commitMeshEdit(*document, request, kit::weldVertices(*request.model, options));
+    co_return co_await runMeshWorkerEdit(
+      context, vn::appfw::translate("meshstudio", "Welding vertices"),
+      vn::appfw::translate("meshstudio", "Building the scene"),
+      [options](vn::models::Model& working, vn::progress::ProgressRange range) {
+          return kit::weldVertices(working, options, std::move(range));
+      });
 }
 
 } // namespace meshstudio

@@ -1,5 +1,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
@@ -26,11 +27,15 @@ namespace detail
  * - An out-of-range ordinal is ignored. When every triangle is removed the function answers null and the
  *   caller prunes the entry (an indexed mesh with no index is not a valid mesh).
  *
- * @param mesh    Mesh to read; borrowed for the call.
- * @param removed Triangle ordinals to drop.
- * @return The new mesh, or null when nothing survives or nothing was removed.
+ * @param mesh      Mesh to read; borrowed for the call.
+ * @param removed   Triangle ordinals to drop.
+ * @param meter     Progress/cancellation meter of the run.
+ * @param cancelled Set to true when the meter observed a stop request.
+ * @return The new mesh, or null when nothing survives, nothing was removed or the run was cancelled.
  */
-inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models::Mesh& mesh, const std::unordered_set<std::size_t>& removed)
+inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models::Mesh& mesh,
+                                                               const std::unordered_set<std::size_t>& removed,
+                                                               WorkMeter& meter, bool& cancelled)
 {
     const std::size_t triangles = mesh.triangleCount();
     if (triangles == 0u || removed.empty()) {
@@ -47,6 +52,10 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
         if (mesh.hasIndices()) {
             const auto source_indices = mesh.indices();
             for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+                if (!meter.tick()) {
+                    cancelled = true;
+                    return {};
+                }
                 if (removed.contains(triangle)) {
                     continue;
                 }
@@ -65,6 +74,10 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
         }
         else {
             for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+                if (!meter.tick()) {
+                    cancelled = true;
+                    return {};
+                }
                 if (removed.contains(triangle)) {
                     continue;
                 }
@@ -78,6 +91,10 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
     }
     else {
         for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+            if (!meter.tick()) {
+                cancelled = true;
+                return {};
+            }
             if (removed.contains(triangle)) {
                 continue;
             }
@@ -114,7 +131,8 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
 
 } // namespace detail
 
-OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles)
+OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles,
+                                vn::progress::ProgressRange progress)
 {
     OperationResult result;
     if (triangles.empty()) {
@@ -138,12 +156,29 @@ OperationResult deleteTriangles(vn::models::Model& model, std::span<const Triang
     }
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
-    std::vector<bool>                      removed_entry(entries.size(), false);
-    bool                                   changed = false;
-
+    std::vector<std::uint32_t>            affected;
+    affected.reserve(by_entry.size());
+    std::size_t total_work = 0u;
     for (const auto& [entry_index, selected] : by_entry) {
-        vn::models::Model::Entry& entry = entries[entry_index];
-        auto* const               mesh  = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        affected.push_back(entry_index);
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entries[entry_index].mesh.get());
+        if (mesh != nullptr) {
+            total_work += mesh->triangleCount();
+        }
+    }
+    std::sort(affected.begin(), affected.end());
+
+    detail::WorkMeter meter(std::move(progress), total_work);
+    std::vector<bool> removed_entry(entries.size(), false);
+    bool              changed = false;
+
+    for (const std::uint32_t entry_index : affected) {
+        if (meter.isCancelled()) {
+            return detail::cancelledResult();
+        }
+        const auto&               selected = by_entry[entry_index];
+        vn::models::Model::Entry& entry    = entries[entry_index];
+        auto* const               mesh     = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
         if (mesh == nullptr) {
             continue;
         }
@@ -158,11 +193,18 @@ OperationResult deleteTriangles(vn::models::Model& model, std::span<const Triang
             continue;
         }
         if (valid_removed >= triangles_in_mesh) {
+            if (!meter.tick(triangles_in_mesh)) {
+                return detail::cancelledResult();
+            }
             removed_entry[entry_index] = true; // its last triangle goes: prune the entry (C5)
             changed                    = true;
             continue;
         }
-        auto edited = detail::meshWithoutTriangles(*mesh, selected);
+        bool        cancelled = false;
+        auto        edited    = detail::meshWithoutTriangles(*mesh, selected, meter, cancelled);
+        if (cancelled) {
+            return detail::cancelledResult();
+        }
         if (edited == nullptr) {
             continue;
         }
@@ -170,6 +212,9 @@ OperationResult deleteTriangles(vn::models::Model& model, std::span<const Triang
         changed    = true;
     }
 
+    if (!meter.finish()) {
+        return detail::cancelledResult();
+    }
     if (!changed) {
         result.ok      = true;
         result.changed = false;
@@ -204,6 +249,11 @@ OperationResult deleteTriangles(vn::models::Model& model, std::span<const Triang
     result.ok      = true;
     result.changed = true;
     return result;
+}
+
+OperationResult deleteTriangles(vn::models::Model& model, std::span<const TriangleRef> triangles)
+{
+    return deleteTriangles(model, triangles, vn::progress::ProgressRange{});
 }
 
 } // namespace meshstudio::kit

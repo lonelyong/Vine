@@ -1,5 +1,9 @@
 #include "DeleteTrianglesCommand.hpp"
 
+#include <memory>
+#include <utility>
+#include <vector>
+
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <meshstudio/kit/Operations.hpp>
@@ -57,22 +61,27 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from"));
     }
 
-    const std::span<const kit::TriangleRef> selected = view->selectedTriangles();
-    if (selected.empty()) {
+    const std::span<const kit::TriangleRef> selected_span = view->selectedTriangles();
+    if (selected_span.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No triangle is selected"));
     }
+    // The selection is view state and may change before the worker finishes; snapshot the addresses the command was
+    // asked to delete, then let the worker read only its own vector.
+    std::shared_ptr<const std::vector<kit::TriangleRef>> selected =
+      std::make_shared<const std::vector<kit::TriangleRef>>(selected_span.begin(), selected_span.end());
 
     MeshDocument* document = targetMeshDocument(context);
     if (document == nullptr || document->model() == nullptr) {
         co_return noMeshDocument();
     }
 
-    MeshDocument::EditRequest request = document->beginEdit();
-    if (request.model == nullptr) {
-        co_return noMeshDocument();
-    }
     // The view clears its triangle selection in the rebuild this announces: the ordinals renumbered.
-    co_return commitMeshEdit(*document, request, kit::deleteTriangles(*request.model, selected));
+    co_return co_await runMeshWorkerEdit(
+      context, vn::appfw::translate("meshstudio", "Deleting triangles"),
+      vn::appfw::translate("meshstudio", "Building the scene"),
+      [selected](vn::models::Model& working, vn::progress::ProgressRange range) {
+          return kit::deleteTriangles(working, *selected, std::move(range));
+      });
 }
 
 } // namespace meshstudio

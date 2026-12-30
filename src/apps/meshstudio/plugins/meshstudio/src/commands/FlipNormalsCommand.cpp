@@ -1,5 +1,7 @@
 #include "FlipNormalsCommand.hpp"
 
+#include <utility>
+
 #include <vine/appfw/Translation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
@@ -34,11 +36,12 @@ vn::async::Task<vn::appfw::CommandResult> FlipNormalsCommand::execute(vn::appfw:
     if (document == nullptr || document->model() == nullptr) {
         co_return noMeshDocument();
     }
-    MeshDocument::EditRequest request = document->beginEdit();
-    if (request.model == nullptr) {
-        co_return noMeshDocument();
-    }
-    co_return commitMeshEdit(*document, request, kit::flipNormals(*request.model));
+    co_return co_await runMeshWorkerEdit(
+      context, vn::appfw::translate("meshstudio", "Flipping normals"),
+      vn::appfw::translate("meshstudio", "Building the scene"),
+      [](vn::models::Model& working, vn::progress::ProgressRange range) {
+          return kit::flipNormals(working, std::move(range));
+      });
 }
 
 } // namespace meshstudio
