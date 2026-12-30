@@ -109,7 +109,7 @@ enum class ImageCreateError : std::uint8_t
                                                   MemoryAllocator&       allocator,
                                                   const ImageSpec&       spec,
                                                   VkImage&               image,
-                                                  MemorySlice&           memory) noexcept
+                                                  MemorySlice&           memory)
 {
     image  = VK_NULL_HANDLE;
     memory = MemorySlice{};

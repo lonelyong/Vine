@@ -200,6 +200,13 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     [[nodiscard]] bool ensureCompletionFence() noexcept;
 
     /**
+     * @brief Reports an acquisition failure of the completion fence with the stable `vk.frame.fence_failed` code.
+     *
+     * @param sentence The cause sentence naming what was not submitted (frame or warm-up batch).
+     */
+    void reportFenceFailure(const char8_t* sentence);
+
+    /**
      * @brief Records the whole frame into `commands_` - the first half of `executeFrame` after its claims are taken.
      *
      * @details
@@ -207,12 +214,15 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   loop (`transitionSampleSources` + `recordPass` per pass), re-arms the content and light episodes, writes the
      *   present transition and the frame-end timestamp, and ends the command buffer.
      * - FALSE MEANS NOTHING WAS SUBMITTED: the begin or end failure has already reported itself and rewound the
-     *   records the frame moved (and closed the cache batch on the end failure); the caller answers
-     *   `workspace_.recording.unrunOutcome()`.
+     *   records the frame moved (the end failure also settles the run's upload batch as `Refused`); the caller
+     *   answers `workspace_.recording.unrunOutcome()`.
+     * - The run's upload batch is armed once the command buffer has begun and before the frame head resolves, so an
+     *   exit after that point always settles the batch through `FrameRun` (see its settlement rule).
      *
+     * @param run The frame's open run (armed before uploads may record; settled on the end failure).
      * @return true when the command buffer closed and the frame may be submitted.
      */
-    bool recordFrame();
+    bool recordFrame(FrameRun& run);
 
     /**
      * @brief Transitions the sources one pass samples into SHADER_READ_ONLY before the pass begins.
@@ -246,8 +256,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * - The window semaphores are attached only when the frame acquired an image (`workspace_.recording.window_acquired`); the
      *   submit itself is `DeviceCore::submitAndWait`.
      * - On `completed`: counts the completion, reads the frame's timing (`readPassTimings`) and publishes the frame's
-     *   builds. The cache batch is always closed with the outcome's `completed`; a frame that did not complete is
-     *   rewound and, unless the device was lost, reported as `vk.frame.did_not_complete`.
+     *   builds. The run's upload batch is settled with the outcome's verdict (or `Refused` when no fence could be
+     *   acquired); a frame that did not complete is rewound and, unless the device was lost, reported as
+     *   `vk.frame.did_not_complete`.
      *
      * @param run The frame's open run; its `submitted` is set from the outcome.
      * @return true when the frame's command buffer ran to completion.
@@ -322,7 +333,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
                               PassMode mode,
                               TargetTable::Claims& claims,
                               FrameHead& head,
-                              FrameRecording& recording) noexcept;
+                              FrameRecording& recording);
 
     /**
      * @brief Claims one off-screen pass: the target claim, the sampled-target claims, the lender claim and the build.
@@ -338,7 +349,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
                               const vn::graphics::FrameDescription::Pass& entry,
                               TargetTable::Claims& claims,
                               FrameHead& head,
-                              FrameRecording& recording) noexcept;
+                              FrameRecording& recording);
 
     /**
      * @brief Claims @p sampled for this frame; reports a lost claim once per (target, episode) and marks the pass refused.
@@ -387,13 +398,6 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     void reportContentRefusal(const ContentRefusal& refusal);
 
     /**
-     * @brief Reports why one of this device's window presenters cannot take a pass (see WindowTarget::presentationState).
-     *
-     * @param target The presenter whose state to report.
-     */
-    void reportWindowState(const WindowTarget& target);
-
-    /**
      * @brief Marks the last pass that writes each off-screen target (see `resolvesSampleBuffers`).
      *
      * @param head The claimed passes; each non-final writer of a target gets `markLaterWriter()`.
@@ -411,7 +415,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     void setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program) override;
 
     /** @brief Creates the objects a frame needs (idempotent; safe again after `destroy()`). */
-    [[nodiscard]] CreateRefusal create() noexcept;
+    [[nodiscard]] CreateRefusal create();
 
     /**
      * @brief Creates this driver's frame scratch over the device's layouts (after the caches exist).
@@ -427,7 +431,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *
      * @return true when the descriptor pool and the uniform ring exist.
      */
-    [[nodiscard]] bool createScratch() noexcept;
+    [[nodiscard]] bool createScratch();
 
     /**
      * @brief Destroys this driver's frame scratch only, leaving its command machinery in place (idempotent).
@@ -575,7 +579,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
                          PassMode                              mode,
                          TargetTable::Claims&                  claims,
                          FrameHead&                            head,
-                         FrameRecording&                       recording) noexcept;
+                         FrameRecording&                       recording);
 
     /**
      * @brief Resolves the frame's READ SET - each full-screen packet's source record and each pass' shadow map - into
@@ -596,7 +600,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @param head      The claimed passes (their read slots are filled).
      * @param recording The frame's state: the lends are collected here first, and the read set is resolved against them.
      */
-    void resolveReadSet(FrameHead& head, FrameRecording& recording) noexcept;
+    void resolveReadSet(FrameHead& head, FrameRecording& recording);
 
     /**
      * @brief Resolves @p present_to to a window THIS device handed out, or null.
@@ -629,7 +633,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @param head         The claimed passes (their plans are filled) and the frame-level texture facts.
      * @param frame_admissions This frame's geometry admissions (see FrameAdmissions).
      */
-    void resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admissions) noexcept;
+    void resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admissions);
 
   private:
     VkCommandPool command_pool_{ VK_NULL_HANDLE };

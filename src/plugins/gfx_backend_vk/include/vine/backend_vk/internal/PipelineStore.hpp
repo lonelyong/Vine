@@ -68,7 +68,7 @@ class PipelineStore final {
      *
      * @param table               The device's entry points (borrowed).
      * @param device              The logical device (borrowed).
-     * @param facts               The immutable session device facts (borrowed; cleared before release).
+     * @param facts               The immutable session device facts; only the `creation_feedback` switch is retained.
      * @param pipeline_cache_data A cache a previous session saved (empty starts cold).
      * @return true when every layout and the pipeline cache exist; on failure nothing is left behind.
      */
@@ -229,7 +229,8 @@ class PipelineStore final {
     const VolkDeviceTable* table_{ nullptr };
     VolkDeviceTable        empty_table_{};
     VkDevice               device_{ VK_NULL_HANDLE };
-    const DeviceFacts*     facts_{ nullptr };
+    /// Whether the driver answers pipeline creation feedback (copied at create; the facts are not retained).
+    bool                   creation_feedback_{ false };
 
     VkDescriptorSetLayout content_set_layout_{ VK_NULL_HANDLE };
     VkDescriptorSetLayout draw_set_layout_{ VK_NULL_HANDLE };

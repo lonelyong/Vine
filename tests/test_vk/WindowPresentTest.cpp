@@ -620,6 +620,23 @@ TEST(VkWindowPresentTest, AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePres
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
         << "validation reported something on the window path after an abandoned frame";
 
+    // 3. THE SAME CONTRACT FOR A FRAME WHOSE COMPLETION FENCE COULD NOT BE ACQUIRED: it never reached the queue either,
+    //    so the image goes back and the answer is Lost with the fence failure named as its own cause.
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+    device->refuseNextCompletionFence();
+    EXPECT_EQ(backend->executeFrame(windowFrame(), target), PresentOutcome::Lost)
+        << "a frame whose fence could not be acquired must report the picture did not arrive";
+    EXPECT_TRUE(backend->initialized()) << "a failed fence allocation is not a lost device";
+    bool fence_failed = false;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        fence_failed |= diagnostic.code == u8"vk.frame.fence_failed";
+    }
+    EXPECT_TRUE(fence_failed) << "the failed fence acquisition was not reported";
+    EXPECT_EQ(backend->executeFrame(windowFrame(), target), PresentOutcome::Presented)
+        << "an abandoned acquire after a fence failure left the window unusable for the next frame";
+    backend->setDiagnosticSink({});
+
     backend->shutdown();
 #endif
 }

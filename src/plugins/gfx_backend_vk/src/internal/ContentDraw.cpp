@@ -227,7 +227,7 @@ ContentDraw::ContentDraw(ContentCaches& device_caches, FrameScratch& frame_scrat
 {
 }
 
-void ContentDraw::beginFrame(const std::size_t material_count) noexcept
+void ContentDraw::beginFrame(const std::size_t material_count)
 {
     // A NEW COMMAND BUFFER HOLDS NOTHING (see the header): what the last frame set is not a fact about this one.
     recorded_ = RecordedState{};
@@ -815,10 +815,22 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     }
     // A DEPTH-ONLY SOURCE IS A SOURCE: it has no colour views, but its readable depth picture occupies
     // binding 0 below. Only a source with neither a colour picture nor a depth picture names nothing to sample.
-    if (source.views.empty() && source.depth_view == VK_NULL_HANDLE) {
+    if (!source.hasPicture()) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::FullscreenNoSource),
                    vn::String(u8"vk: a full-screen draw named no source target, so there is nothing to sample"));
+        return;
+    }
+    // THE FULL-SCREEN ABI'S SAMPLER SPAN IS FIVE BINDINGS: a source wider than it has attachments no full-screen
+    // shader can name at all. Report it by its own cause and skip the draw before asking for any stand-in: the draw
+    // never binds one, and a missing stand-in must not hide the source's own refusal.
+    const std::uint32_t color_count = static_cast<std::uint32_t>(source.views.size());
+    if (!source.fitsAbi()) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::FullscreenSourceTooWide),
+                   vn::String(u8"vk: a full-screen draw's source target has ") + vn::String::number(color_count) +
+                       u8" colour attachments; the full-screen ABI binds at most " + vn::String::number(kFullscreenSamplerBindings) +
+                       u8", so the draw was skipped");
         return;
     }
     if (scope.head->stand_in_view == VK_NULL_HANDLE) {
@@ -844,18 +856,6 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // head into plan.imports). A binding past all three reads the stand-in. The layout is the same SAMPLED ROW the
     // source's entry moves name, taken once (see BarrierPlan).
     const VkImageLayout sampled_layout = setup.sampled_layout;
-    const std::uint32_t color_count    = static_cast<std::uint32_t>(source.views.size());
-    // THE FULL-SCREEN ABI'S SAMPLER SPAN IS FIVE BINDINGS: a source with more colour attachments than that has
-    // attachments no full-screen shader can name at all. Report it by its own cause and skip the draw instead of
-    // recording a partial source or blaming an import that was never declared.
-    if (color_count > kFullscreenSamplerBindings) {
-        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                   contentRefusalCode(ContentRefusalCause::FullscreenSourceTooWide),
-                   vn::String(u8"vk: a full-screen draw's source target has ") + vn::String::number(color_count) +
-                       u8" colour attachments; the full-screen ABI binds at most " + vn::String::number(kFullscreenSamplerBindings) +
-                       u8", so the draw was skipped");
-        return;
-    }
     const std::uint32_t used_bindings = source.samplerBindingCount();
     const bool          depth_bound   = used_bindings > color_count;
     const std::uint32_t depth_slot    = color_count;

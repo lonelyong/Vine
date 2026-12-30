@@ -677,6 +677,29 @@ TEST(VkShaderCompilerTest, ABadSourceIsRefusedWithALog)
     EXPECT_FALSE(why.empty()) << "a refused stage must say why; a silent refusal is a shader nobody can fix";
 }
 
+TEST(VkContentDrawTest, ContentCachesKeepTheFactsTheyWereCreatedWith)
+{
+    // OWNERSHIP: the cache coordinator copies the device limits it answers from instead of retaining a borrowed facts
+    // pointer, so a temporary value at create must still answer both limits later.
+    RecorderDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::ContentCaches caches;
+    {
+        vn::backend_vk::DeviceFacts facts = fixture.facts;
+        facts.max_line_width              = 7.0F;
+        facts.fill_mode_non_solid         = true;
+        facts.uniform_alignment           = 128U;
+        ASSERT_TRUE(caches.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, facts, fixture.tokens));
+    }
+    EXPECT_FLOAT_EQ(caches.lineWidthLimit(), 7.0F);
+    EXPECT_TRUE(caches.fillModeNonSolid());
+    EXPECT_EQ(caches.uniformAlignment(), 128U);
+    caches.destroy();
+}
+
 TEST(VkContentDrawTest, ATriangleIsDrawnIntoTheTargetAndProbed)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1840,15 +1863,20 @@ TEST(VkContentDrawTest, AFailedFullscreenRecipeUploadsNoImportsOrStandIns)
 TEST(VkContentDrawTest, AFullscreenDrawWithoutABuiltSourceUploadsNoImports)
 {
     // A VALID RECIPE WITH AN UNBUILT SOURCE IS STILL NOT A DRAW: the recorder refuses `screen_no_source`, so the head
-    // must not upload the pass' declared imports for a packet with no picture set to bind them beside.
+    // must not upload the pass' declared imports or build the 1x1 stand-ins for a packet with no picture set to bind
+    // them beside. The stand-ins are device memory like any other upload, so the allocation witness catches them even
+    // though they are not counted in `FrameUploads::texture_uploads`.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
     }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
 
     const sptr<RenderTarget> source      = makeTarget(); // never drawn into, so never built
     const sptr<RenderTarget> destination = makeTarget();
+    backend->setRenderTarget(destination.get()); // build the destination before the allocation witness
     const sptr<Texture2D>    imported    = makeTexelQuad();
     const sptr<ShaderProgram> copy       = vn::graphics::fullscreenCopyProgram(0);
 
@@ -1861,14 +1889,101 @@ TEST(VkContentDrawTest, AFullscreenDrawWithoutABuiltSourceUploadsNoImports)
     FrameDescription frame = fullscreenFrame(destination.get(), std::move(draw));
     ASSERT_EQ(frame.passes.size(), 1U);
     frame.passes.front().inputs.push_back(vn::graphics::ImageSource::imported(imported));
+    const vn::backend_vk::MemoryStats before = device->memoryStats();
     ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::MemoryStats after = device->memoryStats();
 
+    EXPECT_EQ(after.allocations, before.allocations)
+        << "an unbuilt full-screen source built stand-ins or imported textures for a draw the recorder refuses";
     const auto report = backend->frameReport();
     ASSERT_TRUE(report.uploads.has_value());
     EXPECT_EQ(report.uploads->texture_uploads, 0U)
         << "an unbuilt full-screen source uploaded an imported texture for a draw the recorder refuses";
     EXPECT_EQ(report.uploads->texture_bytes, 0U);
     EXPECT_GT(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, ATooWideFullscreenSourceIsRefusedBeforeTheStandInCheck)
+{
+    // The recorder's refusal order names the REAL cause: a source with more colour attachments than the full-screen
+    // ABI's sampler bindings is refused as `screen_source_too_wide` even when the frame has no stand-in to bind, because
+    // the draw can never reach a binding. The missing stand-in used to win the race and mislabel the refusal.
+    RecorderDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::FrameHead        head; // no stand-in resolved on purpose
+    vn::backend_vk::ContentDraw      recorder(fixture.caches, fixture.scratch);
+    vn::backend_vk::ContentDraw::DrawScope scope{};
+    scope.head     = &head;
+    scope.commands = reinterpret_cast<VkCommandBuffer>(static_cast<std::uintptr_t>(1U)); // never touched before the guard
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Fullscreen;
+    draw.view.camera = identityCamera();
+
+    std::array<VkImageView, 6U> views{};
+    for (std::size_t index = 0U; index < views.size(); ++index) {
+        views[index] = reinterpret_cast<VkImageView>(static_cast<std::uintptr_t>(index + 1U));
+    }
+    vn::backend_vk::ContentDraw::FullscreenSource source{};
+    source.views = views;
+
+    vn::backend_vk::FrameHead::DrawPlan      plan{};
+    plan.pipeline = reinterpret_cast<VkPipeline>(static_cast<std::uintptr_t>(1U));
+    vn::backend_vk::ContentRefusal           refusal;
+    vn::backend_vk::ContentDraw::LightCounts lights;
+    recorder.recordFullscreen(scope, draw, plan, source, &refusal, &lights);
+
+    ASSERT_TRUE(refusal.isRefused()) << "a too-wide source was accepted";
+    EXPECT_TRUE(std::u8string_view(refusal.code()) == u8"vk.content.screen_source_too_wide")
+        << "the missing stand-in masked the source's own refusal";
+    EXPECT_EQ(refusal.category(), vn::graphics::DiagnosticCategory::ContentSkipped);
+    EXPECT_EQ(recorder.stateCommands(), 0U);
+}
+
+TEST(VkContentDrawTest, ASessionRestartReportsItsFirstRefusalAgain)
+{
+    // The frame-wide refusal episodes describe ONE session: a lost/rebuilt session starts with fresh episodes, so the
+    // first refusal of the new session is reported instead of inheriting the previous session's silence.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+    const auto screen_no_source_count = [&reported]() {
+        std::size_t count = 0U;
+        for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+            if (diagnostic.code == u8"vk.content.screen_no_source") {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    const sptr<RenderTarget>  destination = makeTarget();
+    const sptr<ShaderProgram> copy        = vn::graphics::fullscreenCopyProgram(0);
+    DrawPacket draw;
+    draw.kind                = DrawKind::Fullscreen;
+    draw.view.camera         = identityCamera();
+    draw.program_description = copy->description();
+    const FrameDescription frame = fullscreenFrame(destination.get(), std::move(draw));
+
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    EXPECT_EQ(screen_no_source_count(), 1U) << "the first session's refusal was not reported";
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    EXPECT_EQ(screen_no_source_count(), 1U) << "the refusal episode was not closed inside the session";
+
+    backend->shutdown();
+    ASSERT_TRUE(backend->initialize()) << "the backend could not be brought up again";
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    EXPECT_EQ(screen_no_source_count(), 2U) << "a rebuilt session inherited the previous session's refusal silence";
+
     backend->shutdown();
 }
 

@@ -9,7 +9,7 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-void extractTargetRequest(const vn::graphics::RenderTarget& target, TargetRequest& request) noexcept
+void extractTargetRequest(const vn::graphics::RenderTarget& target, TargetRequest& request)
 {
     TargetDesc& wanted    = request.wanted;
     wanted.width          = target.width();

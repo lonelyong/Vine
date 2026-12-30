@@ -120,7 +120,7 @@ struct TargetPolicyAnswer {
  * @param target  The host's target (borrowed for the call).
  * @param request The reusable request value to overwrite.
  */
-void extractTargetRequest(const vn::graphics::RenderTarget& target, TargetRequest& request) noexcept;
+void extractTargetRequest(const vn::graphics::RenderTarget& target, TargetRequest& request);
 
 /**
  * @brief Validates @p request against the immutable device @p facts and plans the action over current state.

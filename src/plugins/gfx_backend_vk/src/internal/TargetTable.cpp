@@ -324,7 +324,7 @@ TargetTable::~TargetTable()
 void TargetTable::open(const Device device, const DeviceFacts& facts, Report report, Park park)
 {
     device_ = device;
-    facts_  = &facts;
+    facts_  = facts;
     report_ = std::move(report);
     park_   = std::move(park);
     // A NEW SESSION SAYS NOTHING IT SAID BEFORE: every build refusal is an episode of THIS session.
@@ -334,7 +334,7 @@ void TargetTable::open(const Device device, const DeviceFacts& facts, Report rep
 void TargetTable::close() noexcept
 {
     device_ = Device{};
-    facts_  = nullptr;
+    facts_  = DeviceFacts{};
     report_ = {};
     park_   = {};
     const std::lock_guard<std::mutex> claims_held(claims_mutex_);
@@ -438,10 +438,10 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     }
 
     // PURE VALIDATION AND PLAN: no allocation on a passing request, no Vulkan call and no sink invocation.
-    const TargetPolicyAnswer answer = evaluateTargetRequest(request, *facts_, existing != nullptr ? &existing->desc : nullptr, current_built);
+    const TargetPolicyAnswer answer = evaluateTargetRequest(request, facts_, existing != nullptr ? &existing->desc : nullptr, current_built);
     rearmCleared(episodes_, answer.cleared_causes);
     if (answer.refused) {
-        reportRefusal(episodes_, sink, target, request, *facts_, answer.refusal, pending);
+        reportRefusal(episodes_, sink, target, request, facts_, answer.refusal, pending);
         return nullptr;
     }
 
@@ -460,7 +460,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         }
         if (lent) {
             const TargetRefusal refusal{ TargetRefusalCause::BorrowSourceInUse, std::nullopt, std::nullopt };
-            reportRefusal(episodes_, sink, target, request, *facts_, refusal, pending);
+            reportRefusal(episodes_, sink, target, request, facts_, refusal, pending);
             return nullptr;
         }
     }
@@ -470,7 +470,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     // record in the map, so `lookup` found an unbuilt row and `release` answered true for a target never built.
     if (answer.action == TargetAction::Repair) {
         const TargetRefusal refusal{ TargetRefusalCause::SizeUnknown, std::nullopt, std::nullopt };
-        reportRefusal(episodes_, sink, target, request, *facts_, refusal, pending);
+        reportRefusal(episodes_, sink, target, request, facts_, refusal, pending);
         return nullptr;
     }
 
@@ -503,7 +503,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         images.desc = request.wanted;
         if (!resizeTarget(*device_.table, device_.device, *device_.allocator, images, device_.tokens)) {
             const TargetRefusal refusal{ TargetRefusalCause::ResizeFailed, std::nullopt, std::nullopt };
-            reportRefusal(episodes_, sink, target, request, *facts_, refusal, pending);
+            reportRefusal(episodes_, sink, target, request, facts_, refusal, pending);
             return nullptr;
         }
         episodes_[TargetRefusalCause::ResizeFailed].rearm();
@@ -518,7 +518,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         }
         if (!buildTarget(*device_.table, device_.device, *device_.allocator, images, device_.tokens)) {
             const TargetRefusal refusal{ TargetRefusalCause::BuildFailed, std::nullopt, std::nullopt };
-            reportRefusal(episodes_, sink, target, request, *facts_, refusal, pending);
+            reportRefusal(episodes_, sink, target, request, facts_, refusal, pending);
             return nullptr;
         }
         episodes_[TargetRefusalCause::BuildFailed].rearm();
@@ -584,7 +584,7 @@ bool TargetTable::release(const Target target)
     return true;
 }
 
-std::vector<std::shared_ptr<TargetObjects>> TargetTable::drain() noexcept
+std::vector<std::shared_ptr<TargetObjects>> TargetTable::drain()
 {
     std::vector<std::shared_ptr<TargetObjects>> out;
     {

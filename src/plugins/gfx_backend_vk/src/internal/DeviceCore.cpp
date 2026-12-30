@@ -312,7 +312,7 @@ void DeviceCore::noteMemoryRefusal(const MemoryRefusalReport& account)
     }
 }
 
-StagingRunResult DeviceCore::runStaging(ReadbackStaging& staging) noexcept
+StagingRunResult DeviceCore::runStaging(ReadbackStaging& staging)
 {
     StagingRunResult answer{};
     answer.end = staging.end();

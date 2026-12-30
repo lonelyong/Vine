@@ -88,8 +88,8 @@ class ContentBatchHandle final {
  * - Participants (`ContentImages`, `ContentGeometry`/`StreamCache`) keep their own pending entries, staging books and
  *   publication rules; this coordinator only mints ids, holds the open-batch table, fans one verdict out to every
  *   participant exactly once, and owns `Unproven` staging quarantined beyond driver teardown.
- * - `ContentCaches` owns this object and the one `ContentLock`; `finish`/`abandon`/`hasPending` receive the caller's
- *   lock proof, while the handle's destructor reaches `closeFromHandle`, which takes that same lock once. Each handle
+ * - `ContentCaches` owns this object and the one `ContentLock`; `finish`/`hasPending` receive the caller's lock proof,
+ *   while the handle's destructor reaches `closeFromHandle`, which takes that same lock once. Each handle
  *   holds a weak token of this coordinator, so destroying the coordinator first leaves the handle inert instead of
  *   dangling.
  */
@@ -97,12 +97,10 @@ class VN_BACKEND_VK_API ContentUploadBatches final {
   public:
     struct Participants {
         using Finish = std::function<void(ContentBatchId, ContentBatchVerdict, const ContentLock::Lock&, ContentUploadBatches&)>;
-        using Abandon = std::function<void(ContentBatchId, const ContentLock::Lock&)>;
         using Close = std::function<void(ContentBatchId, const ContentLock::Lock&)>;
         using HasPending = std::function<bool(ContentBatchId, const ContentLock::Lock&)>;
 
         Finish     finish{};
-        Abandon    abandon{};
         Close      close{};
         HasPending has_pending{};
     };
@@ -132,9 +130,6 @@ class VN_BACKEND_VK_API ContentUploadBatches final {
 
     /** @brief Fans one verdict out to every participant and owns any `Unproven` cleanup handed to quarantine. */
     void finish(ContentBatchId batch, ContentBatchVerdict verdict, const ContentLock::Lock& held) noexcept;
-
-    /** @brief Pre-submit abandon path for the batch (the command buffer was never submitted). */
-    void abandon(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
 
     /** @brief Takes ownership of staging cleanup that must survive driver/scratch teardown until device teardown. */
     void quarantine(std::function<void()> release);

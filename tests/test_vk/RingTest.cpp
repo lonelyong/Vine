@@ -953,6 +953,30 @@ TEST(VkFrameHeadTest, ASteadyFrameDoesNotGrowTheHeadsStorage)
     backend->shutdown();
 }
 
+TEST(VkFrameHeadTest, TheGrowthWitnessCountsOnlyStorageBeyondTheRetainedCapacity)
+{
+    // `storageGrows()` increases only when capacity is short: filling slots a prior reservation already holds is not
+    // growth. The old `beginPass` counted every `emplace_back`, so a frame reserved for four passes reported four
+    // 'grows' even though no vector reallocated.
+    FrameHead head;
+    EXPECT_EQ(head.storageGrows(), 0U);
+
+    head.beginFrame(4U);
+    const std::uint64_t reserved = head.storageGrows();
+    EXPECT_EQ(reserved, 1U) << "beginFrame did not count its pass-capacity reservation";
+
+    head.beginFrame(4U);
+    EXPECT_EQ(head.storageGrows(), reserved) << "beginFrame counted a reservation that fit its capacity";
+
+    for (int index = 0; index < 4; ++index) {
+        (void)head.beginPass(0U);
+    }
+    EXPECT_EQ(head.storageGrows(), reserved) << "beginPass counted slots that fit the retained capacity";
+
+    (void)head.beginPass(0U);
+    EXPECT_EQ(head.storageGrows(), reserved + 1U) << "a pass beyond the reserved capacity was not counted";
+}
+
 TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
 {
     // I-02's witness at its widest scope: the file note promises a steady frame "resolves without growing the

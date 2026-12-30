@@ -69,7 +69,7 @@ bool DeviceWindows::ensureOwnWindow(vn::String* why)
     return true;
 }
 
-void DeviceWindows::pump(const FrameGate::Exclusive& proof) noexcept
+void DeviceWindows::pump(const FrameGate::Exclusive& proof)
 {
     if (own_window_ == nullptr) {
         return;
@@ -88,7 +88,7 @@ void DeviceWindows::pump(const FrameGate::Exclusive& proof) noexcept
     stopPresenting();
 }
 
-void DeviceWindows::releaseOwnWindow(const FrameGate::Exclusive& proof) noexcept
+void DeviceWindows::releaseOwnWindow(const FrameGate::Exclusive& proof)
 {
     own_window_close_.disconnect();
     own_window_close_requested_ = false;
@@ -355,7 +355,7 @@ void DeviceWindows::releaseTargets() noexcept
 }
 
 
-void DeviceWindows::reportPresenterMissing() noexcept
+void DeviceWindows::reportPresenterMissing()
 {
     if (reports_.window[Reports::Window::Presenter].shouldReport()) {
         owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
@@ -365,7 +365,7 @@ void DeviceWindows::reportPresenterMissing() noexcept
     }
 }
 
-void DeviceWindows::reportWindowNotReady(const WindowTarget& target) noexcept
+void DeviceWindows::reportWindowNotReady(const WindowTarget& target)
 {
     if (!reports_.window[Reports::Window::NotReady].shouldReport()) {
         return;
@@ -382,7 +382,7 @@ void DeviceWindows::reportWindowNotReady(const WindowTarget& target) noexcept
     owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"vk.window.not_ready", message));
 }
 
-void DeviceWindows::reportAcquireFailure(const WindowTarget& target, const vn::String& why) noexcept
+void DeviceWindows::reportAcquireFailure(const WindowTarget& target, const vn::String& why)
 {
     const WindowTarget::PresentationState state = target.presentationState();
     if (state == WindowTarget::PresentationState::Detached || state == WindowTarget::PresentationState::NotAttached ||
@@ -413,7 +413,7 @@ void DeviceWindows::rearmAcquire() noexcept
     reports_.window[Reports::Window::Acquire].rearm();
 }
 
-void DeviceWindows::close(const FrameGate::Exclusive& proof) noexcept
+void DeviceWindows::close(const FrameGate::Exclusive& proof)
 {
     // THE SURFACES GO WHILE THEIR INSTANCE IS STILL VALID (a VkSurfaceKHR is a child of it, see releaseTargets);
     // THE WINDOW GOES AFTER THE SURFACES AND BEFORE THE CONNECTIONS: a VkSurfaceKHR still names the native window

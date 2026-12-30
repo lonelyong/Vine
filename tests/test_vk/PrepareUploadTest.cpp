@@ -25,7 +25,9 @@
 #include <vine/Buffer.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
+#include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -375,6 +377,53 @@ TEST(VkPrepareUploadTest, ASecondPrepareSubmitsNothing)
     backend->shutdown();
 }
 
+TEST(VkPrepareUploadTest, APrepareWhoseCompletionFenceFailsReportsAndTheNextFrameUploadsAgain)
+{
+    // A WARM-UP WHOSE FENCE CANNOT BE ACQUIRED NEVER REACHED THE QUEUE: its transfer batch is refused, its pending
+    // uploads are dropped rather than promoted, and the next frame owns every copy again.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const TexturedScene scene = makeTexturedScene();
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    device->refuseNextCompletionFence();
+    const PrepareReport refused = backend->prepareFrame(scene.frame);
+    EXPECT_TRUE(refused.prepared()) << "a failed fence acquisition is not a preparation defect";
+    EXPECT_EQ(refused.uploads, 3U) << "what the call built is still what it reports";
+
+    int fence_failed = 0;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code == u8"vk.frame.fence_failed") {
+            ++fence_failed;
+        }
+        EXPECT_NE(diagnostic.code, u8"vk.prepare.batch_not_run") << "a batch that was never submitted was reported as refused by the queue";
+    }
+    EXPECT_EQ(fence_failed, 1) << "the failed fence acquisition was not reported by its own cause";
+
+    const FrameReport after_prepare = backend->frameReport();
+    ASSERT_TRUE(after_prepare.progress.has_value());
+    EXPECT_EQ(after_prepare.progress->submitted, 0U);
+    EXPECT_FALSE(after_prepare.uploads.has_value());
+
+    ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
+    const FrameReport ran = backend->frameReport();
+    ASSERT_TRUE(ran.uploads.has_value());
+    EXPECT_EQ(ran.uploads->stream_uploads, 2U) << "a stream from the failed preparation was published as resident";
+    EXPECT_EQ(ran.uploads->texture_uploads, 1U) << "a texture from the failed preparation was published as resident";
+    const ColorReadback read = backend->readColorImage(scene.target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), kTextureColour) << "the frame after the failed preparation did not upload its texture again";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
 TEST(VkPrepareUploadTest, APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain)
 {
     // T66 AT BOTH HALVES OF THE PUBLICATION RULE: a texture becomes RESIDENT when its copy is PROVEN, not when its
@@ -429,6 +478,61 @@ TEST(VkPrepareUploadTest, APrepareWhoseSubmitFailsPublishesNothingAndTheNextFram
     ASSERT_TRUE(reread.ok());
     EXPECT_EQ(pixelAt(reread.values, kTargetSize / 2, kTargetSize / 2), kTextureColour) << "the frame after the rewound one did not draw again";
 
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkPrepareUploadTest, AFrameWhoseCompletionFenceFailsPublishesNothingAndTheNextFrameUploadsAgain)
+{
+    // THE NO-FENCE FRAME PATH OWES THE SAME CLEANUP AS A REFUSED SUBMIT: the frame never reached the queue, so the
+    // recorded layouts are rewound, the upload batch is refused (nothing is promoted resident), and the next frame
+    // uploads and draws normally. Before the fence path was fixed it returned false with the layouts advanced, the
+    // pending uploads left behind, and no diagnostic at all.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const TexturedScene scene = makeTexturedScene();
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    device->refuseNextCompletionFence();
+    ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
+
+    int fence_failed     = 0;
+    int did_not_complete = 0;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        fence_failed += diagnostic.code == u8"vk.frame.fence_failed" ? 1 : 0;
+        did_not_complete += diagnostic.code == u8"vk.frame.did_not_complete" ? 1 : 0;
+    }
+    EXPECT_EQ(fence_failed, 1) << "the failed fence acquisition was not reported by its own cause";
+    EXPECT_EQ(did_not_complete, 0) << "a frame that never reached the queue reported a submit that did not complete";
+
+    const FrameReport failed = backend->frameReport();
+    ASSERT_TRUE(failed.progress.has_value());
+    EXPECT_EQ(failed.progress->submitted, 0U) << "a frame whose fence could not be acquired never reached the queue";
+    EXPECT_EQ(failed.progress->completed, 0U);
+
+    const std::shared_ptr<vn::backend_vk::TargetObjects> record = device->targetTable().lookup(scene.target.get());
+    ASSERT_NE(record, nullptr);
+    EXPECT_TRUE(record->fresh.load()) << "the failed frame left its target claiming a picture";
+    for (const vn::backend_vk::ImageLayout layout : record->colors.pictureLayouts()) {
+        EXPECT_EQ(layout, vn::backend_vk::ImageLayout::Undefined) << "the failed frame left the target in a layout the GPU never wrote";
+    }
+    EXPECT_EQ(record->depthPictureLayout(), vn::backend_vk::ImageLayout::Undefined);
+
+    ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
+    const FrameReport ran = backend->frameReport();
+    ASSERT_TRUE(ran.uploads.has_value());
+    EXPECT_EQ(ran.uploads->stream_uploads, 2U) << "a stream from the fence-failed frame was published as resident";
+    EXPECT_EQ(ran.uploads->texture_uploads, 1U) << "a texture from the fence-failed frame was published as resident";
+    const ColorReadback read = backend->readColorImage(scene.target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), kTextureColour) << "the frame after the fence-failed one did not upload its texture again";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     backend->shutdown();
 }

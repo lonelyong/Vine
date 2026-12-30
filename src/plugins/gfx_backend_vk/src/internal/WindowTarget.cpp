@@ -36,12 +36,15 @@ struct WindowTarget::Impl {
     WindowSurface surface{};
     Swapchain     swapchain{};
 
-    bool              attached{ false };
-    bool              detached{ true };
+    /// The window's presentation state. Window presence is `handle.isValid()`; the device binding is `attached`
+    /// (a target stays bound to the device across a detach, so re-announcing a window recreates its surface).
     PresentationState state{ PresentationState::Detached };
-    int               requested_width{ 0 };
-    int               requested_height{ 0 };
-    bool              pending_rebuild_after_present{ false };
+    /// The swapchain and active surface are gone (no handle, or a surface could not be created), but the target
+    /// remains attached to the device.
+    bool attached{ false };
+    int  requested_width{ 0 };
+    int  requested_height{ 0 };
+    bool pending_rebuild_after_present{ false };
 
     std::uint32_t image_index{ 0U };
     bool          image_acquired{ false };
@@ -80,7 +83,8 @@ struct WindowTarget::Impl {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: the window has no live surface to build a swapchain on");
             }
-            state = attached && !detached ? PresentationState::NeedsSwapchain : (detached ? PresentationState::Detached : PresentationState::NotAttached);
+            state = attached && handle.isValid() ? PresentationState::NeedsSwapchain
+                                                  : (handle.isValid() ? PresentationState::NotAttached : PresentationState::Detached);
             return false;
         }
         const SwapchainCreateStatus status = presentation->buildSwapchain(surface, swapchain, requested_width, requested_height, why);
@@ -114,8 +118,7 @@ WindowTarget::WindowTarget(WindowSystem& window_system, PresentationDevice& pres
     impl->window_system = &window_system;
     impl->presentation  = &presentation;
     impl->handle        = native_handle;
-    impl->detached      = !native_handle.isValid();
-    impl->state         = impl->detached ? PresentationState::Detached : PresentationState::NotAttached;
+    impl->state         = native_handle.isValid() ? PresentationState::NotAttached : PresentationState::Detached;
 }
 
 WindowTarget::~WindowTarget()
@@ -148,11 +151,11 @@ bool WindowTarget::createSurface(const VkInstance instance, vn::String* const wh
 bool WindowTarget::attach(vn::String* const why)
 {
     impl->attached = false;
+    impl->state    = PresentationState::NotAttached;
     if (impl->presentation == nullptr) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: the window target has no device to attach to");
         }
-        impl->state = PresentationState::NotAttached;
         return false;
     }
     if (!impl->handle.isValid()) {
@@ -163,7 +166,6 @@ bool WindowTarget::attach(vn::String* const why)
         return false;
     }
     if (!createSurface(impl->presentation->instance(), why)) {
-        impl->state = PresentationState::NotAttached;
         return false;
     }
     const QueueSupportOutcome support = impl->presentation->queryQueueSupport(impl->surface, impl->presentation->queueFamily());
@@ -174,7 +176,6 @@ bool WindowTarget::attach(vn::String* const why)
                 *why = vn::String(u8"vk: the device's queue family cannot present to this window's surface (the family is "
                                   "the one the session chose for its first surface, and a second window may need another)");
             }
-            impl->state = PresentationState::NotAttached;
             return false;
         }
         impl->attached = true;
@@ -206,12 +207,12 @@ bool WindowTarget::attach(vn::String* const why)
 
 bool WindowTarget::ready() const noexcept
 {
-    return impl != nullptr && impl->attached && !impl->detached && impl->state == PresentationState::Ready && impl->swapchain.ready();
+    return impl != nullptr && impl->attached && impl->handle.isValid() && impl->state == PresentationState::Ready && impl->swapchain.ready();
 }
 
 WindowTarget::PresentationState WindowTarget::presentationState() const noexcept
 {
-    if (impl == nullptr || !impl->handle.isValid() || impl->detached) {
+    if (impl == nullptr || !impl->handle.isValid()) {
         return PresentationState::Detached;
     }
     if (impl->state == PresentationState::SurfaceLost) {
@@ -247,7 +248,7 @@ bool WindowTarget::acquire(vn::String* const why)
     if (impl->state == PresentationState::SurfaceLost) {
         return fail(u8"vk: the window surface was lost; announce the window handle again");
     }
-    if (!impl->attached || impl->detached) {
+    if (!impl->attached || !impl->handle.isValid()) {
         return fail(u8"vk: the window target has no window to present on (its host window is gone, or it was never attached to this device)");
     }
     if (impl->state == PresentationState::NeedsSwapchain || !impl->swapchain.ready()) {
@@ -449,7 +450,7 @@ void WindowTarget::resize(const int width, const int height)
     if (impl->requested_width != width || impl->requested_height != height) {
         impl->requested_width  = width;
         impl->requested_height = height;
-        if (impl->attached && !impl->detached && impl->state != PresentationState::SurfaceLost) {
+        if (impl->attached && impl->handle.isValid() && impl->state != PresentationState::SurfaceLost) {
             impl->state = PresentationState::NeedsSwapchain;
             impl->pending_rebuild_after_present = false;
         }
@@ -470,17 +471,17 @@ void WindowTarget::setWindowHandleWithProof(const vn::windowing::NativeWindowHan
             return; // A refused wait-idle leaves the old binding owned; the move is refused.
         }
     }
+    const bool was_attached = impl->attached;
     impl->surface = WindowSurface{};
     impl->image_acquired = false;
     impl->pass_open = false;
     impl->pending_rebuild_after_present = false;
     impl->handle   = native_handle;
-    impl->detached = !native_handle.isValid();
-    if (impl->detached) {
+    if (!native_handle.isValid()) {
         impl->state = PresentationState::Detached;
         return;
     }
-    if (!impl->attached) {
+    if (!was_attached) {
         impl->state = PresentationState::NotAttached;
         return;
     }
@@ -489,9 +490,8 @@ void WindowTarget::setWindowHandleWithProof(const vn::windowing::NativeWindowHan
         impl->state = PresentationState::NeedsSwapchain;
         return;
     }
-    impl->handle   = {};
-    impl->detached = true;
-    impl->state    = PresentationState::Detached;
+    impl->handle = {};
+    impl->state  = PresentationState::Detached;
 }
 
 void WindowTarget::setWindowHandle(const vn::windowing::NativeWindowHandle native_handle)

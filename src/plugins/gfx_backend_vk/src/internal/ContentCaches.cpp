@@ -31,10 +31,6 @@ ContentCaches::ContentCaches()
                   break;
               }
           },
-      .abandon = [this](const ContentBatchId batch, const ContentLock::Lock& held) {
-          images_.batchAbandoned(batch, held);
-          geometry_.batchAbandoned(batch, held);
-      },
       .close = [this](const ContentBatchId batch, const ContentLock::Lock& held) {
           images_.closeBatch(batch, held);
           geometry_.closeBatch(batch, held);
@@ -63,7 +59,9 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
     if (device == VK_NULL_HANDLE) {
         return false;
     }
-    facts_ = &facts;
+    line_width_limit_    = facts.max_line_width;
+    fill_mode_non_solid_ = facts.fill_mode_non_solid;
+    uniform_alignment_   = facts.uniform_alignment;
 
     // ONE SET OF UNITS, THREE STEPS: a failure in any step tears down what earlier steps built, so the caller may
     // simply refuse to come up (`create`'s contract). Each unit is created with the proof already in hand.
@@ -101,7 +99,9 @@ void ContentCaches::destroyAll(const ContentLock::Lock& held) noexcept
     programs_.destroy();
     geometry_.destroy();
     images_.destroy();
-    facts_ = nullptr;
+    line_width_limit_    = 1.0F;
+    fill_mode_non_solid_ = false;
+    uniform_alignment_   = detail::kDefaultUniformAlignment;
 }
 
 bool ContentCaches::ready() const noexcept
@@ -125,17 +125,17 @@ void ContentCaches::setRetirement(ContentParkFn park)
 
 float ContentCaches::lineWidthLimit() const noexcept
 {
-    return facts_ != nullptr ? facts_->max_line_width : 1.0F;
+    return line_width_limit_;
 }
 
 bool ContentCaches::fillModeNonSolid() const noexcept
 {
-    return facts_ != nullptr && facts_->fill_mode_non_solid;
+    return fill_mode_non_solid_;
 }
 
 std::uint32_t ContentCaches::uniformAlignment() const noexcept
 {
-    return facts_ != nullptr ? facts_->uniform_alignment : detail::kDefaultUniformAlignment;
+    return uniform_alignment_;
 }
 
 VkDescriptorSetLayout ContentCaches::contentSetLayout() const noexcept
@@ -314,15 +314,4 @@ void ContentCaches::endFrame(const ContentBatchId batch, const ContentBatchVerdi
     (void)images_.sweepUnheldTextures(held);
 }
 
-void ContentCaches::abandonFrame(const ContentBatchId batch) noexcept
-{
-    const ContentLock::Lock held = lock();
-    if (!ready()) {
-        return;
-    }
-    batches_.abandon(batch, held);
-    (void)geometry_.sweepUnheldGeometries(held);
-    (void)programs_.sweepUnheldPrograms(held);
-    (void)images_.sweepUnheldTextures(held);
-}
 VN_BACKEND_VK_NS_END

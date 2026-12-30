@@ -75,6 +75,12 @@ bool Device::initialize()
         // Vulkan allows a lost device's objects to be destroyed, which is what shutdown() does (and why the process
         // does not have to leak them to recover).
         shutdown();
+        if (impl->device != VK_NULL_HANDLE) {
+            // TEARDOWN WAS REFUSED (the idle wait failed for a reason other than the loss, see DeviceCore::close): the
+            // lost session is still alive, so initialization did not happen. Answering true here would contradict
+            // initialized() and leave the host driving a dead device.
+            return false;
+        }
     }
     if (impl->device != VK_NULL_HANDLE) {
         // A session that is already up is the "re-announced, unchanged" case: nothing is torn down, nothing rebuilt.
@@ -95,14 +101,20 @@ void Device::shutdown()
 
 bool Device::initialized() const noexcept
 {
-    // A LOST DEVICE IS NOT UP, even though its handle is still there: that is the answer a host rebuilds on (see
-    // noteDeviceLost). The handle survives until shutdown()/initialize() so the objects can be destroyed in order.
-    return impl->device != VK_NULL_HANDLE && !impl->device_lost;
+    // ONE RULE (see DeviceCore::deviceUp): a lost device is not up even though its handle is still there - that is
+    // the answer a host rebuilds on (see noteDeviceLost). The handle survives until shutdown()/initialize() so the
+    // objects can be destroyed in order.
+    return impl->deviceUp();
 }
 
 void Device::refuseNextSubmit() noexcept
 {
     impl->refuse_submit.store(true, std::memory_order_relaxed);
+}
+
+void Device::refuseNextCompletionFence() noexcept
+{
+    impl->refuse_fence.store(true, std::memory_order_relaxed);
 }
 
 void Device::refuseNextInitializeAfterInstance() noexcept

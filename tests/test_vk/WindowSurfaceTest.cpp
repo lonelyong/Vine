@@ -23,6 +23,7 @@
 
 #include <volk.h>
 
+#include <vine/backend_vk/internal/Swapchain.hpp>
 #include <vine/backend_vk/internal/WindowSurface.hpp>
 
 namespace
@@ -60,6 +61,20 @@ VkSurfaceFormatKHR sRGBPair() noexcept
 }
 
 } // namespace
+
+TEST(VkWindowSurfaceTest, AnEmptySwapchainStatesNoExtentInsteadOfAFabricatedDefault)
+{
+    // A swapchain that was never built (or was destroyed after a refusal) is EMPTY: its extent is 0x0, not a sentinel
+    // size a window target could report as if a chain existed.
+    vn::backend_vk::Swapchain chain;
+    EXPECT_FALSE(chain.exists());
+    EXPECT_FALSE(chain.ready());
+    EXPECT_EQ(chain.extent().width, 0U);
+    EXPECT_EQ(chain.extent().height, 0U);
+    chain.destroy();
+    EXPECT_EQ(chain.extent().width, 0U);
+    EXPECT_EQ(chain.extent().height, 0U);
+}
 
 TEST(VkWindowSurfaceTest, AWindowedSurfaceSuppliesItsOwnExtentAndAnImageCountInsideItsRange)
 {

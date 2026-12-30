@@ -4,7 +4,7 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-FrameDriverId SubmissionTimeline::addDriver() noexcept
+FrameDriverId SubmissionTimeline::addDriver()
 {
     // IDENTITY ONLY (see the header): the number is never reused, so an id that outlived its driver answers "unknown"
     // instead of naming another driver's tables - which is why the vector only ever grows.
@@ -25,7 +25,7 @@ std::size_t SubmissionTimeline::drivers() const noexcept
     return static_cast<std::size_t>(std::count(drivers_.begin(), drivers_.end(), true));
 }
 
-FrameToken SubmissionTimeline::begin() noexcept
+FrameToken SubmissionTimeline::begin()
 {
     return frames_.begin();
 }
@@ -40,7 +40,7 @@ void SubmissionTimeline::abandoned(FrameToken token) noexcept
     frames_.abandoned(token);
 }
 
-std::uint64_t SubmissionTimeline::noteSubmission() noexcept
+std::uint64_t SubmissionTimeline::noteSubmission()
 {
     // ASCENDING BY CONSTRUCTION: the caller holds the queue's external-synchronization lock, so these numbers are the
     // order the queue receives the submissions (see the header).

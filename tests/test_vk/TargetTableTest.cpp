@@ -281,9 +281,10 @@ TEST(TargetTableTest, AReportSinkMayReadTheTableWithoutDeadlocking)
     };
     auto observation = std::make_shared<Observation>();
 
-    VolkDeviceTable                    device_table_placeholder{};
-    vn::backend_vk::MemoryAllocator    allocator_placeholder;
-    int                                device_placeholder = 0;
+    VolkDeviceTable                 device_table_placeholder{};
+    vn::backend_vk::MemoryAllocator allocator_placeholder;
+    int                             device_placeholder = 0;
+    // THE TABLE COPIES THE FACTS AT OPEN, so a temporary snapshot is safe beyond this call.
     table->open(TargetTable::Device{ reinterpret_cast<VkDevice>(&device_placeholder), &device_table_placeholder, &allocator_placeholder },
                 vn::backend_vk::DeviceFacts{},
                 [raw = table.get(), target, observation](const vn::graphics::RenderDiagnostic& diagnostic) {
@@ -325,11 +326,10 @@ TEST(TargetTableTest, ARefusedZeroExtentTargetLeavesNoRecord)
     // A repair changes no GPU object: a refused zero-extent target must not insert an empty row, or lookup would find
     // an unbuilt record and release would claim it had something to free.
     TargetTable table;
-    vn::backend_vk::DeviceFacts facts;
     const auto* fake_table = reinterpret_cast<const VolkDeviceTable*>(static_cast<std::uintptr_t>(1));
     auto*       fake_pool  = reinterpret_cast<vn::backend_vk::MemoryAllocator*>(static_cast<std::uintptr_t>(1));
     table.open(TargetTable::Device{ reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(1)), fake_table, fake_pool, nullptr },
-               facts,
+               vn::backend_vk::DeviceFacts{},
                TargetTable::Report{},
                TargetTable::Park{});
 
@@ -339,5 +339,33 @@ TEST(TargetTableTest, ARefusedZeroExtentTargetLeavesNoRecord)
     EXPECT_EQ(table.ensure(target), nullptr);
     EXPECT_EQ(table.lookup(&target), nullptr) << "a refused repair left an empty target record in the map";
     EXPECT_FALSE(table.release(&target)) << "release claimed a target the table never built";
+    EXPECT_FALSE(table.peek(&target).built);
+}
+
+TEST(TargetTableTest, TheTableKeepsTheFactsItWasOpenedWith)
+{
+    // OWNERSHIP: a session's facts are a value snapshot, not a borrowed pointer. Opening with a temporary facts value
+    // must still answer a later request against those limits (ASan catches the old stack-use-after-scope).
+    TargetTable table;
+    const auto* fake_table = reinterpret_cast<const VolkDeviceTable*>(static_cast<std::uintptr_t>(1));
+    auto*       fake_pool  = reinterpret_cast<vn::backend_vk::MemoryAllocator*>(static_cast<std::uintptr_t>(1));
+    {
+        vn::backend_vk::DeviceFacts facts;
+        facts.max_target_extent       = 8U;
+        facts.supported_sample_counts = VK_SAMPLE_COUNT_1_BIT;
+        facts.buildable_color_formats = ~0U;
+        facts.max_color_attachments   = 4U;
+        table.open(TargetTable::Device{ reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(1)), fake_table, fake_pool, nullptr },
+                   facts,
+                   TargetTable::Report{},
+                   TargetTable::Park{});
+    }
+
+    vn::graphics::RenderTarget target;
+    target.setName(vn::String(u8"above_the_limit"));
+    target.attachColor(vn::graphics::RenderTarget::ColorFormat::RGBA8);
+    target.setSize(16, 16);
+
+    EXPECT_EQ(table.ensure(target), nullptr) << "the table did not keep the extent limit it was opened with";
     EXPECT_FALSE(table.peek(&target).built);
 }

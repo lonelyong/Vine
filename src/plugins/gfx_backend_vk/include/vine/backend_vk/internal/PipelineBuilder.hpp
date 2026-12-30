@@ -61,7 +61,9 @@ struct GraphicsPipelineBuildResult {
  *
  * @param build The complete pipeline request (borrowed; its spans need only live for the call).
  * @return The created pipeline and the feedback hit bit; `pipeline` is null when the driver refused it.
+ * @warning A host allocation failure while building the vertex-input state propagates before the driver call (no
+ *          pipeline exists to leak); the caller's pipeline-cache book is untouched and retries on a later frame.
  */
-[[nodiscard]] VN_BACKEND_VK_API GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& build) noexcept;
+[[nodiscard]] VN_BACKEND_VK_API GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& build);
 
 VN_BACKEND_VK_NS_END

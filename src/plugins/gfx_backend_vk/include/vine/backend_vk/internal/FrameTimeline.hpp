@@ -60,7 +60,7 @@ class VN_BACKEND_VK_API FrameTimeline {
      *
      * @return The token of the frame now open. It stays open until `submitted` or `abandoned` closes it.
      */
-    FrameToken begin() noexcept;
+    FrameToken begin();
 
     /**
      * @brief Spends the frame @p token names: it was handed to a queue and its number is never handed out again.

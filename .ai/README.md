@@ -1225,6 +1225,23 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   geometry plans, shared derived bounds/lazy placement-metric triangle+segment BVHs and base-material highlight
   bindings, and once-per-face B-rep tessellation/stable-key cache/direct-fill scaling with measured chunk budgets;
   migration waves and all audit passes folded in; no public SDK/ABI or value-layout change.
+- `graphics-2026-12-30-review-74-vk-backend-frame-ownership-and-boundaries.md` — the seventy-fourth pass, on
+  `gfx_backend_vk` frame-transaction ownership and boundary truth: `FrameRun` settles the upload batch exactly once
+  (`ContentCaches::abandonFrame` removed), failed completion-fence acquisition reports `vk.frame.fence_failed` and
+  performs the full rewind/give-back/refusal cleanup (`Device::refuseNextCompletionFence()` test door), full-screen
+  source eligibility is one `FullscreenSource` predicate shared by head and recorder (no stand-ins/imports for refusing
+  sources, over-wide cause checked before missing stand-in), session start re-arms all episodes and clears claim
+  conflicts, `FrameHead::storageGrows()` counts only capacity-short growth, swapchain failure/empty extent, lost-device
+  initialize, pipeline/sampler/memory/readback allocation and `noexcept` truthfulness were fixed; `test_vk` 422 cases
+  (421 pass, 1 environment skip), no public SDK/ABI change.
+- `graphics-2026-12-30-review-75-vk-backend-main-body-and-structure.md` — the seventy-fifth pass, on `gfx_backend_vk`
+  main-body ownership and structure: retained units copy immutable `DeviceFacts` values instead of borrowing raw
+  pointers, `WindowTarget` removes its duplicate `detached` mirror while keeping the explicit device-binding bit,
+  unreachable `ContentUploadBatches::abandon` and dead device-debug state are removed, `FrameHead::frameSerial` opens
+  only in `beginFrame`, `FrameDriver::prepareFrame` arms upload settlement only after its command buffer opens, and
+  false `noexcept` declarations were removed from allocating timeline/queue/readback/image/target/window helpers;
+  `test_vk` 426 cases (424 pass, 2 environment skips) and ASan `test_vk` 424 pass / 2 environment skips with no finding,
+  no public SDK/ABI change.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

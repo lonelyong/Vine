@@ -119,7 +119,10 @@ SwapchainCreateStatus Swapchain::create(DeviceQueue&          queue,
 
     const QueueOperationResult created = queue.createSwapchain(info, swapchain_);
     if (created.result != VK_SUCCESS) {
-        swapchain_ = VK_NULL_HANDLE;
+        // A FAILED CREATE LEAVES THE VALUE EMPTY: `create` contract says a failure leaves no borrowed queue / device
+        // / table / allocator behind, so a later `destroy()` or another create cannot act on stale pointers. The
+        // queue already nulled the output handle on failure; `destroy()` resets every field.
+        destroy();
         if (why != nullptr) {
             *why = vn::String(u8"vk: vkCreateSwapchainKHR refused the window's surface");
         }
@@ -260,9 +263,9 @@ void Swapchain::destroy() noexcept
     device_    = VK_NULL_HANDLE;
     table_     = nullptr;
     allocator_ = nullptr;
-    format_    = VK_FORMAT_UNDEFINED;
+    format_      = VK_FORMAT_UNDEFINED;
     color_space_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-    extent_    = VkExtent2D{ 64U, 64U };
+    extent_      = VkExtent2D{ 0U, 0U };
     refreshCompatibility();
 }
 

@@ -297,9 +297,6 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     void endFrame(ContentBatchId batch, ContentBatchVerdict verdict) noexcept;
 
-    /** @brief Pre-submit abandon path for @p batch (the command buffer was never submitted). */
-    void abandonFrame(ContentBatchId batch) noexcept;
-
   private:
     /** @brief Tears the three units down under @p held without taking the lock again (the body shared by `create` and `destroy`). */
     void destroyAll(const ContentLock::Lock& held) noexcept;
@@ -312,7 +309,10 @@ class VN_BACKEND_VK_API ContentCaches final {
     ContentGeometry     geometry_{};
     ContentImages       images_{};
     ContentUploadBatches batches_{ lock_ };
-    const DeviceFacts*         facts_{ nullptr };
+    /// Immutable facts the coordinator answers from (copied at create; no borrowed facts pointer).
+    float         line_width_limit_{ 1.0F };
+    bool          fill_mode_non_solid_{ false };
+    std::uint32_t uniform_alignment_{ detail::kDefaultUniformAlignment };
 };
 
 VN_BACKEND_VK_NS_END

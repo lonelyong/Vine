@@ -94,7 +94,7 @@ bool SamplerCache::create(const VolkDeviceTable& table, const VkDevice device, c
     }
     table_  = &table;
     device_ = device;
-    facts_  = &facts;
+    facts_  = facts;
     tokens_ = &tokens;
     // The default sampler reads every absent slot; it is also the state a refused sampler leaves the slot on.
     stand_in_sampler_ = samplerFor(vn::graphics::Sampler{}, nullptr);
@@ -121,7 +121,7 @@ void SamplerCache::destroy() noexcept
     stand_in_sampler_     = VK_NULL_HANDLE;
     table_                = nullptr;
     device_               = VK_NULL_HANDLE;
-    facts_                = nullptr;
+    facts_                = DeviceFacts{};
     tokens_               = nullptr;
     max_sampler_count_override_.reset();
     mirror_clamp_to_edge_override_.reset();
@@ -174,7 +174,7 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     const bool mirror_clamp = sampler.address_u == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
                               sampler.address_v == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
                               sampler.address_w == vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
-    const bool mirror_enabled = mirror_clamp_to_edge_override_.value_or(facts_ != nullptr && facts_->sampler_mirror_clamp_to_edge);
+    const bool mirror_enabled = mirror_clamp_to_edge_override_.value_or(facts_.sampler_mirror_clamp_to_edge);
     if (mirror_clamp && !mirror_enabled) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: a sampler asks for address mode MirrorClampToEdge, which this device does not "
@@ -187,7 +187,7 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     // says exceeding it is undefined behaviour, so the state that would be the (N+1)th is refused rather than created.
     // Samplers are never evicted: a cached descriptor set (and an in-flight frame) may still name one, and proving
     // otherwise would need a lifetime protocol with no consumer today (see `vk-backend.md` 2.27).
-    const std::uint32_t max_sampler_count = max_sampler_count_override_.value_or(facts_ != nullptr ? facts_->max_sampler_count : 0U);
+    const std::uint32_t max_sampler_count = max_sampler_count_override_.value_or(facts_.max_sampler_count);
     if (max_sampler_count != 0U && samplers_.size() >= static_cast<std::size_t>(max_sampler_count)) {
         if (why != nullptr) {
             *why = vn::String(u8"vk: this device holds at most ") + vn::String::number(static_cast<unsigned long long>(max_sampler_count)) +
@@ -217,8 +217,8 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     // magnitude is past `maxSamplerLodBias`, is an invalid sampler (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`,
     // `VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the answer is the device's best - and 1 (feature off) keeps
     // `anisotropyEnable` false, which is what the spec requires beside a maximum of 1.
-    const float max_anisotropy       = facts_ != nullptr ? facts_->max_anisotropy : 1.0F;
-    const float max_sampler_lod_bias = facts_ != nullptr ? facts_->max_sampler_lod_bias : 0.0F;
+    const float max_anisotropy       = facts_.max_anisotropy;
+    const float max_sampler_lod_bias = facts_.max_sampler_lod_bias;
     const float anisotropy           = std::clamp(sampler.anisotropy, 1.0F, max_anisotropy);
     const float lod_bias             = std::clamp(sampler.lod_bias, -max_sampler_lod_bias, max_sampler_lod_bias);
     info.anisotropyEnable        = anisotropy > 1.0F ? VK_TRUE : VK_FALSE;
@@ -237,11 +237,27 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
         }
         return VK_NULL_HANDLE;
     }
-    samplers_.emplace(sampler, handle);
-    const ResourceToken minted = tokens_ != nullptr ? tokens_->mint() : ResourceToken{};
-    tokens_by_handle_.emplace(handle, minted);
-    if (token != nullptr) {
-        *token = minted;
+    // THE TWO TABLES INSTALL TOGETHER: a failed map insertion must not leak the Vulkan sampler or leave the reverse
+    // token index describing a row that is not there.
+    try {
+        const ResourceToken minted = tokens_ != nullptr ? tokens_->mint() : ResourceToken{};
+        const auto inserted = samplers_.emplace(sampler, handle);
+        try {
+            tokens_by_handle_.emplace(handle, minted);
+        }
+        catch (...) {
+            samplers_.erase(inserted.first);
+            throw;
+        }
+        if (token != nullptr) {
+            *token = minted;
+        }
+    }
+    catch (...) {
+        if (device_ != VK_NULL_HANDLE && table_ != nullptr) {
+            table_->vkDestroySampler(device_, handle, nullptr);
+        }
+        throw;
     }
     return handle;
 }

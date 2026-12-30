@@ -152,7 +152,7 @@ class VN_BACKEND_VK_API Swapchain final {
     VkSwapchainKHR swapchain_{ VK_NULL_HANDLE };
     VkFormat       format_{ VK_FORMAT_UNDEFINED };
     VkColorSpaceKHR color_space_{ VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
-    VkExtent2D     extent_{ 64U, 64U };
+    VkExtent2D     extent_{ 0U, 0U }; ///< Extent of the live chain; 0x0 when no chain exists (see create/destroy).
     RenderPassCompatibility compatibility_{};
 
     std::vector<SwapchainImage> images_{};

@@ -31,7 +31,7 @@ VkFence DeviceQueue::createFence() noexcept
     return fence;
 }
 
-bool DeviceQueue::ensureTransientFence() noexcept
+bool DeviceQueue::ensureTransientFence()
 {
     if (transient_fence_ != VK_NULL_HANDLE && transient_fence_usable_) {
         return true;
@@ -48,7 +48,7 @@ bool DeviceQueue::ensureTransientFence() noexcept
     return transient_fence_usable_;
 }
 
-void DeviceQueue::retireTransientFence() noexcept
+void DeviceQueue::retireTransientFence()
 {
     if (transient_fence_ != VK_NULL_HANDLE) {
         retired_fences_.push_back(transient_fence_);
@@ -61,7 +61,7 @@ SubmissionOutcome DeviceQueue::submitAndWait(const VkCommandBuffer       command
                                              const VkFence               fence,
                                              const VkSemaphore           wait_semaphore,
                                              const VkPipelineStageFlags2 wait_stage,
-                                             const VkSemaphore           signal_semaphore) noexcept
+                                             const VkSemaphore           signal_semaphore)
 {
     VkCommandBufferSubmitInfo command_info{};
     command_info.sType         = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
@@ -139,7 +139,7 @@ SubmissionOutcome DeviceQueue::submitAndWait(const VkCommandBuffer       command
     return outcome;
 }
 
-SubmissionOutcome DeviceQueue::submitTransientAndWait(const VkCommandBuffer commands) noexcept
+SubmissionOutcome DeviceQueue::submitTransientAndWait(const VkCommandBuffer commands)
 {
     SubmissionOutcome outcome;
     const std::lock_guard<std::mutex> transient_held(transient_guard_);
@@ -267,7 +267,7 @@ void DeviceQueue::destroySwapchain(VkSwapchainKHR& swapchain) noexcept
     swapchain = VK_NULL_HANDLE;
 }
 
-QueueOperationResult DeviceQueue::swapchainImages(const VkSwapchainKHR swapchain, std::vector<VkImage>& images) noexcept
+QueueOperationResult DeviceQueue::swapchainImages(const VkSwapchainKHR swapchain, std::vector<VkImage>& images)
 {
     QueueOperationResult answer;
     std::uint32_t count = 0;

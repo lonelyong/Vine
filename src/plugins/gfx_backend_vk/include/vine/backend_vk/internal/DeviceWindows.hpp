@@ -212,14 +212,14 @@ class VN_BACKEND_VK_API DeviceWindows final {
      *
      * @param proof The presenting frame's already-held exclusive body gate.
      */
-    void pump(const FrameGate::Exclusive& proof) noexcept;
+    void pump(const FrameGate::Exclusive& proof);
 
     /**
      * @brief Drops the own window: every target on it detaches first, then the window itself goes (idempotent).
      *
      * @param proof The caller's already-held exclusive body gate.
      */
-    void releaseOwnWindow(const FrameGate::Exclusive& proof) noexcept;
+    void releaseOwnWindow(const FrameGate::Exclusive& proof);
 
     /**
      * @brief Runs the presentation block of the session bring-up: the early refusals, the Probe own window and the
@@ -315,14 +315,14 @@ class VN_BACKEND_VK_API DeviceWindows final {
      *
      * @param proof The closing host verb's already-held exclusive body gate.
      */
-    void close(const FrameGate::Exclusive& proof) noexcept;
+    void close(const FrameGate::Exclusive& proof);
 
     /** @brief Reports the "no presenter handed out" condition through this unit's episode. */
-    void reportPresenterMissing() noexcept;
+    void reportPresenterMissing();
     /** @brief Reports that one of this device's presenters cannot present right now. */
-    void reportWindowNotReady(const WindowTarget& target) noexcept;
+    void reportWindowNotReady(const WindowTarget& target);
     /** @brief Reports an acquire refusal, choosing the not-ready or acquire episode from the target's state. */
-    void reportAcquireFailure(const WindowTarget& target, const vn::String& why) noexcept;
+    void reportAcquireFailure(const WindowTarget& target, const vn::String& why);
     /** @brief Ends the presenter episode (a pass found a presenter). */
     void rearmPresenter() noexcept;
     /** @brief Ends the not-ready episode (a pass found a ready presenter). */

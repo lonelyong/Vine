@@ -98,7 +98,7 @@ class VN_BACKEND_VK_API DeviceQueue final {
                                                   VkFence               fence,
                                                   VkSemaphore           wait_semaphore   = VK_NULL_HANDLE,
                                                   VkPipelineStageFlags2 wait_stage       = 0,
-                                                  VkSemaphore           signal_semaphore = VK_NULL_HANDLE) noexcept;
+                                                  VkSemaphore           signal_semaphore = VK_NULL_HANDLE);
 
     /**
      * @brief Submits one transfer command buffer through the queue's own transient fence, waits and proves it.
@@ -111,7 +111,7 @@ class VN_BACKEND_VK_API DeviceQueue final {
      * @param commands The closed one-time command buffer to submit.
      * @return The submission outcome; `fence_usable` refers to the transient fence and is not a caller resource.
      */
-    [[nodiscard]] SubmissionOutcome submitTransientAndWait(VkCommandBuffer commands) noexcept;
+    [[nodiscard]] SubmissionOutcome submitTransientAndWait(VkCommandBuffer commands);
 
     /** @brief Acquires the next swapchain image without holding the queue-submit lock across the timeout. */
     [[nodiscard]] QueueOperationResult acquireNextImage(VkSwapchainKHR swapchain,
@@ -131,7 +131,7 @@ class VN_BACKEND_VK_API DeviceQueue final {
     void destroySwapchain(VkSwapchainKHR& swapchain) noexcept;
 
     /** @brief Reads the swapchain's images, classifying a device-loss result. */
-    [[nodiscard]] QueueOperationResult swapchainImages(VkSwapchainKHR swapchain, std::vector<VkImage>& images) noexcept;
+    [[nodiscard]] QueueOperationResult swapchainImages(VkSwapchainKHR swapchain, std::vector<VkImage>& images);
 
     /**
      * @brief Waits for the device to become idle under the provided gate proof.
@@ -147,8 +147,8 @@ class VN_BACKEND_VK_API DeviceQueue final {
 
   private:
     [[nodiscard]] VkFence createFence() noexcept;
-    [[nodiscard]] bool    ensureTransientFence() noexcept;
-    void                  retireTransientFence() noexcept;
+    [[nodiscard]] bool    ensureTransientFence();
+    void                  retireTransientFence();
 
   private:
     DeviceCore& owner_;

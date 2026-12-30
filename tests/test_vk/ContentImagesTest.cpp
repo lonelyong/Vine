@@ -224,6 +224,32 @@ TEST(VkContentImagesTest, SamplerCacheReusesEqualStatesAndRefusesInvalidOnes)
     images.destroy();
 }
 
+TEST(VkContentImagesTest, TheCacheKeepsTheFactsItWasCreatedWith)
+{
+    // OWNERSHIP: the image and sampler caches copy the session facts they answer from. A temporary facts value must
+    // still serve later sampler lookups (ASan catches a retained raw pointer).
+    ImagesDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    ContentLock  content_lock;
+    ContentImages images;
+    const ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(images.create(fixture.table,
+                              fixture.handles.device,
+                              fixture.allocator,
+                              vn::backend_vk::DeviceFacts{fixture.facts},
+                              fixture.tokens,
+                              held));
+
+    Sampler anisotropic;
+    anisotropic.anisotropy = 2.0F;
+    EXPECT_NE(images.samplerFor(anisotropic, held), VK_NULL_HANDLE)
+        << "the cache read facts that ended with the create call";
+    images.destroy();
+}
+
 TEST(VkContentImagesTest, TwoTexturesInOneBatchAreBothPendingAndPublished)
 {
     ImagesDevice fixture;

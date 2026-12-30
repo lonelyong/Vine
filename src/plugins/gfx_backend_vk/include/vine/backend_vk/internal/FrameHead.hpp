@@ -117,8 +117,8 @@ class FrameHead final {
          */
         bool begin(const std::size_t count)
         {
-            const bool grew = count > slots_.size();
-            if (grew) {
+            const bool grew = count > slots_.capacity();
+            if (count > slots_.size()) {
                 slots_.resize(count);
             }
             for (std::size_t index = 0; index < count; ++index) {
@@ -405,6 +405,9 @@ class FrameHead final {
      */
     void beginFrame(const std::size_t reserve_passes)
     {
+        if (++frame_serial_ == 0U) {
+            frame_serial_ = 1U;
+        }
         if (passes_.capacity() < reserve_passes) {
             passes_.reserve(reserve_passes);
             ++storage_grows_;
@@ -413,15 +416,15 @@ class FrameHead final {
     }
 
     /**
-     * @brief Gets the frame generation this head opened most recently (see `clear` / `beginFrame`).
+     * @brief Gets the generation the most recent `beginFrame` opened.
      *
      * @details
      * - A HEAD IS REUSED ACROSS FRAMES, so its address cannot say which frame it describes. Per-head memos
      *   (`ContentPlanner`'s material, program and pipeline tables) key their retirement on this serial: a new frame
-     *   retires the previous frame's rows in O(1) without waiting for the first texture to be resolved.
+     *   retires the previous frame's rows in O(1) without waiting for the first texture to be resolved. `clear()`
+     *   releases the slots but does not open a new generation, so one frame keeps one serial from start to finish.
      *
-     * @return The monotonically increasing serial, starting at 1 after the first `clear` (and so after the first
-     *         `beginFrame`).
+     * @return The monotonically increasing serial, starting at 1 on the first `beginFrame`.
      */
     std::uint64_t frameSerial() const noexcept
     {
@@ -437,15 +440,22 @@ class FrameHead final {
     Pass& beginPass(const std::size_t packet_count)
     {
         if (used_ == passes_.size()) {
+            const bool grows = passes_.size() == passes_.capacity();
             passes_.emplace_back();
-            ++storage_grows_;
+            if (grows) {
+                ++storage_grows_;
+            }
         }
         Pass& slot = passes_[used_];
         if (slot.beginPackets(packet_count)) {
             ++storage_grows_;
         }
         // ONE READ SLOT PER PACKET, all null until `resolveReadSet` fills the ones that sample a target: sized HERE so
-        // the recording path indexes it without a check, and re-sized over reused storage like every other slot.
+        // the recording path indexes it without a check. Its capacity is part of the witness too: growing it is a
+        // storage growth, while a frame whose packet count fits leaves it unchanged.
+        if (packet_count > slot.sources.capacity()) {
+            ++storage_grows_;
+        }
         slot.sources.clear();
         slot.sources.resize(packet_count);
         ++used_;
@@ -463,7 +473,7 @@ class FrameHead final {
      * @param count  Plans to open, one per command of the packet's draw.
      * @return The plans to fill; valid until the next beginFrame or beginPlans on this packet.
      */
-    std::span<DrawPlan> beginPlans(Packet& packet, const std::size_t count) noexcept
+    std::span<DrawPlan> beginPlans(Packet& packet, const std::size_t count)
     {
         if (packet.beginPlans(count)) {
             ++storage_grows_;
@@ -478,7 +488,7 @@ class FrameHead final {
      * - Any two commands whose geometry channels resolve to the same live upload slices share one plan and one
      *   vertex-stream vector; only a distinct recipe builds a new plan. Storage is retained across frames.
      */
-    std::uint32_t geometryPlanFor(const std::span<const GeometryBinding> bindings) noexcept
+    std::uint32_t geometryPlanFor(const std::span<const GeometryBinding> bindings)
     {
         if (frame_serial_ == 0U) {
             frame_serial_ = 1U;
@@ -509,8 +519,11 @@ class FrameHead final {
             slot = (slot + 1U) & mask;
         }
         if (geometry_plan_count_ == geometry_plans_.size()) {
+            const bool grows = geometry_plans_.size() == geometry_plans_.capacity();
             geometry_plans_.resize(geometry_plans_.size() + 1U);
-            ++storage_grows_;
+            if (grows) {
+                ++storage_grows_;
+            }
         }
         const std::uint32_t index = geometry_plan_count_++;
         GeometryPlan&       plan  = geometry_plans_[index];
@@ -550,9 +563,10 @@ class FrameHead final {
      * - THE WITNESS FOR THE FILE NOTE'S REUSE PROMISE (`G11`): "a steady frame resolves without growing the
      *   vectors" is a claim about capacity, and this is the number that moves when a vector is rebuilt instead of
      *   cleared. A steady frame must leave it unchanged; the first frames may grow it freely.
-     * - WHAT IT COUNTS: the pass slots, the packet slots, the plan slots and the material entries - the storage this
-     *   class owns. What it does not count is `DrawPlan::vertex_streams`, which the planner reserves while it fills a
-     *   plan, and the pipeline key's channel list; both grow outside this class.
+     * - WHAT IT COUNTS: the pass slots, the source-slot vector inside each pass, the packet slots, the plan slots and
+     *   the material entries - the storage this class owns, counted only when capacity was short. What it does not
+     *   count is `DrawPlan::vertex_streams`, which the planner reserves while it fills a plan, and the pipeline key's
+     *   channel list; both grow outside this class.
      *
      * @return The cumulative growth count (0 before the first frame).
      */
@@ -619,9 +633,6 @@ class FrameHead final {
     /** @brief Forgets every pass and every frame-level fact (a teardown, or a frame that will not record). */
     void clear() noexcept
     {
-        if (++frame_serial_ == 0U) {
-            frame_serial_ = 1U;
-        }
         // Slots past `used_` were cleared when the frame that last used them ended: only the live ones hold records.
         for (std::size_t index = 0; index < used_; ++index) {
             passes_[index].clear();
@@ -692,7 +703,7 @@ class FrameHead final {
         return hash;
     }
 
-    void growGeometryIndex(const std::size_t wanted) noexcept
+    void growGeometryIndex(const std::size_t wanted)
     {
         std::size_t capacity = 16U;
         while (capacity < wanted * 2U) {

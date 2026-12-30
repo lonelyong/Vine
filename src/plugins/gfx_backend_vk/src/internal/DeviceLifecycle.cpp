@@ -521,7 +521,6 @@ void DeviceCore::SessionOpen::installDebugSupport()
     // than guessing a function pointer.
     core_.debug_label_begin = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(vkGetInstanceProcAddr(core_.instance, "vkCmdBeginDebugUtilsLabelEXT"));
     core_.debug_label_end   = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(vkGetInstanceProcAddr(core_.instance, "vkCmdEndDebugUtilsLabelEXT"));
-    core_.debug_object_name = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(vkGetInstanceProcAddr(core_.instance, "vkSetDebugUtilsObjectNameEXT"));
 }
 
 bool DeviceCore::SessionOpen::consumeInitializeDoor()
@@ -1084,7 +1083,6 @@ void DeviceCore::close()
     // `VK_EXT_debug_utils` would hand the frame path a function pointer from the destroyed instance's dispatch.
     debug_label_begin = nullptr;
     debug_label_end   = nullptr;
-    debug_object_name = nullptr;
     physical          = VK_NULL_HANDLE;
     queue_family      = 0U;
     validation        = false;

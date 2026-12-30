@@ -22,7 +22,9 @@ VN_BACKEND_VK_NS_BEGIN
  *   this value on demand; every enforcement site borrows the same value instead of keeping a second copy or receiving
  *   a post-create setter (`G1` / `G14`).
  * - It is published whole under `DeviceCore`'s publication guard only after the logical device exists, and is immutable
- *   for the session. Units borrow a `const DeviceFacts*` and clear it before `DeviceCore::close` releases the facts.
+ *   for the session. Each unit that retains facts copies the immutable value it needs at `create`/`open`; no unit
+ *   keeps a borrowed pointer past that call, so a temporary `DeviceFacts` never dangles and `DeviceCore::close` has no
+ *   hidden clear order to maintain.
  */
 struct VN_BACKEND_VK_API DeviceFacts {
     /// Enabled instance/device extensions relevant to this backend's policy.

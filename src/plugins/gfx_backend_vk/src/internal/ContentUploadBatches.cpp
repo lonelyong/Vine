@@ -79,16 +79,6 @@ void ContentUploadBatches::finish(const ContentBatchId batch, const ContentBatch
     }
 }
 
-void ContentUploadBatches::abandon(const ContentBatchId batch, const ContentLock::Lock& held) noexcept
-{
-    if (batch == 0U || open_.find(batch) == open_.end()) {
-        return;
-    }
-    if (participants_.abandon) {
-        participants_.abandon(batch, held);
-    }
-}
-
 bool ContentUploadBatches::hasPending(const ContentBatchId batch, const ContentLock::Lock& held) const noexcept
 {
     if (batch == 0U || open_.find(batch) == open_.end()) {

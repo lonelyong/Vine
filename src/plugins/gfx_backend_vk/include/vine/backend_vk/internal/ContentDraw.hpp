@@ -131,6 +131,35 @@ class VN_BACKEND_VK_API ContentDraw final {
             }
             return colors + (depth_view != VK_NULL_HANDLE ? 1U : 0U);
         }
+
+        /**
+         * @brief Answers whether this source names at least one sampleable picture (colour or readable depth).
+         *
+         * @details
+         * - THE FRAME HEAD AND THE RECORDER READ THIS SAME PREDICATE: a source with neither a colour attachment nor a
+         *   readable depth picture is refused with `screen_no_source`, so neither party plans, uploads or binds for it.
+         *
+         * @return true when @ref views is non-empty or @ref depth_view is a real view.
+         */
+        [[nodiscard]] bool hasPicture() const noexcept
+        {
+            return !views.empty() || depth_view != VK_NULL_HANDLE;
+        }
+
+        /**
+         * @brief Answers whether this source's picture set fits the full-screen ABI's sampler bindings.
+         *
+         * @details
+         * - THE SAME OCCUPANCY COUNT BOUNDS BOTH THE HEAD'S WORK AND THE RECORDER'S ACCEPTANCE: a source wider than
+         *   `kFullscreenSamplerBindings` is refused with `screen_source_too_wide` before either party uploads imports
+         *   or resolves stand-ins.
+         *
+         * @return true when @ref samplerBindingCount is at most `kFullscreenSamplerBindings`.
+         */
+        [[nodiscard]] bool fitsAbi() const noexcept
+        {
+            return samplerBindingCount() <= detail::kFullscreenSamplerBindings;
+        }
     };
 
     /**
@@ -222,7 +251,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *
      * @param material_count Material entries the frame head resolved for this frame.
      */
-    void beginFrame(std::size_t material_count) noexcept;
+    void beginFrame(std::size_t material_count);
 
     /**
      * @brief Gets how many `vkCmdSet*` commands this recorder issued over its lifetime.

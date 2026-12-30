@@ -50,9 +50,9 @@ bool PipelineStore::create(const VolkDeviceTable&     table,
     if (device == VK_NULL_HANDLE) {
         return false;
     }
-    table_ = &table;
-    device_ = device;
-    facts_  = &facts;
+    table_             = &table;
+    device_            = device;
+    creation_feedback_ = facts.creation_feedback;
 
     // THE CONTENT SET (set 0): material at 0, the five slots at 1-5, lights at 6 - the engine's arrangement, which is
     // also the one vine_params.glsl declares. The entries are filled in table order so a capacity constant's change
@@ -248,7 +248,7 @@ void PipelineStore::destroy() noexcept
     fullscreen_set_layout_     = VK_NULL_HANDLE;
     table_                     = nullptr;
     device_                    = VK_NULL_HANDLE;
-    facts_                     = nullptr;
+    creation_feedback_         = false;
     created_                   = 0;
     pipeline_releases_         = 0;
     cache_hits_                = 0;
@@ -309,12 +309,16 @@ std::shared_ptr<PipelineHandle> PipelineStore::buildPipeline(const PipelineKey& 
         return nullptr;
     }
 
+    // THE SHARE EXISTS BEFORE THE VULKAN OBJECT: a failed allocation must not leak a pipeline the driver already
+    // created, and a driver object outlives no exception handler here. If the build below refuses instead, the empty
+    // handle simply goes away with the function.
+    auto handle = std::make_shared<PipelineHandle>();
     const GraphicsPipelineBuildResult built = buildGraphicsPipeline(GraphicsPipelineBuild{
       .key               = key,
       .table             = table_,
       .device            = device_,
       .pipeline_cache    = pipeline_cache_,
-      .creation_feedback = facts_ != nullptr && facts_->creation_feedback,
+      .creation_feedback = creation_feedback_,
       .vertex_module     = vertex,
       .vertex_entry      = vertex_entry.c_str(),
       .fragment_module   = fragment,
@@ -331,7 +335,6 @@ std::shared_ptr<PipelineHandle> PipelineStore::buildPipeline(const PipelineKey& 
     if (built.cache_hit) {
         ++cache_hits_;
     }
-    auto handle      = std::make_shared<PipelineHandle>();
     handle->pipeline = built.pipeline;
     // One rollback for every failed install: destroy the built pipeline, neutralize the local handle and undo the
     // counters the build just raised.

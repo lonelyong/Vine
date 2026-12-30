@@ -92,8 +92,8 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
  * - THE DEVICE'S TWO DIAGNOSTIC FACTS. `report()` forwards a built diagnostic to the host through the sink the
  *   `Device` installs; `noteDeviceLost()` and `noteMemoryRefusal()` are the device's ONE classification points for a
  *   driver result and an allocation outcome.
- * - TEST DOORS. `refuse_submit` and `device_lost` are the device's own answers observed by tests; the doors that
- *   flip them are `Device` verbs.
+ * - TEST DOORS. `refuse_submit`, `refuse_fence` and `device_lost` are the device's own answers observed by tests; the
+ *   doors that flip them are `Device` verbs.
  */
 class VN_BACKEND_VK_API DeviceCore final {
   public:
@@ -244,7 +244,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @return The driver's id, for every table that keys by `FrameDriverId`.
      */
-    [[nodiscard]] FrameDriverId addFrameDriver() noexcept
+    [[nodiscard]] FrameDriverId addFrameDriver()
     {
         const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         return timeline.addDriver();
@@ -266,7 +266,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @return The frame token the frame's guard spends on every exit.
      */
-    [[nodiscard]] FrameToken beginFrame() noexcept
+    [[nodiscard]] FrameToken beginFrame()
     {
         const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         return timeline.begin();
@@ -278,7 +278,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param token     The token @ref beginFrame returned.
      * @param submitted Whether the frame's commands reached the queue (submitted) or not (abandoned).
      */
-    void finishFrame(FrameToken token, bool submitted) noexcept
+    void finishFrame(FrameToken token, bool submitted)
     {
         const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         if (submitted) {
@@ -295,7 +295,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @return The submission's sequence number.
      */
-    [[nodiscard]] std::uint64_t noteSubmission() noexcept
+    [[nodiscard]] std::uint64_t noteSubmission()
     {
         const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         return timeline.noteSubmission();
@@ -318,7 +318,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param staging The copy to run (its command buffer is already recorded).
      * @return What the end / submit / wait answered.
      */
-    StagingRunResult runStaging(ReadbackStaging& staging) noexcept;
+    StagingRunResult runStaging(ReadbackStaging& staging);
 
     /**
      * @brief Counts one destructive device idle (see RetirementQueue::noteDeviceWait), under the timeline lock.
@@ -357,6 +357,12 @@ class VN_BACKEND_VK_API DeviceCore final {
     [[nodiscard]] bool takeSubmitRefusal() noexcept
     {
         return refuse_submit.exchange(false, std::memory_order_relaxed);
+    }
+
+    /** @brief Consumes a pending `refuseNextCompletionFence` (one fence acquisition only). */
+    [[nodiscard]] bool takeFenceRefusal() noexcept
+    {
+        return refuse_fence.exchange(false, std::memory_order_relaxed);
     }
 
     /**
@@ -508,7 +514,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param bytes   Bytes the copy needs.
      * @return What `ReadbackStaging::open` answered.
      */
-    [[nodiscard]] StagingRefusal openReadbackStaging(ReadbackStaging& staging, VkDeviceSize bytes) noexcept
+    [[nodiscard]] StagingRefusal openReadbackStaging(ReadbackStaging& staging, VkDeviceSize bytes)
     {
         return staging.open(device_table, device, allocator, queue_family, bytes);
     }
@@ -518,7 +524,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     friend class FrameDriver;
     friend class DeviceQueue;
     friend class PresentationDevice;
-    friend class WindowTarget;
     class SessionOpen;
 
     /**
@@ -586,7 +591,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// SAME extension the validation messenger uses, so a session that reports is exactly a session that can label.
     PFN_vkCmdBeginDebugUtilsLabelEXT debug_label_begin{ nullptr };
     PFN_vkCmdEndDebugUtilsLabelEXT   debug_label_end{ nullptr };
-    PFN_vkSetDebugUtilsObjectNameEXT debug_object_name{ nullptr };
     /// The device-level entry points (volk declares no free functions for them, see the include note).
     VolkDeviceTable                  device_table{};
 
@@ -673,6 +677,11 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// door exists because "the queue refused it" is otherwise unreachable, and the contracts that follow from it are
     /// the ones a failed frame owes a host.
     std::atomic<bool> refuse_submit{ false };
+
+    ///
+    /// WHETHER THE NEXT FRAME / WARM-UP FENCE ACQUISITION ANSWERS FAILURE (see `Device::refuseNextCompletionFence`): a
+    /// healthy `vkCreateFence` never fails, so the no-fence frame path's cleanup is reachable only through this door.
+    std::atomic<bool> refuse_fence{ false };
 
     ///
     /// WHETHER THE NEXT initialize() FAILS ONCE THE INSTANCE AND ITS SURFACES EXIST (see

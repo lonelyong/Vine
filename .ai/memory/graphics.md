@@ -6615,3 +6615,48 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `HostWindowReadTest.*` (Debug 409 pass + 3 environment skips, RelWithDebInfo 410 pass + 2 skips); doc/static gates
   green. No public SDK, plugin ABI or public value layout changed (`TopologyMap` and `TessellationCache` public
   headers changed comments only).
+
+## 2026-12-30 — review 74: vk backend frame transaction ownership and boundary truth
+
+- **Upload settlement is one transaction obligation**: `FrameDriver::FrameRun` arms and settles the driver's upload
+  batch exactly once (`settleUploadBatch`), defaulting an armed early exit to `Refused`; `ContentCaches::abandonFrame`
+  was removed, so every frame/warm-up path uses `ContentCaches::endFrame` with `Completed` / `Refused` / `Unproven`.
+  A completion-fence acquisition failure now reports `vk.frame.fence_failed`, rewinds layouts, gives back the window
+  image and refuses the batch (`Device::refuseNextCompletionFence()` test door).
+- **One full-screen source predicate**: `ContentDraw::FullscreenSource::hasPicture()` / `fitsAbi()` are shared by the
+  frame head and recorder; invalid or over-wide sources resolve no stand-ins/imports and the recorder reports
+  `screen_source_too_wide` before `stand_in_missing`.
+- **Frame/session boundaries**: `FrameDriver::create()` re-arms all frame episodes and clears claim conflicts;
+  `FrameHead::storageGrows()` counts only capacity-short growth (including pass source slots); `ContentDraw::beginFrame`,
+  `FrameHead::{beginPlans,geometryPlanFor}`, `FrameDriver::{claimPasses,resolveReadSet,resolveFrameHead}` dropped false
+  `noexcept`.
+- **Failure-state cleanliness**: `Swapchain::create` resets through `destroy()` on failure and empty chains report 0x0;
+  lost-device `Device::initialize()` answers false when teardown is refused; `PipelineStore` allocates its handle before
+  creating a pipeline and stores only the `creation_feedback` bool instead of borrowing `DeviceFacts` (ASan caught the
+  temporary fixture's dangling pointer); `PipelineBuilder` allocation failures propagate instead of being mislabelled
+  driver refusals; `SamplerCache` and `MemoryAllocator` roll back failed host allocations; `ReadbackStaging::open`
+  releases a previous copy before reopening; the dead duplicate `FrameDriver::reportWindowState` was deleted.
+- **Verification**: `test_vk` 422 cases / 60 suites (421 pass, 1 environment skip: withdrawn texture address not
+  returned), ASan `test_vk` 420 pass / 2 environment skips with no finding, all static/doc gates green. No public SDK,
+  plugin ABI or value-layout change.
+
+## 2026-12-30 — review 75: vk backend value-owned facts, window state and no-throw boundaries
+
+- **Value-owned device facts**: completed the review-74 `PipelineStore` fix across the remaining units. `ContentCaches`
+  keeps the three scalar limits it uses, `ContentImages`/`SamplerCache`, `MemoryAllocator` and `TargetTable` keep a
+  copied `DeviceFacts` value; no unit stores `const DeviceFacts*` or relies on a clear order in `DeviceCore::close`.
+  Witnesses: `TargetTableTest.TheTableKeepsTheFactsItWasOpenedWith`,
+  `VkContentImagesTest.TheCacheKeepsTheFactsItWasCreatedWith`,
+  `VkMemoryAllocatorTest.ThePoolKeepsTheDeviceFactsItWasOpenedWith`,
+  `VkContentDrawTest.ContentCachesKeepTheFactsTheyWereCreatedWith` (temporary facts + later answer under ASan).
+- **Single window state**: removed `WindowTarget`'s duplicate `detached` mirror; window presence is
+  `handle.isValid()`, device binding stays an explicit `attached` bit (a failed move detaches presentation while keeping
+  the device binding so re-announcing the window recreates its surface), and `PresentationState` records the rest.
+- **Lifecycle cleanup**: removed the unreachable `ContentUploadBatches::abandon` callback; `FrameHead::frameSerial`
+  advances only in `beginFrame`; `FrameDriver::prepareFrame` arms the upload batch only after its command buffer
+  opens; `FrameDriver::destroy` clears claims/head/recording/admissions; removed unused `DeviceCore::debug_object_name`
+  and stale `WindowTarget` friendship; `Device::initialized()` uses `DeviceCore::deviceUp()`.
+- **No-throw truth**: dropped false `noexcept` from timeline/queue/readback/image-factory/target-policy/window-report
+  and window-lifecycle helpers that allocate or call allocating helpers; teardown/destructor paths remain no-throw.
+- **Verification**: `test_vk` 426 cases / 60 suites (424 pass, 2 environment skips) and ASan `test_vk` 424 pass / 2
+  environment skips with no finding; all static/doc gates green. No public SDK, plugin ABI or value-layout change.

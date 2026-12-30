@@ -597,6 +597,20 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     void refuseNextSubmit() noexcept;
 
     /**
+     * @brief Makes the NEXT frame or warm-up fence acquisition answer failure, so the no-fence path is reachable from a
+     *        test.
+     *
+     * @details
+     * - WHY A DOOR EXISTS, for the reason @ref refuseNextSubmit states: "the completion fence could not be created" is
+     *   unreachable on a healthy device, while the frame path that must answer it (rewind the recorded layouts, give
+     *   back the window image, refuse the recorded upload batch, report `vk.frame.fence_failed`) is a real contract.
+     *   When the driver already owns a completion fence, the door leaves that fence untouched and only makes the next
+     *   `ensureCompletionFence()` answer false - one shot, consumed immediately.
+     * - It is consumed by ONE frame or warm-up: call it immediately before the call under test.
+     */
+    void refuseNextCompletionFence() noexcept;
+
+    /**
      * @brief Makes the NEXT initialize() answer false after the instance and its surfaces exist, so the no-device
      *        teardown order is reachable from a test.
      *

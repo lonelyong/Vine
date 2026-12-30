@@ -13,7 +13,7 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& build) noexcept
+GraphicsPipelineBuildResult buildGraphicsPipeline(const GraphicsPipelineBuild& build)
 {
     const VolkDeviceTable& table = *build.table;
     const PipelineKey&     key   = build.key;

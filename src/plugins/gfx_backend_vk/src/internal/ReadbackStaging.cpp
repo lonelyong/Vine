@@ -17,6 +17,9 @@ StagingRefusal ReadbackStaging::open(const VolkDeviceTable& table,
                                      const std::uint32_t    queue_family,
                                      const VkDeviceSize     bytes)
 {
+    // REOPENING IS A FRESH OPEN: a staging object reused for a second copy releases the first copy's pool, buffer and
+    // slice first instead of overwriting their handles and leaking them.
+    release();
     // THE BORROWED FACTS FIRST, so every failure path below can release through them.
     table_     = &table;
     device_    = device;
@@ -31,6 +34,7 @@ StagingRefusal ReadbackStaging::open(const VolkDeviceTable& table,
     pool_info.queueFamilyIndex = queue_family;
     if (table.vkCreateCommandPool(device, &pool_info, nullptr, &pool_) != VK_SUCCESS) {
         pool_ = VK_NULL_HANDLE;
+        release();
         return StagingRefusal::Failed;
     }
 
@@ -136,6 +140,12 @@ void ReadbackStaging::release() noexcept
         table_->vkDestroyBuffer(device_, buffer_, nullptr);
         buffer_ = VK_NULL_HANDLE;
     }
+    // THE BORROWED FACTS ARE PER OPEN, not per object: resetting them makes a second release a true no-op and lets a
+    // later open name another device without consulting the previous one.
+    table_     = nullptr;
+    device_    = VK_NULL_HANDLE;
+    allocator_ = nullptr;
+    bytes_     = 0U;
 }
 
 VN_BACKEND_VK_NS_END

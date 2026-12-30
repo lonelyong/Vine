@@ -77,14 +77,18 @@ namespace
  *   spends the frame token last, after the books and claims, and `finishFrame` lets the park queue run (see
  *   `FrameTimeline` and `RetirementQueue`). Leaving a token open would run two frames as one and stall every parked
  *   release.
+ * - THE UPLOAD BATCH SETTLES EXACTLY ONCE ON EVERY EXIT (`settleUploadBatch`): a path that arms the batch and returns
+ *   without a verdict lets the destructor settle `Refused`, so no future early return can leave recorded copies
+ *   pending. The verdict stays owned here instead of being repeated at every failure return.
  * - `claims()` is what `claimPasses` walks against (see `TargetTable::Claims`); it opens and releases the driver's
  *   one reusable claim set, so the held-target storage survives across frames.
  */
 struct FrameDriver::FrameRun {
-    FrameDriver&           driver;
-    FrameWorkspace&        workspace;
-    const bool             publishes_books;
-    FrameToken             token{ 0 };
+    FrameDriver&                      driver;
+    FrameWorkspace&                   workspace;
+    const bool                        publishes_books;
+    FrameToken                        token{ 0 };
+    std::optional<ContentBatchVerdict> upload_batch_verdict{}; ///< Armed when the frame may record uploads; settled once.
 
     FrameRun(FrameDriver& session, const FrameDescription& frame, const bool books)
       : driver(session)
@@ -121,6 +125,9 @@ struct FrameDriver::FrameRun {
 
     ~FrameRun()
     {
+        // AN ARMED BUT UNSETTLED BATCH NEVER RAN: the frame exited before reaching the queue, so its pending copies
+        // are refused here instead of being left for the next frame to reuse.
+        settleUploadBatch(ContentBatchVerdict::Refused);
         // THE RELEASES RUN IN REVERSE OF THE OPENS (see the constructor): the target claims go first, then the frame's
         // hold on the records it read and wrote, then the admissions, then the books (a recorded frame), then the token.
         workspace.claims.releaseAll();
@@ -142,6 +149,34 @@ struct FrameDriver::FrameRun {
     TargetTable::Claims& claims() noexcept
     {
         return workspace.claims;
+    }
+
+    /**
+     * @brief Arms this run's upload-batch settlement (idempotent: a later call keeps the first armed verdict).
+     *
+     * @details
+     * - Called once the frame can record uploads (a begun command buffer, before the frame head resolves). An armed
+     *   run that never states a verdict settles `Refused` in its destructor.
+     */
+    void armUploadBatch() noexcept
+    {
+        if (!upload_batch_verdict.has_value()) {
+            upload_batch_verdict = ContentBatchVerdict::Refused;
+        }
+    }
+
+    /**
+     * @brief Settles the upload batch with @p verdict when armed (no-op for an unarmed run or a second call).
+     *
+     * @param verdict What the queue proved about the batch (see ContentBatchVerdict).
+     */
+    void settleUploadBatch(const ContentBatchVerdict verdict) noexcept
+    {
+        if (!upload_batch_verdict.has_value()) {
+            return;
+        }
+        upload_batch_verdict.reset();
+        driver.owner_.caches.endFrame(driver.uploadBatch(), verdict);
     }
 };
 
@@ -166,6 +201,9 @@ void FrameDriver::setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderPr
 
 bool FrameDriver::ensureCompletionFence() noexcept
 {
+    if (owner_.takeFenceRefusal()) {
+        return false;
+    }
     if (completion_ != VK_NULL_HANDLE) {
         return true;
     }
@@ -178,9 +216,21 @@ bool FrameDriver::ensureCompletionFence() noexcept
     return true;
 }
 
-FrameDriver::CreateRefusal FrameDriver::create() noexcept
+void FrameDriver::reportFenceFailure(const char8_t* const sentence)
 {
-    episodes_[FrameCause::PrepareForeignTarget].rearm();
+    owner_.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                  DiagnosticCategory::SubmissionFailed,
+                                  u8"vk.frame.fence_failed",
+                                  vn::String(sentence)));
+}
+
+FrameDriver::CreateRefusal FrameDriver::create()
+{
+    // A SESSION BOUNDARY STARTS WITH FRESH EPISODES (see ReportEpisodes): the frame causes and the per-target
+    // conflict set describe one session's answers, so a rebuilt session must report its first refusal rather than
+    // inheriting the previous session's silence.
+    episodes_.rearmAll();
+    claim_conflicts_.clear();
     if (owner_.device == VK_NULL_HANDLE) {
         return CreateRefusal::NoDevice;
     }
@@ -220,7 +270,7 @@ FrameDriver::CreateRefusal FrameDriver::create() noexcept
     return CreateRefusal::Ok;
 }
 
-bool FrameDriver::createScratch() noexcept
+bool FrameDriver::createScratch()
 {
     if (!scratch_.create(owner_.device_table,
                          owner_.device,
@@ -260,8 +310,12 @@ void FrameDriver::destroyScratch() noexcept
 
 void FrameDriver::destroy() noexcept
 {
-    // AN UNFINISHED FRAME'S CLAIMS MUST NOT OUTLIVE THE TABLES THEY NAME: clearing here is idempotent when every frame
-    // path already ran its guard, and keeps a driver destroyed between frames from parking a stale ticket.
+    // AN UNFINISHED FRAME'S OBLIGATIONS MUST NOT OUTLIVE THE TABLES THEY NAME: clearing here is idempotent when every
+    // frame path already ran its guard, and keeps a driver destroyed between frames from holding a stale claim, a
+    // target/record share or a residency ticket.
+    workspace_.claims.releaseAll();
+    workspace_.head.clear();
+    workspace_.recording.clearFrameRecords();
     workspace_.admissions.clear();
     // THE SCRATCH GOES FIRST of this driver's objects: its descriptor pool holds the cached sets, and the device's
     // layouts (which the sets were allocated against) outlive it - `DeviceCore` destroys the scratch before the
@@ -508,26 +562,6 @@ void FrameDriver::reportContentRefusal(const ContentRefusal& refusal)
     }
 }
 
-void FrameDriver::reportWindowState(const WindowTarget& target)
-{
-    // THE WINDOW'S OWN SENTENCE, in ONE place (see WindowTarget::presentationState): the three states mean three
-    // different things with three different repairs, so the report names which one stopped the pass instead of accusing
-    // the host of a presenter it never named.
-    const WindowTarget::PresentationState state = target.presentationState();
-    owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
-                                  DiagnosticCategory::UnsupportedRequest,
-                                  u8"vk.window.not_ready",
-                                  state == WindowTarget::PresentationState::Detached
-                                      ? vn::String(u8"vk: a window pass names this device's presenter, but the window is detached (its host window "
-                                                   u8"is gone, or the move to a new handle could not be rebuilt); the pass was left out")
-                                      : state == WindowTarget::PresentationState::NotAttached
-                                          ? vn::String(u8"vk: a window pass names this device's presenter, but it was never attached to this device "
-                                                       u8"(or its attach was refused); the pass was left out")
-                                          : vn::String(u8"vk: a window pass names this device's presenter, but it has no live swapchain - the last "
-                                                       u8"(re)build produced none, and its own refusal was reported when it happened; the pass was "
-                                                       u8"left out")));
-}
-
 void FrameDriver::markLaterWriters(FrameHead& head) noexcept
 {
     // THE FRAME'S LAST WRITER OF EACH TARGET (see `resolvesSampleBuffers`). A multisampled target's sample
@@ -554,7 +588,7 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
                                                     const PassMode mode,
                                                     TargetTable::Claims& claims,
                                                     FrameHead& head,
-                                                    FrameRecording& recording) noexcept
+                                                    FrameRecording& recording)
 {
     // ONE QUESTION, THREE ANSWERS (`G4`): "no presenter this device handed out", "the presenter has no
     // live swapchain" and "the presenter is fine" used to be two answers, and the second was reported as the first - so
@@ -629,7 +663,7 @@ FrameDriver::PassClaim FrameDriver::claimTargetPass(const PassDraw& draw,
                                                     const FrameDescription::Pass& entry,
                                                     TargetTable::Claims& claims,
                                                     FrameHead& head,
-                                                    FrameRecording& recording) noexcept
+                                                    FrameRecording& recording)
 {
     // ONE DRIVER AT A TIME, ONE FRAME AT A TIME (see TargetTable): the claim is taken BEFORE the attachments are built,
     // because rebuilding a target is the claim holder's verb (`R5`). A lost claim skips THIS pass - the rest of the
@@ -679,7 +713,7 @@ FrameDriver::PassWalk FrameDriver::claimPasses(const FrameDescription& frame,
                                                const PassMode          mode,
                                                TargetTable::Claims&    claims,
                                                FrameHead&              head,
-                                               FrameRecording&         recording) noexcept
+                                               FrameRecording&         recording)
 {
     // WHERE A PASS THAT NAMES NO TARGET DRAWS: the acquired image of the presenter the frame named (see
     // resolvePresenter). A pass that samples a target takes a claim on it below, exactly like a pass that draws into one.
@@ -749,7 +783,7 @@ FrameDriver::PassWalk FrameDriver::claimPasses(const FrameDescription& frame,
     return PassWalk::Ready;
 }
 
-void FrameDriver::resolveReadSet(FrameHead& head, FrameRecording& recording) noexcept
+void FrameDriver::resolveReadSet(FrameHead& head, FrameRecording& recording)
 {
     // THE DEPTHS THIS FRAME LENDS, collected once: every target another pass' target borrows its depth from
     // (RenderTarget::shareDepth resolves to one pointer per borrower, and the borrower was built by the walk above).
@@ -784,7 +818,7 @@ void FrameDriver::resolveReadSet(FrameHead& head, FrameRecording& recording) noe
     }
 }
 
-void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admissions) noexcept
+void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admissions)
 {
     // EVERY CACHE CONSULTATION HAPPENS HERE: one hold of the cache's lock answers what this frame draws with -
     // programs, streams, pipelines and every texture
@@ -816,24 +850,28 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
                 if (!planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), head, plan, packet.refusal, resolve_context)) {
                     continue; // a refused recipe names no draw: do not resolve frame stand-ins or upload its imports
                 }
+                // THE SOURCE BOUNDS THE HEAD'S WORK: a full-screen packet whose source was never built, has no
+                // sampleable picture or is wider than the ABI's sampler bindings is refused by the recorder BEFORE it
+                // binds anything - so the head resolves no stand-ins and uploads no imports for a draw that can never
+                // record. The predicates are FullscreenSource's, shared with the recorder, so the two cannot drift.
+                const std::shared_ptr<TargetObjects>& source_record = pass_head.sources[packet_index];
+                if (source_record == nullptr || !source_record->built()) {
+                    continue;
+                }
+                const ContentDraw::FullscreenSource source = ContentDraw::FullscreenSource::fromTarget(*source_record);
+                if (!source.hasPicture() || !source.fitsAbi()) {
+                    continue;
+                }
+                const std::uint32_t used = source.samplerBindingCount();
                 // The destination's stand-in, its sampler and the shadow sampler are frame facts; a full-screen draw
                 // samples the target it names (assembled where the source is), not a material's slots.
                 planner_.resolveFrameTextures(head, packet.refusal, resolve_context);
                 // AND THE PASS' DECLARED IMPORTS: the textures its input list names are uploaded here (a copy may not be
                 // recorded inside a rendering instance) and resolved into `plan.imports`; the recorder places them
-                // after the source's picture set. The source record is already claimed for this frame, so the head can
-                // bound the uploads to the bindings that picture set leaves free - and skip them entirely when the
-                // source is absent or too wide, because that recorder will refuse the draw before binding anything.
+                // after the source's picture set, bounded by the bindings the picture set leaves free.
                 if (pass_head.entry != nullptr) {
-                    const std::shared_ptr<TargetObjects>& source_record = pass_head.sources[packet_index];
-                    if (source_record != nullptr && source_record->built()) {
-                        const ContentDraw::FullscreenSource source = ContentDraw::FullscreenSource::fromTarget(*source_record);
-                        const std::uint32_t used = source.samplerBindingCount();
-                        if (used <= detail::kFullscreenSamplerBindings) {
-                            const std::uint32_t slot_capacity = detail::kFullscreenSamplerBindings - used;
-                            planner_.resolveImports(pass_head.entry->inputs, slot_capacity, head, plan, packet.refusal, resolve_context);
-                        }
-                    }
+                    const std::uint32_t slot_capacity = detail::kFullscreenSamplerBindings - used;
+                    planner_.resolveImports(pass_head.entry->inputs, slot_capacity, head, plan, packet.refusal, resolve_context);
                 }
                 continue;
             }
@@ -946,14 +984,14 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
         claim_conflicts_.clear(); // no pass lost its target this frame: the conflict episode is over
     }
 
-    if (!recordFrame()) {
+    if (!recordFrame(run)) {
         return workspace_.recording.unrunOutcome();
     }
     const bool completed = submitFrame(run);
     return presentFrame(completed);
 }
 
-bool FrameDriver::recordFrame()
+bool FrameDriver::recordFrame(FrameRun& run)
 {
     // ONE COMMAND BUFFER, ONE FENCE, ONE WAIT. The buffer is THIS DRIVER'S (see create): beginning it resets what the
     // last frame recorded, so a frame pays no allocate/free pair and has no "could not get a buffer" branch - the
@@ -990,6 +1028,9 @@ bool FrameDriver::recordFrame()
     const std::uint32_t pass_count = static_cast<std::uint32_t>(workspace_.head.passes().size());
     workspace_.recording.per_pass_clock = clock_.beginFrame(commands_, 2U + pass_count);
 
+    // FROM HERE THE FRAME MAY RECORD UPLOADS, so the run owns their settlement: every exit below either states the
+    // queue's verdict or lets the run settle `Refused` (see FrameRun::settleUploadBatch).
+    run.armUploadBatch();
     // THE HEAD RESOLVES EVERY PLAN AND RECORDS EVERY UPLOAD (see resolveFrameHead): one hold of the cache lock, and the
     // recording below uses only the values it produced - so it takes no lock and names no cache entry. This runs
     // BEFORE the ring is sized because the resolved plans are what say which material keys and content draws this
@@ -1075,7 +1116,7 @@ bool FrameDriver::recordFrame()
         // The command buffer stays this driver's - the next frame's begin resets it. The picture this frame promised
         // did not arrive, and its answer says so (see FrameRecording::unrunOutcome).
         rewindUnrunFrame();
-        owner_.caches.abandonFrame(uploadBatch());
+        run.settleUploadBatch(ContentBatchVerdict::Refused);
         return false;
     }
     return true;
@@ -1091,6 +1132,13 @@ bool FrameDriver::submitFrame(FrameRun& run)
     const VkSemaphore wait_semaphore   = workspace_.recording.window_acquired ? workspace_.recording.window->imageAvailableSemaphore() : VK_NULL_HANDLE;
     const VkSemaphore signal_semaphore = workspace_.recording.window_acquired ? workspace_.recording.window->renderFinishedSemaphore() : VK_NULL_HANDLE;
     if (!ensureCompletionFence()) {
+        // THE FRAME NEVER REACHED THE QUEUE: the same answer as a refused submit - the recorded layouts are rewound,
+        // the window's image is given back and the batch's copies are refused (nothing was filled), so a later frame
+        // uploads again instead of reusing pending entries the discarded command buffer never copied. Without this a
+        // failed fence allocation would leak an image hold and keep the layout records advanced.
+        reportFenceFailure(u8"vk: the frame's completion fence could not be created; the frame was not submitted and the copies it recorded never ran");
+        rewindUnrunFrame();
+        run.settleUploadBatch(ContentBatchVerdict::Refused);
         return false;
     }
     const SubmissionOutcome result =
@@ -1119,29 +1167,28 @@ bool FrameDriver::submitFrame(FrameRun& run)
     if (result.completed) {
         workspace_.admissions.publishAll();
     }
-    // Deliver the three-valued verdict: refused means the queue admitted nothing; unproven means an accepted submit
-    // whose wait failed and whose staging must stay quarantined beyond driver teardown.
-    const ContentBatchVerdict batch_verdict = result.completed ? ContentBatchVerdict::Completed
-                                              : !result.submitted ? ContentBatchVerdict::Refused
-                                                                  : ContentBatchVerdict::Unproven;
-    owner_.caches.endFrame(uploadBatch(), batch_verdict);
-
-    if (!result.completed) {
-        // THE FRAME DID NOT RUN, SO ITS COMMANDS MOVED NOTHING: the same rewind the end-of-buffer failure takes (see
-        // rewindUnrunFrame). A submit that failed wrote no pixel; a fence that failed may have written some, and
-        // treating it as "did not run" is the SAFE reading - `Undefined` discards content instead of loading a picture
-        // nobody can vouch for.
-        rewindUnrunFrame();
-        // A LOST DEVICE GETS ITS OWN SENTENCE, ONCE (see noteDeviceLost); the generic one is for the failures a retry
-        // can still fix, which is the difference that matters to a host.
-        if (!result.lost) {
-            owner_.report(deviceDiagnostic(DiagnosticSeverity::Error,
-                                          DiagnosticCategory::SubmissionFailed,
-                                          u8"vk.frame.did_not_complete",
-                                          u8"vk: the frame's command buffer did not run to completion"));
-        }
+    // THE THREE-VALUED VERDICT: refused means the queue admitted nothing; unproven means an accepted submit whose
+    // wait failed and whose staging must stay quarantined beyond driver teardown. A completed frame's fills are
+    // published before the batch settles; a frame that did not run is rewound first, then settled.
+    if (result.completed) {
+        run.settleUploadBatch(ContentBatchVerdict::Completed);
+        return true;
     }
-    return result.completed;
+    // THE FRAME DID NOT RUN, SO ITS COMMANDS MOVED NOTHING: the same rewind the end-of-buffer failure takes (see
+    // rewindUnrunFrame). A submit that failed wrote no pixel; a fence that failed may have written some, and treating
+    // it as "did not run" is the SAFE reading - `Undefined` discards content instead of loading a picture nobody can
+    // vouch for.
+    rewindUnrunFrame();
+    run.settleUploadBatch(result.submitted ? ContentBatchVerdict::Unproven : ContentBatchVerdict::Refused);
+    // A LOST DEVICE GETS ITS OWN SENTENCE, ONCE (see noteDeviceLost); the generic one is for the failures a retry can
+    // still fix, which is the difference that matters to a host.
+    if (!result.lost) {
+        owner_.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                      DiagnosticCategory::SubmissionFailed,
+                                      u8"vk.frame.did_not_complete",
+                                      u8"vk: the frame's command buffer did not run to completion"));
+    }
+    return false;
 }
 
 std::optional<vn::graphics::FrameTiming> FrameDriver::readPassTimings(const std::uint32_t pass_count)
@@ -1520,6 +1567,9 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
         }
     }
     if (batch_open) {
+        // FROM HERE THE WARM-UP MAY RECORD UPLOADS: arm the run's single settlement before the head records anything,
+        // so every exit after this point (including an exception-free early return) settles the batch through FrameRun.
+        run.armUploadBatch();
         // THE SAME RESOLUTION A RECORDED FRAME RUNS (see resolveFrameHead): programs, streams, pipelines and every
         // texture upload, so the frame that follows finds all of it resident and records nothing.
         resolveFrameHead(workspace_.head, workspace_.admissions);
@@ -1545,11 +1595,11 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     }
     if (warmup_verdict.has_value()) {
         transfers_completed = *warmup_verdict == ContentBatchVerdict::Completed;
-        owner_.caches.endFrame(uploadBatch(), *warmup_verdict);
+        run.settleUploadBatch(*warmup_verdict);
     }
     else {
         transfers_completed = false;
-        owner_.caches.abandonFrame(uploadBatch());
+        run.settleUploadBatch(ContentBatchVerdict::Refused);
     }
 
     // THE WARM-UP'S FILL IS PROVABLY COMPLETE (ResidencyClaims rule 2): publish every geometry it built. A batch with
@@ -1592,6 +1642,7 @@ std::optional<ContentBatchVerdict> FrameDriver::submitWarmupBatch(FrameRun& run)
         return ContentBatchVerdict::Completed;
     }
     if (!ensureCompletionFence()) {
+        reportFenceFailure(u8"vk: the preparation's completion fence could not be created; its transfer batch was not submitted and the copies it recorded never ran");
         return ContentBatchVerdict::Refused;
     }
     const SubmissionOutcome result = owner_.queueService().submitAndWait(commands_, completion_);

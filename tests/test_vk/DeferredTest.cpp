@@ -33,6 +33,8 @@
 #include <vine/Buffer.hpp>
 #include <vine/Color.hpp>
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Texture.hpp>
 #include <vine/imaging/Image.hpp>
@@ -1101,13 +1103,27 @@ TEST(VkDeferredTest, AFullscreenSourceWithMoreColoursThanTheAbiIsRefused)
     source->setSize(kTargetSize, kTargetSize);
     sptr<RenderTarget> destination = makeColorTarget();
 
+    // WARM-UP THE WRITER ALONE: the source has to be built (and the writer's geometry/pipeline resident) before the
+    // allocation witness can isolate the full-screen head's stand-ins and imports.
+    backend->setRenderTarget(source.get());
+    backend->setRenderTarget(destination.get());
+    FrameDescription writer_only;
+    writer_only.passes.push_back(writerEntry(source.get()));
+    ASSERT_EQ(backend->executeFrame(writer_only, nullptr), PresentOutcome::Skipped);
+
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
     std::vector<vn::graphics::RenderDiagnostic> messages;
     backend->setDiagnosticSink([&messages](const vn::graphics::RenderDiagnostic& diagnostic) { messages.push_back(diagnostic); });
 
     FrameDescription frame;
-    frame.passes.push_back(writerEntry(source.get()));
     frame.passes.push_back(copyFrame(source.get(), destination.get(), vn::graphics::fullscreenCopyProgram(0)).passes.front());
+    const vn::backend_vk::MemoryStats before = device->memoryStats();
     ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const vn::backend_vk::MemoryStats after = device->memoryStats();
+    EXPECT_EQ(after.allocations, before.allocations)
+        << "the over-wide full-screen source resolved frame stand-ins before the recorder refused it";
 
     int too_wide       = 0;
     int import_skipped = 0;

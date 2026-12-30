@@ -12,6 +12,7 @@
 #include <volk.h>
 
 #include <vine/backend_vk/backend_vk_global.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ResourceTokens.hpp>
 #include <vine/backend_vk/internal/ReportEpisodes.hpp>
@@ -23,8 +24,6 @@
 #include <vine/graphics/ReportOnce.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
-
-struct DeviceFacts;
 
 /**
  * @brief THE DEVICE'S OFF-SCREEN TARGETS, as one object: the map, the objects a host target became, the per-frame
@@ -221,7 +220,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * - Re-opening a table that still holds records is a wiring defect; `drain()` is how a session ends.
      *
      * @param device The Vulkan device, its entry points and the memory pool (borrowed).
-     * @param facts  The immutable session device facts a build compares against (borrowed; cleared before release).
+     * @param facts  The immutable session device facts a build compares against (copied at open; no borrowed pointer).
      * @param report Where a refusal is spoken (empty means "say nothing" - the tests' claim-only use).
      * @param park   Where a released record goes (empty means "destroy at release", for a table with no submission timeline).
      */
@@ -302,7 +301,7 @@ class VN_BACKEND_VK_API TargetTable final {
      *
      * @return The records that were held, in no particular order.
      */
-    [[nodiscard]] std::vector<std::shared_ptr<TargetObjects>> drain() noexcept;
+    [[nodiscard]] std::vector<std::shared_ptr<TargetObjects>> drain();
 
     /**
      * @brief Starts one frame's claims for @p driver.
@@ -352,7 +351,7 @@ class VN_BACKEND_VK_API TargetTable final {
     Numbers                                                   numbers_{};
 
     Device device_{};
-    const DeviceFacts* facts_{ nullptr };
+    DeviceFacts facts_{};
     Report report_{};
     Park   park_{};
     /// The reusable target request `ensureLocked` extracts and validates (guarded by `map_mutex_`): its vectors keep

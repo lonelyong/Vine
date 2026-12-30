@@ -314,7 +314,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *
      * @param table       The device's entry points (borrowed).
      * @param device      The logical device.
-     * @param facts       Session device facts (borrowed; must outlive the open pool).
+     * @param facts       Session device facts (copied at open; no borrowed pointer is kept).
      * @param block_sizes First-fill sizes per purpose.
      * @return true when the allocator is open.
      */
@@ -393,7 +393,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @param refusal Receives the answer when it is not `Ok`, or null when the caller does not branch on it.
      * @return true when the size may be handed to `vkCreateBuffer`.
      */
-    bool acceptsBufferSize(VkDeviceSize bytes, MemoryPurpose purpose, MemoryRefusal* refusal = nullptr) noexcept;
+    bool acceptsBufferSize(VkDeviceSize bytes, MemoryPurpose purpose, MemoryRefusal* refusal = nullptr);
 
     /**
      * @brief Carves a range that satisfies @p requirements out of a block, creating a block when none fits.
@@ -489,7 +489,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *
      * @param report The captured report.
      */
-    void deliverFailure(const MemoryRefusalReport& report) const noexcept;
+    void deliverFailure(const MemoryRefusalReport& report) const;
 
     /**
      * @brief Installs the seam that creates a block's memory (see MemoryBlockCreator).

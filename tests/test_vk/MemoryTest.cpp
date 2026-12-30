@@ -518,6 +518,36 @@ TEST(VkMemoryAllocatorTest, FreeNeighboursMergeSoThePoolIsReused)
     EXPECT_EQ(fixture.allocator.stats().used_bytes, 0U) << "released slices still count as used";
 }
 
+TEST(VkMemoryAllocatorTest, ThePoolKeepsTheDeviceFactsItWasOpenedWith)
+{
+    // OWNERSHIP: the pool copies the facts it answers from, so a temporary `DeviceFacts` at open must still serve a
+    // later allocation's heap/ceiling checks (ASan catches a retained raw pointer).
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    vn::backend_vk::MemoryAllocator pool;
+    {
+        vn::backend_vk::DeviceFacts facts;
+        facts.memory                      = fixture.memory;
+        facts.max_memory_allocation_size  = fixture.max_allocation;
+        facts.max_buffer_size             = fixture.max_buffer;
+        facts.buffer_image_granularity    = AllocationDevice::kGranularity;
+        ASSERT_TRUE(pool.open(fixture.table,
+                              fixture.handles.device,
+                              facts,
+                              vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+    }
+
+    vn::backend_vk::MemorySlice slice = pool.allocate(AllocationDevice::requirement(4096U, 256U),
+                                                      vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                      vn::backend_vk::MemoryTiling::Linear);
+    ASSERT_TRUE(slice.valid()) << "the pool read facts that ended with the open call";
+    pool.release(slice);
+    pool.close();
+}
+
 TEST(VkMemoryAllocatorTest, ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly)
 {
     // `takeAt` used to build a temporary `std::vector<Range>` on every allocation. It now overwrites the
@@ -1196,6 +1226,35 @@ TEST(VkMemoryFailureTest, AReadbackAboveTheBufferCeilingIsUnsupportedNotFailed)
     vn::backend_vk::ReadbackStaging staging;
     EXPECT_EQ(staging.open(fixture.table, fixture.handles.device, allocator, fixture.handles.graphics_family, 8192U),
               vn::backend_vk::StagingRefusal::Unsupported);
+    allocator.close();
+}
+
+TEST(VkMemoryAllocatorTest, ReopeningAReadbackStagingReleasesThePreviousPoolAndBuffer)
+{
+    // `open` starts a fresh copy: called on a staging object that already holds a previous copy's command pool,
+    // buffer and memory slice, it releases those first instead of overwriting their handles and leaking them.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+    vn::backend_vk::MemoryAllocator allocator;
+    ASSERT_TRUE(allocator.open(fixture.table, fixture.handles.device, fixture.memory, fixture.max_allocation,
+                               fixture.max_buffer, AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+    {
+        vn::backend_vk::ReadbackStaging staging;
+        ASSERT_EQ(staging.open(fixture.table, fixture.handles.device, allocator, fixture.handles.graphics_family, 256U),
+                  vn::backend_vk::StagingRefusal::Ok);
+        const vn::backend_vk::MemoryStats first = allocator.stats();
+        ASSERT_GT(first.used_bytes, 0U);
+
+        ASSERT_EQ(staging.open(fixture.table, fixture.handles.device, allocator, fixture.handles.graphics_family, 256U),
+                  vn::backend_vk::StagingRefusal::Ok);
+        const vn::backend_vk::MemoryStats second = allocator.stats();
+        EXPECT_EQ(second.used_bytes, first.used_bytes) << "reopening the staging leaked the first copy's memory slice";
+        EXPECT_EQ(second.allocations, first.allocations + 1U);
+        EXPECT_EQ(second.releases, first.releases + 1U);
+    }
     allocator.close();
 }
 

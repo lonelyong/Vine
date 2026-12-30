@@ -130,9 +130,9 @@ struct ContentImages::Impl {
 
     const VolkDeviceTable* table{ nullptr };
     VkDevice               device{ VK_NULL_HANDLE };
-    /// The immutable session device facts (borrowed; cleared before facts release).
-    const DeviceFacts* facts{ nullptr };
-    ResourceTokens*    tokens{ nullptr };
+    /// The immutable session device facts the cache answers from (copied at create; no borrowed pointer).
+    DeviceFacts       facts{};
+    ResourceTokens*   tokens{ nullptr };
     /// The device's memory pool (borrowed: the device owns it and outlives this cache).
     MemoryAllocator* allocator{ nullptr };
 
@@ -352,7 +352,7 @@ struct ContentImages::Impl {
         // THE DEVICE'S ANSWER FOR THIS FORMAT BEFORE ANY OBJECT: the image is created with SAMPLED and TRANSFER_DST,
         // and a format without either feature would fail validation on the view or the upload copy. Refused here as
         // the content path's ordinary upload failure, so the slot stays absent and reports its own sentence.
-        if (facts != nullptr && !supportsTextureFormat(facts->optimalTilingFeatures(format))) {
+        if (!supportsTextureFormat(facts.optimalTilingFeatures(format))) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: ") + what + u8" uses a pixel format this device cannot sample and upload";
             }
@@ -425,7 +425,7 @@ struct ContentImages::Impl {
         // above it `vkCreateImage` is a spec-invalid call (`VUID-VkImageCreateInfo-extent-00944`, and `-00945` for a
         // cube), whose failure shape is the driver's and whose report would blame the memory. The ceiling is the
         // smaller of the 2-D and cube dimensions, so ONE comparison covers both shapes this backend builds.
-        const std::uint32_t max_texture_extent = facts != nullptr ? facts->max_texture_extent : 0U;
+        const std::uint32_t max_texture_extent = facts.max_texture_extent;
         if (max_texture_extent != 0U && (width > max_texture_extent || height > max_texture_extent)) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: a material texture is ") + vn::String::number(width) + u8"x" +
@@ -764,7 +764,7 @@ bool ContentImages::create(const VolkDeviceTable& table,
     }
     impl->table     = &table;
     impl->device    = device;
-    impl->facts     = &facts;
+    impl->facts     = facts;
     impl->tokens    = &tokens;
     impl->allocator = &allocator;
     // The stand-in sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
@@ -833,7 +833,7 @@ void ContentImages::destroy() noexcept
     impl->failed_textures.clear();
     impl->table              = nullptr;
     impl->device             = VK_NULL_HANDLE;
-    impl->facts              = nullptr;
+    impl->facts              = DeviceFacts{};
     impl->tokens             = nullptr;
     impl->allocator          = nullptr;
     impl->built              = 0;

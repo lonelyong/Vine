@@ -4,7 +4,7 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-FrameToken FrameTimeline::begin() noexcept
+FrameToken FrameTimeline::begin()
 {
     // MINTED AT OPENING: two drivers may open a frame before either submits, and they must not share a number (two
     // frames that share one collapse into one in every comparison a token is used for).

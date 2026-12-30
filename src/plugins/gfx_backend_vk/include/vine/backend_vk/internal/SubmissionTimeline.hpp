@@ -71,7 +71,7 @@ class VN_BACKEND_VK_API SubmissionTimeline {
      *
      * @return The driver's id, for every call below that names a driver.
      */
-    [[nodiscard]] FrameDriverId addDriver() noexcept;
+    [[nodiscard]] FrameDriverId addDriver();
 
     /** @brief Unregisters a driver: its id stops naming a live driver (the number is never handed out again).
      *
@@ -91,7 +91,7 @@ class VN_BACKEND_VK_API SubmissionTimeline {
      *
      * @return The frame token this opened (see FrameTimeline::begin).
      */
-    FrameToken begin() noexcept;
+    FrameToken begin();
 
     /** @brief Spends the frame @p token names as submitted (see FrameTimeline::submitted).
      *
@@ -117,7 +117,7 @@ class VN_BACKEND_VK_API SubmissionTimeline {
      *
      * @return The submission's sequence number (1-based).
      */
-    std::uint64_t noteSubmission() noexcept;
+    std::uint64_t noteSubmission();
 
     /** @brief Reports that submission @p submission is complete: the queue proved its work is done.
      *

@@ -12,11 +12,10 @@
 #include <vine/String.hpp>
 
 #include <vine/graphics/Sampler.hpp>
+#include <vine/backend_vk/internal/DeviceFacts.hpp>
 #include <vine/backend_vk/internal/ResourceTokens.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
-
-struct DeviceFacts;
 
 /**
  * @brief The content path's device sampler cache: one `VkSampler` per distinct `Sampler` value, plus the default
@@ -70,7 +69,7 @@ class VN_BACKEND_VK_API SamplerCache final
      *
      * @param table  The device's entry points (borrowed; must outlive this cache).
      * @param device The logical device.
-     * @param facts  Immutable session device facts (limits and feature switches).
+     * @param facts  Immutable session device facts (copied at create; limits and feature switches).
      * @param tokens Device-scoped resource token source.
      * @return true when the default sampler exists; false when the device is null or the driver refused it.
      */
@@ -125,7 +124,7 @@ class VN_BACKEND_VK_API SamplerCache final
   private:
     const VolkDeviceTable* table_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };
-    const DeviceFacts*     facts_{ nullptr };
+    DeviceFacts            facts_{};
     ResourceTokens*        tokens_{ nullptr };
     std::optional<std::uint32_t> max_sampler_count_override_{};
     std::optional<bool>          mirror_clamp_to_edge_override_{};
