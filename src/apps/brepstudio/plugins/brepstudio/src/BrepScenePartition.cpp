@@ -23,14 +23,6 @@ void BrepScenePartition::setNodeVisible(const std::uint32_t index, const bool vi
     }
 }
 
-vn::sptr<vn::graphics::Node> BrepScenePartition::nodeForFrame(const std::uint32_t index) const
-{
-    if (!isVisible() || index >= nodes_.size()) {
-        return {};
-    }
-    return nodes_[index];
-}
-
 void BrepScenePartition::ensureBaseMaterial(const vn::Colorf& color, const float roughness)
 {
     if (base_material_ != nullptr) {
@@ -223,9 +215,9 @@ bool BrepScenePartition::missingHasSourceMaterial(const vn::models::Model& model
     return false;
 }
 
-BrepScenePartition::MaterialBindings BrepScenePartition::collectMaterialBindings() const
+BrepScenePartition::RetainedMaterials BrepScenePartition::collectRetainedMaterials() const
 {
-    MaterialBindings bindings;
+    RetainedMaterials retained;
     for (const std::vector<NodeLeaf>& row : leaves_) {
         for (const NodeLeaf& leaf : row) {
             if (leaf.material == nullptr || leaf.geometry == nullptr) {
@@ -233,14 +225,14 @@ BrepScenePartition::MaterialBindings BrepScenePartition::collectMaterialBindings
             }
             vn::graphics::MaterialBinding binding = leaf.geometry->material();
             if (!binding.empty()) {
-                bindings.emplace(leaf.material.get(), std::move(binding));
+                retained.emplace(leaf.material.get(), RetainedMaterial{ std::move(binding), leaf.geometry->opacity() });
             }
         }
     }
-    return bindings;
+    return retained;
 }
 
-bool BrepScenePartition::convertMissing(const vn::models::Model& model, Plan& plan, const MaterialBindings& bindings)
+bool BrepScenePartition::convertMissing(const vn::models::Model& model, Plan& plan, const RetainedMaterials& retained)
 {
     if (plan.missing.empty()) {
         return true;
@@ -256,8 +248,8 @@ bool BrepScenePartition::convertMissing(const vn::models::Model& model, Plan& pl
         const auto [found, inserted] = local_by_entry.emplace(slot.entry, static_cast<std::uint32_t>(entries.size()));
         if (inserted) {
             vn::models::Model::Entry entry = model.meshes()[slot.entry];
-            if (entry.material != nullptr && bindings.contains(entry.material.get())) {
-                // The retained binding is applied below; suppress a throwaway conversion of the same source material.
+            if (entry.material != nullptr && retained.contains(entry.material.get())) {
+                // The retained material state is applied below; suppress a throwaway conversion of the same source material.
                 entry.material.reset();
             }
             entries.push_back(std::move(entry));
@@ -280,9 +272,10 @@ bool BrepScenePartition::convertMissing(const vn::models::Model& model, Plan& pl
         }
         const vn::models::Model::Entry& entry = model.meshes()[slot.entry];
         if (entry.material != nullptr) {
-            const auto found = bindings.find(entry.material.get());
-            if (found != bindings.end()) {
-                leaf->setMaterial(found->second);
+            const auto found = retained.find(entry.material.get());
+            if (found != retained.end()) {
+                leaf->setMaterial(found->second.binding);
+                leaf->setOpacity(found->second.opacity);
             }
         }
         if (leaf->material().empty()) {

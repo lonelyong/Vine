@@ -1349,6 +1349,10 @@ std::optional<RetainedBody> retainedBodyData(const Assembly& assembly, const Ass
         if (entry_is_edge ? !options.edges : !options.faces) {
             return std::nullopt;
         }
+        const std::size_t normal_count = entry.mesh->normals().size();
+        if (options.compute_normals ? normal_count != entry.mesh->vertexCount() : normal_count != 0u) {
+            return std::nullopt;
+        }
         const std::uint32_t local_index = static_cast<std::uint32_t>(data.entries.size());
         if (!local_by_entry.emplace(absolute_entry, local_index).second) {
             return std::nullopt;

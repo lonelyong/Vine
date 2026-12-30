@@ -38,6 +38,51 @@ constexpr bool isDisplayedElementKind(const ElementKind kind) noexcept
 }
 
 /**
+ * @brief Caches one view placement-visibility predicate result per display-map placement id.
+ *
+ * @details
+ * - Selection pruning and highlight planning ask whether a placement is visible for the selected elements or body
+ *   on that placement. The first query samples the predicate and remembers the answer; placements no selected
+ *   element or body touches stay unqueried, so a small selection does not sample the whole map.
+ */
+class PlacementVisibilityCache {
+  public:
+    /**
+     * @brief Creates a cache for @p placement_count placements.
+     *
+     * @param placement_count Number of rows in `BrepDisplayMap::placements()`.
+     */
+    explicit PlacementVisibilityCache(const std::size_t placement_count)
+      : samples_(placement_count, kUnknown)
+    {}
+
+    /**
+     * @brief Answers whether @p placement is visible, sampling @p predicate on first use.
+     *
+     * @tparam Predicate Callable accepting `std::uint32_t` and returning bool.
+     * @param placement Placement id from the display map.
+     * @param predicate Placement-visibility predicate.
+     * @return true when the placement is visible; false when it is hidden or out of range.
+     */
+    template <typename Predicate>
+    bool visible(const std::uint32_t placement, Predicate&& predicate)
+    {
+        if (placement >= samples_.size()) {
+            return false;
+        }
+        std::int8_t& sample = samples_[placement];
+        if (sample == kUnknown) {
+            sample = predicate(placement) ? 1 : 0;
+        }
+        return sample == 1;
+    }
+
+  private:
+    static constexpr std::int8_t kUnknown = -1;
+    std::vector<std::int8_t> samples_;
+};
+
+/**
  * @brief One displayed geometry leaf and the model reference it draws.
  *
  * @details

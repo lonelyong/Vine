@@ -49,7 +49,9 @@ namespace brepstudio
  *   and selection summary own that presentation (`SelectionDomains` + `SelectionSummary`), and the view's `1`-`4`
  *   shortcuts still switch domains. The panel only mirrors the view's selection into tree row selection; multiple
  *   rows can be selected through the view's selection sets and row clicks apply the same selection mode modifiers
- *   as the view.
+ *   as the view. Every host current-view announcement releases the previous view connection and rebinds the
+ *   selection/visibility mirror to the current view; the subscription is also repaired on refresh, so a host adopted
+ *   after the panel starts following still reaches it.
  */
 class BrepStructurePanel : public vn::appfw::gui::Control {
   private:
@@ -63,7 +65,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     struct RowInfo {
         QTreeWidgetItem*          item{ nullptr };
         RowKind                   kind{ RowKind::Assembly };
-        std::uint32_t             model_node{ 0 };
         vn::brep::OccurrencePath  path;
         vn::brep::PartId          part;
         vn::brep::BodyId          body;
@@ -112,6 +113,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     void follow(vn::appfw::DocumentManager& documents, vn::appfw::gui::MainWindow& window)
     {
         window_ = &window;
+        host_connection_.disconnect();
+        ensureHostBinding();
         connections_.push_back(documents.current_changed.connect(
           [this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
         setDocument(documents.current());
@@ -124,10 +127,12 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
      */
     void setDocument(vn::appfw::Document* document)
     {
-        model_connection_.disconnect();
-        disconnectViewConnections();
         document_ = document;
         anchor_path_.reset();
+        model_connection_.disconnect();
+        if (auto* brep = dynamic_cast<BrepDocument*>(document_); brep != nullptr) {
+            model_connection_ = brep->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
+        }
         rebuild();
     }
 
@@ -208,9 +213,12 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
      */
     void toggleRow(int row, bool visible)
     {
-        if (QTreeWidgetItem* item = itemAt(row)) {
-            item->setCheckState(0, visible ? Qt::Checked : Qt::Unchecked);
+        QTreeWidgetItem* item = itemAt(row);
+        const RowInfo*   info = rowInfoForItem(item);
+        if (item == nullptr || info == nullptr || info->kind == RowKind::Body) {
+            return;
         }
+        item->setCheckState(0, visible ? Qt::Checked : Qt::Unchecked);
     }
 
   private:
@@ -244,9 +252,21 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         return host != nullptr ? dynamic_cast<BrepRenderView*>(host->findView(*document_)) : nullptr;
     }
 
-    void disconnectViewConnections()
+    void ensureHostBinding()
     {
-        selection_connection_.disconnect();
+        if (host_connection_.isActive() || window_ == nullptr) {
+            return;
+        }
+        vn::appfw::gui::CentralDocumentHost* host = window_->centralDocumentHost();
+        if (host == nullptr) {
+            return;
+        }
+        host_connection_ = host->currentViewChanged.connect(
+          [this](vn::appfw::gui::CentralDocumentHost&, vn::appfw::gui::CurrentViewEventArgs&) {
+              // Refresh on every announcement, including a null "no current view" one: the host promises the
+              // previous view is still alive now and destroyed after, so this is where its connection is released.
+              refreshViewBinding();
+          });
     }
 
     void rebuild()
@@ -254,29 +274,38 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         rebuilding_ = true;
         tree_->clear();
         rows_.clear();
-        model_connection_.disconnect();
-        disconnectViewConnections();
 
         auto* document = dynamic_cast<BrepDocument*>(document_);
-        if (document == nullptr || document->model() == nullptr) {
-            rebuilding_ = false;
+        if (document != nullptr && document->model() != nullptr) {
+            const vn::models::Model&             model    = *document->model();
+            const vn::brep::Assembly*            assembly = document->assembly();
+            const vn::brep::TessellatedAssembly* display  = document->display();
+            const vn::brep::AssemblyTopology*    topology = display != nullptr ? display->topology.get() : nullptr;
+            std::vector<bool>                    on_path(model.nodes().size(), false);
+            if (!model.nodes().empty() && model.root() < model.nodes().size()) {
+                addNodeRow(nullptr, model, topology, model.root(), on_path, assembly);
+            }
+        }
+        rebuilding_ = false;
+        refreshViewBinding();
+    }
+
+    void refreshViewBinding()
+    {
+        if (rebuilding_ || tree_ == nullptr) {
             return;
         }
-
-        auto* view = currentView();
-        model_connection_ = document->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
-        const vn::models::Model& model = *document->model();
-        const auto* brep_document = dynamic_cast<const BrepDocument*>(document_);
-        const vn::brep::Assembly* assembly =
-          brep_document != nullptr && brep_document->assembly() != nullptr ? brep_document->assembly() : nullptr;
-        const vn::brep::AssemblyTopology* topology =
-          document->display() != nullptr ? document->display()->topology.get() : nullptr;
-        std::vector<bool> on_path(model.nodes().size(), false);
-        if (!model.nodes().empty() && model.root() < model.nodes().size()) {
-            addNodeRow(nullptr, model, topology, model.root(), on_path, view, assembly);
-        }
+        ensureHostBinding();
+        selection_connection_.disconnect();
+        BrepRenderView* view = currentView();
         if (view != nullptr) {
             selection_connection_ = view->selectionChanged.connect([this](BrepRenderView&) { syncRowSelection(); });
+        }
+        rebuilding_ = true;
+        for (const RowInfo& row : rows_) {
+            if (row.kind != RowKind::Body) {
+                row.item->setCheckState(0, view == nullptr || view->isNodeVisible(row.path) ? Qt::Checked : Qt::Unchecked);
+            }
         }
         rebuilding_ = false;
         syncRowSelection();
@@ -284,7 +313,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
 
     void addNodeRow(QTreeWidgetItem* parent, const vn::models::Model& model,
                     const vn::brep::AssemblyTopology* topology, std::uint32_t index, std::vector<bool>& on_path,
-                    const BrepRenderView* view, const vn::brep::Assembly* assembly)
+                    const vn::brep::Assembly* assembly)
     {
         if (index >= model.nodes().size() || on_path[index]) {
             return;
@@ -296,8 +325,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         item->setText(0, node.name.empty() ? unnamedText() : textOf(node.name));
 
         RowInfo row;
-        row.kind       = RowKind::Assembly;
-        row.model_node = index;
+        row.item = item;
+        row.kind = RowKind::Assembly;
         if (topology != nullptr && index < topology->nodeRecords().size()) {
             const vn::brep::AssemblyNodeRecord& record = topology->nodeRecords()[index];
             row.path = record.path;
@@ -308,40 +337,38 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         }
         item->setText(1, row.kind == RowKind::Part ? partText() : assemblyText());
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(0, view == nullptr || view->isNodeVisible(row.path) ? Qt::Checked : Qt::Unchecked);
         item->setData(0, kRowRole, static_cast<int>(rows_.size()));
         rows_.push_back(row);
-        rows_.back().item = item;
 
         if (row.kind == RowKind::Part && assembly != nullptr) {
             const vn::rptr<const vn::brep::Part> part = assembly->part(row.part);
             if (part != nullptr) {
                 for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
-                    addBodyRow(item, index, row.path, row.part, body);
+                    addBodyRow(item, row.path, row.part, body);
                 }
             }
         }
         for (const std::uint32_t child : node.children) {
-            addNodeRow(item, model, topology, child, on_path, view, assembly);
+            addNodeRow(item, model, topology, child, on_path, assembly);
         }
         on_path[index] = false;
     }
 
-    void addBodyRow(QTreeWidgetItem* parent, std::uint32_t model_node, const vn::brep::OccurrencePath& path,
-                    vn::brep::PartId part, const vn::sptr<const vn::brep::Body>& body)
+    void addBodyRow(QTreeWidgetItem* parent, const vn::brep::OccurrencePath& path, vn::brep::PartId part,
+                    const vn::sptr<const vn::brep::Body>& body)
     {
         auto* item = new QTreeWidgetItem(parent);
         item->setText(0, body == nullptr || body->name().empty() ? unnamedText() : textOf(body->name()));
         item->setText(1, bodyText());
+        item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
         item->setData(0, kRowRole, static_cast<int>(rows_.size()));
 
         RowInfo row;
-        row.item       = item;
-        row.kind       = RowKind::Body;
-        row.model_node = model_node;
-        row.path       = path;
-        row.part       = part;
-        row.body       = body != nullptr ? body->id() : vn::brep::BodyId{};
+        row.item = item;
+        row.kind = RowKind::Body;
+        row.path = path;
+        row.part = part;
+        row.body = body != nullptr ? body->id() : vn::brep::BodyId{};
         rows_.push_back(std::move(row));
     }
 
@@ -488,6 +515,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     vn::appfw::gui::MainWindow*     window_ = nullptr;
     std::vector<RowInfo>            rows_;
     std::vector<vn::Connection>     connections_;
+    vn::Connection                  host_connection_;
     vn::Connection                  model_connection_;
     vn::Connection                  selection_connection_;
     std::optional<vn::brep::OccurrencePath> anchor_path_;

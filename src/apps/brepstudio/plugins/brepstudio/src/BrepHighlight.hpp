@@ -80,16 +80,9 @@ planBrepPlacementHighlights(const BrepSelection& selection, const BrepDisplayMap
 
     // Visibility is a placement fact, not an element fact: one selection with many elements on the same placement
     // must not repeat the view's parent-chain visibility walk for every element.
-    std::vector<std::optional<bool>> visibility(map.placements().size());
-    const auto                        placement_visible = [&](const std::uint32_t placement) {
-        if (placement >= visibility.size()) {
-            return false;
-        }
-        std::optional<bool>& cached = visibility[placement];
-        if (!cached.has_value()) {
-            cached = visible(placement);
-        }
-        return *cached;
+    PlacementVisibilityCache visibility(map.placements().size());
+    const auto               placement_visible = [&](const std::uint32_t placement) {
+        return visibility.visible(placement, visible);
     };
 
     std::vector<Entry>                                 entries;
@@ -292,9 +285,10 @@ class BrepHighlight {
      * @brief Attaches one view-owned overlay geometry for a partially selected placement.
      *
      * @details
-     * - Shares the leaf's position/normal channels as slices, owns a new index buffer and one primitive, sets the
-     *   dedicated overlay layer on a wrapping StateNode (excluded from picking) and applies the placement-appropriate
-     *   polygon offset. The overlay is parented under the leaf's model-node group and remembered for removal.
+     * - Shares the leaf's position/normal channels as slices, owns a new index buffer and one primitive, copies the
+     *   leaf's opacity, sets the dedicated overlay layer on a wrapping StateNode (excluded from picking) and applies
+     *   the placement-appropriate polygon offset. The overlay is parented under the leaf's model-node group and
+     *   remembered for removal.
      *
      * @param context  Current highlight context (scenes and split-edge state).
      * @param leaf     Placement geometry whose channels are shared.
@@ -645,6 +639,7 @@ inline bool BrepHighlight::addOverlay(const BrepHighlightContext& context,
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(index_buffer);
     overlay->setPrimitive(0u, std::move(primitive));
     overlay->setMaterial(std::move(material));
+    overlay->setOpacity(leaf->opacity());
 
     auto state = vn::make_shared<vn::graphics::StateNode>();
     state->setLayers(kOverlayLayer);

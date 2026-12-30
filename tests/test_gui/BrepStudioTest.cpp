@@ -73,6 +73,7 @@
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/PbrMaterial.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
@@ -836,11 +837,14 @@ TEST(BrepStudioTest, DisplayModePrunesOccurrenceWhenNoShownGeometryRemains)
       << "an occurrence with no visible placement is pruned like a hidden occurrence";
     fixture.view_->selectOccurrence(path, SelectionMode::Replace);
     EXPECT_TRUE(fixture.view_->selectedOccurrences().empty()) << "a fully hidden occurrence is not selectable";
+    EXPECT_FALSE(fixture.view_->frameNode(path))
+      << "hidden display-mode roots contribute no visible bounds to frame";
 
     fixture.view_->setDisplayMode(BrepDisplayMode::Face);
     EXPECT_TRUE(fixture.view_->isOccurrenceVisible(path));
     fixture.view_->selectOccurrence(path, SelectionMode::Replace);
     EXPECT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+    EXPECT_TRUE(fixture.view_->frameNode(path));
 }
 
 TEST(BrepStudioTest, FaceOnlyDisplayModeDoesNotUnhideAHiddenRootNode)
@@ -854,13 +858,33 @@ TEST(BrepStudioTest, FaceOnlyDisplayModeDoesNotUnhideAHiddenRootNode)
     ASSERT_TRUE(built.hasRoots());
     built.setNodeVisible(0u, false);
     EXPECT_FALSE(built.hasVisibleNode(0u));
+    EXPECT_TRUE(built.visibleBounds(0u).isEmpty());
     built.setDisplayMode(BrepDisplayMode::EdgeAndFace);
     EXPECT_FALSE(built.hasVisibleNode(0u))
       << "switching display mode changes only the kind-root wrapper, never the hidden model root group";
     built.setDisplayMode(BrepDisplayMode::Face);
     EXPECT_FALSE(built.hasVisibleNode(0u));
+    EXPECT_TRUE(built.visibleBounds(0u).isEmpty());
     built.setNodeVisible(0u, true);
     EXPECT_TRUE(built.hasVisibleNode(0u));
+    EXPECT_FALSE(built.visibleBounds(0u).isEmpty());
+}
+
+TEST(BrepStudioTest, FrameSelectionUsesOnlyVisibleGeometry)
+{
+    BrepStudioFixture fixture;
+    ASSERT_NE(fixture.open(makeBoxScene(2)), nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    const auto camera = fixture.scene_view_->camera();
+    ASSERT_NE(camera, nullptr);
+    const vn::brep::OccurrencePath second = BrepStudioFixture::nodePath(2u);
+    fixture.view_->setNodeVisible(second, false);
+
+    ASSERT_TRUE(fixture.view_->frameNode(vn::brep::OccurrencePath{}))
+      << "the root occurrence still has visible geometry";
+    EXPECT_NEAR(camera->target().x, -2.0, 1e-6)
+      << "framing excludes the hidden second occurrence's box instead of including the whole node bounding box";
+    EXPECT_FALSE(fixture.view_->frameNode(second)) << "a fully hidden occurrence has no visible box to frame";
 }
 
 TEST(BrepStudioTest, OccurrenceVisibilityRequiresAVisiblePlacementInItsSubtree)
@@ -1333,10 +1357,20 @@ TEST(BrepStudioTest, PruneHiddenKeepsElementsWithAVisiblePlacementThroughTheBulk
     }
     ASSERT_EQ(selection.count(ElementKind::Face), 12u);
 
+    std::map<std::uint32_t, std::size_t> visibility_calls;
     const SelectionChange pruned = selection.pruneHidden(
-      map, [&](const std::uint32_t placement) { return map.placements()[placement].owner.occurrence != hidden_path; },
+      map,
+      [&](const std::uint32_t placement) {
+          ++visibility_calls[placement];
+          return map.placements()[placement].owner.occurrence != hidden_path;
+      },
       [](const vn::brep::OccurrencePath&) { return true; });
     EXPECT_TRUE(elementSelectionChanged(pruned));
+    EXPECT_EQ(visibility_calls.size(), 2u) << "only the selected face placements are queried, not every edge placement";
+    for (const auto& [placement, calls] : visibility_calls) {
+        EXPECT_EQ(map.placements()[placement].kind, ElementKind::Face);
+        EXPECT_EQ(calls, 1u) << "each affected placement's visibility is sampled once";
+    }
     EXPECT_FALSE(occurrenceSelectionChanged(pruned));
     EXPECT_FALSE(bodySelectionChanged(pruned));
     EXPECT_EQ(selection.count(ElementKind::Face), 6u);
@@ -1538,6 +1572,30 @@ TEST(BrepStudioTest, StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane
     QCoreApplication::processEvents();
     EXPECT_EQ(pane->width(), initial_width);
     EXPECT_EQ(pane->sizeHint().width(), initial_hint);
+}
+
+TEST(BrepStudioTest, StructurePanelRebindsItsViewMirrorOnHostAnnouncements)
+{
+    BrepStudioFixture fixture;
+    BrepStructurePanel panel;
+    panel.follow(fixture.documents_, fixture.window_);
+    ASSERT_EQ(panel.rowCount(), 0);
+
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    ASSERT_EQ(panel.rowCount(), 5);
+    EXPECT_TRUE(panel.rowChecked(1));
+
+    fixture.view_->setNodeVisible(BrepStudioFixture::nodePath(1u), false);
+    EXPECT_TRUE(panel.rowChecked(1)) << "the panel re-reads visibility on a host view announcement, not by polling";
+    vn::appfw::gui::CurrentViewEventArgs announcement(fixture.view_);
+    fixture.host_.currentViewChanged.trigger(fixture.host_, announcement);
+    EXPECT_FALSE(panel.rowChecked(1));
+
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(2u), SelectionMode::Replace);
+    EXPECT_TRUE(panel.rowSelected(3)) << "the rebound selection connection mirrors later view selection changes";
 }
 
 TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths)
@@ -1947,6 +2005,73 @@ TEST(BrepStudioTest, SceneReconcileKeepsConvertedMaterialIdentityPerPartition)
       << "a reconciled edge leaf keeps the partition's converted material identity";
 }
 
+TEST(BrepStudioTest, SceneReconcilePreservesPbrOpacityWhenReusingARetainedMaterial)
+{
+    BoxScene scene = makeTwoPartBoxScene();
+    ASSERT_NE(scene.assembly.get(), nullptr);
+    ASSERT_NE(scene.display.get(), nullptr);
+    const auto material =
+      vn::make_shared<vn::models::PbrMaterial>(vn::Colorf(0.3f, 0.4f, 0.5f, 1.0f), 0.2f, 0.6f, 0.4f);
+    std::vector<vn::models::Model::Entry> entries(scene.display->model->meshes().begin(),
+                                                  scene.display->model->meshes().end());
+    std::vector<std::uint32_t>            part_one_entries;
+    for (const vn::brep::AssemblyBodyRecord& record : scene.display->topology->bodies()) {
+        if (record.part == vn::brep::PartId(1u)) {
+            part_one_entries.insert(part_one_entries.end(), record.entries.begin(), record.entries.end());
+        }
+    }
+    ASSERT_FALSE(part_one_entries.empty());
+    for (const std::uint32_t entry_index : part_one_entries) {
+        entries[entry_index].material = material;
+    }
+    scene.display->model->setMeshes(std::move(entries));
+
+    const auto geometry_for = [](const BrepDisplayMap& map, const vn::brep::PartId part, const ElementKind kind) {
+        for (const BrepDisplayPlacement& placement : map.placements()) {
+            if (placement.owner.part == part && placement.kind == kind) {
+                return placement.geometry;
+            }
+        }
+        return vn::sptr<vn::graphics::Geometry>{};
+    };
+
+    BrepScene built;
+    built.build(scene.assembly, scene.display);
+    ASSERT_TRUE(built.hasRoots());
+    const vn::sptr<vn::graphics::Geometry> face_before =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Face);
+    ASSERT_NE(face_before.get(), nullptr);
+    const vn::sptr<vn::graphics::Material> face_asset = face_before->material().asset();
+    ASSERT_NE(face_asset.get(), nullptr);
+    EXPECT_FLOAT_EQ(face_before->opacity(), 0.4f) << "SceneBuild maps PBR opacity onto the leaf opacity";
+
+    std::vector<vn::models::Model::Entry> revised_entries(scene.display->model->meshes().begin(),
+                                                          scene.display->model->meshes().end());
+    for (const std::uint32_t entry_index : part_one_entries) {
+        ASSERT_NE(revised_entries[entry_index].mesh.get(), nullptr);
+        revised_entries[entry_index].mesh = cloneDisplayMesh(*revised_entries[entry_index].mesh);
+    }
+    auto revised_model = vn::make_shared<vn::models::Model>();
+    revised_model->setRoot(scene.display->model->root());
+    revised_model->setNodes(std::vector<vn::models::Model::Node>(scene.display->model->nodes().begin(),
+                                                                 scene.display->model->nodes().end()));
+    revised_model->setMeshes(std::move(revised_entries));
+    auto revised        = vn::make_shared<vn::brep::TessellatedAssembly>();
+    revised->model      = std::move(revised_model);
+    revised->topology   = scene.display->topology;
+
+    built.build(scene.assembly, revised);
+    ASSERT_TRUE(built.hasRoots());
+    const vn::sptr<vn::graphics::Geometry> face_after =
+      geometry_for(built.displayMap(), vn::brep::PartId(1u), ElementKind::Face);
+    ASSERT_NE(face_after.get(), nullptr);
+    EXPECT_NE(face_after.get(), face_before.get());
+    EXPECT_EQ(face_after->material().asset().get(), face_asset.get())
+      << "the changed leaf reuses the retained converted material binding";
+    EXPECT_FLOAT_EQ(face_after->opacity(), 0.4f)
+      << "the changed leaf keeps the retained material's PBR leaf opacity";
+}
+
 TEST(BrepStudioTest, SceneReconcileConvertsANewSourceMaterialForChangedEntries)
 {
     BoxScene scene = makeTwoPartBoxScene();
@@ -2335,6 +2460,14 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionAndHidesElements)
     EXPECT_EQ(panel.rowText(4), QStringLiteral("box body"));
     EXPECT_EQ(panel.rowKind(4), QStringLiteral("Body"));
     EXPECT_FALSE(panel.rowChecked(2)) << "a shared body row has no independent placement visibility checkbox";
+    QTreeWidget* tree = panel.impl<QWidget>()->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    QTreeWidgetItem* body_item = tree->topLevelItem(0)->child(0)->child(0);
+    ASSERT_NE(body_item, nullptr);
+    EXPECT_EQ(body_item->flags() & Qt::ItemIsUserCheckable, 0) << "body rows are non-checkable leaves";
+    panel.toggleRow(2, false);
+    EXPECT_FALSE(body_item->data(0, Qt::CheckStateRole).isValid())
+      << "toggling a body row does not create a checkbox it does not have";
     EXPECT_EQ(summaryText(*fixture.view_), QString()) << "nothing selected reads as an empty summary";
 
     // The structure panel has no selection/domain readout; the view ability supplies the summary.

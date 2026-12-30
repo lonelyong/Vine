@@ -568,6 +568,19 @@ TEST(BrepStudioKitTest, RetainRejectsInconsistentRecordsMismatchedOptionsAndOver
     }
 
     {
+        TessellationOptions without_normals;
+        without_normals.edges = true;
+        without_normals.compute_normals = false;
+        TessellationCache cache;
+        cache.retain(*assembly, *display, without_normals);
+        EXPECT_EQ(cache.size(), 0u) << "a projection carrying normals is not retained for an options set that omits them";
+        const auto no_normal_display = tessellateToAssembly(*assembly, without_normals);
+        ASSERT_NE(no_normal_display.get(), nullptr);
+        cache.retain(*assembly, *no_normal_display, options);
+        EXPECT_EQ(cache.size(), 0u) << "a projection without normals is not retained for an options set that requests them";
+    }
+
+    {
         TessellationCache bounded(1u);
         bounded.retain(*assembly, *display, options);
         EXPECT_EQ(bounded.size(), 1u) << "retention stays within the cache's configured capacity";

@@ -99,8 +99,14 @@ class BrepScenePartition {
         std::vector<MissingPlacement>      missing; ///< New placements needing conversion.
     };
 
-    /// Converted graphics bindings of the retained leaves, keyed by source material identity.
-    using MaterialBindings = std::unordered_map<const vn::models::Material*, vn::graphics::MaterialBinding>;
+    /// Converted graphics state of the retained leaves, keyed by source material identity.
+    struct RetainedMaterial {
+        vn::graphics::MaterialBinding binding;       ///< Converted binding shared by leaves of this source material.
+        float                         opacity{ 1.0F }; ///< Leaf opacity SceneBuild derived from the source material.
+    };
+
+    /// Converted graphics bindings and leaf opacities of the retained leaves, keyed by source material identity.
+    using RetainedMaterials = std::unordered_map<const vn::models::Material*, RetainedMaterial>;
 
     /**
      * @brief Constructs an empty partition for @p kind.
@@ -155,14 +161,6 @@ class BrepScenePartition {
      * @param visible false hides the node subtree.
      */
     void setNodeVisible(std::uint32_t index, bool visible);
-
-    /**
-     * @brief Returns the scene node the camera frames for @p index when this kind's root is visible.
-     *
-     * @param index Model node index.
-     * @return Scene node handle, or empty when this kind is hidden or has no node at @p index.
-     */
-    [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
     /// @return Model node leaf rows retained for reconciliation and placement collection.
     [[nodiscard]] std::span<const std::vector<NodeLeaf>> leaves() const noexcept
@@ -242,23 +240,24 @@ class BrepScenePartition {
      */
     [[nodiscard]] bool missingHasSourceMaterial(const vn::models::Model& model, const Plan& plan) const noexcept;
 
-    /// @return Converted bindings of the retained leaves, keyed by source material identity.
-    [[nodiscard]] MaterialBindings collectMaterialBindings() const;
+    /// @return Converted bindings and leaf opacities of the retained leaves, keyed by source material identity.
+    [[nodiscard]] RetainedMaterials collectRetainedMaterials() const;
 
     /**
      * @brief Converts the missing placements of @p plan through one synthetic `sceneFromModel()` call.
      *
      * @details
      * - Each missing entry is converted once and cloned per placement by the generic builder; a source material
-     *   already held by a retained leaf is taken from @p bindings, a new source material is converted by the
-     *   synthetic build, and every leaf without a material receives this partition's base material.
+     *   already held by a retained leaf takes its converted binding and leaf opacity from @p retained, a new source
+     *   material is converted by the synthetic build, and every leaf without a material receives this partition's
+     *   base material.
      *
      * @param model    Model revision @p plan was built against.
      * @param plan     Partition plan to fill; must have been produced by @ref plan.
-     * @param bindings Converted bindings collected from the retained leaves.
+     * @param retained Converted material state collected from the retained leaves.
      * @return false when the conversion did not produce one geometry leaf per missing placement.
      */
-    [[nodiscard]] bool convertMissing(const vn::models::Model& model, Plan& plan, const MaterialBindings& bindings);
+    [[nodiscard]] bool convertMissing(const vn::models::Model& model, Plan& plan, const RetainedMaterials& retained);
 
     /**
      * @brief Validates every planned row and child reference before any retained scene node is relinked.

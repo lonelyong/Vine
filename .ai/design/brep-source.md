@@ -698,7 +698,8 @@ flowchart LR
   local map at entry base zero or copying/rebasing fresh `TopologyMap` records for a later body outside the cache
   lock. `retain(assembly, display, options)` seeds the
   same entries from an already-built projection, validating each body record (source body, topology-map counts,
-  requested mesh kinds, entry ownership and span range fit), rebasing its span entry indices to that body's local
+  requested mesh kinds, normal-channel presence matching `compute_normals`, entry ownership and span range fit),
+  rebasing its span entry indices to that body's local
   chunk slots and retaining only the newest valid records that can survive the cache's `capacity()`; a product document
   calls it on open/reload so its first edit is already a cache hit for unchanged bodies. An edit creates a new `Body`
   revision whose address is a miss; every unchanged body/part
@@ -717,8 +718,9 @@ flowchart LR
   threads because `BRepMesh_IncrementalMesh` mutates triangulations attached to shared `TopoDS_TShape`s (`P13`).
 - **Acceptance** (T6): `BrepStudioKitTest.RetainSeedsACacheFromAnAlreadyBuiltProjection` (a prebuilt projection
   seeds the cache, pairs with the source and the next projection reuses its mesh buffers),
-  `BrepStudioKitTest.RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow` (mismatched counts, foreign spans
-  and unrequested mesh kinds are skipped without poisoning sibling bodies; bounded capacity is respected),
+  `BrepStudioKitTest.RetainRejectsInconsistentRecordsMismatchedOptionsAndOverflow` (mismatched counts, foreign spans,
+  unrequested mesh kinds and normal-channel mismatches are skipped without poisoning sibling bodies; bounded capacity
+  is respected),
   `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`
   (one body edited, the other body's mesh pointers shared across old/new display models; cache hit on reprojection of
   the new snapshot), `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`,

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -16,6 +17,7 @@
 #include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/MaterialInstance.hpp>
@@ -38,6 +40,7 @@ using brepstudio::BrepHighlight;
 using brepstudio::BrepHighlightContext;
 using brepstudio::BrepScene;
 using brepstudio::BrepSelection;
+using brepstudio::ElementAddress;
 using brepstudio::ElementKind;
 using vn::brep::Assembly;
 using vn::brep::AssemblyDefinition;
@@ -312,6 +315,58 @@ TEST(BrepHighlightTest, HighlightBindingCountIsBoundedByCompleteBaseMaterials)
         revised_distinct.insert(highlight_instance(leaf).get());
     }
     EXPECT_EQ(revised_distinct.size(), 3u) << "the cache stays bounded by the current base materials";
+}
+
+TEST(BrepHighlightTest, PartialOverlayPreservesLeafOpacity)
+{
+    HighlightScene scene = buildHighlightScene(1, false);
+    if (scene.assembly == nullptr || scene.display == nullptr || scene.face_scene == nullptr) {
+        GTEST_SKIP() << "a solid highlight scene needs the backend";
+    }
+    const BrepDisplayMap& map = scene.scene.displayMap();
+    std::uint32_t         placement = map.placements().size();
+    std::optional<ElementAddress> face;
+    for (std::uint32_t index = 0u; index < map.placements().size(); ++index) {
+        if (map.placements()[index].kind == ElementKind::Face && !map.placementRanges(index).empty()) {
+            placement = index;
+            face      = map.addressAt(index, 0u);
+            break;
+        }
+    }
+    ASSERT_LT(placement, map.placements().size());
+    ASSERT_TRUE(face.has_value());
+    const vn::sptr<vn::graphics::Geometry>& leaf = map.placements()[placement].geometry;
+    ASSERT_NE(leaf.get(), nullptr);
+    leaf->setOpacity(0.4F);
+
+    BrepSelection selection;
+    (void)selection.selectElement(*face, brepstudio::SelectionMode::Replace);
+    BrepHighlight           highlight;
+    const BrepHighlightContext context = makeContext(scene, selection, [](std::uint32_t) { return true; });
+    highlight.apply(context);
+
+    std::vector<vn::sptr<vn::graphics::Geometry>> geometries;
+    const auto                                    collect = [&](auto&& self, const vn::sptr<vn::graphics::Node>& node) -> void {
+        if (node == nullptr) {
+            return;
+        }
+        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
+            geometries.push_back(geometry);
+            return;
+        }
+        if (const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get()); group != nullptr) {
+            for (const auto& child : group->children()) {
+                self(self, child);
+            }
+        }
+    };
+    collect(collect, scene.face_scene->root());
+    const auto overlay = std::find_if(geometries.begin(), geometries.end(),
+                                      [&](const vn::sptr<vn::graphics::Geometry>& geometry) {
+                                          return geometry.get() != leaf.get();
+                                      });
+    ASSERT_NE(overlay, geometries.end()) << "one partially selected face creates one overlay";
+    EXPECT_FLOAT_EQ((*overlay)->opacity(), 0.4F) << "the overlay preserves the base leaf's opacity";
 }
 
 TEST(BrepHighlightTest, TwoHighlightViewsKeepIndependentBindingCaches)

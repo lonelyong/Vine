@@ -304,8 +304,9 @@ flowchart LR
   mechanics (mode, layout/state, sets, change delta). `ElementKind` is the shared source vocabulary;
   `SelectionDomain` adds the product occurrence domain, never a second source element enum; the typed view API and
   ownership/display map stay product code. Commands consume only the element kind they declare (`delete_face` reads selected faces
-  regardless of the active filter; `frame_selection` frames the union box of all selected occurrences and all
-  occurrences containing selected elements); no command interprets an arbitrary mixed selection. Highlight applies the
+  regardless of the active filter; `frame_selection` frames the union of visible bounds under selected occurrences,
+  selected placed bodies' occurrences and occurrences containing selected elements); no command interprets an
+  arbitrary mixed selection. Highlight applies the
   product material-switch/overlay policy to every selected occurrence/element placement, never per-element overlay
   storms. View selection changes emit one `selectionChanged` signal after the state mutation. 3D box/window selection
   and hover preselection remain future view capabilities; the headless selection vocabulary is their seam.
@@ -335,7 +336,7 @@ flowchart LR
   | --- | --- | --- |
   | `delete_face` | edit | implemented: delete selected faces of one stable `PartId`/`BodyId` definition on a worker with progress/cancel; needs a face selection and a view |
   | `undo_edit` / `redo_edit` | document | implemented: restore the previous/next source+projection snapshot |
-  | `frame_selection` | view | implemented: frame the union of selected occurrences and occurrences containing selected elements |
+  | `frame_selection` | view | implemented: frame the union of visible bounds under selected occurrences, selected placed bodies and element owners |
   | `reload_document` | document | implemented: reread the recorded source on a worker, replacing source and display only on success |
   | `export_mesh` | export | implemented: derive a mesh model from the current display projection for `all`/`visible`/`selected` scope and `single`/`per_part` materials and write it through `meshio`; selected occurrences, placed bodies and faces are additive; edge-only selection is refused; never mutates the document |
   | `modify_face` | edit | implemented: offset one selected planar face along its outward normal by the declared required `distance` number (positive adds material, negative recesses it); runs on a worker with progress/cancel and the same atomic install path |
@@ -522,7 +523,7 @@ flowchart LR
   `brepDisplayKinds()` to those roots (`Edge` hides the face root, `Face` hides the edge root, `EdgeAndFace` shows
   both), so no tessellation, document edit, model rebuild, undo entry, dirty flag or revision change is involved. The
   renderer and picker already read the scene visibility gate, so hidden-kind placements are not drawn or picked, and
-  `BrepScene::hasVisibleNode()`/`nodeForFrame()` respect the visible roots;
+  `BrepScene::hasVisibleNode()`/`visibleBounds()` respect the visible roots and hidden node paths;
   `BrepRenderView::setDisplayMode()` also runs the existing selection-visibility pruning (selections whose placements
   are hidden or gone are dropped like hidden-occurrence selections, while occurrence/body/element selections with a
   remaining visible placement stay) and refreshes highlight, then fires `displayModeChanged` once per actual change.
@@ -619,13 +620,15 @@ flowchart LR
   tree with assembly/part/body rows and names (display fallback only for empty names); row selection drives
   occurrence-path view selection and the view's selection mirrors back into row selection only (it does not expand or
   collapse the tree, and the pane's extent stays dock-layout state: `appfw-dock-panels.md` 2.10); per-occurrence
-  visibility toggles view/projection placement visibility without editing source. The name column takes the
-  remaining tree width while the Type column sizes to its content (the last section is not stretched, so the short
-  kind labels never absorb half the panel).
+  visibility toggles view/projection placement visibility without editing source. Every host current-view
+  announcement releases the old view selection connection and rebinds the selection/visibility mirror to the current
+  view. The name column takes the remaining tree width while the Type column sizes to its content (the last section
+  is not stretched, so the short kind labels never absorb half the panel).
 - **Constraints** (C1, C6): hierarchy from source product tree; no flattening; names optional; panel owns no document
   copy.
 - **Requirements** (R1, R7): open preserves the definition/occurrence graph, transforms and shared subassembly/part
-  definitions; stale views refresh on current document and view selection changes; empty names still selectable.
+  definitions; stale views refresh on current document, host view announcements and view selection changes; empty
+  names still selectable.
 - **Acceptance** (T3): `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy` covers the shared-part
   STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`
   covers tree rows including body leaves, kinds, visibility, row selection mirror and the view's selection summary;
@@ -649,7 +652,8 @@ flowchart LR
   placements/selected occurrences (including an assembly occurrence's descendant placements) and selected bodies, and
   overlay for partial element selection; occurrence and body clicks resolve the nearest visible face or edge
   placement, so Edge mode and edge silhouettes stay pickable; hidden occurrences/ancestors and placements gate
-  visibility, selection pruning and pickability; frame_selection frames the union of selected occurrence boxes.
+  visibility, selection pruning and pickability; frame_selection frames the union of visible geometry bounds under
+  selected occurrences, selected placed bodies and element owners, excluding hidden ancestor or descendant geometry.
 - **Constraints** (C3, C7): selection view state only; no selection state in graphics/models (framework mechanics in `appfw`); no per-element draw
   storm; product-private view code under `BrepDisplayMap.hpp` / `BrepSelection.hpp` / `BrepScene.hpp` / `BrepScenePartition.hpp` / `BrepHighlight.hpp` (MeshStudio is mesh-only).
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
@@ -888,7 +892,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, worker compute + main-thread commit, progress/cancel, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` | command: offset one selected planar face along its outward normal by a signed `distance` through `brep::offsetFace` and `offsetFaceInAssembly`, same worker/commit/edit/map path | implemented; requires one planar face, one `PartId`/`BodyId` body, view and non-zero `distance`; arbitrary replace-face is backlog `BS8` |
-| `frame_selection` | command: frame the union of selected occurrences and occurrences containing selected elements | implemented; view-only |
+| `frame_selection` | command: frame the union of visible bounds under selected occurrences, selected placed bodies and occurrences containing selected elements | implemented; view-only |
 | `reload_document` | command: reread recorded source on worker; replace source+projection only on success | implemented; product document command |
 | `installBrepStudioRibbon()` | installs the Edit tab and the product's View page (`brepstudio.tab.view`) with one `Document` group of `DockPanelToggles` for the docked Information/Structure panels; returns the toggle owner, or nullptr when no panel docked | implemented in `BrepStudioRibbon.hpp/.cpp`; icons in `BrepPanelIcons.hpp`; installed by `BrepStudioPlugin::installGuiContributions()` |
 | `BrepDisplayMode` / `BrepRenderView::displayMode()` / `setDisplayMode()` / `displayModeChanged` | per-view temporary display mode (`Edge`, `Face` labeled `TopoDS_Face`, default `EdgeAndFace`): `BrepDisplayMode.hpp` owns the typed enum, default and face/edge visibility mapping; hides the unused face/edge scene root, prunes selections with no remaining visible placement, preserves the mode across scene rebuilds; `BrepScene::build(assembly, display, mode)` applies the initial mode and `setDisplayMode()` switches it live | implemented plugin-private; no config, payload, STEP or framework ABI field |
@@ -1156,7 +1160,8 @@ occurrence, body and element selection (`Occurrence`/`Body`/`Vertex`/`Edge`/`Fac
 Replace/Add/Remove/Toggle), multi-occurrence/body selection and range/select-all, occurrence-path
 `PartId`/`BodyId`/`ElementId` reconciliation,
 one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
-(expanded assembly/part/body tree, occurrence-path visibility, row-selection mirror), the view's status-bar mode
+(expanded assembly/part/body tree, occurrence-path visibility, row-selection mirror rebound on host view
+announcements), the view's status-bar mode
 button/summary plus the product right-side display-mode action (`Edge`/`TopoDS_Face`/`Edge + Face`, per-view
 temporary state synced on document switches), information panel (Parts/Bodies/Faces/Edges/Triangles), Edit ribbon,
 View ribbon page with one

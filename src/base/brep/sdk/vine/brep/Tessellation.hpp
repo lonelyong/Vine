@@ -278,9 +278,9 @@ class VN_BREP_API TessellationCache {
      *   later projection hits unchanged bodies instead of tessellating the whole assembly again.
      * - Records are retained only when the body record is consistent with the source and @p options: the source body
      *   exists, the topology-map counts match the source body, every entry belongs to the projection's model with a
-     *   non-null mesh of the requested kind, and every span names one of the record's own entries and lies inside
-     *   that mesh. A malformed record is skipped without poisoning this cache; a valid projection retains every body
-     *   that fits the cache's capacity.
+     *   non-null mesh of the requested kind and normal-channel presence matching @p options, and every span names one
+     *   of the record's own entries and lies inside that mesh. A malformed record is skipped without poisoning this
+     *   cache; a valid projection retains every body that fits the cache's capacity.
      * - Like one projection store, retention keeps at most `capacity()` body records (the newest valid records of
      *   @p display); earlier records are skipped rather than copied only to be evicted immediately.
      * - Repeating this call for the same body/options replaces that cached entry and refreshes its recency. A

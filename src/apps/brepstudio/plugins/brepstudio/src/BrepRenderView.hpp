@@ -323,11 +323,12 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         display_mode_ = mode;
         scene_.setDisplayMode(display_mode_);
         const SelectionChange change = pruneSelectionVisibility();
+        // The visible placement set changed even when no selection was pruned, so refresh highlights before
+        // announcing the selection change, matching applySelectionChange()'s observation order.
+        refreshHighlights();
         if (change.any()) {
             emitSelectionChange(change);
         }
-        // The visible placement set changed even when no selection was pruned, so restore/reapply highlights too.
-        refreshHighlights();
         displayModeChanged.trigger(*this);
         if (control_ != nullptr) {
             control_->renderFrame();
@@ -516,10 +517,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     }
 
     /**
-     * @brief Frames the union of projected occurrence bounding boxes in the camera.
+     * @brief Frames the union of visible projected occurrence bounding boxes in the camera.
      *
-     * @param paths Occurrence paths to frame; absent or empty paths contribute no box.
-     * @return true when at least one projected node produced a non-empty box and the camera accepted it.
+     * @param paths Occurrence paths to frame; absent or fully hidden paths contribute no box.
+     * @return true when at least one visible projected placement produced a non-empty box and the camera accepted it.
      */
     bool frameOccurrences(std::span<const vn::brep::OccurrencePath> paths)
     {
@@ -532,10 +533,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             if (!index.has_value()) {
                 continue;
             }
-            const vn::sptr<vn::graphics::Node> node = scene_.nodeForFrame(*index);
-            if (node != nullptr) {
-                bounds.expandBy(node->boundingBox());
-            }
+            bounds.expandBy(scene_.visibleBounds(*index));
         }
         if (bounds.isEmpty()) {
             return false;
@@ -557,10 +555,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     }
 
     /**
-     * @brief Frames one source occurrence's projected world bounding box in the camera.
+     * @brief Frames one source occurrence's visible projected world bounding box in the camera.
      *
      * @param path Occurrence path from the source root.
-     * @return true when the occurrence has a projected scene node and the camera accepted its box.
+     * @return true when visible geometry lies under the occurrence and the camera accepted its box.
      */
     bool frameNode(const vn::brep::OccurrencePath& path)
     {

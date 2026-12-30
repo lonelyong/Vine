@@ -475,6 +475,10 @@ class BrepSelection {
     /**
      * @brief Removes selected occurrences, bodies and elements that no longer have a visible placement.
      *
+     * @details
+     * - Placement visibility is sampled lazily once per placement referenced by the selected body or element state,
+     *   so untouched placements of the display map are not queried.
+     *
      * @param map                 Current scene display map.
      * @param placement_visible   Predicate answering whether a placement id is visible.
      * @param occurrence_visible  Predicate answering whether an occurrence path is visible in the scene.
@@ -984,12 +988,14 @@ inline SelectionChange BrepSelection::pruneHidden(
         }
     }
 
+    // Occurrence-only pruning never reads placement rows, so allocate the lazy cache only for placement-domain sets.
+    const bool               needs_placements = !elements_.empty() || !bodies_.empty();
+    PlacementVisibilityCache visibility(needs_placements ? map.placements().size() : 0u);
+    const auto               placement_is_visible = [&](const std::uint32_t placement) {
+        return visibility.visible(placement, placement_visible);
+    };
+
     if (!elements_.empty()) {
-        const std::span<const BrepDisplayPlacement> placements = map.placements();
-        std::vector<bool> visible(placements.size(), false);
-        for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
-            visible[placement] = placement_visible(placement);
-        }
         for (auto it = elements_.begin(); it != elements_.end();) {
             for (const ElementKind kind : vn::brep::kElementKinds) {
                 const std::size_t index = kindIndex(kind);
@@ -1001,7 +1007,7 @@ inline SelectionChange BrepSelection::pruneHidden(
                 std::vector<char> kept(ids.size(), 0);
                 map.forEachElementPlacements(
                   it->first, kind, ids, [&](const std::uint32_t placement, const BrepDisplayRange& range) {
-                      if (placement >= visible.size() || !visible[placement]) {
+                      if (!placement_is_visible(placement)) {
                           return;
                       }
                       // ids is sorted, so the visitor's stable element id names its slot in the selection span.
@@ -1038,7 +1044,7 @@ inline SelectionChange BrepSelection::pruneHidden(
             bool visible = false;
             for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
                 map.forEachBodyPlacement(body, kind, [&](const std::uint32_t placement, const BrepDisplayPlacement&) {
-                    if (!visible && placement_visible(placement)) {
+                    if (!visible && placement_is_visible(placement)) {
                         visible = true;
                     }
                 });

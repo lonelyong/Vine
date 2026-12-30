@@ -12,6 +12,7 @@
 #include <vine/brep/Assembly.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brep/Topology.hpp>
+#include <vine/geom/spatial/Aabb.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/SceneBuild.hpp>
@@ -175,13 +176,18 @@ class BrepScene {
     void setNodeVisible(std::uint32_t index, bool visible);
 
     /**
-     * @brief Returns the visible scene node the camera should frame for @p index.
+     * @brief Returns the world bounds of visible geometry at or below @p index in the current display mode.
+     *
+     * @details
+     * - Hidden ancestors and hidden descendants are excluded: `Node::boundingBox()` is a geometric query that does
+     *   not fold visibility, so framing a partly hidden occurrence from a node box would include geometry the view
+     *   does not draw. The traversal shares @ref hasVisibleNode()'s rule: only visible partition roots, visible node
+     *   paths and visible leaf placements contribute.
      *
      * @param index Model node index.
-     * @return A face or edge scene node shown by the current display mode with visible geometry at or below @p index,
-     *         else empty.
+     * @return World-space union of visible placements under @p index, or an empty box when none is visible.
      */
-    [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
+    [[nodiscard]] vn::geom::spatial::Aabbd visibleBounds(std::uint32_t index) const;
 
   private:
     /// Face partition slot: opaque main scene when both kinds are present.
@@ -212,8 +218,16 @@ class BrepScene {
     /// Answers whether @p model and @p topology keep the previous build's node hierarchy and source placement paths.
     [[nodiscard]] bool structureMatches(const vn::models::Model& model, const vn::brep::AssemblyTopology& topology) const noexcept;
 
+    /// Answers whether @p partition has a present, visible scene-node path from its root to @p index.
+    [[nodiscard]] bool partitionPathVisible(const BrepScenePartition& partition, std::uint32_t index) const noexcept;
+
+    /// Visits visible leaf geometries at or below @p node in @p partition; @p visitor returns true to stop.
+    template <typename Visitor>
+    [[nodiscard]] bool visitVisibleGeometry(const BrepScenePartition& partition, std::uint32_t node,
+                                            Visitor&& visitor) const;
+
     /// Answers whether @p index has a visible leaf in @p partition, including through visible descendant nodes.
-    [[nodiscard]] bool partitionHasVisibleGeometry(const BrepScenePartition& partition, std::uint32_t index) const noexcept;
+    [[nodiscard]] bool partitionHasVisibleGeometry(const BrepScenePartition& partition, std::uint32_t index) const;
 
     /// Records the built model node hierarchy and source placement paths for the next reconciliation.
     void rememberStructure(const vn::models::Model& model, const vn::brep::AssemblyTopology& topology);
@@ -368,12 +382,12 @@ inline bool BrepScene::reconcile(const vn::sptr<const vn::brep::Assembly>&      
     if (any_missing) {
         ensureMaterials();
     }
-    std::array<BrepScenePartition::MaterialBindings, kPartitionCount> bindings;
+    std::array<BrepScenePartition::RetainedMaterials, kPartitionCount> retained;
     for (std::size_t index = 0u; index < kPartitionCount; ++index) {
         if (has_source_materials_ && missing_material[index]) {
-            bindings[index] = partitions_[index].collectMaterialBindings();
+            retained[index] = partitions_[index].collectRetainedMaterials();
         }
-        if (!partitions_[index].convertMissing(model, plans[index], bindings[index])) {
+        if (!partitions_[index].convertMissing(model, plans[index], retained[index])) {
             return false;
         }
     }
@@ -488,14 +502,14 @@ inline bool BrepScene::hasNode(const std::uint32_t index) const noexcept
     return false;
 }
 
-inline bool BrepScene::partitionHasVisibleGeometry(const BrepScenePartition& partition,
-                                                   const std::uint32_t          index) const noexcept
+inline bool BrepScene::partitionPathVisible(const BrepScenePartition& partition,
+                                            const std::uint32_t          index) const noexcept
 {
     if (index >= structure_.size() || !partition.isVisible()) {
         return false;
     }
     const std::span<const vn::sptr<vn::graphics::Node>> nodes = partition.nodes();
-    if (index >= nodes.size() || nodes[index] == nullptr || !nodes[index]->isVisible()) {
+    if (index >= nodes.size() || nodes[index] == nullptr) {
         return false;
     }
     // A hidden ancestor group hides this subtree even when this node's own flag is still true; walk to the
@@ -505,27 +519,46 @@ inline bool BrepScene::partitionHasVisibleGeometry(const BrepScenePartition& par
             return false;
         }
     }
+    return true;
+}
+
+template <typename Visitor>
+bool BrepScene::visitVisibleGeometry(const BrepScenePartition& partition, const std::uint32_t node,
+                                     Visitor&& visitor) const
+{
+    const std::span<const vn::sptr<vn::graphics::Node>> nodes = partition.nodes();
+    if (node >= nodes.size() || nodes[node] == nullptr || !nodes[node]->isVisible()) {
+        return false;
+    }
     const std::span<const std::vector<BrepScenePartition::NodeLeaf>> leaves = partition.leaves();
-    if (index < leaves.size()) {
-        for (const BrepScenePartition::NodeLeaf& leaf : leaves[index]) {
-            if (leaf.geometry != nullptr && leaf.geometry->isVisible()) {
+    if (node < leaves.size()) {
+        for (const BrepScenePartition::NodeLeaf& leaf : leaves[node]) {
+            if (leaf.geometry != nullptr && leaf.geometry->isVisible() && visitor(*leaf.geometry)) {
                 return true;
             }
         }
     }
-    for (const std::uint32_t child : structure_[index].children) {
-        if (partitionHasVisibleGeometry(partition, child)) {
-            return true;
+    if (node < structure_.size()) {
+        for (const std::uint32_t child : structure_[node].children) {
+            if (visitVisibleGeometry(partition, child, visitor)) {
+                return true;
+            }
         }
     }
     return false;
 }
 
-inline bool BrepScene::hasVisibleNode(const std::uint32_t index) const noexcept
+inline bool BrepScene::partitionHasVisibleGeometry(const BrepScenePartition& partition,
+                                                   const std::uint32_t          index) const
 {
-    if (index >= structure_.size()) {
+    if (!partitionPathVisible(partition, index)) {
         return false;
     }
+    return visitVisibleGeometry(partition, index, [](const vn::graphics::Geometry&) { return true; });
+}
+
+inline bool BrepScene::hasVisibleNode(const std::uint32_t index) const noexcept
+{
     for (const BrepScenePartition& partition : partitions_) {
         if (partitionHasVisibleGeometry(partition, index)) {
             return true;
@@ -541,20 +574,19 @@ inline void BrepScene::setNodeVisible(const std::uint32_t index, const bool visi
     }
 }
 
-inline vn::sptr<vn::graphics::Node> BrepScene::nodeForFrame(const std::uint32_t index) const
+inline vn::geom::spatial::Aabbd BrepScene::visibleBounds(const std::uint32_t index) const
 {
-    if (index >= structure_.size()) {
-        return {};
-    }
+    vn::geom::spatial::Aabbd bounds = vn::geom::spatial::Aabbd::empty();
     for (const BrepScenePartition& partition : partitions_) {
-        if (!partitionHasVisibleGeometry(partition, index)) {
+        if (!partitionPathVisible(partition, index)) {
             continue;
         }
-        if (const vn::sptr<vn::graphics::Node> node = partition.nodeForFrame(index); node != nullptr) {
-            return node;
-        }
+        (void)visitVisibleGeometry(partition, index, [&bounds](const vn::graphics::Geometry& geometry) {
+            bounds.expandBy(geometry.boundingBox());
+            return false;
+        });
     }
-    return {};
+    return bounds;
 }
 
 /**

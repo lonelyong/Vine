@@ -204,7 +204,6 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
     QLabel*                     faces_label_ = nullptr;
     QLabel*                     edges_label_ = nullptr;
     QLabel*                     triangles_label_ = nullptr;
-    vn::appfw::Document*        document_ = nullptr;
     std::vector<vn::Connection> connections_;
     vn::Connection              document_connection_;
 };
