@@ -19,7 +19,6 @@ int main(int argc, char** argv)
         .product_id    = vn::String::fromUtf8(apps::kProductId),
         .description   = u8"Vine robot device and workcell studio",
         .app_icon      = u8":/app/robotstudio.svg",
-        .app_icon_dark = u8":/app/robotstudio-dark.svg",
     });
 
     // The two declarations this GUI product makes for itself: it shows the startup frame, and it has a render backend

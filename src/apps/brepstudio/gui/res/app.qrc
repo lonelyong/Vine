@@ -3,6 +3,5 @@
          It lives in the GUI front end so it is available before any plugin loads. -->
     <qresource prefix="/app">
         <file alias="brepstudio.svg">brepstudio.svg</file>
-        <file alias="brepstudio-dark.svg">brepstudio-dark.svg</file>
     </qresource>
 </RCC>

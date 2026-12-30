@@ -131,11 +131,11 @@ src/apps/<id>/
   shapes, optionally grouped; flat opaque fills/strokes in the product hue with a few tonal steps; and ink filling
   about 98 % of the canvas's larger dimension (about 250 of 256 units), centred with a hairline margin, so the same SVG
   renders full-size directly through the stock QIcon SVG engine for the window/taskbar icon and matches the executable
-  `.ico`. In-app surfaces request their own slot size (the ribbon title mark uses a 16 px icon inside SARibbon's 1 px
-  padding per side), so artwork never carries in-app optical padding. The mark sits directly on light and dark surfaces
-  without a tile or rim. The primary mark is the theme-neutral
-  window/taskbar/executable icon; the optional `-dark.svg` is its dark-background colourway for in-app identity
-  surfaces (ribbon title mark, startup frame, about page) and may change only fill/stroke colours, never geometry.
+  `.ico`. The main window's ribbon title mark is inherited from the application window icon and sized by SARibbon's
+  title bar, while the about page and startup frame request their own slot sizes, so artwork never carries in-app
+  optical padding. The mark sits directly on light and dark surfaces without a tile or rim. The primary mark is the
+  theme-neutral window/taskbar/executable icon; the optional `-dark.svg` is its dark-background colourway for in-app
+  identity surfaces (startup frame, about page) and may change only fill/stroke colours, never geometry.
   `scripts/check_icons.py` (CTest `check_icons`) enforces the flat transparent-glyph construction, the primary /
   dark pair identity, the `app.qrc` aliases, the `app.rc` line and the `.ico` size set.
 

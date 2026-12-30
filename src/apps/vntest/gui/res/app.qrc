@@ -3,6 +3,5 @@
          It lives in the GUI front end so it is available before any plugin loads. -->
     <qresource prefix="/app">
         <file alias="vntest.svg">vntest.svg</file>
-        <file alias="vntest-dark.svg">vntest-dark.svg</file>
     </qresource>
 </RCC>

@@ -20,7 +20,6 @@ int main(int argc, char** argv)
         .product_id    = vn::String::fromUtf8(apps::kProductId),
         .description   = u8"Vine framework GUI test harness",
         .app_icon      = u8":/app/vntest.svg",
-        .app_icon_dark = u8":/app/vntest-dark.svg",
     });
 
     // A windowed product shows the startup frame, and it has a render backend: the leaf adds Widgets because a

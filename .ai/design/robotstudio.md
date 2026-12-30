@@ -66,7 +66,7 @@ flowchart LR
 
 ### 2.1 One product root, one front end, one plugin (G1, G2, G5, G12)
 
-- **What**: `src/apps/robotstudio/` holds `kit/` (the library), `gui/main.cpp` (the only executable) and `plugins/robotstudio/` (the content plugin). The root calls `vn_begin_product(robotstudio PACKAGE RobotStudio)` and adds the three directories in that order, so the kit exists before its consumers. The GUI target compiles the application mark: a transparent orange articulated robot-arm glyph (a pedestal, two links with ring joints whose centre holes stay transparent, a short tool reaching down to a two-legged worktable; `gui/res/robotstudio.svg` and its dark-background colourway `robotstudio-dark.svg`, multi-size `robotstudio.ico` through `gui/res/app.rc`, Qt resources in `gui/res/app.qrc` under `/app`), declared through `ProductIdentity` so the window icon, startup frame, about page and plugin metadata share it (`apps-product-template.md` 2.2).
+- **What**: `src/apps/robotstudio/` holds `kit/` (the library), `gui/main.cpp` (the only executable) and `plugins/robotstudio/` (the content plugin). The root calls `vn_begin_product(robotstudio PACKAGE RobotStudio)` and adds the three directories in that order, so the kit exists before its consumers. The GUI target compiles the application mark: a transparent orange articulated robot-arm glyph (a pedestal, two links with ring joints whose centre holes stay transparent, a short tool reaching down to a two-legged worktable; `gui/res/robotstudio.svg`, one theme-neutral mark with no dark colourway, multi-size `robotstudio.ico` through `gui/res/app.rc`, Qt resources in `gui/res/app.qrc` under `/app`), declared through `ProductIdentity` so the window icon, startup frame, about page and plugin metadata share it (`apps-product-template.md` 2.2).
 - **Why**: the boot sequence, the crash identity, the log sink and the about facts are framework-owned and reused through `src/apps/common` (template 2.2/2.3); a second front end would be a second command surface with no consumer today.
 - **Boundary**: the deviation from the template's "two thin front ends" checklist item is stated once in `F11` and in `ADR-2026-12-06-robotstudio-is-one-front-end-and-two-documents.md`. When a batch or scripting consumer appears it is a new decision, not a silent `cli/` directory (`G8`).
 
@@ -805,7 +805,7 @@ flowchart LR
 
 ### 3.2 F1 One executable and the standard boot
 
-- **Behaviour**: `gui/main.cpp` declares the display name "Vine Robot Studio", the build's product id, the description, the application mark resource paths (`app_icon`, `app_icon_dark`), `config.splash.enabled = true` and `config.host.capabilities = HostCapability::Render`, then returns `apps::runGuiFrontEnd(config, argc, argv)`.
+- **Behaviour**: `gui/main.cpp` declares the display name "Vine Robot Studio", the build's product id, the description, the application mark resource path (`app_icon`), `config.splash.enabled = true` and `config.host.capabilities = HostCapability::Render`, then returns `apps::runGuiFrontEnd(config, argc, argv)`.
 - **Constraints**: `C1`, `C2`, `C3`.
 - **Requirements**: `R1`.
 - **Acceptance**: `T1`.

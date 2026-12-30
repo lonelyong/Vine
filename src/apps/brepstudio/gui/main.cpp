@@ -18,7 +18,6 @@ int main(int argc, char** argv)
         .product_id    = vn::String::fromUtf8(apps::kProductId),
         .description   = u8"Vine B-rep inspection and editing",
         .app_icon      = u8":/app/brepstudio.svg",
-        .app_icon_dark = u8":/app/brepstudio-dark.svg",
     });
 
     config.splash.enabled    = true;

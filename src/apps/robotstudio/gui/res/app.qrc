@@ -3,6 +3,5 @@
          It lives in the GUI front end so it is available before any plugin loads. -->
     <qresource prefix="/app">
         <file alias="robotstudio.svg">robotstudio.svg</file>
-        <file alias="robotstudio-dark.svg">robotstudio-dark.svg</file>
     </qresource>
 </RCC>

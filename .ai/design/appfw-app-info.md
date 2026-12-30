@@ -77,13 +77,11 @@ One declaration, one owner, and several consumers that only read. The applicatio
   `tools/vnicon` matches that fill. On Windows the main window additionally receives a 256 px rasterization of the
   same mark as a native `WM_SETICON` icon (`detail::applyNativeWindowIcon`, refreshed on `screenChanged`), because Qt
   6.10 sizes its own HICON from `GetSystemMetrics(SM_CXICON)`, which can be smaller than the DPI-scaled taskbar and
-  Alt+Tab slot. In-app identity surfaces (the ribbon title mark at 16 px inside SARibbon's 1 px
-  padding per side, the about page's 48 px logo label, the startup frame's 64 px logo box) resolve the themed variant;
-  the title mark and the about page re-resolve on `theme_changed`. The ribbon title icon widget's layout and paint
-  honour the configured 16 px icon size instead of scaling the widget up to the title-bar height (the vendored SARibbon
-  previously used `QSize::scale` to fill the band, which made `setIconSize` ineffective). Each pixel surface asks for
-  the mark at its own device pixel ratio (the about label renders at its widget ratio, the startup frame renders its SVG
-  logo at the screen's), so the vector artwork stays sharp on a scaled display.
+  Alt+Tab slot. The main window's ribbon title mark is not set separately: SARibbon mirrors the window's inherited
+  `windowIcon()` into its title widget and sizes it from the title bar itself. The about page's 48 px logo label and the
+  startup frame's 64 px logo box resolve the themed variant, and the about page re-resolves on `theme_changed`. Each
+  pixel surface asks for the mark at its own device pixel ratio (the about label renders at its widget ratio, the
+  startup frame renders its SVG logo at the screen's), so the vector artwork stays sharp on a scaled display.
 - Why: the window icon, taskbar icon, splash logo, about logo, ribbon mark and executable icon are one identity fact;
   one resolver keeps their fallback behaviour from diverging, and a mistyped resource path becomes a log line rather
   than a silently missing mark.
@@ -151,7 +149,7 @@ One declaration, one owner, and several consumers that only read. The applicatio
 - C1: `AppInfo` is pure data, with no Qt type and no I/O.
 - C2: about content is coloured only through `palette(...)` roles, so it follows the light and dark themes.
 - C3: the application half of the window title reads `Application::appInfo()` only, never a plugin or the window itself; the document half is the current document's `Document::title()`. When neither is readable (or none is declared) every surface uses the framework's built-in mark (`:/appfw/app-mark.svg` / `:/appfw/app-mark-dark.svg`); the window icon always uses the primary framework mark.
-- C4: `logo` is the theme-neutral primary mark used for the window/exe icon and as the default light mark; `logo_dark` is used only by in-app identity surfaces under the dark theme (ribbon title mark, about page, startup frame), and an unreadable or empty dark variant falls back to `logo`.
+- C4: `logo` is the theme-neutral primary mark used for the window/exe icon and as the default light mark; `logo_dark` is used only by in-app identity surfaces under the dark theme (about page, startup frame), and an unreadable or empty dark variant falls back to `logo`.
 
 ### 5.2 Requirements (R#)
 

@@ -3,6 +3,5 @@
          It lives in the GUI front end so it is available before any plugin loads. -->
     <qresource prefix="/app">
         <file alias="meshstudio.svg">meshstudio.svg</file>
-        <file alias="meshstudio-dark.svg">meshstudio-dark.svg</file>
     </qresource>
 </RCC>
