@@ -101,6 +101,7 @@ struct RecordingNumbers {
     std::uint64_t barriers{ 0 };             ///< Barriers those calls carried (image and buffer barriers alike).
     std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
     std::uint64_t buffer_binds{ 0 };         ///< `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` calls the recorder issued.
+    std::uint64_t descriptor_binds{ 0 };     ///< `vkCmdBindDescriptorSets` calls the recorder issued.
     std::uint64_t material_packs{ 0 };       ///< `VineMaterialBlock`s packed, cumulative (one per material entry per frame).
     std::uint64_t content_set_reuses{ 0 };   ///< Content descriptor sets reused from the frame's material state.
     std::uint64_t program_resolutions{ 0 };  ///< Program lookups that reached `ContentPrograms::ensureProgram`.
@@ -111,7 +112,8 @@ struct RecordingNumbers {
     std::uint64_t indirect_draws{ 0 };       ///< Indirect draw commands (`vkCmdDraw*Indirect`) recorded.
     std::uint64_t batch_records{ 0 };        ///< Batch records issued through indirect runs.
     std::uint64_t fallback_draws{ 0 };       ///< Legacy draws recorded from batch packets for host programs.
-    std::uint64_t batch_buffer_bytes{ 0 };   ///< Bytes of the most recent frame's staged batch data.
+    std::uint64_t batch_buffer_bytes{ 0 };   ///< Bytes of the most recent frame's batch data.
+    bool          batch_buffer_direct{ false }; ///< The batch buffer is host-writable in place (no staging copy/barrier).
 };
 
 /**

@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include <vine/SmallVector.hpp>
 #include <vine/graphics/MaterialParameters.hpp>
 #include <vine/graphics/StateResolution.hpp>
 
@@ -26,8 +28,11 @@ namespace
  * @brief The interned vertex layouts of one selection; records carry an index so no per-record layout vector is built.
  */
 struct LayoutTable {
-    std::vector<DrawBatchLayout>                     layouts{};
-    std::unordered_map<std::size_t, std::vector<std::uint32_t>> buckets{};
+    static constexpr std::uint32_t kNoLayout = std::numeric_limits<std::uint32_t>::max();
+
+    std::vector<DrawBatchLayout>                   layouts{};
+    std::vector<std::uint32_t>                     next{};
+    std::unordered_map<std::size_t, std::uint32_t> buckets{};
 
     static std::size_t hashOf(const GeometryDescription* const description) noexcept
     {
@@ -81,16 +86,18 @@ struct LayoutTable {
 
     std::uint32_t intern(const GeometryDescription* const description)
     {
-        const std::size_t hash  = hashOf(description);
-        auto&             bucket = buckets[hash];
-        for (const std::uint32_t index : bucket) {
+        const std::size_t   hash    = hashOf(description);
+        const auto          head_it = buckets.find(hash);
+        const std::uint32_t head    = head_it != buckets.end() ? head_it->second : kNoLayout;
+        for (std::uint32_t index = head; index != kNoLayout; index = next[index]) {
             if (matches(layouts[index], description)) {
                 return index;
             }
         }
         const std::uint32_t index = static_cast<std::uint32_t>(layouts.size());
         layouts.push_back(make(description));
-        bucket.push_back(index);
+        next.push_back(head);
+        buckets[hash] = index;
         return index;
     }
 };
@@ -123,11 +130,170 @@ struct RecipeKeyHash {
     }
 };
 
+/**
+ * @brief Flat open-addressed recipe interner: one allocation-free lookup for small scenes, no node churn for large ones.
+ */
+class RecipeTable {
+  public:
+    struct Slot {
+        RecipeKey     key{};
+        std::uint32_t recipe{ 0U };
+        bool          occupied{ false };
+    };
+
+    bool find(const RecipeKey& key, std::uint32_t& recipe) const noexcept
+    {
+        if (count_ == 0U) {
+            return false;
+        }
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t       slot = RecipeKeyHash{}(key)&mask;
+        for (;;) {
+            const Slot& current = slots_[slot];
+            if (!current.occupied) {
+                return false;
+            }
+            if (current.key == key) {
+                recipe = current.recipe;
+                return true;
+            }
+            slot = (slot + 1U) & mask;
+        }
+    }
+
+    /// Inserts @p key with @p recipe; the caller must have established that @p key is absent through @ref find.
+    void insertNew(const RecipeKey& key, const std::uint32_t recipe)
+    {
+        if ((count_ + 1U) * 10U > slots_.size() * 7U) {
+            rehash(slots_.size() * 2U);
+        }
+        Slot* const target = locateEmpty(key);
+        target->key        = key;
+        target->recipe     = recipe;
+        target->occupied   = true;
+        ++count_;
+    }
+
+  private:
+    static constexpr std::size_t kInitialSlots = 8U;
+
+    Slot* locateEmpty(const RecipeKey& key) noexcept
+    {
+        const std::size_t mask = slots_.size() - 1U;
+        std::size_t       slot = RecipeKeyHash{}(key)&mask;
+        while (slots_[slot].occupied) {
+            slot = (slot + 1U) & mask;
+        }
+        return &slots_[slot];
+    }
+
+    void rehash(const std::size_t capacity)
+    {
+        vn::SmallVector<Slot, kInitialSlots> replacement(capacity);
+        const std::size_t                    mask = replacement.size() - 1U;
+        for (const Slot& current : slots_) {
+            if (!current.occupied) {
+                continue;
+            }
+            std::size_t slot = RecipeKeyHash{}(current.key) & mask;
+            while (replacement[slot].occupied) {
+                slot = (slot + 1U) & mask;
+            }
+            replacement[slot] = current;
+        }
+        slots_ = std::move(replacement);
+    }
+
+  private:
+    vn::SmallVector<Slot, kInitialSlots> slots_{ kInitialSlots };
+    std::size_t                          count_{ 0U };
+};
+
 struct StoredRecipe {
     RecipeKey key{};
     bool      order_independent{ false };
     /// The recipe's opaque order-independence relies on the pass' default TestAndWrite depth policy.
     bool      pass_dependent_order{ false };
+};
+
+/**
+ * @brief Groups one order-independent opaque run by recipe with flat, reused storage.
+ */
+class OpaqueGroups {
+  public:
+    template <typename EmitBatch>
+    void emit(const std::span<const std::uint32_t> order,
+              const std::size_t                    begin,
+              const std::size_t                    end,
+              const std::span<const std::uint32_t> recipe_of,
+              const std::span<const StoredRecipe>  recipes,
+              bool&                                requires_depth_test_and_write,
+              EmitBatch&&                          emit_batch)
+    {
+        const std::uint32_t first_recipe  = recipe_of[order[begin]];
+        bool                single_recipe = true;
+        for (std::size_t index = begin + 1U; index < end; ++index) {
+            if (recipe_of[order[index]] != first_recipe) {
+                single_recipe = false;
+                break;
+            }
+        }
+        if (single_recipe) {
+            emit_batch(first_recipe, std::span<const std::uint32_t>(order.data() + begin, end - begin));
+            return;
+        }
+        if (group_of_.size() < recipes.size()) {
+            group_of_.resize(recipes.size(), kNoGroup);
+        }
+        group_recipes_.clear();
+        group_counts_.clear();
+        grouped_.resize(end - begin);
+        for (std::size_t index = begin; index < end; ++index) {
+            const std::uint32_t recipe = recipe_of[order[index]];
+            if (group_of_[recipe] == kNoGroup) {
+                group_of_[recipe] = static_cast<std::uint32_t>(group_recipes_.size());
+                group_recipes_.push_back(recipe);
+                group_counts_.push_back(0U);
+            }
+            ++group_counts_[group_of_[recipe]];
+        }
+        group_starts_.resize(group_counts_.size());
+        group_cursor_.resize(group_counts_.size());
+        std::size_t offset = 0U;
+        for (std::size_t group = 0U; group < group_counts_.size(); ++group) {
+            group_starts_[group] = static_cast<std::uint32_t>(offset);
+            group_cursor_[group] = group_starts_[group];
+            offset += group_counts_[group];
+        }
+        for (std::size_t index = begin; index < end; ++index) {
+            const std::uint32_t raw_index    = order[index];
+            const std::uint32_t group        = group_of_[recipe_of[raw_index]];
+            grouped_[group_cursor_[group]++] = raw_index;
+        }
+        if (group_recipes_.size() > 1U) {
+            for (const std::uint32_t recipe : group_recipes_) {
+                if (recipes[recipe].pass_dependent_order) {
+                    requires_depth_test_and_write = true;
+                }
+            }
+        }
+        for (std::size_t group = 0U; group < group_recipes_.size(); ++group) {
+            emit_batch(group_recipes_[group], std::span<const std::uint32_t>(grouped_.data() + group_starts_[group], group_counts_[group]));
+        }
+        for (const std::uint32_t recipe : group_recipes_) {
+            group_of_[recipe] = kNoGroup;
+        }
+    }
+
+  private:
+    static constexpr std::uint32_t kNoGroup = std::numeric_limits<std::uint32_t>::max();
+
+    std::vector<std::uint32_t> group_of_{};
+    std::vector<std::uint32_t> group_recipes_{};
+    std::vector<std::uint32_t> group_counts_{};
+    std::vector<std::uint32_t> group_starts_{};
+    std::vector<std::uint32_t> group_cursor_{};
+    std::vector<std::uint32_t> grouped_{};
 };
 
 /**
@@ -167,15 +333,15 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
     const Frustum frustum = Frustum::fromViewProjection(view.viewProjection());
 
     LayoutTable                       layouts;
-    RecipeKeyHash                     recipe_hash;
-    std::unordered_map<RecipeKey, std::uint32_t, RecipeKeyHash> recipe_lookup;
-    std::vector<StoredRecipe>         recipes;
-    std::vector<DrawBatchRecord>      raw_records;
-    std::vector<SortKey>              keys;
-    std::vector<std::uint32_t>        recipe_of;
+    RecipeTable                          recipe_lookup;
+    vn::SmallVector<StoredRecipe, 8U>    recipes;
+    vn::SmallVector<DrawBatchRecord, 8U> raw_records;
+    vn::SmallVector<SortKey, 8U>         keys;
+    vn::SmallVector<std::uint32_t, 8U>   recipe_of;
     raw_records.reserve(snapshot.row_count);
     keys.reserve(snapshot.row_count);
     recipe_of.reserve(snapshot.row_count);
+    OpaqueGroups opaque_groups;
 
     bool unsupported = false;
     forEachSelectedDraw(static_cast<std::uint32_t>(snapshot.row_count),
@@ -212,10 +378,7 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
                             key.transparent    = transparent;
 
                             std::uint32_t recipe_index = 0U;
-                            if (const auto found = recipe_lookup.find(key); found != recipe_lookup.end()) {
-                                recipe_index = found->second;
-                            }
-                            else {
+                            if (!recipe_lookup.find(key, recipe_index)) {
                                 recipe_index = static_cast<std::uint32_t>(recipes.size());
                                 StoredRecipe stored;
                                 stored.key = key;
@@ -223,7 +386,7 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
                                   isOpaqueOrderIndependent(key.authored_state, PassRenderState{}, key.topology, key.transparent);
                                 stored.pass_dependent_order = stored.order_independent && !key.authored_state.depth.has_value();
                                 recipes.push_back(std::move(stored));
-                                (void)recipe_lookup.emplace(std::move(key), recipe_index);
+                                recipe_lookup.insertNew(key, recipe_index);
                             }
 
                             DrawBatchRecord record;
@@ -249,11 +412,6 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
     }
 
     const std::size_t count = raw_records.size();
-    std::vector<std::uint32_t> order(count);
-    std::iota(order.begin(), order.end(), 0U);
-    std::sort(order.begin(), order.end(),
-              [&keys](const std::uint32_t lhs, const std::uint32_t rhs) { return keys[lhs] < keys[rhs]; });
-
     payload->records.reserve(count);
     payload->batches.reserve(std::min(count, recipes.size()));
 
@@ -271,6 +429,16 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
         batch.records = std::span<const DrawBatchRecord>(payload->records.data() + begin, raw_indices.size());
         payload->batches.push_back(std::move(batch));
     };
+    if (count == 1U) {
+        // A single draw needs no sort and no indirect-run split: emit its one batch directly.
+        const std::uint32_t one = 0U;
+        emit_batch(recipe_of.front(), std::span<const std::uint32_t>(&one, 1U));
+        return payload;
+    }
+
+    vn::SmallVector<std::uint32_t, 8U> order(count);
+    std::iota(order.begin(), order.end(), 0U);
+    std::sort(order.begin(), order.end(), [&keys](const std::uint32_t lhs, const std::uint32_t rhs) { return keys[lhs] < keys[rhs]; });
 
     const auto same_segment = [&keys, &order](const std::size_t lhs, const std::size_t rhs) noexcept {
         const SortKey& left  = keys[order[lhs]];
@@ -321,30 +489,7 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
             while (end < segment_end && recipes[recipe_of[order[end]]].order_independent) {
                 ++end;
             }
-            std::unordered_map<std::uint32_t, std::uint32_t> group_of;
-            std::vector<std::uint32_t>                       group_recipes;
-            std::vector<std::vector<std::uint32_t>>          group_indices;
-            group_recipes.reserve(end - run);
-            for (std::size_t index = run; index < end; ++index) {
-                const std::uint32_t raw_index = order[index];
-                const std::uint32_t recipe    = recipe_of[raw_index];
-                const auto [found, inserted]  = group_of.emplace(recipe, static_cast<std::uint32_t>(group_recipes.size()));
-                if (inserted) {
-                    group_recipes.push_back(recipe);
-                    group_indices.emplace_back();
-                }
-                group_indices[found->second].push_back(raw_index);
-            }
-            if (group_recipes.size() > 1U) {
-                for (const std::uint32_t recipe : group_recipes) {
-                    if (recipes[recipe].pass_dependent_order) {
-                        payload->requires_depth_test_and_write = true;
-                    }
-                }
-            }
-            for (std::size_t group = 0U; group < group_recipes.size(); ++group) {
-                emit_batch(group_recipes[group], group_indices[group]);
-            }
+            opaque_groups.emit(order, run, end, recipe_of, recipes, payload->requires_depth_test_and_write, emit_batch);
             run = end;
         }
         position = segment_end;

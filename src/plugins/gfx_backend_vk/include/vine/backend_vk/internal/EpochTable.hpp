@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include <vine/graphics/ContentId.hpp>
+
 VN_BACKEND_VK_NS_BEGIN
 
 namespace detail {
@@ -31,6 +33,49 @@ inline std::size_t mixHash(std::uint64_t value) noexcept
     value ^= value >> 31U;
     return static_cast<std::size_t>(value);
 }
+
+/**
+ * @brief Mixes a content identity into one word before a table's final hash pass.
+ *
+ * @param ref The identity to mix.
+ * @return The mixed bits (before the table's final `mixHash`).
+ */
+inline std::uint64_t mixContentRef(const vn::graphics::ContentRef& ref) noexcept
+{
+    return ref.id.bits() ^ (ref.revision * 0x9E3779B97F4A7C15ULL);
+}
+
+/**
+ * @brief Hashes any pointer key for an `EpochTable` slot.
+ */
+struct PointerHash {
+    /**
+     * @brief Returns the mixed address bits.
+     *
+     * @param pointer The address to hash.
+     * @return The slot hash.
+     */
+    std::size_t operator()(const void* const pointer) const noexcept
+    {
+        return mixHash(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer)));
+    }
+};
+
+/**
+ * @brief Hashes a content identity for an `EpochTable` slot.
+ */
+struct ContentRefHash {
+    /**
+     * @brief Returns the mixed identity bits.
+     *
+     * @param ref The identity to hash.
+     * @return The slot hash.
+     */
+    std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
+    {
+        return mixHash(mixContentRef(ref));
+    }
+};
 
 /**
  * @brief A reusable frame-scoped open-addressing index whose rows are retired by epoch.

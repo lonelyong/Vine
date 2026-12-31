@@ -103,6 +103,42 @@ sptr<Geometry> smallTriangle()
     return geometry;
 }
 
+sptr<Geometry> ownTriangle()
+{
+    // Distinct buffers per geometry, like an imported multi-part model: the records share a recipe but no streams,
+    // so every record is its own indirect run and only the descriptor state can be reused across them.
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+      -0.25F,
+      -0.25F,
+      0.5F,
+      0.25F,
+      -0.25F,
+      0.5F,
+      0.0F,
+      0.25F,
+      0.5F,
+    }));
+    geometry->setNormals(vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+      0.0F,
+      0.0F,
+      1.0F,
+      0.0F,
+      0.0F,
+      1.0F,
+      0.0F,
+      0.0F,
+      1.0F,
+    }));
+    geometry->clearPrimitives();
+    Primitive primitive;
+    primitive.topology = Topology::Triangles;
+    primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
+    geometry->addPrimitive(primitive);
+    geometry->bumpRevision();
+    return geometry;
+}
+
 View identityView()
 {
     View view;
@@ -324,16 +360,20 @@ void main() { out_color = vec4(0.0, 1.0, 0.0, 1.0); }
     Scene scene;
     auto  root = vn::make_shared<Group>();
     scene.setRoot(root);
-    auto node     = vn::make_shared<MatrixTransform>();
-    auto geometry = smallTriangle();
-    geometry->setProgram(program);
-    node->addChild(geometry);
-    root->addChild(node);
+    for (const double x : { -0.5, 0.5 }) {
+        auto node     = vn::make_shared<MatrixTransform>();
+        auto geometry = smallTriangle();
+        geometry->setProgram(program);
+        node->setMatrix(vn::math::translate(x, 0.0, 0.0));
+        node->addChild(geometry);
+        root->addChild(node);
+    }
     ASSERT_TRUE(scene.publish().posted());
 
     const View view = identityView();
     const std::shared_ptr<const DrawBatchList> batches = scene.collectDrawBatches(view);
     ASSERT_NE(batches, nullptr);
+    ASSERT_EQ(batches->records().size(), 2U) << "two records exercise the recipe-wide reflection fallback";
     const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
     DrawPacket draw;
     draw.kind    = DrawKind::Scene;
@@ -343,12 +383,12 @@ void main() { out_color = vec4(0.0, 1.0, 0.0, 1.0); }
 
     const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
-    EXPECT_EQ(pixelAt(read.values, 32, 32), (std::array<int, 4>{ 0, 255, 0, 255 }))
+    EXPECT_EQ(pixelAt(read.values, 16, 32), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "a host program without the batch declarations records through the legacy fallback";
     const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
     EXPECT_EQ(after.indirect_draws - before.indirect_draws, 0U) << "the host program recipe recorded no indirect draw";
     EXPECT_EQ(after.batch_runs - before.batch_runs, 0U);
-    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 1U) << "the legacy fallback draw was counted";
+    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 2U) << "each record of the recipe used the legacy fallback";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     backend->shutdown();
@@ -398,20 +438,22 @@ void main() { out_color = vec4(0.0, 1.0, 0.0, 1.0); }
     scene.setRoot(root);
     const sptr<ShaderProgram> batch_program = unlitProgram();
     const sptr<Material>      red           = solidMaterial(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F));
-    {
+    for (const double x : { -0.5, 0.5 }) {
         auto node     = vn::make_shared<MatrixTransform>();
         auto geometry = smallTriangle();
         geometry->setProgram(batch_program);
         geometry->setMaterial(red);
         node->setDrawOrder(0);
+        node->setMatrix(vn::math::translate(x, 0.0, 0.0));
         node->addChild(geometry);
         root->addChild(node);
     }
-    {
+    for (const double x : { -0.5, 0.5 }) {
         auto node     = vn::make_shared<MatrixTransform>();
         auto geometry = smallTriangle();
         geometry->setProgram(host_program);
         node->setDrawOrder(1);
+        node->setMatrix(vn::math::translate(x, 0.0, 0.0));
         node->addChild(geometry);
         root->addChild(node);
     }
@@ -432,10 +474,10 @@ void main() { out_color = vec4(0.0, 1.0, 0.0, 1.0); }
 
     const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
     EXPECT_EQ(after.batch_runs - before.batch_runs, 1U);
-    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 1U);
+    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 2U);
     const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
-    EXPECT_EQ(pixelAt(read.values, 32, 32), (std::array<int, 4>{ 0, 255, 0, 255 }))
+    EXPECT_EQ(pixelAt(read.values, 16, 32), (std::array<int, 4>{ 0, 255, 0, 255 }))
         << "the later host-program recipe must paint after the earlier indirect batch";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
@@ -513,6 +555,87 @@ TEST(VkBatchDrawTest, BatchStagingBufferIsReusedAcrossFrames)
     draw.batches = more_batches;
     (void)backend->executeFrame(targetFrame(target.get(), view, std::move(draw)));
     EXPECT_GT(device->recordingNumbers().batch_buffer_bytes, first_bytes);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkBatchDrawTest, BatchBufferIsWrittenInPlaceWhenDeviceMemoryIsHostWritable)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", vn::graphics::DeviceDesc{ vn::graphics::DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (!backend->capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws)) {
+        GTEST_SKIP() << "this device does not offer the batch indirect features";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target = vn::make_shared<RenderTarget>();
+    target->setName(vn::String(u8"vk_batch_direct_target"));
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->attachDepth(RenderTarget::DepthFormat::D24);
+    target->setSize(kTargetSize, kTargetSize);
+
+    Scene scene;
+    auto  root = vn::make_shared<Group>();
+    scene.setRoot(root);
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Material>      material = solidMaterial(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    for (const double x : { -0.5, 0.5 }) {
+        auto node     = vn::make_shared<MatrixTransform>();
+        auto geometry = smallTriangle();
+        geometry->setProgram(program);
+        geometry->setMaterial(material);
+        node->setMatrix(vn::math::translate(x, 0.0, 0.0));
+        node->addChild(geometry);
+        root->addChild(node);
+    }
+    ASSERT_TRUE(scene.publish().posted());
+    const View                                 view    = identityView();
+    const std::shared_ptr<const DrawBatchList> batches = scene.collectDrawBatches(view);
+    ASSERT_NE(batches, nullptr);
+
+    const auto run_batches = [&]() {
+        DrawPacket draw;
+        draw.kind    = DrawKind::Scene;
+        draw.view    = view;
+        draw.batches = batches;
+        (void)backend->executeFrame(targetFrame(target.get(), view, std::move(draw)));
+    };
+    const auto run_legacy = [&]() {
+        DrawPacket draw;
+        draw.kind     = DrawKind::Scene;
+        draw.view     = view;
+        draw.commands = scene.collectDrawItems(view);
+        (void)backend->executeFrame(targetFrame(target.get(), view, std::move(draw)));
+    };
+
+    // Warm both paths so their pipelines, streams and target layouts are resident before the measured frames.
+    run_batches();
+    run_legacy();
+
+    const vn::backend_vk::RecordingNumbers before_legacy = device->recordingNumbers();
+    run_legacy();
+    const vn::backend_vk::RecordingNumbers after_legacy = device->recordingNumbers();
+
+    const vn::backend_vk::RecordingNumbers before_batch = device->recordingNumbers();
+    run_batches();
+    const vn::backend_vk::RecordingNumbers after_batch = device->recordingNumbers();
+
+    const std::uint64_t legacy_barriers = after_legacy.barriers - before_legacy.barriers;
+    const std::uint64_t batch_barriers  = after_batch.barriers - before_batch.barriers;
+    const std::uint64_t staging_cost    = after_batch.batch_buffer_direct ? 0U : 1U;
+    EXPECT_EQ(batch_barriers, legacy_barriers + staging_cost)
+        << (after_batch.batch_buffer_direct ? "a host-writable device buffer is written in place, with no transfer barrier"
+                                            : "a staged device buffer pays one transfer-to-read barrier");
+
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_GT(pixelAt(read.values, 16, 32)[0], 128);
+    EXPECT_GT(pixelAt(read.values, 48, 32)[0], 128);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     backend->shutdown();
@@ -685,15 +808,19 @@ void main() { out_color = vec4(0.0, 1.0, 0.0, 1.0); }
     Scene scene;
     auto  root = vn::make_shared<Group>();
     scene.setRoot(root);
-    auto node     = vn::make_shared<MatrixTransform>();
-    auto geometry = smallTriangle();
-    geometry->setProgram(program);
-    node->addChild(geometry);
-    root->addChild(node);
+    for (const double x : { -0.5, 0.5 }) {
+        auto node     = vn::make_shared<MatrixTransform>();
+        auto geometry = smallTriangle();
+        geometry->setProgram(program);
+        node->setMatrix(vn::math::translate(x, 0.0, 0.0));
+        node->addChild(geometry);
+        root->addChild(node);
+    }
     ASSERT_TRUE(scene.publish().posted());
     const View view = identityView();
     const std::shared_ptr<const DrawBatchList> batches = scene.collectDrawBatches(view);
     ASSERT_NE(batches, nullptr);
+    ASSERT_EQ(batches->records().size(), 2U) << "two records attempt the batch compile before retrying legacy";
 
     const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
     DrawPacket draw;
@@ -704,14 +831,125 @@ void main() { out_color = vec4(0.0, 1.0, 0.0, 1.0); }
 
     const ColorReadback read = backend->readColorImage(target, 0);
     ASSERT_TRUE(read.ok());
-    EXPECT_EQ(pixelAt(read.values, 32, 32), (std::array<int, 4>{ 0, 255, 0, 255 }))
-        << "the legacy source compiled and recorded through the fallback path";
+    EXPECT_EQ(pixelAt(read.values, 16, 32), (std::array<int, 4>{ 0, 255, 0, 255 })) << "the legacy source compiled and recorded through the fallback path";
     const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
     EXPECT_EQ(after.batch_runs - before.batch_runs, 0U);
     EXPECT_EQ(after.indirect_draws - before.indirect_draws, 0U);
-    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 1U);
+    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 2U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::CompileFailed), 0U)
         << "the legacy compile succeeded, so the recipe was not refused";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkBatchDrawTest, SingleRecordBatchUsesLegacyRecording)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", vn::graphics::DeviceDesc{ vn::graphics::DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (!backend->capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws)) {
+        GTEST_SKIP() << "this device does not offer the batch indirect features";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target = vn::make_shared<RenderTarget>();
+    target->setName(vn::String(u8"vk_batch_single_target"));
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->attachDepth(RenderTarget::DepthFormat::D24);
+    target->setSize(kTargetSize, kTargetSize);
+
+    Scene scene;
+    auto  root = vn::make_shared<Group>();
+    scene.setRoot(root);
+    auto node     = vn::make_shared<MatrixTransform>();
+    auto geometry = smallTriangle();
+    geometry->setProgram(unlitProgram());
+    geometry->setMaterial(solidMaterial(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F)));
+    node->addChild(geometry);
+    root->addChild(node);
+    ASSERT_TRUE(scene.publish().posted());
+    const View                                 view    = identityView();
+    const std::shared_ptr<const DrawBatchList> batches = scene.collectDrawBatches(view);
+    ASSERT_NE(batches, nullptr);
+    ASSERT_EQ(batches->records().size(), 1U);
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    DrawPacket                             draw;
+    draw.kind    = DrawKind::Scene;
+    draw.view    = view;
+    draw.batches = batches;
+    (void)backend->executeFrame(targetFrame(target.get(), view, std::move(draw)));
+
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    const std::array<int, 4> centre = pixelAt(read.values, 32, 32);
+    EXPECT_GT(centre[0], 128) << "the single record still draws through the legacy path";
+
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.batch_runs - before.batch_runs, 0U) << "one record gains nothing from an indirect run";
+    EXPECT_EQ(after.indirect_draws - before.indirect_draws, 0U);
+    EXPECT_EQ(after.fallback_draws - before.fallback_draws, 1U) << "the direct legacy draw is recorded instead";
+    EXPECT_EQ(after.batch_buffer_bytes, 0U) << "the frame stages no batch records";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
+TEST(VkBatchDrawTest, DistinctStreamRunsReuseTheBoundDescriptorState)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", vn::graphics::DeviceDesc{ vn::graphics::DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (!backend->capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws)) {
+        GTEST_SKIP() << "this device does not offer the batch indirect features";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target = vn::make_shared<RenderTarget>();
+    target->setName(vn::String(u8"vk_batch_distinct_streams_target"));
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->attachDepth(RenderTarget::DepthFormat::D24);
+    target->setSize(kTargetSize, kTargetSize);
+
+    Scene scene;
+    auto  root = vn::make_shared<Group>();
+    scene.setRoot(root);
+    const sptr<ShaderProgram> program  = unlitProgram();
+    const sptr<Material>      material = solidMaterial(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    for (int index = 0; index < 4; ++index) {
+        auto node     = vn::make_shared<MatrixTransform>();
+        auto geometry = ownTriangle();
+        geometry->setProgram(program);
+        geometry->setMaterial(material);
+        node->setMatrix(vn::math::translate((static_cast<double>(index) - 1.5) * 0.2, 0.0, 0.0));
+        node->addChild(geometry);
+        root->addChild(node);
+    }
+    ASSERT_TRUE(scene.publish().posted());
+    const View                                 view    = identityView();
+    const std::shared_ptr<const DrawBatchList> batches = scene.collectDrawBatches(view);
+    ASSERT_NE(batches, nullptr);
+    ASSERT_EQ(batches->records().size(), 4U);
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    DrawPacket                             draw;
+    draw.kind    = DrawKind::Scene;
+    draw.view    = view;
+    draw.batches = batches;
+    (void)backend->executeFrame(targetFrame(target.get(), view, std::move(draw)));
+
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.batch_runs - before.batch_runs, 4U) << "four own-buffer geometries are four runs";
+    EXPECT_EQ(after.batch_records - before.batch_records, 4U);
+    EXPECT_EQ(after.descriptor_binds - before.descriptor_binds, 1U) << "the material, packet and chunk descriptor state is bound once for all four runs";
+    EXPECT_EQ(after.content_set_reuses - before.content_set_reuses, 3U) << "the first run builds the material entry's content set; the other three reuse it";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     backend->shutdown();
 }

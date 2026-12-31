@@ -128,6 +128,18 @@ class VN_BACKEND_VK_API FrameAdmissions final {
     ContentGeometry::GeometryEntry* entryOf(const vn::graphics::ContentRef& ref) const noexcept;
 
     /**
+     * @brief Answers whether this frame has already resolved @p ref, as a use or a refusal.
+     *
+     * @details
+     * - ONE PROBE FOR THE CALLER THAT ONLY WANTS TO SKIP A RESOLVED IDENTITY (the batch admission pass): asking
+     *   `entryOf` and `failureOf` in turn would walk the memo twice for every already-known key.
+     *
+     * @param ref The identity to look up.
+     * @return true when the memo already holds an answer (entry or refusal) for @p ref.
+     */
+    bool hasResolved(const vn::graphics::ContentRef& ref) const noexcept;
+
+    /**
      * @brief Gets the refusal sentence this frame remembered for @p ref, or null when @p ref was not refused.
      *
      * @details

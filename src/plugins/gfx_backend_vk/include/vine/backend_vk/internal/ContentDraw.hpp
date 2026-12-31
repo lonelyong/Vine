@@ -2,6 +2,7 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -312,6 +313,18 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @return The cumulative count (0 before the first draw).
      */
     std::uint64_t bufferBinds() const noexcept;
+
+    /**
+     * @brief Gets how many `vkCmdBindDescriptorSets` commands this recorder issued.
+     *
+     * @details
+     * - THE SHADOWED-BINDING WITNESS for descriptor sets: batch runs that share a recipe/packet/chunk bind the same
+     *   sets and dynamic offsets, so the command buffer holds them across runs and only a real change issues a call.
+     *
+     * @return The cumulative count (0 before the first descriptor bind).
+     */
+    std::uint64_t descriptorBinds() const noexcept;
+
     /**
      * @brief Records one CONTENT draw description's commands into @p commands.
      *
@@ -591,6 +604,99 @@ class VN_BACKEND_VK_API ContentDraw final {
                               bool&                                  pushed_view);
 
     /**
+     * @brief Binds descriptor sets from set 0, skipping the call when the command buffer already has the same bindings.
+     *
+     * @details
+     * - A BATCH RUN OF THE SAME PACKET/MATERIAL/CHUNK differs only in vertex/index buffers (and often not even
+     *   those): the descriptor sets and their dynamic offsets are the same command-buffer state, so re-issuing them
+     *   per run is pure driver overhead. The recorder shadows the last binding and compares layout, set handles and
+     *   offsets; a different layout (legacy vs batch vs full-screen) fails that comparison and rebinds.
+     * - A pipeline bind does not clear the shadow: Vulkan keeps descriptor-set bindings across pipeline binds, and
+     *   the layout handle is part of the compared key.
+     * - The call contract is the recorder's three shapes: first set 0, at most 2 sets and at most 4 dynamic offsets.
+     *
+     * @param table    The device entry points.
+     * @param commands The command buffer.
+     * @param layout   The pipeline layout the sets belong to.
+     * @param sets     The descriptor sets to bind, starting at set 0.
+     * @param offsets  The dynamic offsets in binding order.
+     */
+    void bindDescriptorSets(const VolkDeviceTable&           table,
+                            VkCommandBuffer                  commands,
+                            VkPipelineLayout                 layout,
+                            std::span<const VkDescriptorSet> sets,
+                            std::span<const std::uint32_t>   offsets) noexcept;
+
+    /**
+     * @brief Resolves the frame's material slice for @p material_entry when the entry has not reserved one yet.
+     *
+     * @details
+     * - ONE MATERIAL SLICE PER RESOLVED MATERIAL ENTRY, SHARED BY EVERY DRAW OF THIS FRAME: the block is packed and
+     *   written once, and every later draw of the entry binds the same offset.
+     * - The BaseColor cube-stand-in check lives here because a cube-sampled slot without its stand-in cannot bind
+     *   the material at all.
+     *
+     * @param head           The frame head (its cube stand-in is checked).
+     * @param material_plan  The resolved material entry.
+     * @param material_entry Its index into @ref material_states_.
+     * @param cube_texcoord  Whether the drawing recipe samples a cube BaseColor slot.
+     * @param out            Receives the refusal when the material cannot be bound.
+     * @param slice          Receives the material slice offset on success.
+     * @return true when @p slice is usable.
+     */
+    [[nodiscard]] bool ensureMaterialSlice(const FrameHead&           head,
+                                           const FrameHead::Material& material_plan,
+                                           std::uint32_t              material_entry,
+                                           bool                       cube_texcoord,
+                                           ContentRefusal&            out,
+                                           VkDeviceSize&              slice);
+
+    /**
+     * @brief Resolves the content descriptor set for @p material_entry, reusing the per-frame material state.
+     *
+     * @details
+     * - The set depends only on the material entry's resolved slots and the pass' shadow pair, so the first draw of
+     *   the entry builds the five-slot key and every later draw of that entry and shadow pair reuses the handle.
+     *
+     * @param material_plan  The resolved material entry.
+     * @param material_entry Its index into @ref material_states_.
+     * @param setup          The per-call facts (sampled layout and shadow pair).
+     * @param out            Receives the refusal when the descriptor cache cannot serve a set.
+     * @param content_set    Receives the descriptor set on success.
+     * @return true when @p content_set is non-null.
+     */
+    [[nodiscard]] bool ensureContentSet(const FrameHead::Material& material_plan,
+                                        std::uint32_t              material_entry,
+                                        const CallSetup&           setup,
+                                        ContentRefusal&            out,
+                                        VkDescriptorSet&           content_set);
+
+    /**
+     * @brief Binds the vertex streams of @p geometry_plan (and optional instance stream), skipping a repeat bind.
+     *
+     * @param table           The device entry points.
+     * @param commands        The command buffer.
+     * @param geometry_plan   The shared geometry plan whose vertex streams to bind.
+     * @param instance_buffer The instance stream buffer appended as the last binding, or null.
+     * @param instance_offset The instance stream's byte offset.
+     */
+    void bindVertexStreams(const VolkDeviceTable&         table,
+                           VkCommandBuffer                commands,
+                           const FrameHead::GeometryPlan& geometry_plan,
+                           VkBuffer                       instance_buffer = VK_NULL_HANDLE,
+                           VkDeviceSize                   instance_offset = 0) noexcept;
+
+    /**
+     * @brief Binds @p buffer as the index stream when it differs from the bound one.
+     *
+     * @param table    The device entry points.
+     * @param commands The command buffer.
+     * @param buffer   The index buffer to bind.
+     * @param offset   The index buffer's byte offset.
+     */
+    void bindIndexStream(const VolkDeviceTable& table, VkCommandBuffer commands, VkBuffer buffer, VkDeviceSize offset) noexcept;
+
+    /**
      * @brief Writes @p material into @p slice (a material slice starts at the block's offset 0).
      *
      * @param slice    The material slice's byte offset (see FrameScratch::reserveMaterialSlice).
@@ -621,7 +727,18 @@ class VN_BACKEND_VK_API ContentDraw final {
     ContentCaches& caches_;
     FrameScratch&  scratch_;
     /// What the last commands left bound (see RecordedState); reset by @ref beginFrame, and only there.
-    RecordedState  recorded_{};
+    RecordedState recorded_{};
+
+    /// The last descriptor bind this command buffer holds (see @ref bindDescriptorSets); reset by @ref beginFrame.
+    struct BoundDescriptors {
+        VkPipelineLayout               layout{ VK_NULL_HANDLE };
+        std::array<VkDescriptorSet, 2> sets{};
+        std::array<std::uint32_t, 4>   offsets{};
+        std::uint32_t                  set_count{ 0U };
+        std::uint32_t                  offset_count{ 0U };
+    };
+
+    BoundDescriptors bound_descriptors_{};
     /// The vertex bind lists of the command being recorded: cleared and refilled per call, so their storage is
     /// allocated once instead of twice per command (see the class note on the recording cost).
     std::vector<VkBuffer>     bind_buffers_{};
@@ -656,6 +773,8 @@ class VN_BACKEND_VK_API ContentDraw final {
     std::uint64_t  state_commands_{ 0U };
     /// How many buffer-binding commands this recorder issued (see @ref bufferBinds).
     std::uint64_t  buffer_binds_{ 0U };
+    /// How many descriptor-set bind commands this recorder issued (see @ref descriptorBinds).
+    std::uint64_t descriptor_binds_{ 0U };
     /// How many material blocks this recorder PACKED over its lifetime (one per material entry per frame).
     std::uint64_t  material_packs_{ 0U };
     /// How many content descriptor sets this recorder reused from @ref material_states_ (see @ref contentSetReuses).

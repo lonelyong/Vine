@@ -30,8 +30,9 @@ enum class MemoryPurpose : std::uint8_t
 {
     DeviceLocal, ///< Read and written by the GPU: render-target attachments, texture images, uniform buffers.
     HostVisible, ///< Also written (or read) by the host: staging buffers, the uniform ring, a readback's bytes.
-    Stream,      ///< Vertex and index bytes the GPU reads every draw: in the device's LARGEST device-local heap, and
-                 ///< host-writable when that heap offers a HOST_VISIBLE | HOST_COHERENT type (integrated / unified).
+    Stream,      ///< Per-frame bytes the GPU reads (vertex/index streams, batch records and indirect commands): in the
+                 ///< device's LARGEST device-local heap, and host-writable when that heap offers a
+                 ///< HOST_VISIBLE | HOST_COHERENT type (integrated / unified).
 };
 
 /**

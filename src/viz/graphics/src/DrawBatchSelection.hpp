@@ -4,6 +4,8 @@
 #include <memory>
 #include <vector>
 
+#include <vine/SmallVector.hpp>
+
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/DrawBatch.hpp>
 #include <vine/graphics/View.hpp>
@@ -25,11 +27,13 @@ namespace detail
  *   @ref batches point into @ref records, so the payload is built once and never moved after publication.
  */
 struct DrawBatchPayload {
-    std::vector<DrawBatchRecord> records{};
-    std::vector<DrawBatch>       batches{};
-    bool                         viewport_used{ false };
-    bool                         requires_depth_test_and_write{ false };
-    std::uint64_t                selection_revision{ 0 };
+    /// Small scenes keep records and batches inline (no per-selection heap allocation); large selections spill to
+    /// the heap once. The payload is always owned through a shared_ptr and is never moved after it is published.
+    vn::SmallVector<DrawBatchRecord, 8U> records{};
+    vn::SmallVector<DrawBatch, 4U>       batches{};
+    bool                                 viewport_used{ false };
+    bool                                 requires_depth_test_and_write{ false };
+    std::uint64_t                        selection_revision{ 0 };
 };
 
 /**

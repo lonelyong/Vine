@@ -7,12 +7,14 @@
 #include <limits>
 #include <memory>
 #include <span>
+#include <vector>
 
 #include <volk.h>
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentBatch.hpp>
+#include <vine/backend_vk/internal/ContentGeometry.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPrograms.hpp>
@@ -30,7 +32,6 @@
 VN_BACKEND_VK_NS_BEGIN
 
 class ContentCaches;
-class ContentGeometry;
 class FrameAdmissions;
 
 /**
@@ -430,6 +431,41 @@ class VN_BACKEND_VK_API ContentPlanner final {
                               const vn::String&                     why);
 
     /**
+     * @brief Gets the shared geometry plan for @p streams, reusing an entry's plan across passes and records of this head.
+     *
+     * @details
+     * - The stream bindings of a live `GeometryEntry` are immutable while the entry lives, so a per-head memo keyed by
+     *   the entry's address skips rebuilding and hashing the binding vector for every pass and every later record of
+     *   the same geometry. The cache retires with the head (see @ref openHead).
+     *
+     * @param head    The frame head that owns the geometry plan table.
+     * @param streams The resolved geometry entry whose stream bindings the plan describes.
+     * @return The plan index inside @p head.
+     */
+    std::uint32_t geometryPlanForEntry(FrameHead& head, ContentGeometry::GeometryEntry& streams);
+
+    /**
+     * @brief Admits the distinct geometry descriptions a batch packet's batch-ABI recipes read.
+     *
+     * @details
+     * - ONE RESIDENCY ADMISSION PER PACKET: deduplicates the geometry identities of the multi-record, selected
+     *   recipes and admits the missing ones in one `ResidencyClaims::admitMany` table lock. Single-record recipes
+     *   stay out of this book because they record through the legacy launcher below; the scratch table keeps its
+     *   storage and retires by epoch.
+     *
+     * @param batches     The packet's batch list (owns the descriptions the raw pointers borrow).
+     * @param batch_span  Its batch recipes.
+     * @param record_span Its records.
+     * @param pass        The pass being planned (its selection filters transparent batches).
+     * @param context     The frame head's resolution inputs (admissions and upload record are used).
+     */
+    void admitBatchGeometries(const vn::graphics::DrawBatchList&             batches,
+                              std::span<const vn::graphics::DrawBatch>       batch_span,
+                              std::span<const vn::graphics::DrawBatchRecord> record_span,
+                              const vn::graphics::PassDraw&                  pass,
+                              const ResolveContext&                          context);
+
+    /**
      * @brief Gets the content pipeline for one recipe, memoized once per head.
      *
      * @param program       The compiled program.
@@ -458,19 +494,64 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                               ContentPrograms::PipelineFailure&                         failure);
 
     /**
-     * @brief Resolves the content pipeline for an explicit vertex layout and ABI mode.
+     * @brief Resolves the content pipeline for a batch recipe's compact vertex layout.
+     *
+     * @details
+     * - Same key shape as @ref resolveContentPipeline, but the layout arrives in the recipe's compact form and is
+     *   filled straight into `pipeline_key_scratch_`, so no per-recipe layout vector is allocated or copied.
+     *
+     * @param program       The compiled program.
+     * @param identity      The program's identity.
+     * @param layout        The recipe's compact vertex-input layout.
+     * @param variant       The variant the program was compiled under (must match the batch ABI).
+     * @param compatibility The target's pipeline compatibility.
+     * @param topology      The draw's effective topology.
+     * @param context       The frame head's resolution inputs (admissions and lock proof are used).
+     * @param pipeline      Receives the resolved `VkPipeline` on success.
+     * @param why           Receives the failure reason when the pipeline cannot be built.
+     * @param failure       Receives which pipeline failure it was.
+     * @return true when @p pipeline is a usable handle.
      */
-    bool resolveContentPipelineLayout(const ContentPrograms::ProgramEntry&   program,
-                                      const vn::graphics::ContentRef&       identity,
-                                      const VertexLayoutKey&                layout,
-                                      const vn::graphics::ProgramVariant&   variant,
-                                      bool                                  batch_draw,
-                                      const RenderPassCompatibility&        compatibility,
-                                      vn::graphics::Topology                topology,
-                                      const ResolveContext&                 context,
-                                      VkPipeline&                           pipeline,
-                                      vn::String&                           why,
-                                      ContentPrograms::PipelineFailure&     failure);
+    bool resolveBatchPipeline(const ContentPrograms::ProgramEntry& program,
+                              const vn::graphics::ContentRef&      identity,
+                              const vn::graphics::DrawBatchLayout& layout,
+                              const vn::graphics::ProgramVariant&  variant,
+                              const RenderPassCompatibility&       compatibility,
+                              vn::graphics::Topology               topology,
+                              const ResolveContext&                context,
+                              VkPipeline&                          pipeline,
+                              vn::String&                          why,
+                              ContentPrograms::PipelineFailure&    failure);
+
+    /**
+     * @brief Resolves @p pipeline from the key in `pipeline_key_scratch_` whose vertex layout the caller filled.
+     *
+     * @details
+     * - Fills the recipe fields, filters the layout to what @p program reads, answers the per-head memo and, on a
+     *   miss, asks `ContentPrograms::ensureContentPipeline` and stores the handle or its failure.
+     *
+     * @param program       The compiled program (its vertex inputs filter the layout).
+     * @param identity      The program's identity.
+     * @param variant       The variant the program was compiled under.
+     * @param compatibility The target's pipeline compatibility.
+     * @param topology      The draw's effective topology.
+     * @param batch_draw    Whether the pipeline uses the batch draw-record ABI.
+     * @param context       The frame head's resolution inputs (admissions and lock proof are used).
+     * @param pipeline      Receives the resolved `VkPipeline` on success.
+     * @param why           Receives the failure reason when the pipeline cannot be built.
+     * @param failure       Receives which pipeline failure it was.
+     * @return true when @p pipeline is a usable handle.
+     */
+    bool resolvePipelineKey(const ContentPrograms::ProgramEntry& program,
+                            const vn::graphics::ContentRef&      identity,
+                            const vn::graphics::ProgramVariant&  variant,
+                            const RenderPassCompatibility&       compatibility,
+                            vn::graphics::Topology               topology,
+                            bool                                 batch_draw,
+                            const ResolveContext&                context,
+                            VkPipeline&                          pipeline,
+                            vn::String&                          why,
+                            ContentPrograms::PipelineFailure&    failure);
 
     /**
      * @brief Resolves the material entry for an explicit program variant.
@@ -515,6 +596,17 @@ class VN_BACKEND_VK_API ContentPlanner final {
     PipelineLookupKey pipeline_key_scratch_{};
     /// Reusable binding key vector for FrameHead::geometryPlanFor.
     std::vector<FrameHead::GeometryBinding> geometry_bindings_scratch_{};
+    /// Per-head geometry plan memo: one entry's stream bindings resolve once per head, across passes and records.
+    detail::EpochTable<const ContentGeometry::GeometryEntry*, std::uint32_t, detail::PointerHash> geometry_plan_memo_{};
+
+    /// Reusable per-packet batch-admission scratch.
+    struct BatchAdmissionScratch {
+        std::vector<const vn::graphics::GeometryDescription*>                              record_geometries{}; ///< Borrowed from the packet's list.
+        std::vector<vn::sptr<const vn::graphics::GeometryDescription>>                     unique{};            ///< Unique descriptions to admit.
+        detail::EpochTable<vn::graphics::ContentRef, std::uint8_t, detail::ContentRefHash> seen{};              ///< Deduplicates unique.
+    };
+
+    BatchAdmissionScratch batch_admission_{};
     /// The head generation the memo tables describe (lagging until the first resolution of a new head).
     std::uint64_t memo_frame_serial_{ std::numeric_limits<std::uint64_t>::max() };
     /// Frame-wide sequential slot of the next batch record planned in this head (drives chunk splitting).

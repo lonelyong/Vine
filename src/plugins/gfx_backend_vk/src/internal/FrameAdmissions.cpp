@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -13,39 +14,19 @@ VN_BACKEND_VK_NS_BEGIN
 namespace
 {
 
-/// @brief Hashes a content identity for the frame memo.
-struct RefHash {
-    /// @brief Returns the mixed identity bits.
-    /// @param ref The identity to hash.
-    /// @return The slot hash.
-    std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
-    {
-        return detail::mixHash(ref.id.bits() ^ (ref.revision * 0x9E3779B97F4A7C15ULL));
-    }
-};
-
-/// @brief Hashes a borrowed entry address for the borrow set.
-struct PointerHash {
-    /// @brief Returns the mixed address bits.
-    /// @param pointer The address to hash.
-    /// @return The slot hash.
-    std::size_t operator()(const void* pointer) const noexcept
-    {
-        return detail::mixHash(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(pointer)));
-    }
-};
-
 /// @brief The empty value of the borrow set: membership is the only fact the frame needs to keep.
 struct BorrowTag {};
 
 /// @brief One resolved-geometry answer: the produced entry, or the refusal sentence when resolution failed.
+/// @details Pointers keep the hot `Use` insert small: a plain entry answer constructs no string, and the refusal
+///          sentences live in the frame's stable deque (pointers stay valid across later refusals).
 struct GeometryAnswer {
     ContentGeometry::GeometryEntry* entry{ nullptr };
-    vn::String                     failure{};
+    const vn::String*               failure{ nullptr };
 };
 
-using ResolvedIndex = detail::EpochTable<vn::graphics::ContentRef, GeometryAnswer, RefHash>;
-using BorrowIndex   = detail::EpochTable<const void*, BorrowTag, PointerHash>;
+using ResolvedIndex = detail::EpochTable<vn::graphics::ContentRef, GeometryAnswer, detail::ContentRefHash>;
+using BorrowIndex   = detail::EpochTable<const void*, BorrowTag, detail::PointerHash>;
 
 } // namespace
 
@@ -60,6 +41,8 @@ struct FrameAdmissions::Impl {
     std::vector<std::unique_ptr<ContentGeometry::GeometryEntry>> copies{};
     /// The entries this frame resolved and keeps alive until it ends (see borrow).
     std::vector<std::shared_ptr<const void>> borrowed{};
+    /// Refusal sentences referenced by `resolved` answers; deque keeps element addresses stable while growing.
+    std::deque<vn::String> refusals{};
 
     /**
      * @brief Settles this frame's books while keeping every container's capacity for the next frame.
@@ -75,6 +58,7 @@ struct FrameAdmissions::Impl {
         borrowed.clear();
         resolved.clear();
         borrow_keys.clear();
+        refusals.clear();
     }
 };
 
@@ -134,13 +118,18 @@ ContentGeometry::GeometryEntry* FrameAdmissions::entryOf(const vn::graphics::Con
     return answer != nullptr ? answer->entry : nullptr;
 }
 
+bool FrameAdmissions::hasResolved(const vn::graphics::ContentRef& ref) const noexcept
+{
+    return impl != nullptr && impl->resolved.find(ref) != nullptr;
+}
+
 const vn::String* FrameAdmissions::failureOf(const vn::graphics::ContentRef& ref) const noexcept
 {
     if (impl == nullptr) {
         return nullptr;
     }
     const GeometryAnswer* const answer = impl->resolved.find(ref);
-    return answer != nullptr && answer->entry == nullptr ? &answer->failure : nullptr;
+    return answer != nullptr && answer->entry == nullptr ? answer->failure : nullptr;
 }
 
 void FrameAdmissions::noteUsed(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry& entry)
@@ -150,7 +139,7 @@ void FrameAdmissions::noteUsed(const vn::graphics::ContentRef& ref, ContentGeome
     }
     GeometryAnswer answer;
     answer.entry = &entry;
-    impl->resolved.insertOrAssign(ref, std::move(answer));
+    impl->resolved.insertOrAssign(ref, answer);
 }
 
 void FrameAdmissions::noteRefused(const vn::graphics::ContentRef& ref, const vn::String& why)
@@ -158,9 +147,10 @@ void FrameAdmissions::noteRefused(const vn::graphics::ContentRef& ref, const vn:
     if (impl == nullptr) {
         impl = std::make_unique<Impl>();
     }
+    impl->refusals.push_back(why);
     GeometryAnswer answer;
-    answer.failure = why;
-    impl->resolved.insertOrAssign(ref, std::move(answer));
+    answer.failure = &impl->refusals.back();
+    impl->resolved.insertOrAssign(ref, answer);
 }
 
 void FrameAdmissions::noteClaim(ResidencyClaims::Claim claim)
@@ -200,7 +190,7 @@ ContentGeometry::GeometryEntry* FrameAdmissions::noteCopy(const vn::graphics::Co
     ContentGeometry::GeometryEntry* const stored = impl->copies.back().get();
     GeometryAnswer                         answer;
     answer.entry = stored;
-    impl->resolved.insertOrAssign(ref, std::move(answer));
+    impl->resolved.insertOrAssign(ref, answer);
     return stored;
 }
 

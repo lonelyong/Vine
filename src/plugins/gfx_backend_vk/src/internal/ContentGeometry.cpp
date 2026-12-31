@@ -15,6 +15,7 @@
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentUploadBatches.hpp>
 #include <vine/backend_vk/internal/DeviceFacts.hpp>
+#include <vine/backend_vk/internal/EpochTable.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/backend_vk/internal/StreamKey.hpp>
 #include <vine/graphics/Geometry.hpp>
@@ -25,12 +26,6 @@ namespace
 {
 
 using detail::vertexFormatOf;
-
-} // namespace
-
-
-namespace
-{
 
 /**
  * @brief A dense open-addressed table from ContentRef to GeometryEntry, with tombstones for erasure.
@@ -243,6 +238,52 @@ struct ContentGeometry::Impl {
     /// entry NAMES the description it was built from (a lease, see GeometryEntry / C8). Dense open-addressed table.
     GeometryTable geometries;
 
+    /// Reusable batch-admission scratch: the missing descriptions by index and identity, plus the residency
+    /// decisions, retaining capacity so a steady frame's merged batch allocates no per-frame vectors.
+    std::vector<std::size_t>               batch_pending{};
+    std::vector<vn::graphics::ContentRef>  batch_refs{};
+    std::vector<ResidencyClaims::Decision> batch_decisions{};
+    /// Shared uploads whose source liveness this admission call already confirmed: one `sourceIsStale` check per
+    /// upload per scope instead of one per channel of every geometry reading it.
+    detail::EpochTable<const StreamEntry*, std::uint8_t, detail::PointerHash> checked_uploads{};
+
+    /** @brief Starts a stream-validity scope for one admission call. */
+    void beginStreamCheck() noexcept
+    {
+        checked_uploads.clear();
+    }
+
+    /** @brief Whether @p upload's source is live at the bytes' revision, checking a shared upload once per scope. */
+    bool streamCurrent(const StreamEntry* const upload) noexcept
+    {
+        if (upload == nullptr) {
+            return false;
+        }
+        if (checked_uploads.find(upload) != nullptr) {
+            return true;
+        }
+        if (upload->sourceIsStale()) {
+            return false;
+        }
+        (void)checked_uploads.tryEmplace(upload, std::uint8_t{ 0 });
+        return true;
+    }
+
+    /// @brief Whether @p upload is live and still names the bytes @p key identifies. */
+    bool uploadMatches(const std::shared_ptr<const StreamEntry>& upload, const StreamKey& key) noexcept
+    {
+        return upload != nullptr && streamCurrent(upload.get()) && upload->key() == key;
+    }
+
+    /// Gives @p entry the lease of @p description, leaving the weak handle untouched when it already names it.
+    static void adoptSource(GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description) noexcept
+    {
+        if (entry.source_address != description.get() || entry.source.expired()) {
+            entry.source         = description;
+            entry.source_address = description.get();
+        }
+    }
+
     /**
      * @brief WHO MAY BUILD a geometry: the device table two frame drivers share (F4, see `ResidencyClaims`).
      *
@@ -371,7 +412,7 @@ struct ContentGeometry::Impl {
         if (decision.kind == ResidencyClaims::Decision::Kind::Use) {
             std::shared_ptr<GeometryEntry>* const found = geometries.find(ref);
             if (found != nullptr && !(*found)->failed) {
-                (*found)->source = description;
+                adoptSource(**found, description);
                 if (!bindingsCurrent(**found, description) && republish(*found, description, record, why) == nullptr) {
                     (void)residency.forget(ref);
                     admissions.noteRefused(ref, why);
@@ -418,30 +459,28 @@ struct ContentGeometry::Impl {
                              FrameAdmissions&                                                       admissions,
                              const StreamRecord&                                                    record)
     {
-        std::vector<vn::sptr<const vn::graphics::GeometryDescription>> pending;
-        std::vector<vn::graphics::ContentRef>                          refs;
-        pending.reserve(descriptions.size());
-        refs.reserve(descriptions.size());
-        for (const vn::sptr<const vn::graphics::GeometryDescription>& description : descriptions) {
+        batch_pending.clear();
+        batch_refs.clear();
+        for (std::size_t index = 0U; index < descriptions.size(); ++index) {
+            const vn::sptr<const vn::graphics::GeometryDescription>& description = descriptions[index];
             if (description == nullptr) {
                 continue;
             }
             const vn::graphics::ContentRef ref = description->ref();
-            if (admissions.entryOf(ref) != nullptr || admissions.failureOf(ref) != nullptr) {
+            if (admissions.hasResolved(ref)) {
                 continue;
             }
-            pending.push_back(description);
-            refs.push_back(ref);
+            batch_pending.push_back(index);
+            batch_refs.push_back(ref);
         }
-        if (pending.empty()) {
+        if (batch_pending.empty()) {
             return;
         }
-        std::vector<ResidencyClaims::Decision> decisions;
-        residency.admitMany(refs, admissions.session(), decisions);
+        residency.admitMany(batch_refs, admissions.session(), batch_decisions);
         vn::String why;
-        for (std::size_t index = 0U; index < pending.size(); ++index) {
+        for (std::size_t index = 0U; index < batch_pending.size(); ++index) {
             why.clear();
-            (void)resolveGeometryDecision(pending[index], refs[index], std::move(decisions[index]), admissions, record, why);
+            (void)resolveGeometryDecision(descriptions[batch_pending[index]], batch_refs[index], std::move(batch_decisions[index]), admissions, record, why);
         }
     }
 
@@ -462,12 +501,15 @@ struct ContentGeometry::Impl {
      *   at one live read per binding per frame. The obligation is the SDK's to make impossible, not a table's to guess.
      * - THE BOUNDS ARE THE ONE THING IT CHECKS ITSELF: a description with more channel slots than the row holds cannot
      *   be indexed by it, so the answer is "resolve", never an out-of-range read.
+     * - ONE CHECK PER UPLOAD PER ADMISSION SCOPE: `streamCurrent` memoizes a shared upload's liveness in
+     *   `checked_uploads` for the call (`ensureGeometry` / `ensureGeometryBatch` start the scope), so a geometry reading
+     *   one arena multiple times and several geometries sharing it pay one lease check.
      *
      * @param entry       The candidate entry.
      * @param description The shape the frame names.
      * @return true when every binding names the bytes this description reads right now.
      */
-    static bool bindingsCurrent(const GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description) noexcept
+    bool bindingsCurrent(const GeometryEntry& entry, const vn::sptr<const vn::graphics::GeometryDescription>& description) noexcept
     {
         std::size_t slot = 0;
         for (const vn::graphics::GeometryChannel& channel : description->channels()) {
@@ -478,7 +520,7 @@ struct ContentGeometry::Impl {
                 return false; // this description cannot be indexed by the row (see the note)
             }
             const ChannelBinding& binding = entry.streams[slot++];
-            if (binding.upload == nullptr || binding.upload->sourceIsStale() || binding.upload->key() != streamKeyOf(channel.channel.values.get())) {
+            if (!uploadMatches(binding.upload, streamKeyOf(channel.channel.values.get()))) {
                 return false;
             }
         }
@@ -495,7 +537,7 @@ struct ContentGeometry::Impl {
                 }
                 continue;
             }
-            if (binding.upload == nullptr || binding.upload->sourceIsStale() || binding.upload->key() != streamKeyOf(slice.values.get())) {
+            if (!uploadMatches(binding.upload, streamKeyOf(slice.values.get()))) {
                 return false;
             }
         }
@@ -544,7 +586,7 @@ struct ContentGeometry::Impl {
     static GeometryEntry shapedFor(const vn::sptr<const vn::graphics::GeometryDescription>& description)
     {
         GeometryEntry fresh;
-        fresh.source = description;
+        adoptSource(fresh, description);
         // One slot per NON-EMPTY channel, in channel order: that is the vertex-input binding order the pipeline
         // states, so a hole and its binding stay aligned.
         for (const vn::graphics::GeometryChannel& channel : description->channels()) {
@@ -811,6 +853,7 @@ ContentGeometry::GeometryEntry* ContentGeometry::ensureGeometry(const vn::sptr<c
                                                                 BarrierTally* const                                      tally)
 {
     (void)held;
+    impl->beginStreamCheck();
     const Impl::StreamRecord record{ commands, batch, tally };
     return impl->ensureGeometry(description, admissions, record, why);
 }
@@ -823,6 +866,7 @@ void ContentGeometry::ensureGeometryBatch(const std::span<const vn::sptr<const v
                                          BarrierTally* const                                                    tally)
 {
     (void)held;
+    impl->beginStreamCheck();
     const Impl::StreamRecord record{ commands, batch, tally };
     impl->ensureGeometryBatch(descriptions, admissions, record);
 }

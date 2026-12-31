@@ -78,7 +78,7 @@ std::span<const DrawBatchRecord> DrawBatchList::records() const noexcept
     if (storage_ == nullptr || storage_->payload == nullptr) {
         return {};
     }
-    return storage_->payload->records;
+    return std::span<const DrawBatchRecord>(storage_->payload->records.data(), storage_->payload->records.size());
 }
 
 std::span<const DrawBatch> DrawBatchList::batches() const noexcept
@@ -86,7 +86,7 @@ std::span<const DrawBatch> DrawBatchList::batches() const noexcept
     if (storage_ == nullptr || storage_->payload == nullptr) {
         return {};
     }
-    return storage_->payload->batches;
+    return std::span<const DrawBatch>(storage_->payload->batches.data(), storage_->payload->batches.size());
 }
 
 sptr<const GeometryDescription> DrawBatchList::geometryDescription(const std::uint32_t geometry_slot) const

@@ -229,17 +229,23 @@ class VN_BACKEND_VK_API FrameScratch final {
         VkDeviceSize indexed_commands_offset{ 0 }; ///< Byte offset of the VkDrawIndexedIndirectCommand array.
         VkDeviceSize draw_commands_offset{ 0 };    ///< Byte offset of the VkDrawIndirectCommand array.
         VkDeviceSize total_bytes{ 0 };             ///< Used bytes of the frame batch data buffer.
-        std::byte*   staging{ nullptr };           ///< Writable host staging base for this frame (null on failure).
+        std::byte*   writable{ nullptr };          ///< Host-writable base for this frame (null on failure).
     };
 
     /**
-     * @brief Opens one frame's batch data: ensures the retained staging/device buffers hold the frame's demand.
+     * @brief Opens one frame's batch data: ensures the retained batch buffer holds the frame's demand.
+     *
+     * @details
+     * - THE HOST WRITES THE BYTES WHERE THE DESCRIPTOR READS THEM when the device offers a host-coherent
+     *   device-local type (`MemoryPurpose::Stream`): the buffer is mapped in place and no copy or barrier is recorded.
+     *   On a device without one, the bytes go to a host staging buffer and @ref commitBatchData copies them into the
+     *   device-local destination.
      *
      * @param records_region_bytes  Bytes of the record region: the used records for a single-chunk frame, or the whole
      *                              chunk-padded region when the frame spans several dynamic-offset chunks.
      * @param indexed_command_count Indexed indirect commands this frame packs.
      * @param draw_command_count    Non-indexed indirect commands this frame packs.
-     * @param layout                Receives the byte layout and staging pointer on success.
+     * @param layout                Receives the byte layout and writable base on success.
      * @return true when the buffers can hold the demand.
      */
     [[nodiscard]] bool beginBatchData(VkDeviceSize      records_region_bytes,
@@ -248,7 +254,12 @@ class VN_BACKEND_VK_API FrameScratch final {
                                       BatchFrameLayout& layout);
 
     /**
-     * @brief Copies this frame's packed batch bytes from staging to device memory and records the read barrier.
+     * @brief Moves this frame's packed batch bytes into the device buffer when they were written to staging.
+     *
+     * @details
+     * - A DIRECTLY WRITTEN DEVICE BUFFER needs nothing here: the host already wrote the bytes the descriptor reads and
+     *   the previous frame completed before `beginBatchData` was called. A staged buffer is copied and given the
+     *   transfer-to-read barrier.
      *
      * @param commands The frame command buffer (outside any rendering instance).
      * @param tally    Receives the copy barrier, or null.
@@ -269,8 +280,10 @@ class VN_BACKEND_VK_API FrameScratch final {
     [[nodiscard]] VkDescriptorSet batchSetFor(VkDeviceSize chunk_bytes);
     /** @brief Gets how many batch data buffer generations were created (capacity growth witness). */
     std::uint64_t batchBufferBuilds() const noexcept;
-    /** @brief Gets the bytes copied to the device batch buffer in the most recent frame. */
+    /** @brief Gets the bytes the most recent frame wrote into its batch data buffer. */
     VkDeviceSize batchDataBytes() const noexcept;
+    /** @brief Answers whether the device batch buffer is host-writable in place (no staging copy or barrier). */
+    bool batchDataDirect() const noexcept;
 
     /** @brief Rings this scratch created, cumulative (one in a steady session). */
     std::uint64_t ringBuilds() const noexcept;

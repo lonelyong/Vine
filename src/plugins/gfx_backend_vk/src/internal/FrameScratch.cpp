@@ -53,14 +53,20 @@ struct FrameScratch::Impl {
     UniformRing ring;
 
     /**
-     * @brief Frame batch draw data: host staging plus device-local storage/indirect buffer, retained across frames.
+     * @brief Frame batch draw data: a device-local storage/indirect buffer, retained across frames.
+     *
+     * @details
+     * - ONE BUFFER WHEN THE DEVICE-LOCAL TYPE IS HOST-WRITABLE (`staging == VK_NULL_HANDLE`): `writable` is the
+     *   mapping of the device buffer itself, so the frame writes the bytes its descriptor reads with no copy and no
+     *   barrier. Otherwise the bytes go through a host staging buffer (`writable` maps staging) and
+     *   @ref commitBatchData copies them into @ref device.
      */
     struct FrameBatchData {
         VkBuffer      staging{ VK_NULL_HANDLE };
         MemorySlice   staging_memory{};
-        std::byte*    staging_mapped{ nullptr };
         VkBuffer      device{ VK_NULL_HANDLE };
         MemorySlice   device_memory{};
+        std::byte*    writable{ nullptr };
         ResourceToken token{};
         VkDeviceSize  capacity{ 0 };
         VkDeviceSize  total_bytes{ 0 };
@@ -206,34 +212,38 @@ struct FrameScratch::Impl {
             return false;
         }
         const VkDeviceSize capacity = detail::alignedUp(std::max({ needed, VkDeviceSize{ 64U * 1024U }, batch.capacity * 2U }), 16U);
-        VkBuffer           staging_buffer{ VK_NULL_HANDLE };
-        MemorySlice        staging_memory{};
-        if (!createHostBuffer(capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_buffer, staging_memory)) {
-            return false;
-        }
-        VkBuffer    device_buffer{ VK_NULL_HANDLE };
-        MemorySlice device_memory{};
+        VkBuffer           device_buffer{ VK_NULL_HANDLE };
+        MemorySlice        device_memory{};
         if (!detail::createBuffer(*table,
                                   device,
                                   *allocator,
                                   capacity,
                                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                  MemoryPurpose::DeviceLocal,
+                                  MemoryPurpose::Stream,
                                   device_buffer,
-                                  device_memory)) {
-            destroyBuffer(staging_buffer, staging_memory);
+                                  device_memory))
+        {
             return false;
         }
-        void* const mapped = allocator->map(staging_memory);
-        if (mapped == nullptr) {
-            destroyBuffer(device_buffer, device_memory);
-            destroyBuffer(staging_buffer, staging_memory);
-            return false;
+        std::byte*  writable = static_cast<std::byte*>(allocator->map(device_memory));
+        VkBuffer    staging_buffer{ VK_NULL_HANDLE };
+        MemorySlice staging_memory{};
+        if (writable == nullptr) {
+            if (!createHostBuffer(capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_buffer, staging_memory)) {
+                destroyBuffer(device_buffer, device_memory);
+                return false;
+            }
+            writable = static_cast<std::byte*>(allocator->map(staging_memory));
+            if (writable == nullptr) {
+                destroyBuffer(staging_buffer, staging_memory);
+                destroyBuffer(device_buffer, device_memory);
+                return false;
+            }
         }
         sets.clearBatchSet();
         destroyBatchData();
         const ResourceToken token = tokens != nullptr ? tokens->mint() : ResourceToken{};
-        batch = FrameBatchData{ staging_buffer, staging_memory, static_cast<std::byte*>(mapped), device_buffer, device_memory, token, capacity, 0U };
+        batch                     = FrameBatchData{ staging_buffer, staging_memory, device_buffer, device_memory, writable, token, capacity, 0U };
         ++batch_builds_;
         return true;
     }
@@ -426,14 +436,13 @@ bool FrameScratch::beginBatchData(const VkDeviceSize records_region_bytes,
         return false;
     }
     impl->batch.total_bytes = layout.total_bytes;
-    layout.staging          = impl->batch.staging_mapped;
+    layout.writable         = impl->batch.writable;
     return true;
 }
 
 void FrameScratch::commitBatchData(const VkCommandBuffer commands, BarrierTally* const tally) noexcept
 {
-    if (!ready() || commands == VK_NULL_HANDLE || impl->batch.total_bytes == 0U || impl->batch.staging == VK_NULL_HANDLE ||
-        impl->batch.device == VK_NULL_HANDLE) {
+    if (!ready() || commands == VK_NULL_HANDLE || impl->batch.total_bytes == 0U || impl->batch.staging == VK_NULL_HANDLE) {
         return;
     }
     VkBufferCopy region{};
@@ -473,6 +482,11 @@ std::uint64_t FrameScratch::batchBufferBuilds() const noexcept
 VkDeviceSize FrameScratch::batchDataBytes() const noexcept
 {
     return impl->batch.total_bytes;
+}
+
+bool FrameScratch::batchDataDirect() const noexcept
+{
+    return impl->batch.total_bytes != 0U && impl->batch.device != VK_NULL_HANDLE && impl->batch.staging == VK_NULL_HANDLE;
 }
 
 std::uint64_t FrameScratch::ringBuilds() const noexcept

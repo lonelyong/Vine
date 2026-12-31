@@ -126,6 +126,9 @@ class VN_BACKEND_VK_API ContentGeometry final {
      */
     struct GeometryEntry {
         vn::wptr<const vn::graphics::GeometryDescription> source;
+        /// Raw address mirrored from `source` while the lease is live, so a steady frame's same-value reuse skips
+        /// rewriting the weak handle (an expired lease still refreshes it, see `adoptSource` in ContentGeometry.cpp).
+        const vn::graphics::GeometryDescription*          source_address{ nullptr };
         std::vector<ChannelBinding>                       streams;
         std::vector<IndexBinding>                         indices;
         std::uint32_t                                     vertex_count{ 0 };

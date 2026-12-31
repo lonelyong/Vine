@@ -6741,3 +6741,100 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   (excluding `HostWindowReadTest.*` 436 / 61, 434 pass / 2 environment skips).
 - **Verification**: `test_graphics` 934/934; `test_vk` 436 cases / 61 suites excluding `HostWindowReadTest.*` (434 pass,
   2 environment skips); all doc/static gates green (unrelated parallel meshstudio/translation worktree files untouched).
+
+## 2026-12-31 — single/multi-geometry recording path: singleton fallback, descriptor shadow, preparation scratch
+
+- **Singleton recipe fallback**: `ContentPlanner::planBatchPacket` plans a recipe with one record through
+  `emit_legacy_fallback()` (no batch staging/indirect/SSBO vertex ABI overhead) and skips that batch in the packet's
+  batch geometry-admission scan, so its geometry is admitted once by the fallback command. Multi-record recipes keep the
+  indirect path; batches with records of unknown program still resolve through the fallback program lookup.
+  Witness: `VkBatchDrawTest.SingleRecordBatchUsesLegacyRecording` (pixels, zero `batch_runs`/`indirect_draws`/
+  `batch_buffer_bytes`, one `fallback_draws`).
+- **Descriptor bind shadow**: `ContentDraw` caches the last layout/sets/dynamic offsets (`BoundDescriptors`, two sets /
+  four offsets maximum) and resets it in `beginFrame`; the layout handle is part of the key, so a pipeline bind does
+  not clear it. Repeated binds in the same recipe/packet/chunk are skipped; `RecordingNumbers::descriptor_binds` is the
+  witness.
+  Test: `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState` (four own-buffer runs -> four `batch_runs`, one
+  `descriptor_binds`).
+- **Preparation scratch**: `ContentPlanner` keeps `BatchAdmissionScratch batch_admission_` (`record_geometries` /
+  `unique` / epoch-stable `seen`) for per-packet geometry dedup, scanned by `admitBatchGeometries`; `ContentGeometry::
+  ensureGeometryBatch` reuses `batch_pending` (indices) / `batch_refs` / `batch_decisions`; `DrawBatchPayload` stores
+  records (inline 8) and batches (inline 4) in `vn::SmallVector`, `LayoutTable` hashes linearly, `RecipeTable` is a flat
+  open-addressed table, `OpaqueGroups` encapsulates opaque multi-recipe bucketing, and a one-record selection emits its
+  batch without sorting or grouping.
+- **Measured** (`/tmp/opencode/gui_bench`, lavapipe 1200x800, 5 passes, shadows + 3 overlays, against `bbe19cbc`, two
+  alternating rounds): N=1 static 5.35–5.44 -> 5.17–5.20 ms (184–187 -> 192–193 fps); N=1 moving 5.78–5.80 -> 5.40–5.43 ms
+  (172–173 -> 184–185 fps); N=50 shared static 34.1–35.3 -> 32.3–33.5 ms; N=50 shared moving 36.5–36.8 -> 33.1–33.7 ms;
+  N=50 own-buffer static 35.3–36.1 -> 33.4 ms; N=50 own-buffer moving 35.9–37.3 -> 33.7–34.1 ms. Content-side time fell
+  ~12–23%; `wait_ms` still dominates (llvmpipe ~5 ms single, ~32 ms for N=50).
+- **Witnesses**: `DrawBatchTest.*` (11 cases), `VkBatchDrawTest.*` (11 cases), `VkBatchDeviceFactsTest.*`; all doc/static
+  gates green; `VkBatchDrawTest` 11/11; `test_graphics` 934/934; `test_vk` 436 pass / 2 environment skips excluding
+  `HostWindowReadTest.*` (438 cases / 61 suites; full 441 / 62).
+
+## 2026-12-31 — batch admission and recorder iteration
+
+- **Batch geometry admission**: `FrameAdmissions` now stores compact pointer answers (`GeometryEntry*` + a refusal
+  pointer into a stable deque) and exposes `hasResolved()` for the planner's scan; `ContentGeometry` keeps description
+  addresses instead of copying shared handles, refreshes a live `GeometryEntry::source` lease only when the
+  description address changed or the weak lease expired, and checks each shared `StreamEntry` once per admission scope
+  through a scope-local checked-upload table (`sourceIsStale()` locks a buffer weak handle, so checking it once per
+  shared upload instead of once per channel of every geometry removes hundreds of atomic refcount ops on a
+  shared-stream batch). `ensureGeometryBatch` reuses pointer/identity/decision vectors across frames.
+- **Planner/recorder**: `ContentPlanner::planBatchPacket` uses one `hasResolved` probe per scanned record; the
+  recorder resolves a material entry's slice and content set through shared helpers (`ensureMaterialSlice` /
+  `ensureContentSet`) backed by the per-frame `MaterialState`, so later runs of the same entry reuse the set
+  (`content_set_reuses`; pinned by `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState` expecting 3 reuses
+  over 4 runs), while `bindVertexStreams` / `bindIndexStream` / `bindDescriptorSets` give both content loops one
+  shadowed binding rule.
+- **Selection**: opaque multi-recipe runs in `buildDrawBatchPayload` bucket with flat reusable vectors instead of an
+  `unordered_map` plus vector-per-recipe (single-recipe runs already took the fast path); `LayoutTable` interns vertex
+  layouts through hash buckets chained over an index vector, avoiding per-bucket vector allocations.
+- **Verified**: `VkBatchDrawTest`/`VkBatchDeviceFactsTest`/`VkContentDrawTest` 57 passed, 1 environment skip;
+  `test_graphics` DrawBatchTest 11/11; Debug vector backend bench keeps the single-record legacy fallback counters and
+  improves N=50 shared ~1.09–1.10 ms -> ~1.04–1.05 ms, while N=200 own-buffer remains ~1.33–1.56 ms against the
+  head baseline's ~5.43 ms (descriptor bind shadow + admission/recorder changes).
+
+## 2026-12-31 — direct batch writes, per-head geometry plans and scratch reuse
+
+- **Direct batch buffer**: `FrameScratch::FrameBatchData` now allocates its device buffer with `MemoryPurpose::Stream`
+  and maps it when the largest device-local heap offers a host-coherent type (unified/integrated, lavapipe). A
+  host-writable buffer is written in place (`BatchFrameLayout::writable` points at the device mapping) and
+  `commitBatchData()` records no copy and no `bufferBatchRead` barrier; otherwise the existing host staging -> device
+  copy + barrier path runs. On lavapipe this removes one `vkCmdCopyBuffer` + one buffer barrier from every batch frame
+  (barriers 3 -> 2) and saves the staging allocation; witness
+  `VkBatchDrawTest.BatchBufferIsWrittenInPlaceWhenDeviceMemoryIsHostWritable` and
+  `RecordingNumbers::batch_buffer_direct`.
+- **Planner scratch and per-head memo**: `ContentPlanner` fills the pipeline key's vertex layout directly in
+  `pipeline_key_scratch_` for both legacy and batch pipelines (`resolveContentPipeline` / `resolveBatchPipeline`
+  through `resolvePipelineKey`), removing the per-draw local layout allocation and the deep copy in the old
+  `resolveContentPipelineLayout`. `geometryPlanForEntry()` memoizes a live geometry entry's binding plan per head
+  (cleared in `openHead`) across passes and records for the same geometry; the packet keeps raw borrowed description
+  pointers for its record loop instead of copying a `sptr` per record, and the admission scan relies on
+  `ensureGeometryBatch`'s own resolved check instead of probing `hasResolved` twice.
+- **Verified**: Debug `test_vk` 442 cases / 440 passed / 2 skipped, `test_graphics` 934/934; Release `test_vk`
+  excluding `HostWindowReadTest.*` 439 cases / 436 passed / 3 skipped (one allocator-address skip), `test_graphics`
+  934/934; all doc/static/ABI gates green.
+
+## 2026-12-31 — structure cleanup of batch recording and planning
+
+- **Recorder structure**: `ContentDraw`'s legacy and batch loops now share `ensureMaterialSlice` (material packet +
+  slice, stand-in check), `ensureContentSet` (per-material/per-shadow content-set lookup and reuse), `bindVertexStreams`
+  (with optional instance stream) and `bindIndexStream`; `bindDescriptorSets` drops the unused `first_set` parameter
+  and unexpected-shape fallback (all recorder call sites are set 0, at most 2 sets / 4 offsets) and keeps the shadow
+  comparison keyed on layout, sets and offsets. The batch loop no longer keeps a separate per-plan material/dynamic
+  cache: `ensureMaterialSlice` / `ensureContentSet` already hit per-frame `MaterialState`, and `resolveDynamicState`
+  is a six-field copy; counters (`descriptor_binds`, `content_set_reuses`, `material_packs`) are unchanged.
+- **Planner structure**: `ContentPlanner::admitBatchGeometries` owns the per-packet geometry admission scan and uses
+  `BatchAdmissionScratch` (`record_geometries` / `unique` / epoch `seen`); the per-head geometry-plan memo is keyed
+  by `const GeometryEntry*`; `detail::PointerHash` / `ContentRefHash` / `mixContentRef` live in `EpochTable.hpp` and
+  are shared by `FrameAdmissions`, `ContentGeometry` and `ContentPlanner` instead of three local hashers.
+  `ContentGeometry::ensureGeometryBatch` stores indices in `batch_pending` (no dangling pointers) and starts its
+  upload-check scope in the public entry points; `uploadMatches` deduplicates the liveness/key predicate.
+- **Other structure**: `FrameDriver::packBatchFrame` traverses passes/packets/runs through one `for_each_batch_run`
+  helper for both counting and packing; `DrawBatchSelection`'s opaque grouping moved into `OpaqueGroups`, and the
+  one-record path reuses `emit_batch`; `FrameScratch::commitBatchData` guards on `staging == VK_NULL_HANDLE` (the
+  direct-write buffer is already the device buffer) and `FrameBatchData::direct()` is folded into `batchDataDirect()`.
+- **Verified**: Debug `test_vk` 442 / 440 passed / 2 skipped, `test_graphics` 934/934; Release `test_vk` excluding
+  `HostWindowReadTest.*` 439 / 437 passed / 2 skipped, `test_graphics` 934/934; all doc/static/ABI gates green. The
+  vector backend bench keeps identical counters (N=1 fallback, N=50/200 batch runs, descriptor binds 1,
+  `batch_buffer_direct` path barriers 2) with no measurable frame-time change against the pre-cleanup build.

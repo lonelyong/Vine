@@ -378,6 +378,7 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.barriers             = workspace_.tally.barriers;
     numbers.state_commands       = recorder_.stateCommands();
     numbers.buffer_binds         = recorder_.bufferBinds();
+    numbers.descriptor_binds     = recorder_.descriptorBinds();
     numbers.material_packs       = recorder_.materialPacks();
     numbers.content_set_reuses   = recorder_.contentSetReuses();
     numbers.program_resolutions  = planner_.programResolutions();
@@ -389,6 +390,7 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.batch_records        = recorder_.batchRecords();
     numbers.fallback_draws       = recorder_.fallbackDraws();
     numbers.batch_buffer_bytes   = static_cast<std::uint64_t>(scratch_.batchDataBytes());
+    numbers.batch_buffer_direct  = scratch_.batchDataDirect();
     return numbers;
 }
 
@@ -1023,38 +1025,43 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
 bool FrameDriver::packBatchFrame()
 {
     FrameHead& head = workspace_.head;
-    std::size_t record_count = 0U;
-    std::size_t indexed_command_count = 0U;
-    std::size_t draw_command_count = 0U;
-    for (const FrameHead::Pass& pass : head.passes()) {
-        if (pass.draw == nullptr) {
-            continue;
-        }
-        const std::span<const FrameHead::Packet> packets = pass.packets();
-        for (std::size_t packet_index = 0U; packet_index < pass.draw->packets.size() && packet_index < packets.size(); ++packet_index) {
-            const DrawPacket& description = pass.draw->packets[packet_index];
-            if (description.batches == nullptr) {
+    const auto for_each_batch_run = [&head](auto&& visit) {
+        for (FrameHead::Pass& pass : head.passes()) {
+            if (pass.draw == nullptr) {
                 continue;
             }
-            const FrameHead::Packet& packet = packets[packet_index];
-            for (const FrameHead::BatchRun& run : packet.batchRuns()) {
-                if (run.record_count == 0U || run.batch_plan >= packet.batchPlans().size()) {
+            const std::span<FrameHead::Packet> packets = pass.packets();
+            for (std::size_t packet_index = 0U; packet_index < pass.draw->packets.size() && packet_index < packets.size(); ++packet_index) {
+                const DrawPacket& description = pass.draw->packets[packet_index];
+                if (description.batches == nullptr) {
                     continue;
                 }
-                const FrameHead::BatchPlan& plan = packet.batchPlans()[run.batch_plan];
-                if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE) {
-                    continue;
-                }
-                record_count += run.record_count;
-                if (run.indexed) {
-                    indexed_command_count += run.record_count;
-                }
-                else {
-                    draw_command_count += run.record_count;
+                FrameHead::Packet& packet = packets[packet_index];
+                for (FrameHead::BatchRun& run : packet.batchRuns()) {
+                    if (run.record_count == 0U || run.batch_plan >= packet.batchPlans().size()) {
+                        continue;
+                    }
+                    FrameHead::BatchPlan& plan = packet.batchPlans()[run.batch_plan];
+                    if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE) {
+                        continue;
+                    }
+                    visit(description, packet, run, plan);
                 }
             }
         }
-    }
+    };
+    std::size_t record_count          = 0U;
+    std::size_t indexed_command_count = 0U;
+    std::size_t draw_command_count    = 0U;
+    for_each_batch_run([&](const DrawPacket&, const FrameHead::Packet&, const FrameHead::BatchRun& run, const FrameHead::BatchPlan&) {
+        record_count += run.record_count;
+        if (run.indexed) {
+            indexed_command_count += run.record_count;
+        }
+        else {
+            draw_command_count += run.record_count;
+        }
+    });
     if (record_count == 0U) {
         return true;
     }
@@ -1078,14 +1085,12 @@ bool FrameDriver::packBatchFrame()
         return false;
     }
     FrameScratch::BatchFrameLayout layout;
-    if (!scratch_.beginBatchData(records_region_bytes, indexed_command_count, draw_command_count, layout) ||
-        layout.staging == nullptr)
-    {
+    if (!scratch_.beginBatchData(records_region_bytes, indexed_command_count, draw_command_count, layout) || layout.writable == nullptr) {
         return false;
     }
-    std::byte* const records_base = layout.staging + layout.records_offset;
-    std::byte* const indexed_base = layout.staging + layout.indexed_commands_offset;
-    std::byte* const draw_base    = layout.staging + layout.draw_commands_offset;
+    std::byte* const  records_base  = layout.writable + layout.records_offset;
+    std::byte* const  indexed_base  = layout.writable + layout.indexed_commands_offset;
+    std::byte* const  draw_base     = layout.writable + layout.draw_commands_offset;
     const std::size_t record_stride = sizeof(vn::graphics::VineDrawBlock);
     if (records_region_bytes > record_count * record_stride) {
         std::memset(records_base + record_count * record_stride, 0, static_cast<std::size_t>(records_region_bytes - record_count * record_stride));
@@ -1094,72 +1099,50 @@ bool FrameDriver::packBatchFrame()
     std::size_t indexed_cursor = 0U;
     std::size_t draw_cursor    = 0U;
 
-    for (FrameHead::Pass& pass : head.passes()) {
-        if (pass.draw == nullptr) {
-            continue;
+    bool pack_failed = false;
+    for_each_batch_run([&](const DrawPacket& description, FrameHead::Packet& packet, FrameHead::BatchRun& run, const FrameHead::BatchPlan& plan) {
+        if (pack_failed) {
+            return;
         }
-        const std::span<FrameHead::Packet> packets = pass.packets();
-        for (std::size_t packet_index = 0U; packet_index < pass.draw->packets.size() && packet_index < packets.size(); ++packet_index) {
-            const DrawPacket& description = pass.draw->packets[packet_index];
-            if (description.batches == nullptr) {
+        const std::span<const vn::graphics::DrawBatchRecord> records         = description.batches->records();
+        const VkDeviceSize                                   expected_offset = record_layout.chunkOffsetForSlot(record_cursor);
+        if (run.record_buffer_offset != expected_offset) {
+            pack_failed = true; // planner and pack disagree on the chunk split
+            return;
+        }
+        const std::size_t first_command = run.indexed ? indexed_cursor : draw_cursor;
+        for (std::uint32_t offset = 0U; offset < run.record_count; ++offset) {
+            const std::size_t record_index = static_cast<std::size_t>(run.record_begin) + offset;
+            if (record_index >= records.size() || record_index >= packet.recordPlans().size()) {
                 continue;
             }
-            FrameHead::Packet& packet = packets[packet_index];
-            const std::span<const vn::graphics::DrawBatchRecord> records = description.batches->records();
-            for (FrameHead::BatchRun& run : packet.batchRuns()) {
-                if (run.record_count == 0U || run.batch_plan >= packet.batchPlans().size()) {
-                    continue;
-                }
-                FrameHead::BatchPlan& plan = packet.batchPlans()[run.batch_plan];
-                if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE) {
-                    continue;
-                }
-                const VkDeviceSize expected_offset = record_layout.chunkOffsetForSlot(record_cursor);
-                if (run.record_buffer_offset != expected_offset) {
-                    return false; // planner and pack disagree on the chunk split
-                }
-                const std::size_t first_command = run.indexed ? indexed_cursor : draw_cursor;
-                for (std::uint32_t offset = 0U; offset < run.record_count; ++offset) {
-                    const std::size_t record_index = static_cast<std::size_t>(run.record_begin) + offset;
-                    if (record_index >= records.size() || record_index >= packet.recordPlans().size()) {
-                        continue;
-                    }
-                    FrameHead::RecordPlan& record_plan = packet.recordPlans()[record_index];
-                    if (record_plan.geometry_plan == FrameHead::kNoGeometryPlan) {
-                        continue;
-                    }
-                    const std::size_t   global_slot = record_cursor++;
-                    const std::uint32_t slot        = record_layout.localSlot(global_slot);
-                    const vn::graphics::DrawBatchRecord& record = records[record_index];
-                    const vn::math::Mat4d model_view = description.view.camera.view * record.model_matrix;
-                    vn::graphics::VineDrawBlock block{};
-                    (void)vn::graphics::packDrawBlock(record.model_matrix, model_view, record.opacity, plan.resolved.state.pointSize, block);
-                    std::memcpy(records_base + global_slot * record_stride, &block, sizeof(block));
-                    if (run.indexed) {
-                        VkDrawIndexedIndirectCommand command{};
-                        command.indexCount    = record_plan.index_count;
-                        command.instanceCount = 1U;
-                        command.firstIndex    = record_plan.first_index;
-                        command.vertexOffset  = 0;
-                        command.firstInstance = slot;
-                        std::memcpy(indexed_base + indexed_cursor * sizeof(command), &command, sizeof(command));
-                        ++indexed_cursor;
-                    }
-                    else {
-                        VkDrawIndirectCommand command{};
-                        command.vertexCount   = record_plan.vertex_count;
-                        command.instanceCount = 1U;
-                        command.firstVertex   = 0U;
-                        command.firstInstance = slot;
-                        std::memcpy(draw_base + draw_cursor * sizeof(command), &command, sizeof(command));
-                        ++draw_cursor;
-                    }
-                }
-                run.command_offset = run.indexed
-                                       ? layout.indexed_commands_offset + static_cast<VkDeviceSize>(first_command) * sizeof(VkDrawIndexedIndirectCommand)
-                                       : layout.draw_commands_offset + static_cast<VkDeviceSize>(first_command) * sizeof(VkDrawIndirectCommand);
+            FrameHead::RecordPlan& record_plan = packet.recordPlans()[record_index];
+            if (record_plan.geometry_plan == FrameHead::kNoGeometryPlan) {
+                continue;
+            }
+            const std::size_t                    global_slot = record_cursor++;
+            const std::uint32_t                  slot        = record_layout.localSlot(global_slot);
+            const vn::graphics::DrawBatchRecord& record      = records[record_index];
+            const vn::math::Mat4d                model_view  = description.view.camera.view * record.model_matrix;
+            vn::graphics::VineDrawBlock          block{};
+            (void)vn::graphics::packDrawBlock(record.model_matrix, model_view, record.opacity, plan.resolved.state.pointSize, block);
+            std::memcpy(records_base + global_slot * record_stride, &block, sizeof(block));
+            if (run.indexed) {
+                const VkDrawIndexedIndirectCommand command{ record_plan.index_count, 1U, record_plan.first_index, 0, slot };
+                std::memcpy(indexed_base + indexed_cursor * sizeof(command), &command, sizeof(command));
+                ++indexed_cursor;
+            }
+            else {
+                const VkDrawIndirectCommand command{ record_plan.vertex_count, 1U, 0U, slot };
+                std::memcpy(draw_base + draw_cursor * sizeof(command), &command, sizeof(command));
+                ++draw_cursor;
             }
         }
+        run.command_offset = run.indexed ? layout.indexed_commands_offset + static_cast<VkDeviceSize>(first_command) * sizeof(VkDrawIndexedIndirectCommand)
+                                         : layout.draw_commands_offset + static_cast<VkDeviceSize>(first_command) * sizeof(VkDrawIndirectCommand);
+    });
+    if (pack_failed) {
+        return false;
     }
     // Count and fill must agree exactly: a run whose count names commands that were not written would make the GPU
     // read uninitialised indirect data. Refuse the frame instead of issuing a partial run.

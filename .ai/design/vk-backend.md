@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **439 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 436 cases / 61 suites, 434 pass and 2 environment skips in the recorded run).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **442 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 439 cases / 61 suites, 437 pass and 2 environment skips in the recorded run).
 
 ### 1.2 Goals
 
@@ -774,13 +774,18 @@ and every cache has a witness a test can read.**
     holds is still one the new pipeline reads, and a pass that alternates two pipelines pays one command per bind
     instead of re-stating everything
     . It is reset by `beginFrame()` alone, because every frame begins a new command buffer.
+  * **A DESCRIPTOR BIND IS ISSUED WHEN ITS SETS CHANGE** (`ContentDraw::BoundDescriptors`): the recorder shadows the
+    last layout, descriptor-set handles and dynamic offsets and skips a repeated `vkCmdBindDescriptorSets`. A pipeline
+    bind does not clear the shadow - descriptor-set bindings persist across pipeline binds and the layout handle is part
+    of the compared key - so a same-layout pipeline change reuses the sets and a different layout rebinds. The shadow
+    is reset by `beginFrame()` and its number is published as `RecordingNumbers::descriptor_binds`.
   * **THE FRAME NAMES ITSELF** (`Device::debugMarkers`): one `VK_EXT_debug_utils` region around the frame and one around
     each pass, named from `RenderPass::name` - so a capture tool's tree, the host's `PrepareReport` and
     `FrameReport::timing`'s per-pass entries all use the same names.
 - **Why**: `G10` (a command is a cost, and repeating a state the buffer already holds is a cost with no meaning) + `G11`
   (a capture without labels is one anonymous command stream, and a pass timing nobody can match to commands is a number
   without a consumer). Both are recorded as NUMBERS rather than as claims: `Device::recordingNumbers()` answers
-  `barrier_dependencies` / `barriers` / `state_commands` / `debug_labels`, cumulative, and each case takes its delta -
+  `barrier_dependencies` / `barriers` / `state_commands` / `descriptor_binds` / `debug_labels`, cumulative, and each case takes its delta -
   the same rule §2.4 lays down for the ring, the set cache and the pool.
 - **Boundary**: the shadow is the recorder's and lives for one frame; a second pipeline BUILDER with a narrower dynamic
   list would have to invalidate it where it binds, which is why the list is one constant inside `buildPipeline` rather
@@ -1308,10 +1313,10 @@ and every cache has a witness a test can read.**
 
 ### 2.30 Content streams live in device-local memory (`G1` / `G6` / `G10`)
 
-- **What it is**: `MemoryPurpose::Stream` resolves a content stream to a type in the device's LARGEST device-local
-  heap (`MemoryAllocator`) - a small BAR-exposed host-visible window beside a much larger VRAM heap (GeForce RTX 3050:
-  224 MiB beside 8 GiB) is never preferred - and within that heap a `HOST_VISIBLE | HOST_COHERENT` type is preferred
-  (integrated / unified memory). `StreamCache::upload` writes the bytes through the pool's persistent mapping when `map()` answers
+- **What it is**: `MemoryPurpose::Stream` resolves a content stream (and the frame batch data buffer, §2.35) to a type
+  in the device's LARGEST device-local heap (`MemoryAllocator`) - a small BAR-exposed host-visible window beside a much
+  larger VRAM heap (GeForce RTX 3050: 224 MiB beside 8 GiB) is never preferred - and within that heap a
+  `HOST_VISIBLE | HOST_COHERENT` type is preferred (integrated / unified memory). `StreamCache::upload` writes the bytes through the pool's persistent mapping when `map()` answers
   an address, and otherwise fills a host-visible staging buffer and records two buffer barriers around one
   `vkCmdCopyBuffer` on the frame's command buffer at the frame head (`recordCopy`; the `ContentImages` shape, with
   `BarrierPlan`'s buffer state rows). A stream is PENDING in its driver's upload batch in either case, and
@@ -1481,19 +1486,37 @@ and every cache has a witness a test can read.**
   and pads a multi-chunk staged record region to whole chunks (a single-chunk frame clamps its descriptor range to
   the buffer capacity) so a frame larger than the storage range still draws without padding small frames to a full
   chunk. `FrameScratch`
-  owns the per-driver staging + device-local batch record/indirect buffer, copied once before the rendering passes with
-  the `bufferBatchRead` barrier; each `BatchRun` (pipeline/geometry plan/index buffer/offset/indexed/reversing-winding/
-  chunk key) binds once with four dynamic offsets (material, lights, shadow block, record chunk) and issues one
-  `vkCmdDrawIndexedIndirect` or `vkCmdDrawIndirect`. `RecordingNumbers` reports `batches`, `batch_runs`, `indirect_draws`,
-  `batch_records`, `fallback_draws` and `batch_buffer_bytes`.
+  owns the per-driver batch record/indirect buffer in `MemoryPurpose::Stream` memory: when the device's device-local
+  heap is host-writable (integrated / unified) the frame writes the mapped device buffer in place with no copy and no
+  transfer barrier; otherwise a host staging buffer is copied before the rendering passes with the `bufferBatchRead`
+  barrier. Each `BatchRun` (pipeline/geometry plan/index buffer/offset/indexed/reversing-winding/chunk key) binds once
+  with four dynamic offsets (material, lights, shadow block, record chunk) and issues one `vkCmdDrawIndexedIndirect` or
+  `vkCmdDrawIndirect`. Descriptor binds go through the recorder's shadow (§2.19), so distinct-stream runs that share a
+  packet/material/chunk binding skip repeat `vkCmdBindDescriptorSets` calls. `RecordingNumbers` reports `batches`,
+  `batch_runs`, `indirect_draws`, `batch_records`, `fallback_draws`, `descriptor_binds`, `batch_buffer_bytes` and
+  `batch_buffer_direct`.
 - **Why**: `G10` / `G11` - per-draw binds, push constants and descriptor writes are command-buffer state and cannot vary
   inside one indirect call; drawing a 500k same-recipe scene through one record buffer removes the per-record recording
   cost while keeping the derived order. `G14` - the record buffer is frame scratch (not content residency), while the
   backend's geometry identity table (`ContentGeometry::GeometryTable`) is a dense open-addressed table and a batch
   admission uses one `ResidencyClaims::admitMany` lock for all distinct geometries (`ContentGeometry::ensureGeometryBatch`).
+  A one-record recipe uses the legacy launcher because staging a record and issuing one indirect command reduces no draw
+  call; the per-packet admission scratch, the batch layout key and the admission vectors are retained across frames so
+  steady planning allocates no per-packet vector. The admission pass checks a shared stream upload's liveness once per
+  call through a scope-local checked-upload table; a live geometry entry's stream-binding plan is memoized per head
+  (`geometryPlanForEntry`) across passes and records, the pipeline key's vertex layout is filled in place into the
+  per-head key scratch, and the packet holds raw description pointers only for the duration of planning. The planner's
+  per-packet geometry scan is one helper (`admitBatchGeometries`, backed by `BatchAdmissionScratch`). The recorder
+  resolves a material entry's ring slice and content descriptor set through two helpers shared by both recording
+  loops (`ensureMaterialSlice` / `ensureContentSet`), backed by the per-frame `MaterialState`, so later runs of a
+  batch plan reuse the entry's content set (counted by `content_set_reuses`); vertex/index binds and descriptor
+  binds go through `bindVertexStreams` / `bindIndexStream` / `bindDescriptorSets`, so both loops share one shadowed
+  state rule.
 - **Boundary**: the legacy `DrawItem` path, host programs and full-screen draws keep their ABI and recorder. A recipe whose
   vertex stage does not declare the batch storage binding, or a device whose `batchedDrawsSupported` check lacks
-  `multiDrawIndirect`, `drawIndirectFirstInstance` or the record storage range, falls back through the legacy recorder;
+  `multiDrawIndirect`, `drawIndirectFirstInstance` or the record storage range, falls back through the legacy recorder.
+  A one-record recipe takes the same legacy fallback (its geometry is admitted by the fallback command, not the batch
+  admission pass), so one-record packets stage no batch records and issue no indirect draw;
   `recordBatchPacket` walks plans in derived order so a mixed host/builtin packet keeps fallback commands in their place
   and re-pushes `VineBatchView` after a legacy push. A recipe whose batch-defined compile fails is retried in legacy form
   before refusal: if the legacy program compiles, the recipe falls back; the recipe is refused only when both fail. A
@@ -1507,9 +1530,12 @@ and every cache has a witness a test can read.**
   `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath`,
   `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder`,
   `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`,
+  `VkBatchDrawTest.BatchBufferIsWrittenInPlaceWhenDeviceMemoryIsHostWritable`,
   `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
   `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram`,
   `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`,
+  `VkBatchDrawTest.SingleRecordBatchUsesLegacyRecording`,
+  `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState`,
   `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`,
   `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`,
   `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`,
@@ -1879,23 +1905,31 @@ and every cache has a witness a test can read.**
   batch vertex stage reads `VineDrawRecords[gl_InstanceIndex]` (set 1 binding 0 std430, 128 B `VineDrawBlock` stride,
   bound as a dynamic-offset storage buffer) and the `VineBatchView` push; the fragment stages receive flat opacity at
   location 4 from the vertex stage. `FrameDriver` packs the per-record blocks and indirect commands into
-  `FrameScratch::FrameBatchData`, pads the record region to whole dynamic chunks, copies them to device memory and records
-  the `bufferBatchRead` barrier before the first pass. A run binds pipeline, content+batch descriptor sets with four
-  dynamic offsets (including its chunk offset), push view, vertex/index buffers once and issues one indirect call;
+  `FrameScratch::FrameBatchData`, pads the record region to whole dynamic chunks, and either writes the host-writable
+  device buffer in place or copies a staging range to device memory with the `bufferBatchRead` barrier before the first
+  pass. A run binds pipeline, content+batch descriptor sets with four dynamic offsets (including its chunk offset), push
+  view, vertex/index buffers once and issues one indirect call;
+  the descriptor bind is elided when the shadow already holds the same layout/sets/offsets (`RecordingNumbers::descriptor_binds`);
+  a one-record recipe takes the legacy fallback, so it stages no record and issues no indirect draw.
   `RecordingNumbers` carries the witnesses.
 - **Constraints**: `C4`, `C5`, `C11`; capability is `batchedDrawsSupported` from device facts; legacy fallback preserves
-  order and `ContentDraw` re-pushes the batch view after a legacy fallback command. A batch compile failure retries the
-  legacy compile and falls back when it succeeds; a pre-grouped opaque list depending on default `TestAndWrite` depth is
-  refused (`vk.content.batch_depth_policy`) under any other pass depth policy. `VineDrawRecords` and `VineBatchView` are
-  checked by `scripts/check_vk_bindings.py` and the static assertions in `ShaderAbi.hpp` / `ContentAbi.hpp`.
+  order and `ContentDraw` re-pushes the batch view after a legacy fallback command. A one-record recipe uses the legacy
+  fallback, and the batch admission pass skips it so its geometry is admitted once by the fallback command. A batch
+  compile failure retries the legacy compile and falls back when it succeeds; a pre-grouped opaque list depending on
+  default `TestAndWrite` depth is refused (`vk.content.batch_depth_policy`) under any other pass depth policy.
+  `VineDrawRecords` and `VineBatchView` are checked by `scripts/check_vk_bindings.py` and the static assertions in
+  `ShaderAbi.hpp` / `ContentAbi.hpp`.
 - **Acceptance**: `VkBatchDrawTest.OneIndirectRunDrawsEveryRecordAndMatchesLegacyPixels`,
   `VkBatchDrawTest.MixedRecipesSplitIntoBatchesAndIndirectRuns`,
   `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder`,
   `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath`,
   `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`,
+  `VkBatchDrawTest.BatchBufferIsWrittenInPlaceWhenDeviceMemoryIsHostWritable`,
   `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding`,
   `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram`,
   `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`,
+  `VkBatchDrawTest.SingleRecordBatchUsesLegacyRecording`,
+  `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState`,
   `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`.
 - **Caveat**: batch data is frame scratch sized by demand; a future asynchronous frame path needs the staging range in its
   per-frame ring. Records are split into dynamic-offset chunks of `batchRecordBufferLayout` bytes instead of failing at
@@ -1958,10 +1992,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `ContentBatch.hpp` (`ContentBatchId`) | the identity of one frame driver's upload batch, shared by `ContentImages` and `StreamCache` (through `ContentGeometry`): minted by `ContentUploadBatches::open()` through `ContentCaches::openUploadBatch()`, settled ONCE by `ContentCaches::endFrame` (through `FrameRun` for every frame and warm-up exit) and closed by its `ContentBatchHandle` / units' `closeBatch`; neither unit mints ids or includes the other | §2.16 / §2.21 |
 | `ContentUploadBatch.hpp` (`detail::UploadBatch<Key, Entry, Hash>`) | one driver's recorded-but-unproven uploads: the pending map and staging-buffer ledger shared by `ContentImages` and `StreamCache`, with the one staging destroy/park helper pair | §2.21 / §2.23 |
 | `DeviceReports.hpp` | the report values the device hands out (`ContentCacheCounters`, `RetirementNumbers`, `RecordingNumbers`, `PipelineCacheReport`), one definition shared by the owning unit (`DeviceCore` / `FrameDriver`) and the `Device` facade | §2.4 / §2.11 |
-| `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveFrameTextures` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values and the frame head's `FrameHead::Material` entries (one per distinct material declaration, memoized per head with the program, pipeline and refused-geometry recipes in `EpochTable`s / `FrameAdmissions` retired or cleared by `FrameHead::frameSerial`); the pipeline memo key carries compatibility by value and `resolveImports` takes the source's free-binding capacity so only imports with a binding upload; resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) and skips them for a full-screen packet whose recipe or source cannot record; `programResolutions()` / `pipelineResolutions()` are the recipe-memo witnesses | §2.16 / §2.20 |
-| `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring material / draw / packet slice writes and set-cache lookups (per-frame material state indexed by `material_entry` shares one slice and one content-set lookup per shadow pair); `FullscreenSource::fromTarget` derives a target's picture set once and `samplerBindingCount()` states its occupied full-screen bindings once for both the head's import capacity and recording; `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`), `materialPacks()` and `contentSetReuses()` are its witnesses; `DrawScope` is what one pass records with (§2.20) |
+| `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveFrameTextures` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values and the frame head's `FrameHead::Material` entries (one per distinct material declaration, memoized per head with the program, pipeline and refused-geometry recipes in `EpochTable`s / `FrameAdmissions` retired or cleared by `FrameHead::frameSerial`); the pipeline memo key carries compatibility by value and `resolveImports` takes the source's free-binding capacity so only imports with a binding upload; resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) and skips them for a full-screen packet whose recipe or source cannot record; `admitBatchGeometries` performs the per-packet batch admission scan and `programResolutions()` / `pipelineResolutions()` are the recipe-memo witnesses | §2.16 / §2.20 |
+| `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring material / draw / packet slice writes and set-cache lookups (per-frame material state indexed by `material_entry` shares one slice and one content-set lookup per shadow pair); `ensureMaterialSlice` / `ensureContentSet` serve both content loops, `bindVertexStreams` / `bindIndexStream` / `bindDescriptorSets` own the shadowed command-buffer bindings; `FullscreenSource::fromTarget` derives a target's picture set once and `samplerBindingCount()` states its occupied full-screen bindings once for both the head's import capacity and recording; `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state, buffer-binding and descriptor-binding shadows (`stateCommands()` / `bufferBinds()` / `descriptorBinds()`), `materialPacks()` and `contentSetReuses()` are its witnesses; `DrawScope` is what one pass records with (§2.20) |
 | `FrameAdmissions` | one frame's residency admissions: reusable `EpochTable` indexes for the resolved-geometry memo (entry or refusal sentence) and borrow set (`numbers()` exposes their probes), `Build` claims, `Copy` temporaries; `begin` / `clear` retire the indexed rows by epoch and reuse their storage across frames | §2.16 / §2.17 / §2.21 |
-| `EpochTable.hpp` (`detail::EpochTable<Key, Value, Hash>`) | the reusable frame-scoped open-addressing index shared by `FrameAdmissions`' geometry memo / borrow set and `ContentPlanner`'s material, program and pipeline memos; SplitMix64 key mixing, 70% growth checked after lookup, O(1) epoch retirement and probe totals; one owner, no lock | F8 / §2.16 / §2.21 |
+| `EpochTable.hpp` (`detail::EpochTable<Key, Value, Hash>`, `detail::PointerHash`, `detail::ContentRefHash`) | the reusable frame-scoped open-addressing index shared by `FrameAdmissions`' geometry memo / borrow set and `ContentPlanner`'s material, program and pipeline memos, with the shared pointer and content-identity hash functors; SplitMix64 key mixing, 70% growth checked after lookup, O(1) epoch retirement and probe totals; one owner, no lock | F8 / §2.16 / §2.21 |
 | `DescriptorSetCache` | one driver's descriptor-set cache: the `FREE_DESCRIPTOR_SET` pool sized from `max_cached_sets`, content / full-screen sets keyed by views + samplers + image layouts + shadow pair + layout kind + ring buffer, the ring-generation per-draw set, sweep/eviction policy and `set_builds` / `sets_live` witnesses; `FrameScratch` owns one and passes the current ring buffer only for set builds | F9 / §2.16 |
 | `ContentImages` | texture revisions (one resident row per `TextureId` via `resident_by_id`), the 2D/cube stand-ins (per-batch pending copies published on the first `batchCompleted`), the per-driver upload batch (pending copies keyed by `ContentRef`; incremental pending totals; consumes the coordinator's `ContentBatchId`; books persist across the driver's frames and `closeBatch()` drops them) and its two outcomes (`batchCompleted` / `batchAbandoned`); format-feature gate (`textureFormatFeatures` / `supportsTextureFormat`); table verbs take the `ContentLock` proof | F7 / §2.21 |
 | `SamplerCache` | the device sampler cache borrowed by `ContentImages`: one `VkSampler` per distinct `Sampler` value in a hash table, the default stand-in sampler, the anisotropy / LOD-bias / count / mirror-clamp limits, the refusal-by-name validation and the `sampler_lookups` witness | F7 / §2.27 |
@@ -2056,7 +2090,9 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   (`TwoAlternatingPipelinesRestateNoState`). The same shadow covers vertex and index buffer bindings
   (`RecordingNumbers::buffer_binds`, `VkContentDrawTest.ARepeatedBufferBindingIsNotIssuedTwice`): a command buffer keeps
   them across draws and pipelines, so a repeated stream set costs no second `vkCmdBindVertexBuffers` /
-  `vkCmdBindIndexBuffer`.
+  `vkCmdBindIndexBuffer`. The descriptor-set shadow (`RecordingNumbers::descriptor_binds`,
+  `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState`) skips a repeated layout/set/offset bind; because
+  the layout is part of its key, it survives a pipeline bind and rebinds only when the layout differs.
 - **N10 A frame owns what it reads**: a pass' sampled sources and its shadow map are resolved where the frame claims the
   pass, and the pass slot keeps them - so a release announced after the claim parks the record instead of emptying the
   frame's answer, and the record loop of `FrameDriver::recordFrame` takes no lock
@@ -2413,7 +2449,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (439 cases / 62 suites on 2026-12-31; excluding `HostWindowReadTest.*` 436 cases / 61 suites, 434 passed / 2 environment skips in the recorded run - the allocator did not hand the withdrawn texture's address back; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (442 cases / 62 suites on 2026-12-31; excluding `HostWindowReadTest.*` 439 cases / 61 suites, 437 passed / 2 environment skips in the recorded run - the allocator did not hand the withdrawn texture's address back; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2483,6 +2519,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T136 | mixed host and built-in recipes keep derived order, and host programs without the batch declarations use the legacy fallback with its own counter | `VkBatchDrawTest.FallbackAndBatchRecipesKeepTheirDerivedOrder` and `VkBatchDrawTest.HostProgramsWithoutTheBatchDeclarationsKeepTheLegacyFallbackPath` (fallback/paint order plus `fallback_draws` counter) - §2.35 |
 | T137 | batch staging is retained and grows with frame demand; a batch geometry admission resolves every unique identity and remembers a refusal; the capability requires both indirect features and the record range; reflection reads the batch binding from the vertex SPIR-V | `VkBatchDrawTest.BatchStagingBufferIsReusedAcrossFrames`, `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`, `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`, `TargetPolicyTest.BatchedDrawsRequiresBothIndirectFeaturesAndStorageRange`, `VkBatchDrawTest.ReflectionSeesTheBatchDrawRecordsBinding` - §2.35 / F16 |
 | T138 | record chunks stay within the device storage range and alignment; a pre-grouped opaque batch list relying on default `TestAndWrite` depth is refused under another policy; a batch compile failure falls back to the legacy program | `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment` (aligned chunk computation, rounded-down non-multiple range, too-small refusal), `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy` (`vk.content.batch_depth_policy`, zero batch/fallback/indirect records), `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram` (legacy pixels and `fallback_draws`) - §2.35 / F16 |
+| T139 | a one-record recipe records through the legacy path without batch staging, and distinct-stream batch runs bind their descriptor state once | `VkBatchDrawTest.SingleRecordBatchUsesLegacyRecording` (pixels, zero `batch_runs`/`indirect_draws`/`batch_buffer_bytes`, one `fallback_draws`) and `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState` (four runs, one `descriptor_binds`) - §2.19 / §2.35 / F16 |
+| T140 | batch data is written in place when device-local memory is host-writable, otherwise staged with one barrier; packet planning reuses geometry plans and description pointers | `VkBatchDrawTest.BatchBufferIsWrittenInPlaceWhenDeviceMemoryIsHostWritable` (buffers compared against the legacy frame, `batch_buffer_direct` selects whether the copy barrier is expected; `RecordingNumbers::batch_buffer_direct`) - §2.35 / F16 |
 
 ## 9. Status and Evolution
 
@@ -2495,7 +2533,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `TargetRequest` / `TargetPolicy`, `ColorAttachments` / `DepthAttachment`, `FrameWorkspace` and one
   `ReportEpisodes<FrameCause>` set. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **439 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 436 cases / 61 suites, 434 passed / 2 environment skips in the recorded run), `test_graphics` **934 / 94** (2026-12-31, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **442 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 439 cases / 61 suites, 437 passed / 2 environment skips in the recorded run), `test_graphics` **934 / 94** (2026-12-31, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass. The batch path (§2.35 / F16) is landed: recipe/record/run planning, staged batch data, `VineBatchView`/`VineDrawRecords`, dense geometry table + batch admission, and legacy fallback with order preservation.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

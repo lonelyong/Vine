@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -232,6 +233,7 @@ void ContentDraw::beginFrame(const std::size_t material_count)
 {
     // A NEW COMMAND BUFFER HOLDS NOTHING (see the header): what the last frame set is not a fact about this one.
     recorded_ = RecordedState{};
+    bound_descriptors_ = BoundDescriptors{};
     // Clearing in place keeps the binding shadows' capacity across frames (they are compared and copied per draw).
     bound_buffers_.clear();
     bound_offsets_.clear();
@@ -248,6 +250,11 @@ std::uint64_t ContentDraw::stateCommands() const noexcept
 std::uint64_t ContentDraw::bufferBinds() const noexcept
 {
     return buffer_binds_;
+}
+
+std::uint64_t ContentDraw::descriptorBinds() const noexcept
+{
+    return descriptor_binds_;
 }
 
 std::uint64_t ContentDraw::materialPacks() const noexcept
@@ -292,6 +299,8 @@ void ContentDraw::bindPipeline(const VolkDeviceTable& table, const VkCommandBuff
     }
     table.vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     ++state_commands_;
+    // DESCRIPTOR-SET BINDINGS ALSO SURVIVE THE BIND: the descriptor shadow compares the pipeline layout handle
+    // itself, so a different layout rebinds and a same-layout pipeline change reuses the bound sets.
     // THE STATE SURVIVES THE BIND, BECAUSE THE DYNAMIC SET IS A CONSTANT HERE. A bind resets no dynamic state, and a
     // value only stops being usable when the NEW pipeline does not declare that state. Every pipeline this backend
     // builds - content and full-screen alike - comes from `buildPipeline`, which declares one list of twelve dynamic
@@ -423,6 +432,156 @@ void ContentDraw::recordCallState(const VolkDeviceTable& table,
     recorded_.blend_dst         = blend_dst;
     recorded_.blend_attachments = color_attachments;
     recorded_.markSet(DynamicStateField::Blend);
+}
+
+void ContentDraw::bindDescriptorSets(const VolkDeviceTable&                 table,
+                                     const VkCommandBuffer                  commands,
+                                     const VkPipelineLayout                 layout,
+                                     const std::span<const VkDescriptorSet> sets,
+                                     const std::span<const std::uint32_t>   offsets) noexcept
+{
+    assert(sets.size() <= bound_descriptors_.sets.size() && offsets.size() <= bound_descriptors_.offsets.size());
+    if (bound_descriptors_.layout == layout && bound_descriptors_.set_count == sets.size() && bound_descriptors_.offset_count == offsets.size() &&
+        std::equal(sets.begin(), sets.end(), bound_descriptors_.sets.begin()) && std::equal(offsets.begin(), offsets.end(), bound_descriptors_.offsets.begin()))
+    {
+        return;
+    }
+    table.vkCmdBindDescriptorSets(commands,
+                                  VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                  layout,
+                                  0U,
+                                  static_cast<std::uint32_t>(sets.size()),
+                                  sets.data(),
+                                  static_cast<std::uint32_t>(offsets.size()),
+                                  offsets.data());
+    ++descriptor_binds_;
+    bound_descriptors_.layout       = layout;
+    bound_descriptors_.set_count    = static_cast<std::uint32_t>(sets.size());
+    bound_descriptors_.offset_count = static_cast<std::uint32_t>(offsets.size());
+    std::copy(sets.begin(), sets.end(), bound_descriptors_.sets.begin());
+    std::copy(offsets.begin(), offsets.end(), bound_descriptors_.offsets.begin());
+}
+
+bool ContentDraw::ensureMaterialSlice(const FrameHead&           head,
+                                      const FrameHead::Material& material_plan,
+                                      const std::uint32_t        material_entry,
+                                      const bool                 cube_texcoord,
+                                      ContentRefusal&            out,
+                                      VkDeviceSize&              slice)
+{
+    if (cube_texcoord && !material_plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::StandInMissing),
+                   vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
+        return false;
+    }
+    MaterialState& material_state = material_states_[material_entry];
+    if (!material_state.slice_reserved) {
+        VkDeviceSize material_slice = 0;
+        if (!scratch_.reserveMaterialSlice(material_slice)) {
+            out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::UniformRingFull),
+                       vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
+            return false;
+        }
+        // The material block's DEFAULTS are the default material's values, so a call with no material packs nothing
+        // (see packMaterialBlock).
+        vn::graphics::VineMaterialBlock material_block{};
+        if (material_plan.description != nullptr) {
+            vn::graphics::packMaterialBlock(material_plan.description->values(), material_plan.texture_flags, material_block);
+        }
+        writeMaterialSlice(material_slice, material_block);
+        material_state.slice          = material_slice;
+        material_state.slice_reserved = true;
+        ++material_packs_;
+    }
+    slice = material_state.slice;
+    return true;
+}
+
+bool ContentDraw::ensureContentSet(const FrameHead::Material& material_plan,
+                                   const std::uint32_t        material_entry,
+                                   const CallSetup&           setup,
+                                   ContentRefusal&            out,
+                                   VkDescriptorSet&           content_set)
+{
+    MaterialState& material_state = material_states_[material_entry];
+    if (material_state.set_attempted && material_state.set_shadow_view == setup.shadow_view && material_state.set_shadow_sampler == setup.shadow_sampler &&
+        material_state.set_shadow_view_token == setup.shadow_view_token && material_state.set_shadow_sampler_token == setup.shadow_sampler_token)
+    {
+        content_set = material_state.content_set;
+        if (content_set != VK_NULL_HANDLE) {
+            ++content_set_reuses_;
+        }
+    }
+    else {
+        // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are the
+        // shading's own switch - a slot the cache could not serve stays absent rather than reading stale bytes.
+        std::array<SampledBinding, kTextureSlots> slots{};
+        for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
+            const FrameHead::SlotBinding& binding = material_plan.slots[slot_index];
+            slots[slot_index].view                = binding.view;
+            slots[slot_index].view_token          = binding.view_token;
+            slots[slot_index].sampler             = binding.sampler;
+            slots[slot_index].sampler_token       = binding.sampler_token;
+            slots[slot_index].layout              = setup.sampled_layout;
+        }
+        content_set = scratch_.contentSetFor(slots, setup.shadow_view, setup.shadow_view_token, setup.shadow_sampler, setup.shadow_sampler_token);
+        material_state.content_set              = content_set;
+        material_state.set_shadow_view          = setup.shadow_view;
+        material_state.set_shadow_sampler       = setup.shadow_sampler;
+        material_state.set_shadow_view_token    = setup.shadow_view_token;
+        material_state.set_shadow_sampler_token = setup.shadow_sampler_token;
+        material_state.set_attempted            = true;
+    }
+    if (content_set == VK_NULL_HANDLE) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
+                   vn::String(u8"vk: the descriptor cache could not hand out a set"));
+        return false;
+    }
+    return true;
+}
+
+void ContentDraw::bindVertexStreams(const VolkDeviceTable&         table,
+                                    const VkCommandBuffer          commands,
+                                    const FrameHead::GeometryPlan& geometry_plan,
+                                    const VkBuffer                 instance_buffer,
+                                    const VkDeviceSize             instance_offset) noexcept
+{
+    // THE BIND LISTS ARE THE RECORDER'S, NOT THE CALL'S (see bind_buffers_ in the header): cleared and refilled
+    // here, their storage is allocated once - when the widest geometry this driver has seen binds for the first time.
+    bind_buffers_.clear();
+    bind_offsets_.clear();
+    for (const FrameHead::DrawPlan::VertexBinding& stream : geometry_plan.vertex_streams) {
+        // THE OFFSET IS THE CHANNEL'S, not zero: a segment of an arena binds the shared upload where its own first
+        // vertex is (`ContentGeometry` derived it as first_scalar * sizeof(float)).
+        bind_buffers_.push_back(stream.buffer);
+        bind_offsets_.push_back(stream.offset);
+    }
+    if (instance_buffer != VK_NULL_HANDLE) {
+        // THE INSTANCE STREAM is the LAST binding; its arena slice offset is part of the bind offset.
+        bind_buffers_.push_back(instance_buffer);
+        bind_offsets_.push_back(instance_offset);
+    }
+    if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
+        if (!bind_buffers_.empty()) {
+            table.vkCmdBindVertexBuffers(commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
+            ++buffer_binds_;
+        }
+        bound_buffers_ = bind_buffers_;
+        bound_offsets_ = bind_offsets_;
+    }
+}
+
+void ContentDraw::bindIndexStream(const VolkDeviceTable& table, const VkCommandBuffer commands, const VkBuffer buffer, const VkDeviceSize offset) noexcept
+{
+    if (buffer != VK_NULL_HANDLE && (recorded_.index_buffer != buffer || recorded_.index_offset != offset)) {
+        table.vkCmdBindIndexBuffer(commands, buffer, offset, VK_INDEX_TYPE_UINT32);
+        recorded_.index_buffer = buffer;
+        recorded_.index_offset = offset;
+        ++buffer_binds_;
+    }
 }
 
 void ContentDraw::writeMaterialSlice(const VkDeviceSize slice, const vn::graphics::VineMaterialBlock& material) const noexcept
@@ -614,13 +773,10 @@ void ContentDraw::recordContentCommandsUsing(const DrawScope&                   
                                              const VkDeviceSize                         packet_slice,
                                              const vn::math::Mat4d&                     folded_projection)
 {
-    const FrameHead&       head          = *scope.head;
-    const VkCommandBuffer  commands      = setup.commands;
-    const VolkDeviceTable& table         = caches_.table();
+    const FrameHead&       head           = *scope.head;
+    const VkCommandBuffer  commands       = setup.commands;
+    const VolkDeviceTable& table          = caches_.table();
     const VkPipelineLayout content_layout = caches_.contentPipelineLayout();
-    const VkImageLayout    sampled_layout = setup.sampled_layout;
-    const VkImageView      shadow_view    = setup.shadow_view;
-    const VkSampler        shadow_sampler = setup.shadow_sampler;
 
     const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
         out.refuse(kind, code, std::move(text));
@@ -639,42 +795,11 @@ void ContentDraw::recordContentCommandsUsing(const DrawScope&                   
         // Its slots, presence bits and description were resolved once under the cache lock, so the recorder reads the
         // entry directly by the plan's index and never copies a five-slot array per plan.
         const FrameHead::Material& material_plan = head.materials()[plan.material_entry];
-        // THE BASE COLOR SLOT IS THE ONLY ONE A CUBE BINDING CAN USE (see graphics-material.md §2.9): when its binding
-        // is the stand-in rather than an uploaded cube, the cube stand-in must exist.
-        if (plan.variant.cube_texcoord && !material_plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
-            out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                       contentRefusalCode(ContentRefusalCause::StandInMissing),
-                       vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
+        VkDeviceSize               material_slice = 0;
+        if (!ensureMaterialSlice(head, material_plan, plan.material_entry, plan.variant.cube_texcoord, out, material_slice)) {
             continue;
         }
         const vn::graphics::ResolvedCommandState& resolved = plan.resolved;
-        MaterialState&                            material_state = material_states_[plan.material_entry];
-
-        // ONE MATERIAL SLICE PER RESOLVED MATERIAL ENTRY, SHARED BY EVERY DRAW OF THIS FRAME (see FrameScratch): the
-        // material block is 80 B and is the same bytes for every chunk placement of one material, so packing and
-        // writing it once removes both the per-draw copy and most of the ring's per-draw growth. The entry's presence
-        // bits are part of what `packMaterialBlock` writes, so two draws whose slots resolved differently have two
-        // entries and never share bytes.
-        if (!material_state.slice_reserved) {
-            VkDeviceSize material_slice = 0;
-            if (!scratch_.reserveMaterialSlice(material_slice)) {
-                refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                       contentRefusalCode(ContentRefusalCause::UniformRingFull),
-                       vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
-                continue;
-            }
-            // The material block's DEFAULTS are the default material's values, so a call with no material packs nothing
-            // (see packMaterialBlock).
-            vn::graphics::VineMaterialBlock material_block{};
-            if (material_plan.description != nullptr) {
-                vn::graphics::packMaterialBlock(material_plan.description->values(), material_plan.texture_flags, material_block);
-            }
-            writeMaterialSlice(material_slice, material_block);
-            material_state.slice          = material_slice;
-            material_state.slice_reserved = true;
-            ++material_packs_;
-        }
-        const VkDeviceSize material_slice = material_state.slice;
 
         // ONE DRAW SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this
         // draw, and a frame that does not fit skips the draw and grows the ring before the next one.
@@ -697,37 +822,11 @@ void ContentDraw::recordContentCommandsUsing(const DrawScope&                   
         // the same pass reuses the handle. The pass' shadow is constant across its draws, so the one cached set serves
         // the whole pass without a per-draw hash lookup.
         VkDescriptorSet content_set = VK_NULL_HANDLE;
-        if (material_state.set_attempted && material_state.set_shadow_view == shadow_view &&
-            material_state.set_shadow_sampler == shadow_sampler && material_state.set_shadow_view_token == setup.shadow_view_token &&
-            material_state.set_shadow_sampler_token == setup.shadow_sampler_token) {
-            content_set = material_state.content_set;
-            if (content_set != VK_NULL_HANDLE) {
-                ++content_set_reuses_;
-            }
+        if (!ensureContentSet(material_plan, plan.material_entry, setup, out, content_set)) {
+            continue;
         }
-        else {
-            // THE SLOTS: the frame head resolved each one (uploaded view or the stand-in), and the presence bits are
-            // the shading's own switch - a slot the cache could not serve stays absent rather than reading stale
-            // bytes.
-            std::array<SampledBinding, kTextureSlots> slots{};
-            for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
-                const FrameHead::SlotBinding& binding = material_plan.slots[slot_index];
-                slots[slot_index].view          = binding.view;
-                slots[slot_index].view_token    = binding.view_token;
-                slots[slot_index].sampler       = binding.sampler;
-                slots[slot_index].sampler_token = binding.sampler_token;
-                slots[slot_index].layout        = sampled_layout;
-            }
-            content_set                               = scratch_.contentSetFor(slots, shadow_view, setup.shadow_view_token, shadow_sampler, setup.shadow_sampler_token);
-            material_state.content_set                = content_set;
-            material_state.set_shadow_view            = shadow_view;
-            material_state.set_shadow_sampler         = shadow_sampler;
-            material_state.set_shadow_view_token      = setup.shadow_view_token;
-            material_state.set_shadow_sampler_token   = setup.shadow_sampler_token;
-            material_state.set_attempted              = true;
-        }
-        const VkDescriptorSet draw_set = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
-        if (content_set == VK_NULL_HANDLE || draw_set == VK_NULL_HANDLE) {
+        const VkDescriptorSet draw_set = scratch_.drawSetFor();
+        if (draw_set == VK_NULL_HANDLE) {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
                    vn::String(u8"vk: the descriptor cache could not hand out a set"));
@@ -740,21 +839,14 @@ void ContentDraw::recordContentCommandsUsing(const DrawScope&                   
         // state states it once, and a pass whose draws differ pays exactly for the differences.
         const DynamicState dynamic = resolveDynamicState(resolved);
         recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, command.reversesWinding());
-        const VkDescriptorSet sets[2]{ content_set, draw_set };
+        const std::array<VkDescriptorSet, 2> sets{ content_set, draw_set };
         // THE SLICES REACH THE SHADERS AS DYNAMIC OFFSETS, in binding order across both sets - the order the table in
         // ContentAbi names: the material slice, the shared packet slice's lights and shadow, then this draw's block.
-        const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(material_slice),
-                                        static_cast<std::uint32_t>(packet_slice),
-                                        static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
-                                        static_cast<std::uint32_t>(slice) };
-        table.vkCmdBindDescriptorSets(commands,
-                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                      content_layout,
-                                      0U,
-                                      2U,
-                                      sets,
-                                      4U,
-                                      offsets);
+        const std::array<std::uint32_t, 4> offsets{ static_cast<std::uint32_t>(material_slice),
+                                                    static_cast<std::uint32_t>(packet_slice),
+                                                    static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
+                                                    static_cast<std::uint32_t>(slice) };
+        bindDescriptorSets(table, commands, content_layout, sets, offsets);
 
         const detail::PushRangeConstants push = pushConstantsOf(folded_projection, model_view);
         table.vkCmdPushConstants(commands,
@@ -766,31 +858,8 @@ void ContentDraw::recordContentCommandsUsing(const DrawScope&                   
 
         // THE BIND LISTS ARE THE RECORDER'S, NOT THE CALL'S (see bind_buffers_ in the header): a pass binds once per
         // command, and two vectors built per command made the recording path's allocations grow with its draw count
-        // (measured: the per-frame count in `vk-backend.md` §9.1, most of it small vectors). Cleared and refilled here,
-        // their storage is allocated once - when the widest geometry this driver has seen binds for the first time.
-        bind_buffers_.clear();
-        bind_offsets_.clear();
-        const FrameHead::GeometryPlan& geometry_plan = head.geometryPlan(plan.geometry_plan);
-        for (const FrameHead::DrawPlan::VertexBinding& stream : geometry_plan.vertex_streams) {
-            // THE OFFSET IS THE CHANNEL'S, not zero: a segment of an arena binds the shared upload where its own first
-            // vertex is (`ContentGeometry` derived it as first_scalar * sizeof(float)).
-            bind_buffers_.push_back(stream.buffer);
-            bind_offsets_.push_back(stream.offset);
-        }
-        if (plan.instance_buffer != VK_NULL_HANDLE) {
-            // THE INSTANCE STREAM is the LAST binding; its arena slice offset is part of the bind offset.
-            bind_buffers_.push_back(plan.instance_buffer);
-            bind_offsets_.push_back(plan.instance_offset);
-        }
-        if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
-            if (!bind_buffers_.empty()) {
-                table.vkCmdBindVertexBuffers(
-                  commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
-                ++buffer_binds_;
-            }
-            bound_buffers_ = bind_buffers_;
-            bound_offsets_ = bind_offsets_;
-        }
+        // (measured: the per-frame count in `vk-backend.md` §9.1, most of it small vectors).
+        bindVertexStreams(table, commands, head.geometryPlan(plan.geometry_plan), plan.instance_buffer, plan.instance_offset);
 
         const std::uint32_t instance_count = plan.instance_buffer != VK_NULL_HANDLE ? command.instance_count : 1U;
         const std::uint32_t first_instance = plan.instance_buffer != VK_NULL_HANDLE ? command.first_instance : 0U;
@@ -798,12 +867,7 @@ void ContentDraw::recordContentCommandsUsing(const DrawScope&                   
             // ONE UPLOAD, N PRIMITIVES: the shared index stream starts at the buffer's own first element, so where this
             // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena. The binding is
             // shadowed like the vertex streams: it persists until another index buffer replaces it.
-            if (recorded_.index_buffer != plan.index_buffer || recorded_.index_offset != plan.index_offset) {
-                table.vkCmdBindIndexBuffer(commands, plan.index_buffer, plan.index_offset, VK_INDEX_TYPE_UINT32);
-                recorded_.index_buffer = plan.index_buffer;
-                recorded_.index_offset = plan.index_offset;
-                ++buffer_binds_;
-            }
+            bindIndexStream(table, commands, plan.index_buffer, plan.index_offset);
             if (lights != nullptr) {
                 *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
             }
@@ -971,12 +1035,6 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
     const VkCommandBuffer  commands               = setup.commands;
     const VolkDeviceTable& table                  = caches_.table();
     const VkPipelineLayout batch_layout_constants = caches_.batchContentPipelineLayout();
-    const VkImageLayout    sampled_layout         = setup.sampled_layout;
-    const VkImageView      shadow_view            = setup.shadow_view;
-    const VkSampler        shadow_sampler         = setup.shadow_sampler;
-    const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
-        out.refuse(kind, code, std::move(text));
-    };
 
     vn::graphics::VineBatchView view_push{};
     vn::graphics::packBatchView(folded_projection, draw.view.camera.view, view_push);
@@ -993,85 +1051,25 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
             continue;
         }
         const FrameHead::Material& material_plan = head.materials()[plan.material_entry];
-        if (plan.variant.cube_texcoord && !material_plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
-            out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                       contentRefusalCode(ContentRefusalCause::StandInMissing),
-                       vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
-            continue;
-        }
-        MaterialState& material_state = material_states_[plan.material_entry];
-        if (!material_state.slice_reserved) {
-            VkDeviceSize material_slice = 0;
-            if (!scratch_.reserveMaterialSlice(material_slice)) {
-                refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                       contentRefusalCode(ContentRefusalCause::UniformRingFull),
-                       vn::String(u8"vk: the frame's uniform ring is full; this batch draw was skipped"));
-                continue;
-            }
-            vn::graphics::VineMaterialBlock material_block{};
-            if (material_plan.description != nullptr) {
-                vn::graphics::packMaterialBlock(material_plan.description->values(), material_plan.texture_flags, material_block);
-            }
-            writeMaterialSlice(material_slice, material_block);
-            material_state.slice          = material_slice;
-            material_state.slice_reserved = true;
-            ++material_packs_;
-        }
-        const VkDeviceSize material_slice = material_state.slice;
-
-        VkDescriptorSet content_set = VK_NULL_HANDLE;
-        if (material_state.set_attempted && material_state.set_shadow_view == shadow_view &&
-            material_state.set_shadow_sampler == shadow_sampler && material_state.set_shadow_view_token == setup.shadow_view_token &&
-            material_state.set_shadow_sampler_token == setup.shadow_sampler_token) {
-            content_set = material_state.content_set;
-            if (content_set != VK_NULL_HANDLE) {
-                ++content_set_reuses_;
-            }
-        }
-        else {
-            std::array<SampledBinding, kTextureSlots> slots{};
-            for (std::uint32_t slot_index = 0; slot_index < kTextureSlots; ++slot_index) {
-                const FrameHead::SlotBinding& binding = material_plan.slots[slot_index];
-                slots[slot_index].view          = binding.view;
-                slots[slot_index].view_token    = binding.view_token;
-                slots[slot_index].sampler       = binding.sampler;
-                slots[slot_index].sampler_token = binding.sampler_token;
-                slots[slot_index].layout        = sampled_layout;
-            }
-            content_set = scratch_.contentSetFor(slots, shadow_view, setup.shadow_view_token, shadow_sampler, setup.shadow_sampler_token);
-            material_state.content_set              = content_set;
-            material_state.set_shadow_view          = shadow_view;
-            material_state.set_shadow_sampler       = shadow_sampler;
-            material_state.set_shadow_view_token    = setup.shadow_view_token;
-            material_state.set_shadow_sampler_token = setup.shadow_sampler_token;
-            material_state.set_attempted            = true;
-        }
-        if (content_set == VK_NULL_HANDLE) {
-            refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                   contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
-                   vn::String(u8"vk: the descriptor cache could not hand out a set"));
+        VkDeviceSize               material_slice = 0;
+        VkDescriptorSet            content_set    = VK_NULL_HANDLE;
+        if (!ensureMaterialSlice(head, material_plan, plan.material_entry, plan.variant.cube_texcoord, out, material_slice) ||
+            !ensureContentSet(material_plan, plan.material_entry, setup, out, content_set))
+        {
             continue;
         }
 
         bindPipeline(table, commands, plan.pipeline);
-        const DynamicState dynamic = resolveDynamicState(plan.resolved);
-        recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, run.reverses_winding);
+        recordCallState(table, commands, setup.viewport, setup.scissor, resolveDynamicState(plan.resolved), plan.color_attachments, run.reverses_winding);
 
-        const VkDescriptorSet sets[2]{ content_set, batch_set };
+        const std::array<VkDescriptorSet, 2> sets{ content_set, batch_set };
         // THE DYNAMIC OFFSETS, in binding order across both sets: set 0's material/lights/shadow block, then set 1's
         // record chunk (the run's `record_buffer_offset` selects the chunk whose dynamic range fits the device limit).
-        const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(material_slice),
-                                        static_cast<std::uint32_t>(packet_slice),
-                                        static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
-                                        static_cast<std::uint32_t>(run.record_buffer_offset) };
-        table.vkCmdBindDescriptorSets(commands,
-                                      VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                      batch_layout_constants,
-                                      0U,
-                                      2U,
-                                      sets,
-                                      4U,
-                                      offsets);
+        const std::array<std::uint32_t, 4> offsets{ static_cast<std::uint32_t>(material_slice),
+                                                    static_cast<std::uint32_t>(packet_slice),
+                                                    static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()),
+                                                    static_cast<std::uint32_t>(run.record_buffer_offset) };
+        bindDescriptorSets(table, commands, batch_layout_constants, sets, offsets);
         if (!pushed_view) {
             table.vkCmdPushConstants(commands,
                                      batch_layout_constants,
@@ -1082,29 +1080,9 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
             pushed_view = true;
         }
 
-        bind_buffers_.clear();
-        bind_offsets_.clear();
-        const FrameHead::GeometryPlan& geometry_plan = head.geometryPlan(run.geometry_plan);
-        for (const FrameHead::DrawPlan::VertexBinding& stream : geometry_plan.vertex_streams) {
-            bind_buffers_.push_back(stream.buffer);
-            bind_offsets_.push_back(stream.offset);
-        }
-        if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
-            if (!bind_buffers_.empty()) {
-                table.vkCmdBindVertexBuffers(
-                  commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
-                ++buffer_binds_;
-            }
-            bound_buffers_ = bind_buffers_;
-            bound_offsets_ = bind_offsets_;
-        }
+        bindVertexStreams(table, commands, head.geometryPlan(run.geometry_plan));
         if (run.indexed) {
-            if (recorded_.index_buffer != run.index_buffer || recorded_.index_offset != run.index_offset) {
-                table.vkCmdBindIndexBuffer(commands, run.index_buffer, run.index_offset, VK_INDEX_TYPE_UINT32);
-                recorded_.index_buffer = run.index_buffer;
-                recorded_.index_offset = run.index_offset;
-                ++buffer_binds_;
-            }
+            bindIndexStream(table, commands, run.index_buffer, run.index_offset);
             table.vkCmdDrawIndexedIndirect(commands, batch_buffer, run.command_offset, run.record_count, sizeof(VkDrawIndexedIndirectCommand));
         }
         else {
@@ -1278,9 +1256,9 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     dynamic.polygon_offset = {}; // the canonical full-screen triangle states no depth bias
     recordCallState(table, commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, false);
     // The full-screen set's dynamic bindings are the lights and the shadow block, in binding order (see ContentAbi).
-    const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(packet_slice),
-                                     static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()) };
-    table.vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, fullscreen_layout, 0U, 1U, &set, 2U, offsets);
+    const std::array<std::uint32_t, 2> offsets{ static_cast<std::uint32_t>(packet_slice), static_cast<std::uint32_t>(packet_slice + scratch_.shadowOffset()) };
+    const std::array<VkDescriptorSet, 1> sets{ set };
+    bindDescriptorSets(table, commands, fullscreen_layout, sets, offsets);
     if (lights != nullptr) {
         *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
     }

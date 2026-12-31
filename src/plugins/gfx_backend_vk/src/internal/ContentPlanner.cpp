@@ -7,7 +7,6 @@
 #include <memory>
 #include <span>
 #include <string>
-#include <unordered_set>
 #include <utility>
 
 #include <volk.h>
@@ -33,17 +32,6 @@ using detail::kBaseColorSlot;
 using detail::kShadowSampler;
 using detail::kTextureSlots;
 using vn::graphics::ProgramVariant;
-
-/**
- * @brief Mixes a content identity into one word for a frame-scoped lookup key.
- *
- * @param ref The identity to mix.
- * @return The mixed bits (before the table's final `mixHash`).
- */
-std::uint64_t mixContentRef(const vn::graphics::ContentRef& ref) noexcept
-{
-    return ref.id.bits() ^ (ref.revision * 0x9E3779B97F4A7C15ULL);
-}
 
 /**
  * @brief What a material texture slot requires at the frame head: its report name, transfer function and sampler kind.
@@ -150,6 +138,22 @@ void applySlotSampler(ContentImages&               images,
     }
 }
 
+/**
+ * @brief Fills the backend's VertexLayoutKey from a batch recipe's compact layout, reusing @p out's storage.
+ */
+void fillVertexLayoutOfBatch(const vn::graphics::DrawBatchLayout& layout, VertexLayoutKey& out)
+{
+    out.bindings.clear();
+    out.attributes.clear();
+    std::uint32_t binding = 0U;
+    for (const vn::graphics::DrawBatchLayoutEntry& attribute : layout.attributes) {
+        out.bindings.push_back(VertexLayoutBinding{ binding, attribute.components * static_cast<std::uint32_t>(sizeof(float)), VertexInputRate::Vertex });
+        out.attributes.push_back(VertexLayoutSlot{ attribute.location, attribute.components, binding, 0U });
+        ++binding;
+    }
+    out.active_attributes = out.attributes.size() >= 64U ? ~std::uint64_t{ 0U } : ((std::uint64_t{ 1U } << out.attributes.size()) - 1U);
+}
+
 } // namespace
 
 ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
@@ -160,14 +164,14 @@ ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
 
 std::size_t ContentPlanner::MaterialLookupHash::operator()(const MaterialLookupKey& key) const noexcept
 {
-    const std::uint64_t identity = key.has_material ? mixContentRef(key.ref) : 0U;
+    const std::uint64_t identity = key.has_material ? detail::mixContentRef(key.ref) : 0U;
     return detail::mixHash(identity ^ (key.has_material ? 1U : 0U));
 }
 
 std::size_t ContentPlanner::ProgramLookupHash::operator()(const ProgramLookupKey& key) const noexcept
 {
-    return detail::mixHash(mixContentRef(key.program) ^ (static_cast<std::uint64_t>(key.variant) * 0xC2B2AE3D27D4EB4FULL) ^
-                          (key.batch_draw ? 0x9E3779B97F4A7C15ULL : 0U));
+    return detail::mixHash(detail::mixContentRef(key.program) ^ (static_cast<std::uint64_t>(key.variant) * 0xC2B2AE3D27D4EB4FULL) ^
+                           (key.batch_draw ? 0x9E3779B97F4A7C15ULL : 0U));
 }
 
 std::uint64_t ContentPlanner::materialResolutions() const noexcept
@@ -204,7 +208,7 @@ std::size_t ContentPlanner::PipelineLookupHash::operator()(const PipelineLookupK
     }
     compatibility = detail::mixHash(compatibility ^ key.compatibility.device_depth_format.code);
     compatibility = detail::mixHash(compatibility ^ key.compatibility.samples);
-    std::uint64_t hash = detail::mixHash(mixContentRef(key.program) ^ recipe ^ compatibility);
+    std::uint64_t hash   = detail::mixHash(detail::mixContentRef(key.program) ^ recipe ^ compatibility);
     std::uint64_t layout = 0x9E3779B97F4A7C15ULL ^ static_cast<std::uint64_t>(key.vertex_layout.attributes.size());
     for (const VertexLayoutBinding& binding : key.vertex_layout.bindings) {
         layout = detail::mixHash(layout ^ (static_cast<std::uint64_t>(binding.binding) << 32U) ^ binding.stride ^
@@ -227,6 +231,7 @@ void ContentPlanner::openHead(const FrameHead& head)
     material_entries_.clear();
     program_entries_.clear();
     pipeline_entries_.clear();
+    geometry_plan_memo_.clear();
     next_batch_record_slot_ = 0U;
 }
 
@@ -321,22 +326,35 @@ bool ContentPlanner::resolveContentPipeline(const ContentPrograms::ProgramEntry&
                                             vn::String&                                               why,
                                             ContentPrograms::PipelineFailure&                         failure)
 {
-    VertexLayoutKey layout;
-    fillVertexLayout(*geometry, instanced, layout);
-    return resolveContentPipelineLayout(program, identity, layout, variant, false, compatibility, topology, context, pipeline, why, failure);
+    fillVertexLayout(*geometry, instanced, pipeline_key_scratch_.vertex_layout);
+    return resolvePipelineKey(program, identity, variant, compatibility, topology, false, context, pipeline, why, failure);
 }
 
-bool ContentPlanner::resolveContentPipelineLayout(const ContentPrograms::ProgramEntry&   program,
-                                                  const vn::graphics::ContentRef&       identity,
-                                                  const VertexLayoutKey&                layout,
-                                                  const vn::graphics::ProgramVariant&   variant,
-                                                  const bool                            batch_draw,
-                                                  const RenderPassCompatibility&        compatibility,
-                                                  const vn::graphics::Topology          topology,
-                                                  const ResolveContext&                 context,
-                                                  VkPipeline&                           pipeline,
-                                                  vn::String&                           why,
-                                                  ContentPrograms::PipelineFailure&     failure)
+bool ContentPlanner::resolveBatchPipeline(const ContentPrograms::ProgramEntry& program,
+                                          const vn::graphics::ContentRef&      identity,
+                                          const vn::graphics::DrawBatchLayout& layout,
+                                          const vn::graphics::ProgramVariant&  variant,
+                                          const RenderPassCompatibility&       compatibility,
+                                          const vn::graphics::Topology         topology,
+                                          const ResolveContext&                context,
+                                          VkPipeline&                          pipeline,
+                                          vn::String&                          why,
+                                          ContentPrograms::PipelineFailure&    failure)
+{
+    fillVertexLayoutOfBatch(layout, pipeline_key_scratch_.vertex_layout);
+    return resolvePipelineKey(program, identity, variant, compatibility, topology, true, context, pipeline, why, failure);
+}
+
+bool ContentPlanner::resolvePipelineKey(const ContentPrograms::ProgramEntry& program,
+                                        const vn::graphics::ContentRef&      identity,
+                                        const vn::graphics::ProgramVariant&  variant,
+                                        const RenderPassCompatibility&       compatibility,
+                                        const vn::graphics::Topology         topology,
+                                        const bool                           batch_draw,
+                                        const ResolveContext&                context,
+                                        VkPipeline&                          pipeline,
+                                        vn::String&                          why,
+                                        ContentPrograms::PipelineFailure&    failure)
 {
     pipeline = VK_NULL_HANDLE;
     PipelineLookupKey& key = pipeline_key_scratch_;
@@ -346,7 +364,6 @@ bool ContentPlanner::resolveContentPipelineLayout(const ContentPrograms::Program
     key.variant            = variant.bits();
     key.topology           = topology;
     key.batch_draw         = batch_draw;
-    key.vertex_layout      = layout;
     ContentPrograms::filterVertexLayoutForProgram(program, key.vertex_layout);
     if (tryPipelineMemo(key, context, pipeline, why, failure)) {
         return pipeline != VK_NULL_HANDLE;
@@ -361,6 +378,29 @@ bool ContentPlanner::resolveContentPipelineLayout(const ContentPrograms::Program
     }
     storePipelineMemo(key, context, handle, pipeline);
     return true;
+}
+
+std::uint32_t ContentPlanner::geometryPlanForEntry(FrameHead& head, ContentGeometry::GeometryEntry& streams)
+{
+    const ContentGeometry::GeometryEntry* const key = &streams;
+    if (const std::uint32_t* const known = geometry_plan_memo_.find(key); known != nullptr) {
+        return *known;
+    }
+    geometry_bindings_scratch_.clear();
+    geometry_bindings_scratch_.reserve(streams.streams.size());
+    for (const ContentGeometry::ChannelBinding& binding : streams.streams) {
+        // ONE BINDING PER CHANNEL SLOT, IN CHANNEL ORDER. The key is the live stream entry plus slice offset/count, so
+        // repeated placements of one stream shape share one FrameHead::GeometryPlan and copy no stream vector per plan.
+        geometry_bindings_scratch_.push_back(FrameHead::GeometryBinding{
+          binding.upload.get(),
+          binding.upload != nullptr ? binding.upload->slice.buffer : VK_NULL_HANDLE,
+          static_cast<VkDeviceSize>(binding.offset),
+          binding.vertex_count,
+        });
+    }
+    const std::uint32_t plan = head.geometryPlanFor(geometry_bindings_scratch_);
+    (void)geometry_plan_memo_.insertOrAssign(key, plan);
+    return plan;
 }
 
 bool ContentPlanner::resolveFullscreenPipeline(const ContentPrograms::ProgramEntry& fragment,
@@ -525,19 +565,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     }
     plan.variant      = variant;
     plan.vertex_count = streams->vertex_count;
-    geometry_bindings_scratch_.clear();
-    geometry_bindings_scratch_.reserve(streams->streams.size());
-    for (const ContentGeometry::ChannelBinding& binding : streams->streams) {
-        // ONE BINDING PER CHANNEL SLOT, IN CHANNEL ORDER. The key is the live stream entry plus slice offset/count, so
-        // repeated placements of one stream shape share one FrameHead::GeometryPlan and copy no stream vector per plan.
-        geometry_bindings_scratch_.push_back(FrameHead::GeometryBinding{
-          binding.upload.get(),
-          binding.upload != nullptr ? binding.upload->slice.buffer : VK_NULL_HANDLE,
-          static_cast<VkDeviceSize>(binding.offset),
-          binding.vertex_count,
-        });
-    }
-    plan.geometry_plan = head.geometryPlanFor(geometry_bindings_scratch_);
+    plan.geometry_plan   = geometryPlanForEntry(head, *streams);
     plan.instance_buffer = instances != nullptr ? instances->slice.buffer : VK_NULL_HANDLE;
     plan.instance_offset = instances != nullptr ? instances->slice.offset : 0U;
     if (command.primitive_index < streams->indices.size()) {
@@ -817,19 +845,6 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
 namespace
 {
 
-struct BatchContentRefHash {
-    std::size_t operator()(const vn::graphics::ContentRef& ref) const noexcept
-    {
-        std::uint64_t hash = ref.id.bits() ^ (ref.revision * 0x9E3779B97F4A7C15ULL);
-        hash ^= hash >> 30U;
-        hash *= 0xbf58476d1ce4e5b9ULL;
-        hash ^= hash >> 27U;
-        hash *= 0x94d049bb133111ebULL;
-        hash ^= hash >> 31U;
-        return static_cast<std::size_t>(hash);
-    }
-};
-
 /**
  * @brief The program variant of one batch recipe: the same switches as variantOf, read from the recipe layout.
  */
@@ -852,24 +867,6 @@ vn::graphics::ProgramVariant batchVariantOf(const vn::graphics::DrawBatchRecipe&
     }
     variant.instanced = false;
     return variant;
-}
-
-/**
- * @brief Builds the backend's VertexLayoutKey from a batch recipe's compact layout.
- */
-VertexLayoutKey vertexLayoutOfBatch(const vn::graphics::DrawBatchLayout& layout)
-{
-    VertexLayoutKey out;
-    out.bindings.reserve(layout.attributes.size());
-    out.attributes.reserve(layout.attributes.size());
-    std::uint32_t binding = 0U;
-    for (const vn::graphics::DrawBatchLayoutEntry& attribute : layout.attributes) {
-        out.bindings.push_back(VertexLayoutBinding{ binding, attribute.components * static_cast<std::uint32_t>(sizeof(float)), VertexInputRate::Vertex });
-        out.attributes.push_back(VertexLayoutSlot{ attribute.location, attribute.components, binding, 0U });
-        ++binding;
-    }
-    out.active_attributes = out.attributes.size() >= 64U ? ~std::uint64_t{ 0U } : ((std::uint64_t{ 1U } << out.attributes.size()) - 1U);
-    return out;
 }
 
 } // namespace
@@ -905,37 +902,7 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
       context.batch_records_per_chunk != 0U ? context.batch_records_per_chunk : 0xFFFFFFFFU;
     const BatchRecordBufferLayout batch_layout{ context.batch_record_chunk_bytes, records_per_chunk };
 
-    // ONE RESIDENCY ADMISSION PER PACKET: deduplicate the geometry identities the batch records name, then admit the
-    // missing ones in one `ResidencyClaims::admitMany` table lock. Each record later resolves through the frame's memo.
-    if (!record_span.empty()) {
-        std::vector<vn::sptr<const vn::graphics::GeometryDescription>> unique;
-        std::unordered_set<vn::graphics::ContentRef, BatchContentRefHash> seen;
-        unique.reserve(record_span.size());
-        for (const vn::graphics::DrawBatch& batch : batch_span) {
-            if (batch.records.empty()) {
-                continue;
-            }
-            if (pass.selection == vn::graphics::PassSelection::Opaque && batch.recipe.transparent) {
-                continue; // the pass asked for opaque content only: nothing of this batch is resolved or uploaded
-            }
-            for (const vn::graphics::DrawBatchRecord& record : batch.records) {
-                vn::sptr<const vn::graphics::GeometryDescription> geometry = batches->geometryDescription(record.geometry_slot);
-                if (geometry == nullptr) {
-                    continue;
-                }
-                const vn::graphics::ContentRef ref = geometry->ref();
-                if (context.admissions.entryOf(ref) != nullptr || context.admissions.failureOf(ref) != nullptr) {
-                    continue;
-                }
-                if (seen.insert(ref).second) {
-                    unique.push_back(std::move(geometry));
-                }
-            }
-        }
-        if (!unique.empty()) {
-            geometry_.ensureGeometryBatch(unique, context.admissions, context.commands, context.batch, context.held, context.tally);
-        }
-    }
+    admitBatchGeometries(*batches, batch_span, record_span, pass, context);
 
     for (std::size_t batch_index = 0U; batch_index < batch_span.size(); ++batch_index) {
         const vn::graphics::DrawBatch& batch = batch_span[batch_index];
@@ -949,25 +916,13 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
         }
 
         const vn::graphics::DrawBatchRecipe& recipe = batch.recipe;
-        vn::sptr<const vn::graphics::ShaderProgramDescription> stated_program =
-          pass.program_override_description != nullptr ? pass.program_override_description : batches->programDescription(recipe.program_slot);
-        const vn::sptr<const vn::graphics::ShaderProgramDescription> program_description =
-          stated_program != nullptr ? stated_program : default_program;
-        if (program_description == nullptr) {
-            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                           contentRefusalCode(ContentRefusalCause::NoProgram),
-                           vn::String(u8"vk: a batch draw named no program and the device has no default content program"));
-            continue;
-        }
-
         const vn::sptr<const vn::graphics::MaterialDescription> material = batches->materialDescription(recipe.material_slot);
-        const vn::graphics::ProgramVariant variant = batchVariantOf(recipe, material);
 
-        plan.variant = variant;
         const auto emit_legacy_fallback = [&]() {
-            // LEGACY FALLBACK PER RECIPE: a host program that does not declare the batch draw-record binding (or a
-            // device without the indirect features) keeps the legacy push-range + dynamic draw-block ABI. Its records
-            // are planned through the existing per-command resolver and recorded through the legacy content recorder.
+            // LEGACY FALLBACK PER RECIPE: a host program that does not declare the batch draw-record binding, a device
+            // without the indirect features, or a single-record recipe (where batching reduces no draw call) keeps the
+            // legacy push-range + dynamic draw-block ABI. Its records are planned through the existing per-command
+            // resolver and recorded through the legacy content recorder.
             plan.batch_abi      = false;
             plan.fallback_begin = static_cast<std::uint32_t>(packet.fallbackPlans().size());
             const vn::graphics::MaterialBinding material_binding = batches->materialBinding(recipe.material_slot);
@@ -990,10 +945,25 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
                 ++plan.fallback_count;
             }
         };
-        if (!context.batch_draw_supported) {
+        if (!context.batch_draw_supported || batch.records.size() <= 1U) {
+            // A single-record recipe gains nothing from the indirect path - staging, an indirect command and the
+            // storage-buffer vertex ABI cost more than one direct draw - so keep it on the legacy launcher.
             emit_legacy_fallback();
             continue;
         }
+
+        vn::sptr<const vn::graphics::ShaderProgramDescription> stated_program =
+            pass.program_override_description != nullptr ? pass.program_override_description : batches->programDescription(recipe.program_slot);
+        const vn::sptr<const vn::graphics::ShaderProgramDescription> program_description = stated_program != nullptr ? stated_program : default_program;
+        if (program_description == nullptr) {
+            refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                           contentRefusalCode(ContentRefusalCause::NoProgram),
+                           vn::String(u8"vk: a batch draw named no program and the device has no default content program"));
+            continue;
+        }
+
+        const vn::graphics::ProgramVariant variant = batchVariantOf(recipe, material);
+        plan.variant                               = variant;
 
         vn::String                           build_why;
         ContentPrograms::ProgramEntry* const batch_program =
@@ -1024,20 +994,18 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
         vn::graphics::applyMaterialSides(authored, material.get());
         plan.resolved = vn::graphics::resolveRenderState(authored, pass.state, recipe.topology, recipe.transparent);
         plan.color_attachments = static_cast<std::uint32_t>(compatibility.device_color_formats.size());
-        const VertexLayoutKey layout = vertexLayoutOfBatch(recipe.vertex_layout);
         vn::String                       pipeline_why;
         ContentPrograms::PipelineFailure pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused };
-        if (!resolveContentPipelineLayout(*batch_program,
-                                          program_description->ref(),
-                                          layout,
-                                          variant,
-                                          true,
-                                          compatibility,
-                                          plan.resolved.topology,
-                                          context,
-                                          plan.pipeline,
-                                          pipeline_why,
-                                          pipeline_failure))
+        if (!resolveBatchPipeline(*batch_program,
+                                  program_description->ref(),
+                                  recipe.vertex_layout,
+                                  variant,
+                                  compatibility,
+                                  plan.resolved.topology,
+                                  context,
+                                  plan.pipeline,
+                                  pipeline_why,
+                                  pipeline_failure))
         {
             refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                            contentRefusalCode(pipeline_failure == ContentPrograms::PipelineFailure::StageMissing
@@ -1054,8 +1022,7 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
             const std::size_t                       record_index = begin_index + offset;
             const vn::graphics::DrawBatchRecord&    record       = batch.records[offset];
             FrameHead::RecordPlan&                  record_plan  = packet.recordPlans()[record_index];
-            const vn::sptr<const vn::graphics::GeometryDescription> geometry =
-              batches->geometryDescription(record.geometry_slot);
+            const vn::graphics::GeometryDescription* const geometry     = batch_admission_.record_geometries[record_index];
             if (geometry == nullptr) {
                 refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                                contentRefusalCode(ContentRefusalCause::NoGeometry),
@@ -1082,17 +1049,7 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
                 open_run = std::numeric_limits<std::size_t>::max();
                 continue;
             }
-            geometry_bindings_scratch_.clear();
-            geometry_bindings_scratch_.reserve(streams->streams.size());
-            for (const ContentGeometry::ChannelBinding& binding : streams->streams) {
-                geometry_bindings_scratch_.push_back(FrameHead::GeometryBinding{
-                  binding.upload.get(),
-                  binding.upload != nullptr ? binding.upload->slice.buffer : VK_NULL_HANDLE,
-                  static_cast<VkDeviceSize>(binding.offset),
-                  binding.vertex_count,
-                });
-            }
-            record_plan.geometry_plan = head.geometryPlanFor(geometry_bindings_scratch_);
+            record_plan.geometry_plan = geometryPlanForEntry(head, *streams);
             record_plan.vertex_count  = streams->vertex_count;
             if (record.primitive_index < streams->indices.size()) {
                 const ContentGeometry::IndexBinding& index = streams->indices[record.primitive_index];
@@ -1138,6 +1095,47 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
                 ++packet.batchRuns()[open_run].record_count;
             }
         }
+    }
+    batch_admission_.record_geometries.clear();
+}
+
+void ContentPlanner::admitBatchGeometries(const vn::graphics::DrawBatchList&                   batches,
+                                          const std::span<const vn::graphics::DrawBatch>       batch_span,
+                                          const std::span<const vn::graphics::DrawBatchRecord> record_span,
+                                          const vn::graphics::PassDraw&                        pass,
+                                          const ResolveContext&                                context)
+{
+    BatchAdmissionScratch& scratch = batch_admission_;
+    scratch.record_geometries.assign(record_span.size(), nullptr);
+    if (record_span.empty()) {
+        return;
+    }
+    scratch.unique.clear();
+    scratch.seen.clear();
+    for (const vn::graphics::DrawBatch& batch : batch_span) {
+        if (batch.records.size() <= 1U) {
+            continue;
+        }
+        if (pass.selection == vn::graphics::PassSelection::Opaque && batch.recipe.transparent) {
+            continue; // the pass asked for opaque content only: nothing of this batch is resolved or uploaded
+        }
+        const std::size_t begin_index = static_cast<std::size_t>(batch.records.data() - record_span.data());
+        for (std::size_t offset = 0U; offset < batch.records.size(); ++offset) {
+            const vn::graphics::DrawBatchRecord&              record   = batch.records[offset];
+            vn::sptr<const vn::graphics::GeometryDescription> geometry = batches.geometryDescription(record.geometry_slot);
+            scratch.record_geometries[begin_index + offset]            = geometry.get();
+            if (geometry == nullptr) {
+                continue;
+            }
+            if (scratch.seen.tryEmplace(geometry->ref(), std::uint8_t{ 0 }).inserted) {
+                scratch.unique.push_back(std::move(geometry));
+            }
+        }
+    }
+    if (!scratch.unique.empty()) {
+        geometry_.ensureGeometryBatch(scratch.unique, context.admissions, context.commands, context.batch, context.held, context.tally);
+        // The batch admission only borrows these shares; keeping them alive here would defeat the lease sweep.
+        scratch.unique.clear();
     }
 }
 
