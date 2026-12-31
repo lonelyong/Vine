@@ -20,13 +20,14 @@ using vn::math::Vec3d;
 
 /**
  * @brief Camera: the VIEWING (eye / target / up), the PROJECTION PARAMETERS (fov, planes, ortho window) and the
- *        SHAPE of the picture it is projected for (aspect).
+ *        SHAPE of the picture it projects (the aspect for perspective; the window's extent ratio for orthographic).
  *
  * @details
- * - ONE CAMERA, ONE PICTURE SHAPE: the aspect lives here because the projection is what needs it, and every
- *   reader of the projection then reads the SAME number from the same place - the push range a pass carries it
- *   in (VinePushRange), the culling that decides what is worth projecting, and the picking ray. A host that
- *   wants the same eye at two shapes uses two cameras.
+ * - ONE CAMERA, ONE PICTURE SHAPE: the shape lives here because the projection is what needs it, and every
+ *   reader then reads the SAME answer from the same place - `pictureAspect()`, which is the stated aspect for a
+ *   perspective camera and the window's extent ratio for an orthographic one: the projection, the culling that
+ *   decides what is worth projecting, the push range a pass carries it in (VinePushRange) and the picking ray.
+ *   A host that wants the same eye at two shapes uses two cameras.
  * - A camera whose shape differs from the picture a pass draws it into projects a STRETCHED picture; the
  *   engine REPORTS that while compiling the frame (see RenderEngine's frame-plan problems) instead of
  *   letting the picture be quietly wrong. What this replaced derived the aspect from the pass' rectangle at
@@ -155,7 +156,12 @@ class VN_GRAPHICS_API Camera {
      */
     void setPerspective(double fovy, double zNear, double zFar);
 
-    /** @brief Gets the shape of the picture this camera is projected for (width / height).
+    /** @brief Gets the shape a perspective camera is projected for (width / height).
+     *
+     * @details
+     * - The shape parameter a PERSPECTIVE projection is built with (see setPerspective). An orthographic camera's
+     *   picture is shaped by its window instead (see setOrthographic) and never reads this value.
+     * - `pictureAspect()` answers the shape of the picture the camera projects whichever projection form is live.
      *
      * @return The aspect ratio; 1.0 until a host states one (see setAspect).
      */
@@ -164,11 +170,11 @@ class VN_GRAPHICS_API Camera {
     /** @brief States the shape of the picture this camera is projected for.
      *
      * @details
-     * - The ONE number the projection, the culling and the picking ray are built from: setting it is how a
-     *   view says "this is the rectangle I am being drawn into" (SceneView does it from its own rectangle on
-     *   every geometry change). Read it back rather than keeping a second copy: a camera whose aspect
-     *   disagrees with the picture it is drawn into projects a stretched picture, and the engine reports
-     *   that while compiling the frame.
+     * - The ONE number a perspective projection, the culling and the picking ray are built from: setting it is how
+     *   a view says "this is the rectangle I am being drawn into" (SceneView does it from its own rectangle on
+     *   every geometry change). Read it back rather than keeping a second copy: a camera whose aspect disagrees
+     *   with the picture it is drawn into projects a stretched picture, and the engine reports that while compiling
+     *   the frame. An orthographic camera is shaped by its window instead (see pictureAspect).
      * - A SHAPE THAT CANNOT EXIST IS REFUSED, NOT STORED (`G4`, the rule setPerspective states): width / height
      *   must be finite and positive - zero divides the horizontal scale by zero, a negative shape flips the
      *   picture, NaN poisons every projection built from it, and +infinity collapses the horizontal scale to
@@ -193,7 +199,8 @@ class VN_GRAPHICS_API Camera {
      *   width or height, or a depth range whose two planes coincide, divides by zero and builds an infinite matrix
      *   that draws nothing. A MIRRORED window (`left > right`, `bottom > top`) is LEGAL - it is how a flipped axis is
      *   stated - and `zNear` has no sign rule: a parallel picture has no eye, and a shadow frustum legitimately
-     *   starts at 0 (`ChainPresets`). A refused call changes NOTHING.
+     *   starts at 0 (`ChainPresets`). A mirror flips the picture without changing its shape: `pictureAspect()`
+     *   answers the ratio of the window's extent magnitudes. A refused call changes NOTHING.
      *
      * @param left   Left clipping plane.
      * @param right  Right clipping plane (must differ from @p left).
@@ -254,6 +261,20 @@ class VN_GRAPHICS_API Camera {
      * @return The window in view space, or nullopt when the camera is perspective.
      */
     std::optional<OrthographicWindow> orthographicWindow() const;
+
+    /** @brief Gets the aspect of the picture this camera projects in its live projection form.
+     *
+     * @details
+     * - THE ONE ANSWER to "what shape is this camera's picture" (the class note's one camera, one picture shape):
+     *   a perspective camera answers `aspect()`, an orthographic camera answers the ratio of its window's extents.
+     *   A pass' rectangle is measured against this number (the engine reports a mismatch while compiling the frame).
+     * - A MIRRORED orthographic window flips an axis without changing the shape of the picture (see setOrthographic),
+     *   so the extents are read as magnitudes: `|right - left| / |top - bottom|`.
+     *
+     * @return Width / height of the projected picture: `aspect()` for a perspective camera, the orthographic
+     *         window's extent ratio for an orthographic one.
+     */
+    double pictureAspect() const;
 
     /** @brief Gets the world-to-view matrix built from the stated view.
      *

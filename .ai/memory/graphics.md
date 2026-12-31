@@ -7043,3 +7043,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `ADR-2026-12-31-tool-activation-is-a-void-command.md`, updates in `graphics-architecture.md`,
   `graphics-interaction.md`, `appfw-render-view.md`, `docs/guides/graphics.md`, `docs/guides/render-views.md`,
   `scripts/diagnostic_codes.txt`. No backend ABI change (47u).
+
+## 2026-12-31 — the picture's shape has one answer on Camera (`pictureAspect()`), mirrored windows included
+
+- **What was wrong**: `EngineCompile`'s picture-shape check re-derived "the shape the camera projects" from
+  `orthographicWindow()` and `aspect()` with a local helper that required a POSITIVE window height; a legal MIRRORED
+  orthographic window (bottom > top - how a logical-pixel HUD overlay makes y grow downward) fell back to 1:1 and the
+  engine reported `engine.compile.picture_shape_mismatch` on every run (MeshStudio `meshstudio.region_overlay`, a
+  752x432 rectangle against a "1:1" picture in the log). The derivation was a second answer to a Camera question
+  (`G1`) and drifted from Camera's own signed-extent rule.
+- **What landed**: `Camera::pictureAspect()` - the shape the live projection produces: `aspect_` for perspective,
+  `|window.width() / window.height()|` for orthographic (a flip is not a stretch, so magnitudes; no dead fallback -
+  the setters refuse degenerate windows and non-positive aspects). `collectPictureMismatches` asks
+  `camera.pictureAspect()`; the local helper is deleted; the mismatch hint names the per-form way to state the shape
+  (`setAspect` for perspective, the window for orthographic). Tests:
+  `CameraTest.ThePictureAspectIsTheShapeTheLiveProjectionProduces`,
+  `RenderEngineTest.AMirroredOrthographicWindowHasTheShapeOfItsExtentsAndIsNotReported`.
+- **ABI**: unchanged (47u; a non-virtual member declaration, no layout moved).

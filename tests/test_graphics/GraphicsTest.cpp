@@ -1373,6 +1373,34 @@ TEST(CameraTest, TheProjectionIsBuiltForTheCamerasOwnShape)
     EXPECT_TRUE(square_window.isEqual(ortho.projectionMatrix(), 1e-12)) << "an orthographic window carries its own shape, whatever the camera's aspect says";
 }
 
+TEST(CameraTest, ThePictureAspectIsTheShapeTheLiveProjectionProduces)
+{
+    // ONE CAMERA, ONE PICTURE SHAPE: the shape the live projection produces is ONE answer (Camera::pictureAspect) -
+    // the stated aspect for a perspective camera, the orthographic window's extent ratio for an orthographic one.
+    // The engine compares a pass' rectangle against this number while compiling the frame.
+    Camera cam;
+    cam.setPerspective(60.0, 0.1, 100.0);
+    cam.setAspect(2.5);
+    EXPECT_DOUBLE_EQ(cam.pictureAspect(), 2.5) << "a perspective picture is shaped by the stated aspect";
+
+    // An orthographic camera's picture is shaped by its window: the stored aspect is not read by the projection.
+    cam.setOrthographic(-2.0, 4.0, -1.0, 2.0, 0.1, 100.0); // width 6, height 3
+    EXPECT_DOUBLE_EQ(cam.pictureAspect(), 2.0);
+    cam.setAspect(16.0 / 9.0);
+    EXPECT_DOUBLE_EQ(cam.pictureAspect(), 2.0) << "the window's shape, whatever the camera's aspect says";
+
+    // A MIRRORED window (bottom > top, left > right) is legal and flips an axis WITHOUT changing the picture's shape:
+    // a logical-pixel HUD overlay that makes y grow downward is shaped for the rectangle it draws into.
+    cam.setOrthographic(0.0, 752.0, 432.0, 0.0, 0.1, 10.0);
+    EXPECT_DOUBLE_EQ(cam.pictureAspect(), 752.0 / 432.0) << "mirrored in y: the extents are read as magnitudes";
+    cam.setOrthographic(752.0, 0.0, 0.0, 432.0, 0.1, 10.0);
+    EXPECT_DOUBLE_EQ(cam.pictureAspect(), 752.0 / 432.0) << "mirrored in x: a flip is not a stretch";
+
+    // Back to perspective: the answer is the aspect again, not the window the camera last held.
+    cam.setPerspective(45.0, 0.1, 100.0);
+    EXPECT_DOUBLE_EQ(cam.pictureAspect(), 16.0 / 9.0);
+}
+
 TEST(CameraTest, AnAspectThatCannotExistIsRefusedInsteadOfStretchingThePicture)
 {
     // A shape the projection cannot be built with is refused, not stored: zero divides the horizontal scale by
@@ -17765,6 +17793,47 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     engine->frame();
     ASSERT_EQ(backend->program_draws, 1) << "the full-screen pass drew (its input resolved)";
     EXPECT_EQ(received.size(), 1u) << "a full-screen pass is not measured against its rectangle";
+}
+
+/**
+ * @brief A MIRRORED orthographic window has the shape of its extents and is not reported as a stretched picture.
+ *
+ * A mirrored orthographic window is legal (Camera::setOrthographic states that bottom > top flips the y axis), which
+ * is how a HUD that draws in logical surface pixels with y growing downward maps its picture. A flip does not change
+ * the picture's shape (`Camera::pictureAspect()` reads the extents as magnitudes), so an overlay whose mirrored window
+ * matches the rectangle it draws into is not a stretched picture - while a window of another shape still is.
+ */
+TEST(RenderEngineTest, AMirroredOrthographicWindowHasTheShapeOfItsExtentsAndIsNotReported)
+{
+    std::vector<RenderDiagnostic> received;
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
+    ASSERT_TRUE(engine->initialize());
+
+    // What a logical-pixel HUD overlay states: x right, y down, over the rectangle the pass draws into.
+    auto camera = vn::make_shared<Camera>();
+    camera->lookAt(Vec3d(0, 0, 1), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
+    camera->setOrthographic(0.0, 752.0, 432.0, 0.0, 0.1, 10.0); // bottom 432 > top 0: the y axis is mirrored
+
+    PassDesc pass_desc;
+    pass_desc.name     = u8"hud";
+    pass_desc.camera   = camera;
+    pass_desc.content  = vn::test::emptySceneForTest();
+    pass_desc.viewport = Viewport{ 0, 0, 752, 432 };
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
+
+    engine->frame();
+    EXPECT_EQ(received.size(), 0u) << "a mirrored window with the rectangle's shape is not a stretched picture";
+
+    // A window of ANOTHER shape still is: a square mirrored window in a 752x432 rectangle is reported, naming 1:1.
+    camera->setOrthographic(0.0, 432.0, 432.0, 0.0, 0.1, 10.0);
+    engine->frame();
+    ASSERT_EQ(received.size(), 1u);
+    EXPECT_EQ(received[0].code.std_u8str_view(), u8"engine.compile.picture_shape_mismatch");
+    EXPECT_NE(received[0].message.find(u8"752x432"), vn::String::npos);
+    EXPECT_NE(received[0].message.find(u8"1:1"), vn::String::npos);
 }
 
 /**

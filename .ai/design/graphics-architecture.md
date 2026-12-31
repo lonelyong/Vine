@@ -619,7 +619,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | N2 | The chain's passes are registered with the engine; the chain keeps no second pass list. |
 | N3 | `PassDesc::camera` is an owning `sptr<Camera>`; do not pass the address of a stack camera. |
 | N4 | One area, one picture; multi-cell layout belongs to the application layer, do not add a second area to the engine. |
-| N5 | `Camera` carries its own aspect; a pass rectangle inconsistent with the camera shape is reported at compile time. |
+| N5 | `Camera` answers the shape of the picture its live projection produces (`pictureAspect()`: the aspect for a perspective camera, the orthographic window's extent ratio for an orthographic one - a mirrored window by the magnitudes of its extents); a pass rectangle inconsistent with that shape is reported at compile time. |
 | N6 | The backend materialises `FrameDescription.passes` only; do not reorder or build a dependency graph on the recording path. |
 | N7 | `frame()`'s `FrameCallOutcome` only says whether it ran (Ran / Submitted) or the engine was not up (NotReady + reason); if it ran but drew nothing, read `frameReport()`, do not infer the drawing result from the return value. |
 | N8 | `RenderBackendAbi::abi_version` stays the first member and the struct stays standard layout: a reader reads no other member until the revision matches. |

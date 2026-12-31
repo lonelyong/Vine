@@ -2,7 +2,7 @@
 
 > **Status**: current (the navigation redesign; the explicit orientation command and the interactive ViewCube consumer are
 > current as of 2026-12-27; the pointed zoom and the view-scaled perspective clip range as of 2026-12-29)
-> **Last verified**: 2026-12-29
+> **Last verified**: 2026-12-31
 > **Scope**: the camera manipulator's state model, what each projection calls "scale", the gestures (turntable, trackball, pan, zoom,
 > look, travel), the explicit orientation command, the pointer-to-world route and the world conventions a host reads.
 > **Sources**: `src/viz/graphics/sdk/vine/graphics/{CameraManipulator,OrbitCameraManipulator,Camera,ViewOrientation}.hpp`,
@@ -65,7 +65,11 @@ window; the eye's position along the view axis changes nothing but clipping, so 
 zooms by scaling all four bounds about the camera's own axis, which preserves the window's shape and an authored
 off-centre offset. Why: the old derivation made a zoom-in impossible wherever the eye had to stay outside the content
 (`clampEyeOutsideBounds` raised the distance, the window grew, the picture zoomed out), and it erased authored windows.
-Boundary: reshaping stays with the fit and the resize (§2.4, F8), never with a pan or an orbit.
+Boundary: reshaping stays with the fit and the resize (§2.4, F8), never with a pan or an orbit. The window also
+carries the parallel picture's SHAPE: `Camera::pictureAspect()` answers the shape the live projection produces - the
+stated aspect for a perspective camera, the ratio of the orthographic window's extent magnitudes for an orthographic
+one (a mirrored window flips an axis without changing the shape) - and that one number is what the engine measures a
+pass' rectangle against.
 
 2.3 **One zoom operation, and the wheel is a factor of it** (`G1` `G5` `G7`). `dolly(factor)` is the only zoom. For a
 perspective picture with a picked point (`dollyToCursor` on), the zoom is about that POINT: its pixel stays and its depth
@@ -253,6 +257,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 | `fitToScreen` / `home` | Fit the content; restore the construction view. |
 | `pickAt` / `setCenterFromScreen` | The pointer-to-world route as a public query and a command. |
 | `orthographicWindow` / `setOrthographic` | The camera side: the parallel picture's extent is one value a host reads (`Camera::OrthographicWindow`) and states. |
+| `aspect` / `setAspect` / `pictureAspect` | The camera side of the picture's shape: the aspect a perspective camera is projected with, and `pictureAspect()` - the shape the live projection produces (`aspect()` for a perspective camera; the orthographic window's extent ratio for an orthographic one, mirrored windows included). |
 | `onResize` | Keeps the parallel picture's height and gives it the camera's shape. |
 
 ## 5. Constraints, Requirements and Invariants
@@ -341,6 +346,7 @@ transition state lives here; the command applies immediately. Invalid input chan
 | T19 | Orientation targets are canonicalised, invalid pairs are refused, and `orientTo` preserves centre, distance, projection and orthographic window | `ViewOrientationTest.TheFactoryNormalizesAndRefusesDegeneratePairs`, `OrbitCameraManipulatorTest.OrientToPreservesCentreDistanceAndProjection`, `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
 | T20 | A rolled camera is levelled by a canonical target; both poles keep +Y up; the command is mode-independent | `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
 | T21 | A perspective wheel zoom is about the picked point: its pixel stays and its depth scales by the factor at any depth (before or beyond the orbit centre), a zoom-in reaching the surface dollies through it and stops only at the minimum orbit distance, zoom-out retraces the steps, the perspective clip range follows the orbit distance, and the default floor is one constant | `CameraManipulatorTest.WheelZoomAboutThePickedPointNeverStopsAtTheSurface`, `CameraManipulatorTest.WheelZoomReachesAPickedPointBeyondTheOrbitCentre`, `CameraManipulatorTest.WheelKeepsThePickedPointWhereItWasUnlessDollyToCursorIsOff`, `CameraManipulatorTest.WheelZoomsByARatioAndNotByALength`, `CameraManipulatorTest.TheDefaultOrbitFloorIsAConstant` |
+| T22 | The picture's shape is one answer of the camera (`Camera::pictureAspect()`): the aspect for a perspective camera, the orthographic window's extent ratio for an orthographic one (a mirrored window by the magnitudes of its extents); a pass rectangle that disagrees with it is reported, a mirrored overlay whose window matches its rectangle is not | `CameraTest.ThePictureAspectIsTheShapeTheLiveProjectionProduces`, `RenderEngineTest.AMirroredOrthographicWindowHasTheShapeOfItsExtentsAndIsNotReported`, `RenderEngineTest.ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce` |
 
 ## 9. Status and Evolution
 
@@ -380,6 +386,11 @@ an explicit `setMinOrbitDistance` is unchanged, the default floor is the constan
 2026-12-04: `Mode` gained `Trackball` (§2.12) - the free tumble as a mode of the same orbit sphere, with `tumble()`
 as its one verb. `Orbit` remains the default; the enumerator was appended, so existing values and binaries keep their
 meaning, and the press anchor is still the pan / zoom reference in every mode.
+
+2026-12-31: `Camera::pictureAspect()` is the one answer to the shape the live projection produces (§2.2, §4) -
+`aspect()` for a perspective camera, the ratio of the orthographic window's extent magnitudes for an orthographic one
+(a mirrored window is a flip, not a stretch). The engine's picture-shape check measures a pass' rectangle against it.
+An addition: no existing signature or layout changed, and the backend ABI is unchanged.
 
 9.2 **Known gaps**:
 

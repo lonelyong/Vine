@@ -43,22 +43,6 @@ namespace
 constexpr double kAspectTolerance = 0.02;
 
 /**
- * @brief The aspect of the picture an orthographic window projects.
- *
- * A parallel picture's window carries its own aspect and the camera's aspect is not read at all (see Camera), so
- * the rectangle it draws into is measured against the window.
- *
- * @param window Orthographic window to read (see Camera::OrthographicWindow).
- * @return The window's width / height, or 1.0 for a window with no area.
- */
-double orthographicAspect(const Camera::OrthographicWindow& window) noexcept
-{
-    const double height = window.height();
-    const double width  = window.width();
-    return (height > 0.0 && width > 0.0) ? width / height : 1.0;
-}
-
-/**
  * @brief Formats a picture aspect for a report.
  *
  * @param aspect Width / height of the picture.
@@ -427,11 +411,13 @@ void PassTable::buildFrameValue(CompileContext& context)
 
 void PassTable::collectPictureMismatches(CompileContext& context)
 {
-    // ONE CAMERA, ONE PICTURE ASPECT (see Camera). A pass' picture is projected with its CAMERA's aspect while the
-    // rectangle it lands in is its viewport, or the whole target it draws into (the surface, for the window) - and
-    // the two agreeing is what makes an unstretched picture. Where they disagree the content was culled for one
-    // aspect and drawn into another: a stretched picture, and nothing downstream can see it, because the backend
-    // is handed a rectangle and a camera snapshot that are each perfectly legal.
+    // ONE CAMERA, ONE PICTURE SHAPE (see Camera): a pass' picture is projected at the shape the camera answers for
+    // its live projection form (`Camera::pictureAspect()` - the stated aspect for a perspective camera, the window's
+    // extent ratio for an orthographic one) while the rectangle it lands in is its viewport, or the whole target it
+    // draws into (the surface, for the window) - and the two agreeing is what makes an unstretched picture. Where
+    // they disagree the content was culled for one shape and drawn into another: a stretched picture, and nothing
+    // downstream can see it, because the backend is handed a rectangle and a camera snapshot that are each
+    // perfectly legal.
     //
     // Who this CANNOT be about:
     //   * a full-screen pass, whose full-screen triangle is built in clip space and reads no projection (see
@@ -439,9 +425,7 @@ void PassTable::collectPictureMismatches(CompileContext& context)
     //     rectangle cannot stretch what it draws;
     //   * a pass that is disabled (it draws nothing), has no camera (it issues no draw - see RenderPass::describe;
     //     the clear such a pass may state is not a picture), or has no content (a scene pass with no scene issues
-    //     nothing at all);
-    //   * an orthographic camera only in the sense that its ASPECT is its window's (see Camera):
-    //     the window is what the picture is projected for, so that is what the rectangle is measured against.
+    //     nothing at all).
     picture_mismatches_this_frame_.clear();
 
     for (const Entry& entry : entries_) {
@@ -471,8 +455,7 @@ void PassTable::collectPictureMismatches(CompileContext& context)
         }
 
         const Camera& camera    = *pass->camera();
-        const std::optional<Camera::OrthographicWindow> window = camera.orthographicWindow();
-        const double  picture   = window.has_value() ? orthographicAspect(*window) : camera.aspect();
+        const double  picture   = camera.pictureAspect();
         const double  rectangle = static_cast<double>(width) / static_cast<double>(height);
         // A sub-pixel difference is a device-pixel rounding, not a mistake: the rectangle of a pane is the pane's
         // logical size scaled by the pixel ratio, and that conversion truncates (see PixelGeometry.hpp's
@@ -495,7 +478,8 @@ void PassTable::collectPictureMismatches(CompileContext& context)
                                        vn::format(u8"pass '{}' draws into a {}x{} rectangle, but its camera is projected for a "
                                                   u8"picture of {} - the picture is stretched (the content was culled for one shape and "
                                                   u8"lands in another). Give the camera the shape of the rectangle it draws into "
-                                                  u8"(Camera::setAspect), or draw it into the rectangle the camera is shaped for",
+                                                  u8"(Camera::setAspect for a perspective camera, the window for an "
+                                                  u8"orthographic one), or draw it into the rectangle the camera is shaped for",
                                                   reportedPassName(pass), width, height, aspectText(picture)),
                                        reportedPassName(pass)));
         }

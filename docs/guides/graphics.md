@@ -178,7 +178,8 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   - **必须有相机**（否则什么都不画，引擎在接线期报一次）；**没有 program 也不画**（同样接线期报一次）。
 - `Camera` —— 观看（eye / target / up）+ 投影**参数**（fov / near / far、类型、正交盒）**与画面的形状**：
   `lookAt()`、`setPerspective(fov, near, far)`、`setOrthographic(...)` / `orthographicWindow()`、
-  `setAspect(w / h)` / `aspect()`、`projectionMatrix()`（**每次现算**）、`screenToWorldRay(pos)`。
+  `setAspect(w / h)` / `aspect()` / `pictureAspect()`（**当前投影投出的画面宽高比**：透视用 `aspect()`，
+  正交用窗口宽高的绝对值比，镜像窗口照样成立）、`projectionMatrix()`（**每次现算**）、`screenToWorldRay(pos)`。
   正交窗口是**一个值** `Camera::OrthographicWindow`（四边 + 带符号的 `width()` / `height()`），
   `orthographicWindow()` 一次读回全部四条边。
   **参数造不出矩阵时会抛 `std::invalid_argument`**（2026-12-03 起）：画面形状 `aspect` 必须有限且大于 0；fov 严格在 (0, 180) 度、`0 < near < far`；

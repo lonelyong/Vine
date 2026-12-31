@@ -162,6 +162,17 @@ std::optional<Camera::OrthographicWindow> Camera::orthographicWindow() const
     return std::nullopt;
 }
 
+double Camera::pictureAspect() const
+{
+    // A MIRRORED window (bottom > top, left > right) is legal and flips an axis without changing the picture's shape,
+    // so the shape is the ratio of the extents' magnitudes - the projection divides by the signed extents, and only
+    // their ratio shapes the picture.
+    if (const auto* orthographic = std::get_if<OrthographicWindow>(&projection_)) {
+        return std::abs(orthographic->width()) / std::abs(orthographic->height());
+    }
+    return aspect_;
+}
+
 Mat4d Camera::viewMatrix() const
 {
     return vn::math::lookAt(vn::math::Point3d(eye_.x, eye_.y, eye_.z),
