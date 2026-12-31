@@ -1,7 +1,9 @@
 #include <vine/graphics/PassChain.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <vine/Format.hpp>
@@ -402,6 +404,13 @@ PlanResult PassChain::resize(int width, int height, double pixel_ratio)
     if (width <= 0 || height <= 0) {
         return PlanResult{ PlanResult::Status::Applied };
     }
+    // CHECK THE ENGINE BEFORE RUNNING HOST LAYOUT CALLBACKS: a layout callback may mutate the host's own objects
+    // (a gizmo's framing camera, a readout's size), and those mutations cannot be rolled back if the commit then
+    // answers EngineGone. The commit() path still owns the precondition for every chain edit; this early guard keeps
+    // a dead chain from invoking side-effecting callbacks before that answer.
+    if (!registry_.isValid()) {
+        return PlanResult{ PlanResult::Status::Refused, {}, PlanRefusal::EngineGone };
+    }
     // The ratio is stated once by the host and applied where it belongs (see the declaration): the named targets are
     // the consumer that wants device pixels, and the HUD overlays are laid out on the logical surface they were
     // written against (they apply their own ratio).
@@ -441,9 +450,13 @@ PlanResult PassChain::resize(int width, int height, double pixel_ratio)
     // plan must leave the chain exactly as the engine holds it - both the rows and the off-screen targets they draw
     // into. A refused resize therefore resizes nothing and states nothing.
     if (!laid_out.empty()) {
-        const PlanResult layout = commitShape(laid_out);
+        ChainOutcome layout = commit(laid_out);
         if (!layout.applied()) {
-            return layout;
+            assert(layout.invalid() || layout.refused());
+            if (layout.refused()) {
+                return PlanResult{ PlanResult::Status::Refused, {}, layout.refusal };
+            }
+            return PlanResult{ PlanResult::Status::Invalid, std::move(layout.problems), PlanRefusal::Busy };
         }
     }
     for (const NamedTarget& named : named_targets_) {
@@ -608,29 +621,20 @@ ChainOutcome PassChain::apply()
 
 ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
 {
-    // EVERY CANDIDATE NAMES ONE OF THIS CHAIN'S ROWS, ASKED BEFORE THE PLAN IS BUILT: a set that is only partly this
-    // chain's states nothing (see restate), and a name this chain does not state is never a row the engine may be told
-    // about - "not this chain's" is an answer, not a refusal to report (a host's own rows go through applyPlan).
+    // BOTH PRECONDITIONS LIVE HERE, IN ONE ORDER: the replacement names belong to this chain, and the engine this
+    // chain states rows on still exists. A set that is only partly this chain's states nothing (see restate), and a
+    // name this chain does not state is never a row the engine may be told about - "not this chain's" is an answer,
+    // not a refusal to report (a host's own rows go through applyPlan). Layout candidates are built from rows, so
+    // resize() reaches this same path and cannot skip either check.
     for (const PassDesc& desc : replacements) {
         if (rowForName(desc.name) == nullptr) {
             return ChainOutcome{ ChainOutcome::Status::NotStated };
         }
     }
-    PlanResult result = commitShape(replacements);
-    if (!result.applied()) {
-        if (result.refused()) {
-            return ChainOutcome{ ChainOutcome::Status::Refused, {}, result.refusal };
-        }
-        return ChainOutcome{ ChainOutcome::Status::Invalid, std::move(result.problems), PlanRefusal::Busy };
-    }
-    return ChainOutcome{ ChainOutcome::Status::Applied };
-}
-
-PlanResult PassChain::commitShape(std::span<const PassDesc> replacements)
-{
     if (!registry_.isValid()) {
-        return PlanResult{ PlanResult::Status::Refused, {}, PlanRefusal::EngineGone };
+        return ChainOutcome{ ChainOutcome::Status::Refused, {}, PlanRefusal::EngineGone };
     }
+
     // `PassRegistry::applyPlan` takes the plan as a value, so the shape a caller stated and the shape the engine holds
     // cannot drift - and the rows a live edit proposes are stated in the plan, not in the table, until it is taken.
     Plan plan;
@@ -661,7 +665,10 @@ PlanResult PassChain::commitShape(std::span<const PassDesc> replacements)
     // or a diagnostic sink) still cannot wait for itself and answers Busy.
     PlanResult result = registry_.applyPlan(plan, scope_, PlanScope::Replace, PlanWait::Wait);
     if (!result.applied()) {
-        return result;
+        if (result.refused()) {
+            return ChainOutcome{ ChainOutcome::Status::Refused, {}, result.refusal };
+        }
+        return ChainOutcome{ ChainOutcome::Status::Invalid, std::move(result.problems), PlanRefusal::Busy };
     }
     // THE TABLE FOLLOWS ONLY A TAKEN SHAPE (`G4`): nothing was written above, so a non-applied answer means "nothing
     // happened", and no later, unrelated apply() can publish a change the caller was told had not been made.
@@ -671,7 +678,7 @@ PlanResult PassChain::commitShape(std::span<const PassDesc> replacements)
             row->declaration = desc;
         }
     }
-    return result;
+    return ChainOutcome{ ChainOutcome::Status::Applied };
 }
 
 ChainOutcome PassChain::restate(const PassDesc& desc)

@@ -775,30 +775,17 @@ class VN_GRAPHICS_API PassChain {
      * @brief Hands this chain's shape to the engine, with the given rows replaced by candidate declarations.
      *
      * @details
-     * - ONE COMMIT, THREE CALLERS (`G1`): `apply()` states the rows as they stand, `restate()` states one or more
-     *   candidates, and `restyle()` states the style's rows (the picture row and the cull targets') plus the caller's
-     *   - so the plan a live edit is validated against is the shape that would exist, and the rows are written
-     *   AFTERWARDS, only when the engine took it.
-     * - Every candidate names an existing row (checked before the plan is built); an empty set is `apply()`'s shape.
+     * - THE ONE COMMIT PATH (`G1`): `apply()` states the rows as they stand, `restate()` states one or more
+     *   candidates, `restyle()` states the style's rows (the picture row and the cull targets') plus the caller's,
+     *   and `resize()` states the laid-out viewports - so every edit is validated and applied by the same flow,
+     *   with the same preconditions, and the rows are written AFTERWARDS only when the engine took the shape.
+     * - Every replacement must name an existing row (checked before the engine is asked); an empty set is `apply()`'s
+     *   shape. A gone engine answers `Refused` / `EngineGone` before the plan is built.
      *
      * @param replacements The candidate declarations, each replacing the row of the same name.
      * @return What the commit did (see ChainOutcome); every refusal is also reported here.
      */
     ChainOutcome commit(std::span<const PassDesc> replacements);
-
-    /** @brief Builds the chain plan with @p replacements applied, commits it and writes the rows on success.
-     *
-     * @details
-     * - The shared engine-facing half of every chain edit: builds the whole shape from this chain's rows with the
-     *   named candidates replacing their rows, calls `PassRegistry::applyPlan(..., PlanScope::Replace, PlanWait::Wait)`,
-     *   and writes the rows only when the plan applied. The caller has already established that every replacement
-     *   names a row of this chain (see commit()); layout uses this directly because its candidates are built from
-     *   this chain's own rows.
-     *
-     * @param replacements The candidate declarations, each replacing the row of the same name.
-     * @return The plan result, with the problems or refusal the engine answered.
-     */
-    PlanResult commitShape(std::span<const PassDesc> replacements);
 
     // The engine the passes were registered on, held strongly (see the class
     // comment). Declared with a forward declaration and destroyed by the

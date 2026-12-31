@@ -10696,10 +10696,10 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
 
     // THE ENVIRONMENT ARRIVES LATER: one statement installs it, and it turns the pass on with it.
     auto cube = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
-    EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, cube));
+    EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, cube).applied());
     EXPECT_TRUE(sky->isEnabled());
     // ... and removing it turns the pass off, so what is sampled and what is drawn cannot disagree.
-    EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, nullptr));
+    EXPECT_TRUE(BuiltinPipeline::setBackgroundMap(*pipeline, nullptr).applied());
     EXPECT_FALSE(sky->isEnabled());
 
     // A CHAIN THAT DECLARED NONE HAS NOTHING TO INSTALL INTO: the refusal is the answer a host can act on, not a
@@ -10711,7 +10711,9 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     auto without = BuiltinPipeline::build(engine, bare);
     ASSERT_NE(without, nullptr);
     EXPECT_EQ(without->passByRole(BuiltinPipeline::kBackgroundRole), nullptr);
-    EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*without, cube));
+    const ChainOutcome missing = BuiltinPipeline::setBackgroundMap(*without, cube);
+    EXPECT_TRUE(missing.notStated()) << "the chain declares no background to install into";
+    EXPECT_FALSE(missing.applied());
 }
 
 TEST(PassChainTest, ARefusedBackgroundSwitchLeavesTheMaterialUntouched)
@@ -10753,7 +10755,9 @@ TEST(PassChainTest, ARefusedBackgroundSwitchLeavesTheMaterialUntouched)
     ASSERT_TRUE(pipeline->addPass(broken));
 
     auto cube = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
-    EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*pipeline, cube));
+    const ChainOutcome outcome = BuiltinPipeline::setBackgroundMap(*pipeline, cube);
+    EXPECT_TRUE(outcome.invalid()) << "the chain's broken row is a plan problem, not a missing background";
+    EXPECT_FALSE(outcome.notStated());
     EXPECT_FALSE(sky->isEnabled());
     EXPECT_EQ(material->resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr)
         << "a refused switch must not install the environment";
@@ -10780,7 +10784,9 @@ TEST(PassChainTest, AHostPassUnderTheBackgroundRoleIsLeftUntouchedBySetBackgroun
     ASSERT_NE(pass, nullptr);
     ASSERT_TRUE(pass->isEnabled());
     const auto map = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
-    EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(chain, map));
+    const ChainOutcome outcome = BuiltinPipeline::setBackgroundMap(chain, map);
+    EXPECT_TRUE(outcome.notStated()) << "this chain has no recipe background under the role";
+    EXPECT_FALSE(outcome.applied());
     EXPECT_TRUE(pass->isEnabled()) << "a foreign pass under the role is not switched off by a refused background call";
     EXPECT_EQ(pass->content(), content.get());
 }

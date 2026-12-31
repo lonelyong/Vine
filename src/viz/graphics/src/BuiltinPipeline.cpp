@@ -1038,7 +1038,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
 
 } // namespace detail
 
-bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
+ChainOutcome BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
 {
     // THE MAP AND THE ENABLE ARE ONE ANSWER: the background is a SCENE of its own (see Backdrop), the pass that draws
     // it holds the visibility, and this is the one place that states both - so a chain can never sample an environment
@@ -1054,19 +1054,20 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
             (void)chain.setPassEnabled(String(kBackgroundRole), false);
         }
         // A row under the role that this recipe did not build is the host's pass: this call has no background to
-        // switch, so it must not clear the row's enabled flag or replace its map.
-        return false;
+        // switch, so it must not clear the row's enabled flag or replace its map. From this recipe's verb the
+        // background is simply not stated; the commit's own outcomes below stay distinct.
+        return ChainOutcome{ ChainOutcome::Status::NotStated };
     }
     // THE COMMIT COMES FIRST, THE MATERIAL AFTER IT: the map and the pass' enabled flag are one answer, so a
     // refused switch must leave both untouched (setting the material first would leave a map nobody draws or a draw
     // with no map while the caller was told nothing changed).
-    const bool draws = map != nullptr;
+    const bool          draws   = map != nullptr;
     const ChainOutcome outcome = chain.setPassEnabled(String(kBackgroundRole), draws);
     if (!outcome.applied()) {
-        return false;
+        return outcome;
     }
     backdrop->setEnvironment(std::move(map));
-    return true;
+    return outcome;
 }
 
 sptr<PassChain> BuiltinPipeline::build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, PassScope scope)

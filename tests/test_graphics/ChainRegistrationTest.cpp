@@ -237,6 +237,39 @@ TEST(ChainRegistrationTest, ARefusedResizeLeavesEveryNamedTargetAtItsSize)
 }
 
 /*
+ * @brief A resize after the engine is gone refuses before running any layout callback.
+ *
+ * A layout callback mutates the host's own content (a gizmo's framing camera, a readout's size). Those mutations
+ * cannot be rolled back when the commit answers EngineGone, so the engine precondition is checked first.
+ */
+TEST(ChainRegistrationTest, AResizeAfterTheEngineIsGoneRunsNoLayoutCallback)
+{
+    sptr<PassChain>   chain;
+    sptr<RenderTarget> target;
+    int               layout_calls = 0;
+    {
+        auto engine = vn::make_shared<RenderEngine>();
+        chain       = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+        target      = vn::make_shared<RenderTarget>();
+        target->setSize(64, 48);
+        chain->addTarget(String(u8"baked"), target);
+        ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass"),
+                                      [&layout_calls](int, int, double) {
+                                          ++layout_calls;
+                                          return Viewport{ 0, 0, 32, 32 };
+                                      }));
+        ASSERT_TRUE(chain->apply().applied());
+    }
+
+    const PlanResult resized = chain->resize(800, 600, 2.0);
+    EXPECT_TRUE(resized.refused());
+    EXPECT_EQ(resized.refusal, PlanRefusal::EngineGone);
+    EXPECT_EQ(layout_calls, 0) << "a refused resize must not run host layout callbacks";
+    EXPECT_EQ(target->width(), 64);
+    EXPECT_EQ(target->height(), 48);
+}
+
+/*
  * @brief ONE COMMIT is why an overlay may read a name a pass declared AFTER it.
  *
  * An overlay is a declaration like every other row (see addOverlay), so the plan it lands in is validated as a whole:

@@ -444,16 +444,19 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      * - The scene the chain owns is re-published by the next PassChain::publishContent(), so a frame that had already
      *   collected it keeps the picture it started with (see Scene::publish).
      * - ONLY THE RECIPE'S OWN BACKGROUND ANSWERS: a chain with no row under `kBackgroundRole` reports the absent role
-     *   once and changes nothing; a row under that role that this recipe did not build is left untouched (no map is
-     *   installed and its enabled flag is not changed), so a host's own pass that happens to use the role is never
-     *   switched off by a call that answers false.
+     *   once and answers `NotStated`; a row under that role that this recipe did not build is also `NotStated` and is
+     *   left untouched (no map is installed and its enabled flag is not changed), so a host's own pass that happens to
+     *   use the role is never switched off.
+     * - AN ENGINE REFUSAL IS NOT "NO BACKGROUND": the commit's `Invalid` / `Refused` answer travels unchanged, so a
+     *   host can distinguish a missing background from a plan that needs editing or a retry between frames.
      *
      * @param chain The chain a build with BuiltinPipelineDesc::background produced.
      * @param map   The environment to sample, or null to draw no background.
-     * @return true when this chain HAS the recipe's background (it now samples @p map); false when it declared none
-     *         (or the role belongs to a foreign row).
+     * @return `Applied` when this chain has the recipe's background and now samples @p map; `NotStated` when it has
+     *         no recipe background (absent role, or a foreign row under the role); otherwise the commit's
+     *         `Invalid` / `Refused` answer, with nothing changed.
      */
-    static bool setBackgroundMap(PassChain& chain, sptr<CubeMap> map);
+    [[nodiscard]] static ChainOutcome setBackgroundMap(PassChain& chain, sptr<CubeMap> map);
 
   private:
     BuiltinPipeline() = delete;
