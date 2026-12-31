@@ -46,10 +46,12 @@ std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() con
     set.is_default  = true;
     set.description = description();
 
+    const kit::SimplifyOptions defaults;
+
     CommandParameter ratio;
     ratio.name          = u8"ratio";
     ratio.kind          = CommandParameterKind::Double;
-    ratio.default_value = CommandValue(kit::SimplifyOptions{}.ratio);
+    ratio.default_value = CommandValue(defaults.ratio);
     ratio.label         = vn::appfw::translate("meshstudio", "Triangle ratio");
     ratio.description   = vn::appfw::translate("meshstudio", "Fraction of triangles to keep");
     // The numbers are the kit's, not a copy: `kit::simplify()` refuses a ratio outside that domain, and this declaration
@@ -57,7 +59,15 @@ std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() con
     ratio.constraint = CommandNumberInterval{ .lower = CommandNumberBound{ kit::kMinimumTriangleRatio, true },
                                               .upper = CommandNumberBound{ kit::kMaximumTriangleRatio, false } };
 
-    set.parameters = { ratio };
+    CommandParameter boundary;
+    boundary.name          = u8"boundary";
+    boundary.kind          = CommandParameterKind::Choice;
+    boundary.choices       = kit::simplifyBoundaryNames();
+    boundary.default_value = CommandValue(kit::simplifyBoundaryName(defaults.boundary));
+    boundary.label         = vn::appfw::translate("meshstudio", "Boundary");
+    boundary.description   = vn::appfw::translate("meshstudio", "Let clustering move boundary vertices (free) or keep open-boundary vertices fixed (preserve)");
+
+    set.parameters = { ratio, boundary };
     return { set };
 }
 
@@ -66,6 +76,11 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     kit::SimplifyOptions options;
     if (const auto ratio = context->arguments().value<double>(u8"ratio"); ratio.has_value()) {
         options.ratio = *ratio;
+    }
+    if (const auto boundary = context->arguments().value<vn::String>(u8"boundary"); boundary.has_value()) {
+        if (const auto parsed = kit::simplifyBoundaryFromName(*boundary)) {
+            options.boundary = *parsed;
+        }
     }
 
     // The edit runs on an isolated working copy: the worker never touches the document's model, and the result is

@@ -25,12 +25,14 @@
   triangle is an entry-local ordinal. No "part" alias: selection domains are `Node`/`Triangle`
   (`SelectionDomain::Node`), the info panel counts `meshCount()` entries ("Meshes"), and the structure panel labels
   its rows "Node".
-- The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **7**: revision 2 was the `OperationContext`
+- The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **8**: revision 2 was the `OperationContext`
   progress/cancellation seam, revision 3 replaced it with `vn::progress::ProgressRange`, revision 4 briefly returned
   a paired B-rep tessellation result, revision 5 removed MeshStudio's B-rep path, revision 6 drops
   `OperationResult::implemented`, renames `NormalsOptions` to `GenerateNormalsOptions`, makes in-place cancellation
-  atomic and names the payload `MeshDocumentPayload`, and revision 7 moves `ConvertOptions` to `MeshFileOptions` and
-  adds `simplifyFile()` / `generateNormalsFile()` while `convert()` stays format-only.
+  atomic and names the payload `MeshDocumentPayload`, revision 7 moves `ConvertOptions` to `MeshFileOptions` and
+  adds `simplifyFile()` / `generateNormalsFile()` while `convert()` stays format-only, and revision 8 adds
+  `GenerateNormalsOptions::{shading, crease_angle_degrees, weighting}`, `SimplifyOptions::boundary` and
+  `WeldOptions::{uv_seams, colour_seams}`.
 - **Algorithm and history hardening (2026-12-31)**: `kit::simplify` clusters only vertices valid triangles name
   (unreferenced vertices never stretch the grid or steer cell averages/attributes) and compacts the result to the
   clusters surviving triangles use. `kit::modelBounds` boxes only triangle corners and line segment ends (drawn
@@ -186,7 +188,8 @@
   nodes, `merge --scope selection` passes every selected node index, `export --scope selected` includes every
   selected subtree. `MeshVisibility` owns hidden node indices and `visibleNodes(model)`. `kit::renameNode` +
   `RenameNodeOperation` copy/replace the node array keeping mesh identity; `RenameNodeCommand` (`rename_node`, group
-  Mesh, Undoable, required Integer `node` >=0 and String `name` min length 1) runs on a working copy; kit ABI stays 7
+  Mesh, Undoable, required Integer `node` >=0 and String `name` min length 1) runs on a working copy; kit ABI was 7 at
+  that point
   (additive function/class). Selection commands (`select_all`, `invert_selection`, `clear_selection`, group
   `Selection`, `needs_view`, no `Undoable`): `MeshSelection::selectTriangles()` batches triangle modes,
   `MeshRenderView::selectAll()` / `invertSelection()` replace the active domain with the effectively visible
@@ -208,22 +211,43 @@
   in `MeshOperationsContextTest.ProgressAwareEditsReportMonotonicFractionsThatReachOne`,
   `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel` and
   `MeshOperationsContextTest.WeldVerticesReportsAMonotonicFractionThatReachesOne`.
-- **Parameter usability (2026-12-31)**: algorithm declarations expose only supported decisions: `simplify`
-  (`ratio`, label "Triangle ratio", default `SimplifyOptions::ratio`), `generate_normals` (`mode`, label "Shading"),
-  `weld_vertices` (`tolerance`, label "Tolerance", description names model units, default `WeldOptions::tolerance`),
-  `merge` (`scope`, label "Scope", default selection), `export` (output/encoding/scope labels; format via parameter
-  sets). `compact_vertices`, `flip_normals`, `delete_triangles` declare no parameters. Bounds stay in `constraint`,
-  not description text; the generated form shows description as tooltip on every row kind. `requireMeshFaces()` in
-  `MeshCommandSupport.hpp` greys simplify/normals/weld/compact/flip/merge on a model with no faces (detail "The model
-  has no faces"). Policy: `meshstudio-workbench.md` 2.10 / F15 / T27.
+- **Split-vertex topology (2026-12-31)**: `meshio::MeshLoader` keeps per-corner vertices (a 32-triangle OBJ loads as 96
+  vertices, no shared indices), so any normal/boundary topology must key by geometric position, not raw indices.
+  `OperationDetail.hpp` owns `floatBits` / `PositionKey` / `positionKey()` / `EdgeKey` / `edgeKey()` (exact float bits,
+  both zeroes folded); smooth and auto normals key accumulation by `PositionKey`/`(PositionKey, group)`, auto output is
+  indexed and deduped by `(position, group, UV bits, colour bits)`, and simplify boundary detection counts edges by
+  endpoint positions. Without this, smoke tests on indexed fixtures pass while real loaded files return flat normals
+  or lock every vertex (`SimplifyBoundary::Preserve` did no reduction at ratio 0.5). Boundary-preserve resolution
+  candidates replace the finer candidate with `upper/2` so locked boundaries still reduce; soup grid tests and CLI
+  `--boundary preserve` pin it. `weldVertices` shares `detail::floatBits`.
+- **Parameter usability (2026-12-31, expanded)**: algorithm declarations expose supported decisions and the kit
+  honors every declared one: `simplify` (`ratio` label "Triangle ratio", default `SimplifyOptions::ratio`; `boundary`
+  label "Boundary", choices `free`/`preserve`, default `free`; `preserve` locks open-boundary vertices as singleton
+  clusters), `generate_normals` (`mode` label "Shading", choices `smooth`/`auto`/`flat`, default `smooth`;
+  `crease_angle` label "Crease angle", degrees in [0, 180] from `kMinimumCreaseAngleDegrees` /
+  `kMaximumCreaseAngleDegrees`, default 30, used by `auto`; `weighting` label "Normal weighting", choices
+  `area`/`angle`/`uniform`, default `area`), `weld_vertices` (`tolerance` label "Tolerance", description names model
+  units, default `WeldOptions::tolerance`; `uv_seams` / `colour_seams` labels "UV seams"/"Colour seams", choices
+  `preserve`/`merge`, default `preserve`), `merge` (`scope`, default selection), `export` (output/encoding/scope
+  labels; format via parameter sets). `compact_vertices`, `flip_normals`, `delete_triangles` declare no parameters.
+  `NormalShading`, `NormalWeighting`, `SimplifyBoundary`, `WeldSeamMode` are `std::uint8_t` enums in the option
+  structs; auto smooth connects faces across shared edges within the crease angle and splits vertices into
+  (source vertex, group) keys, area/angle/uniform weighting changes the per-corner accumulation. Bounds stay in
+  `constraint`, not description text; the generated form shows description as tooltip on every row kind.
+  `requireMeshFaces()` in `MeshCommandSupport.hpp` greys simplify/normals/weld/compact/flip/merge on a model with no
+  faces (detail "The model has no faces"). CLI `simplify` and `generate-normals` declarations mirror the new
+  parameters. The enum token spelling/default mapping lives in `Operations.hpp` helpers
+  (`simplifyBoundaryNames/Name/FromName`, `normalShading...`, `normalWeighting...`, `weldSeam...`), used by both
+  the commands and `CliActions.cpp`; `GenerateNormals.cpp` splits auto normal into build/connect/accumulate/emit
+  helpers sharing `advanceNormalStage`. Policy: `meshstudio-workbench.md` 2.10 / F15 / T27.
 - **Internal structure pass (2026-12-31)**: kit internals split by subject: `OperationProgress.hpp` holds
   `WorkMeter`, `kCancelledMessage`, `kProgressBatch` and `cancelledResult()`; `OperationDetail.hpp` holds only
-  geometry/addressing helpers (`Corners`, `kNoIndex`, `clusterResolutionCandidates`, vector math). Commands:
+  geometry/addressing helpers (`Corners`, `kNoIndex`, `edgeKey`, `clusterResolutionCandidates`, vector math). Commands:
   `MeshCommandSupport.hpp` no longer includes `MeshRenderView.hpp`; `MeshViewSupport.hpp` owns `targetMeshView()`
   for the nine view-reading commands, and every command's `requirements()` goes through
   `meshDocumentRequirements(needs_view)`. Worker edits (`simplify`, `generate_normals`, `weld`, `compact`, `flip`)
-  rely on `runMeshWorkerEdit()` for the document/model refusal instead of repeating it; `generate_normals` default
-  reads `GenerateNormalsOptions{}.smooth` in both command and CLI. `MeshDocument::snapshotOf()` owns the null-safe
+  rely on `runMeshWorkerEdit()` for the document/model refusal instead of repeating it; `generate_normals` defaults
+  read `GenerateNormalsOptions{}` in both command and CLI. `MeshDocument::snapshotOf()` owns the null-safe
   structure snapshot (adopt seals current and baseline from the same immutable snapshot); `MeshStructurePanel` reads
   row node indices through one `kNodeIndexRole` helper and check state through `visibilityState()`.
 - **Second structure pass (2026-12-31)**: `MeshSelectionPopulation.hpp` owns the scene-aware visible node/entry/triangle

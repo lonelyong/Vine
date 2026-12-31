@@ -53,15 +53,18 @@ struct CornersHash {
 };
 
 /**
- * @brief The drawn-vertex mask and the box those vertices span, computed once per mesh.
+ * @brief The drawn-vertex mask, optional boundary mask and the box the drawn vertices span.
  *
  * @details
  * - Only vertices a valid triangle names take part in clustering: a vertex triangle deletion left behind (or a
  *   stray far outlier in a malformed source) must not stretch the grid, pull a cell's average or supply the
  *   representative texture coordinate of a cell whose real vertices sit elsewhere.
+ * - `boundary` is filled only when boundary preservation was requested: a vertex is on an open boundary when an edge
+ *   of the triangle topology belongs to exactly one valid triangle. An empty mask means every vertex is free.
  */
 struct MeshExtent {
     std::vector<bool> drawn;
+    std::vector<bool> boundary;
     std::size_t       drawn_vertices{ 0 };
     vn::math::Vec3d   minimum{};
     vn::math::Vec3d   maximum{};
@@ -69,16 +72,21 @@ struct MeshExtent {
 };
 
 /**
- * @brief Collects the vertices triangles of @p mesh name and the box they span.
+ * @brief Collects the vertices triangles of @p mesh name, the box they span and optionally its boundary vertices.
  *
- * @param mesh  Mesh to inspect; borrowed.
- * @param out   Filled with the drawn-vertex mask and its box.
+ * @param mesh             Mesh to inspect; borrowed.
+ * @param out              Filled with the drawn-vertex mask, the optional boundary mask and the box.
+ * @param collect_boundary When true, fills `out.boundary` from the edges of the valid triangles.
  */
-inline void buildMeshExtent(const vn::models::Mesh& mesh, MeshExtent& out)
+inline void buildMeshExtent(const vn::models::Mesh& mesh, MeshExtent& out, const bool collect_boundary = false)
 {
     out = {};
     const auto positions = mesh.positions();
     out.drawn.assign(positions.size(), false);
+    std::unordered_map<EdgeKey, std::uint32_t, EdgeKeyHash> edge_uses;
+    if (collect_boundary) {
+        edge_uses.reserve(mesh.triangleCount() * 2u);
+    }
     const std::size_t triangles = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
         const auto corners = mesh.triangleAt(triangle);
@@ -108,6 +116,45 @@ inline void buildMeshExtent(const vn::models::Mesh& mesh, MeshExtent& out)
                                               std::min(out.minimum.z, value.z));
                 out.maximum = vn::math::Vec3d(std::max(out.maximum.x, value.x), std::max(out.maximum.y, value.y),
                                               std::max(out.maximum.z, value.z));
+            }
+        }
+        if (!collect_boundary) {
+            continue;
+        }
+        const std::uint32_t a = (*corners)[0];
+        const std::uint32_t b = (*corners)[1];
+        const std::uint32_t c = (*corners)[2];
+        if (a >= out.drawn.size() || b >= out.drawn.size() || c >= out.drawn.size()) {
+            continue;
+        }
+        if (!out.drawn[a] || !out.drawn[b] || !out.drawn[c]) {
+            continue;
+        }
+        // Key edges by geometric endpoint positions rather than vertex indices: the loader keeps per-corner vertices,
+        // so an edge shared by two faces would otherwise look like two open boundary edges.
+        const PositionKey pa = positionKey(positions[a]);
+        const PositionKey pb = positionKey(positions[b]);
+        const PositionKey pc = positionKey(positions[c]);
+        for (const auto& [first, second] : { std::pair{ pa, pb }, std::pair{ pb, pc }, std::pair{ pc, pa } }) {
+            if (first == second) {
+                continue;
+            }
+            ++edge_uses[edgeKey(first, second)];
+        }
+    }
+    if (collect_boundary) {
+        std::unordered_set<PositionKey, PositionKeyHash> boundary_points;
+        for (const auto& [key, uses] : edge_uses) {
+            if (uses != 1u) {
+                continue;
+            }
+            boundary_points.insert(key.first);
+            boundary_points.insert(key.second);
+        }
+        out.boundary.assign(positions.size(), false);
+        for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
+            if (out.drawn[vertex] && boundary_points.contains(positionKey(positions[vertex]))) {
+                out.boundary[vertex] = true;
             }
         }
     }
@@ -175,6 +222,8 @@ inline std::uint64_t cellKey(const ClusterGrid& grid, const vn::math::Vec3f& pos
  * - `first_vertex` is the vertex each cluster takes its non-positional attributes from: a texture coordinate is a
  *   place ON the surface rather than a point in space, so it cannot be averaged the way a position can.
  * - A vertex no triangle names keeps `kNoIndex` and joins no cluster.
+ * - A vertex marked in `extent.boundary` is locked into a cluster of its own, so boundary preservation keeps every
+ *   open-edge vertex and the outline exact while interior vertices still cluster.
  */
 struct ClusterAssignment {
     std::vector<std::uint32_t> of_vertex;
@@ -183,11 +232,11 @@ struct ClusterAssignment {
 };
 
 /**
- * @brief Assigns every drawn vertex of @p mesh to a cell of @p grid.
+ * @brief Assigns every drawn vertex of @p mesh to a cell of @p grid, locking boundary vertices when requested.
  *
  * @param mesh   The mesh whose vertices are assigned.
  * @param grid   The grid the assignment is made in.
- * @param extent The drawn-vertex mask of @p mesh.
+ * @param extent The drawn-vertex mask, optional boundary mask and box of @p mesh.
  * @return The cluster of every drawn vertex, numbered in first-seen order.
  */
 inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const ClusterGrid& grid, const MeshExtent& extent)
@@ -196,10 +245,17 @@ inline ClusterAssignment assignClusters(const vn::models::Mesh& mesh, const Clus
     const auto        positions = mesh.positions();
     assignment.of_vertex.assign(positions.size(), kNoIndex);
 
+    const bool                lock_boundary = !extent.boundary.empty();
     std::unordered_map<std::uint64_t, std::uint32_t> cluster_of_cell;
     cluster_of_cell.reserve(extent.drawn_vertices);
     for (std::size_t vertex = 0; vertex < positions.size(); ++vertex) {
         if (!extent.drawn[vertex]) {
+            continue;
+        }
+        if (lock_boundary && extent.boundary[vertex]) {
+            assignment.of_vertex[vertex] = static_cast<std::uint32_t>(assignment.count);
+            assignment.first_vertex.push_back(static_cast<std::uint32_t>(vertex));
+            ++assignment.count;
             continue;
         }
         const std::uint64_t key   = cellKey(grid, positions[vertex]);
@@ -283,15 +339,21 @@ inline std::optional<std::size_t> chooseResolution(const vn::models::Mesh& mesh,
 {
     // The candidates are clamped into the legal grid window before the search, so a target above the cap's
     // capacity still measures the finest legal grid instead of skipping every candidate and collapsing to resolution 2.
-    const std::array<std::size_t, 3> candidates = clusterResolutionCandidates(target);
+    std::array<std::size_t, 3> candidates = clusterResolutionCandidates(target);
+    if (!extent.boundary.empty()) {
+        // Locked boundary vertices cannot cluster, so the interior must be coarser than the free-mesh estimate to reach
+        // the same target; spend the third measurement on a half-resolution candidate instead of a finer one.
+        candidates[2] = std::max(kMinClusterResolution, candidates[2] / 2u);
+        std::sort(candidates.begin(), candidates.end());
+    }
 
     std::optional<std::size_t> best_resolution;
     std::size_t                best_distance = std::numeric_limits<std::size_t>::max();
     std::size_t                best_count    = 0;
-    std::size_t                measured      = 0;
+    std::size_t                measured      = std::numeric_limits<std::size_t>::max();
     for (const std::size_t resolution : candidates) {
-        if (resolution == measured && best_resolution.has_value()) {
-            continue; // The clamp can make two candidates equal.
+        if (resolution == measured) {
+            continue; // The clamp or the coarser boundary candidate can make two candidates equal.
         }
         measured                   = resolution;
         const std::size_t count    = countClusteredTriangles(mesh, resolution, extent);
@@ -435,6 +497,12 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
         result.message = vn::String(u8"the triangle ratio must be in (0, 1]");
         return result;
     }
+    if (options.boundary != SimplifyBoundary::Free && options.boundary != SimplifyBoundary::Preserve) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = vn::String(u8"the boundary mode is not supported");
+        return result;
+    }
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
 
@@ -488,7 +556,7 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
         // The extent scan and drawn-vertex mask are the first pass; unreferenced vertices are deliberately absent
         // from the grid, the cell averages and the cluster representatives.
         detail::MeshExtent extent;
-        detail::buildMeshExtent(*mesh, extent);
+        detail::buildMeshExtent(*mesh, extent, options.boundary == SimplifyBoundary::Preserve);
         advance(triangles);
         if (scope.isCancelled()) {
             cancelled = true;

@@ -207,7 +207,7 @@ TEST_F(MeshOperationsTest, GenerateNormalsFileWritesTheOutput)
     file.output = output;
     file.text   = true;
 
-    const kit::OperationResult result = kit::generateNormalsFile(file, kit::GenerateNormalsOptions{ true });
+    const kit::OperationResult result = kit::generateNormalsFile(file, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth });
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     ASSERT_TRUE(std::filesystem::exists(output));
 
@@ -353,7 +353,7 @@ TEST_F(MeshOperationsTest, SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts
     ASSERT_EQ(triangles, 32u);
 
     kit::GenerateNormalsOptions options;
-    options.smooth                    = true;
+    options.shading                   = kit::NormalShading::Smooth;
     const kit::OperationResult result = kit::generateNormals(*model, options);
 
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
@@ -376,7 +376,7 @@ TEST_F(MeshOperationsTest, FlatNormalsGiveEveryCornerItsOwnFaceNormal)
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 8u);
 
     kit::GenerateNormalsOptions options;
-    options.smooth                    = false;
+    options.shading                   = kit::NormalShading::Flat;
     const kit::OperationResult result = kit::generateNormals(*model, options);
 
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
@@ -387,6 +387,158 @@ TEST_F(MeshOperationsTest, FlatNormalsGiveEveryCornerItsOwnFaceNormal)
     ASSERT_EQ(mesh->normals().size(), mesh->vertexCount());
     for (const auto& normal : mesh->normals()) {
         EXPECT_NEAR(normal.y, 1.0f, 1.0e-6f);
+    }
+}
+
+TEST_F(MeshOperationsTest, SmoothNormalsJoinPerCornerVerticesAtTheSamePosition)
+{
+    // A folded pair of triangles in the loader's per-corner form: no indices, every face owns its corners.
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                         vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 0, 0, 1 } });
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = std::move(mesh);
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0u);
+
+    kit::GenerateNormalsOptions   options;
+    const kit::OperationResult    result = kit::generateNormals(*model, options);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed);
+    const auto* smooth = firstMesh(*model);
+    ASSERT_NE(smooth, nullptr);
+    ASSERT_EQ(smooth->normals().size(), 6u);
+    bool saw_mixed = false;
+    for (const auto& normal : smooth->normals()) {
+        if (normal.y > 0.5f && normal.z > 0.5f) {
+            saw_mixed = true;
+        }
+    }
+    EXPECT_TRUE(saw_mixed) << "corners at the shared edge smooth across their coincident positions";
+}
+
+TEST_F(MeshOperationsTest, SmoothNormalWeightingChangesTheVertexNormal)
+{
+    const auto normalWith = [](kit::NormalWeighting weighting) {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                             vn::math::Vec3f{ 4, 0, 0 }, vn::math::Vec3f{ 4, 0, 4 } });
+        mesh->setIndices({ 0u, 1u, 2u, 0u, 3u, 4u });
+
+        auto                    model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node node;
+        node.meshes = { 0u };
+        vn::models::Model::Entry entry;
+        entry.mesh = std::move(mesh);
+        model->setNodes({ std::move(node) });
+        model->setMeshes({ std::move(entry) });
+        model->setRoot(0u);
+
+        kit::GenerateNormalsOptions options;
+        options.shading   = kit::NormalShading::Smooth;
+        options.weighting = weighting;
+        const kit::OperationResult result = kit::generateNormals(*model, options);
+        EXPECT_TRUE(result.ok) << result.message.as_std_str();
+        return firstMesh(*model)->normals()[0];
+    };
+
+    const vn::math::Vec3f area    = normalWith(kit::NormalWeighting::Area);
+    const vn::math::Vec3f angle   = normalWith(kit::NormalWeighting::Angle);
+    const vn::math::Vec3f uniform = normalWith(kit::NormalWeighting::Uniform);
+
+    // The big second face dominates by area, gives way to the 45-degree corner weight, and ties the small face
+    // under equal weighting; all three therefore point somewhere distinct.
+    EXPECT_NEAR(area.y, -0.998f, 1.0e-2f);
+    EXPECT_NEAR(area.z, 0.062f, 1.0e-2f);
+    EXPECT_NEAR(angle.y, -0.447f, 1.0e-2f);
+    EXPECT_NEAR(angle.z, 0.894f, 1.0e-2f);
+    EXPECT_NEAR(uniform.y, -0.707f, 1.0e-2f);
+    EXPECT_NEAR(uniform.z, 0.707f, 1.0e-2f);
+}
+
+TEST_F(MeshOperationsTest, AutoNormalsSplitAtTheCreaseAngleAndStayStable)
+{
+    const auto makeFoldedModel = [] {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                             vn::math::Vec3f{ 0, 0, 1 } });
+        // +Z and +Y normals meet at a right angle along the shared edge 0-1.
+        mesh->setIndices({ 0u, 1u, 2u, 1u, 0u, 3u });
+        auto                    model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node node;
+        node.meshes = { 0u };
+        vn::models::Model::Entry entry;
+        entry.mesh = std::move(mesh);
+        model->setNodes({ std::move(node) });
+        model->setMeshes({ std::move(entry) });
+        model->setRoot(0u);
+        return model;
+    };
+
+    {
+        auto model = makeFoldedModel();
+        kit::GenerateNormalsOptions options;
+        options.shading              = kit::NormalShading::Auto;
+        options.crease_angle_degrees = 30.0;
+        const kit::OperationResult result = kit::generateNormals(*model, options);
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        ASSERT_TRUE(result.changed);
+        const auto* mesh = firstMesh(*model);
+        ASSERT_NE(mesh, nullptr);
+        EXPECT_EQ(mesh->normals().size(), 6u) << "a sharp crease splits the shared edge's vertices";
+        for (const auto& normal : mesh->normals()) {
+            EXPECT_TRUE((std::fabs(normal.z - 1.0f) < 1.0e-5f) || (std::fabs(normal.y - 1.0f) < 1.0e-5f))
+              << "every corner keeps its own face normal";
+        }
+        const kit::OperationResult second = kit::generateNormals(*model, options);
+        EXPECT_TRUE(second.ok);
+        EXPECT_FALSE(second.changed) << "auto smoothing is idempotent";
+    }
+    {
+        auto model = makeFoldedModel();
+        kit::GenerateNormalsOptions options;
+        options.shading              = kit::NormalShading::Auto;
+        options.crease_angle_degrees = 100.0;
+        const kit::OperationResult result = kit::generateNormals(*model, options);
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        ASSERT_TRUE(result.changed);
+        const auto* mesh = firstMesh(*model);
+        ASSERT_NE(mesh, nullptr);
+        EXPECT_EQ(mesh->normals().size(), 4u) << "within the crease angle the shared edge keeps one vertex";
+        const auto shared = mesh->normals()[0];
+        EXPECT_NEAR(shared.y, 0.7071f, 1.0e-4f);
+        EXPECT_NEAR(shared.z, 0.7071f, 1.0e-4f);
+    }
+    {
+        // The same folded pair in per-corner form: shared geometric positions still connect across the crease.
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                             vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 0, 0, 1 } });
+        auto                    model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node node;
+        node.meshes = { 0u };
+        vn::models::Model::Entry entry;
+        entry.mesh = std::move(mesh);
+        model->setNodes({ std::move(node) });
+        model->setMeshes({ std::move(entry) });
+        model->setRoot(0u);
+
+        kit::GenerateNormalsOptions options;
+        options.shading              = kit::NormalShading::Auto;
+        options.crease_angle_degrees = 100.0;
+        const kit::OperationResult result = kit::generateNormals(*model, options);
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        ASSERT_TRUE(result.changed);
+        const auto* smooth = firstMesh(*model);
+        ASSERT_NE(smooth, nullptr);
+        EXPECT_EQ(smooth->normals().size(), 4u) << "coincident corners join when the faces fit the crease angle";
+        const auto shared = smooth->normals()[0];
+        EXPECT_NEAR(shared.y, 0.7071f, 1.0e-4f);
+        EXPECT_NEAR(shared.z, 0.7071f, 1.0e-4f);
     }
 }
 
@@ -450,7 +602,7 @@ TEST_F(MeshOperationsTest, SimplificationKeepsTheNormalChannelTheSourceHad)
     auto model = makePlaneModel(8);
 
     kit::GenerateNormalsOptions normals;
-    normals.smooth = true;
+    normals.shading = kit::NormalShading::Smooth;
     ASSERT_TRUE(kit::generateNormals(*model, normals).ok);
 
     kit::SimplifyOptions simplify_options;
@@ -512,6 +664,62 @@ TEST_F(MeshOperationsTest, SimplificationOfATwoTriangleQuadChangesNothing)
     EXPECT_EQ(firstMesh(*model)->triangleCount(), 2u);
 }
 
+TEST_F(MeshOperationsTest, SimplificationCanLockTheBoundary)
+{
+    // Per-corner soup, the shape the loader produces: boundary detection must follow geometric edges, not indices.
+    auto             mesh = vn::make_shared<vn::models::TriangleMesh>();
+    vn::models::Vec3fArray positions;
+    const auto pushVertex = [&positions](const std::size_t x, const std::size_t z) {
+        positions.emplace_back(static_cast<float>(x), 0.0f, static_cast<float>(z));
+    };
+    for (std::size_t z = 0; z < 4u; ++z) {
+        for (std::size_t x = 0; x < 4u; ++x) {
+            pushVertex(x, z);
+            pushVertex(x, z + 1u);
+            pushVertex(x + 1u, z);
+            pushVertex(x + 1u, z);
+            pushVertex(x, z + 1u);
+            pushVertex(x + 1u, z + 1u);
+        }
+    }
+    mesh->setPositions(std::move(positions));
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = std::move(mesh);
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0u);
+    ASSERT_EQ(firstMesh(*model)->triangleCount(), 32u);
+
+    kit::SimplifyOptions options;
+    options.ratio    = 0.25;
+    options.boundary = kit::SimplifyBoundary::Preserve;
+    const kit::OperationResult result = kit::simplify(*model, options);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(result.changed) << "interior cells still reduce while the boundary stays fixed";
+
+    const auto* reduced = firstMesh(*model);
+    ASSERT_NE(reduced, nullptr);
+    EXPECT_LT(reduced->triangleCount(), 32u);
+    const auto contains = [reduced](const float x, const float z) {
+        for (const auto& position : reduced->positions()) {
+            if (position.x == x && position.y == 0.0f && position.z == z) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (std::size_t cell = 0; cell <= 4u; ++cell) {
+        const float coordinate = static_cast<float>(cell);
+        EXPECT_TRUE(contains(coordinate, 0.0f));
+        EXPECT_TRUE(contains(coordinate, 4.0f));
+        EXPECT_TRUE(contains(0.0f, coordinate));
+        EXPECT_TRUE(contains(4.0f, coordinate));
+    }
+}
+
 TEST_F(MeshOperationsTest, SimplificationIgnoresUnreferencedVerticesAndCompactsTheResult)
 {
     auto model = makePlaneModel(8);
@@ -556,8 +764,8 @@ TEST_F(MeshOperationsTest, SimplificationIgnoresUnreferencedVerticesAndCompactsT
 TEST_F(MeshOperationsTest, GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun)
 {
     auto model = makePlaneModel(4);
-    ASSERT_TRUE(kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }).changed);
-    const auto second = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true });
+    ASSERT_TRUE(kit::generateNormals(*model, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth }).changed);
+    const auto second = kit::generateNormals(*model, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth });
     EXPECT_TRUE(second.ok);
     EXPECT_FALSE(second.changed) << "the normal channel already holds the computed smooth values";
     EXPECT_FALSE(second.message.empty());
@@ -585,7 +793,7 @@ TEST_F(MeshOperationsTest, GeneratingSmoothNormalsReplacesTheMeshInsteadOfMutati
     ASSERT_EQ(snapshot->normals().size(), 3u);
     ASSERT_NEAR(snapshot->normals()[0].z, -1.0f, 1.0e-6f);
 
-    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true });
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth });
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     ASSERT_TRUE(result.changed);
 
@@ -722,6 +930,41 @@ TEST(MeshOperationsVocabularyTest, TheFormatChoicesAreTheExporterVocabulary)
         EXPECT_STREQ(vn::meshio::formatName(format), name.as_std_str().c_str());
     }
     EXPECT_EQ(kit::formatFromName(vn::String(u8"nope")), vn::meshio::MeshFormat::Unknown);
+}
+
+TEST(MeshOperationsVocabularyTest, OptionTokensRoundTripToTheirEnums)
+{
+    EXPECT_EQ(kit::simplifyBoundaryFromName(vn::String(u8"preserve")), kit::SimplifyBoundary::Preserve);
+    EXPECT_EQ(kit::simplifyBoundaryFromName(vn::String(u8"free")), kit::SimplifyBoundary::Free);
+    EXPECT_FALSE(kit::simplifyBoundaryFromName(vn::String(u8"nope")).has_value());
+    EXPECT_EQ(kit::normalShadingFromName(vn::String(u8"auto")), kit::NormalShading::Auto);
+    EXPECT_EQ(kit::normalShadingFromName(vn::String(u8"flat")), kit::NormalShading::Flat);
+    EXPECT_EQ(kit::normalShadingFromName(vn::String(u8"smooth")), kit::NormalShading::Smooth);
+    EXPECT_FALSE(kit::normalShadingFromName(vn::String(u8"nope")).has_value());
+    EXPECT_EQ(kit::normalWeightingFromName(vn::String(u8"angle")), kit::NormalWeighting::Angle);
+    EXPECT_EQ(kit::normalWeightingFromName(vn::String(u8"uniform")), kit::NormalWeighting::Uniform);
+    EXPECT_EQ(kit::normalWeightingFromName(vn::String(u8"area")), kit::NormalWeighting::Area);
+    EXPECT_FALSE(kit::normalWeightingFromName(vn::String(u8"nope")).has_value());
+    EXPECT_EQ(kit::weldSeamFromName(vn::String(u8"merge")), kit::WeldSeamMode::Merge);
+    EXPECT_EQ(kit::weldSeamFromName(vn::String(u8"preserve")), kit::WeldSeamMode::Preserve);
+    EXPECT_FALSE(kit::weldSeamFromName(vn::String(u8"nope")).has_value());
+
+    for (const kit::SimplifyBoundary value : { kit::SimplifyBoundary::Free, kit::SimplifyBoundary::Preserve }) {
+        EXPECT_EQ(kit::simplifyBoundaryFromName(kit::simplifyBoundaryName(value)), value);
+    }
+    for (const kit::NormalShading value : { kit::NormalShading::Smooth, kit::NormalShading::Auto, kit::NormalShading::Flat }) {
+        EXPECT_EQ(kit::normalShadingFromName(kit::normalShadingName(value)), value);
+    }
+    for (const kit::NormalWeighting value : { kit::NormalWeighting::Area, kit::NormalWeighting::Angle, kit::NormalWeighting::Uniform }) {
+        EXPECT_EQ(kit::normalWeightingFromName(kit::normalWeightingName(value)), value);
+    }
+    for (const kit::WeldSeamMode value : { kit::WeldSeamMode::Preserve, kit::WeldSeamMode::Merge }) {
+        EXPECT_EQ(kit::weldSeamFromName(kit::weldSeamName(value)), value);
+    }
+    EXPECT_EQ(kit::simplifyBoundaryNames().size(), 2u);
+    EXPECT_EQ(kit::normalShadingNames().size(), 3u);
+    EXPECT_EQ(kit::normalWeightingNames().size(), 3u);
+    EXPECT_EQ(kit::weldSeamNames().size(), 2u);
 }
 
 namespace
@@ -1054,7 +1297,7 @@ TEST(MeshOperationsOperationTest, ANormalsOperationKeepsItsSettingBetweenRuns)
     kit::GenerateNormalsOperation operation;
     EXPECT_TRUE(operation.isSmooth());
     operation.setSmooth(false);
-    EXPECT_FALSE(operation.options().smooth);
+    EXPECT_EQ(operation.options().shading, kit::NormalShading::Flat);
 
     auto model = makePlaneModel(2);
     ASSERT_TRUE(operation.apply(*model).ok);
@@ -1114,7 +1357,7 @@ TEST(MeshOperationsOperationTest, RunOperationsAppliesEveryStepInOrderAndReports
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 128u);
 
     kit::SimplifyOperation                     simplify(kit::SimplifyOptions{ 0.5 });
-    kit::GenerateNormalsOperation              normals(kit::GenerateNormalsOptions{ true });
+    kit::GenerateNormalsOperation              normals(kit::GenerateNormalsOptions{ kit::NormalShading::Smooth });
     const std::array<const kit::Operation*, 2> chain{ &simplify, &normals };
 
     const kit::OperationResult result = kit::runOperations(*model, chain);
@@ -1263,7 +1506,7 @@ TEST(MeshOperationsContextTest, GenerateNormalsReportsAMonotonicFractionThatReac
     ProgressTrace     trace;
     const std::size_t before = firstMesh(*model)->triangleCount();
 
-    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }, trace.start());
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth }, trace.start());
     ASSERT_TRUE(result.ok) << result.message.as_std_str();
     EXPECT_TRUE(result.changed);
     EXPECT_EQ(firstMesh(*model)->triangleCount(), before);
@@ -1332,7 +1575,7 @@ TEST(MeshOperationsContextTest, CancellingNormalsMidRunLeavesTheModelUntouched)
     auto model = makePlaneModel(4);
     ProgressTrace trace;
     trace.stopOnFirstReport(); // stop on the mesh's progress report, before the staged normals are written back
-    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }, trace.start());
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth }, trace.start());
     EXPECT_TRUE(result.ok);
     EXPECT_FALSE(result.changed);
     for (const vn::models::Model::Entry& entry : model->meshes()) {
@@ -1349,7 +1592,7 @@ TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
     ProgressTrace trace;
     trace.source().request_stop();
 
-    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }, trace.start());
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ kit::NormalShading::Smooth }, trace.start());
     EXPECT_TRUE(result.ok);
     EXPECT_FALSE(result.changed);
     EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "a run cancelled before it started authors nothing";
@@ -1828,6 +2071,45 @@ TEST_F(MeshOperationsTest, WeldVerticesMergesCoincidentPositionsButKeepsUvSeams)
 
     const auto again = kit::weldVertices(*model, options);
     EXPECT_TRUE(again.ok && !again.changed);
+}
+
+TEST_F(MeshOperationsTest, WeldVerticesCanMergeAcrossUvSeamsWhenAsked)
+{
+    const auto makeSeamMesh = [] {
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions({ vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 },
+                             vn::math::Vec3f{ 0, 0, 0 }, vn::math::Vec3f{ 1, 0, 0 }, vn::math::Vec3f{ 0, 1, 0 } });
+        mesh->setIndices({ 0u, 1u, 2u, 3u, 4u, 5u });
+        mesh->setTexcoords({ vn::math::Vec2f{ 0, 0 }, vn::math::Vec2f{ 1, 0 }, vn::math::Vec2f{ 0, 1 },
+                             vn::math::Vec2f{ 0.5f, 0 }, vn::math::Vec2f{ 0.5f, 1 }, vn::math::Vec2f{ 1, 1 } });
+        auto                    model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node node;
+        node.meshes = { 0u };
+        vn::models::Model::Entry entry;
+        entry.mesh = std::move(mesh);
+        model->setNodes({ std::move(node) });
+        model->setMeshes({ std::move(entry) });
+        model->setRoot(0u);
+        return model;
+    };
+
+    {
+        auto model = makeSeamMesh();
+        const auto result = kit::weldVertices(*model, kit::WeldOptions{ 0.0 });
+        EXPECT_TRUE(result.ok);
+        EXPECT_FALSE(result.changed) << "the default preserves the UV seam";
+        EXPECT_EQ(firstMesh(*model)->vertexCount(), 6u);
+    }
+    {
+        auto model = makeSeamMesh();
+        kit::WeldOptions options;
+        options.tolerance = 0.0;
+        options.uv_seams  = kit::WeldSeamMode::Merge;
+        const auto result = kit::weldVertices(*model, options);
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        ASSERT_TRUE(result.changed);
+        EXPECT_EQ(firstMesh(*model)->vertexCount(), 3u) << "merge mode welds across the UV seam";
+    }
 }
 
 TEST_F(MeshOperationsTest, WeldVerticesRefusesAToleranceThatRemovesEveryFace)

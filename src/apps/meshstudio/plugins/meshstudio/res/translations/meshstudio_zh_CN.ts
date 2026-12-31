@@ -56,6 +56,14 @@
         <translation>保留的三角形比例</translation>
     </message>
     <message>
+        <source>Boundary</source>
+        <translation>边界</translation>
+    </message>
+    <message>
+        <source>Let clustering move boundary vertices (free) or keep open-boundary vertices fixed (preserve)</source>
+        <translation>允许聚类移动边界顶点（free），或固定开放边界顶点（preserve）</translation>
+    </message>
+    <message>
         <source>The model has no faces</source>
         <translation>模型没有面</translation>
     </message>
@@ -68,12 +76,32 @@
         <translation>正在简化</translation>
     </message>
     <message>
-        <source>Generate smooth or flat normals for the current model</source>
-        <translation>为当前模型生成平滑或平面法线</translation>
+        <source>Generate smooth, auto-smooth or flat normals for the current model</source>
+        <translation>为当前模型生成光滑、按角度自动光滑或平面法线</translation>
     </message>
     <message>
         <source>Shading</source>
         <translation>着色</translation>
+    </message>
+    <message>
+        <source>Smooth across shared vertices, smooth by crease angle (auto) or per face (flat)</source>
+        <translation>共享顶点光滑（smooth）、按折痕角自动光滑（auto）或逐面平面（flat）</translation>
+    </message>
+    <message>
+        <source>Crease angle</source>
+        <translation>折痕角</translation>
+    </message>
+    <message>
+        <source>Maximum angle between faces that still shade smoothly in auto mode, in degrees</source>
+        <translation>自动模式下仍按光滑着色的相邻面最大夹角（度）</translation>
+    </message>
+    <message>
+        <source>Normal weighting</source>
+        <translation>法线权重</translation>
+    </message>
+    <message>
+        <source>Weight smooth normals by face area, corner angle or equally</source>
+        <translation>按面积、顶角或等权计算光滑法线</translation>
     </message>
     <message>
         <source>Generating normals</source>
@@ -84,8 +112,8 @@
         <translation>正在删除三角形</translation>
     </message>
     <message>
-        <source>Weld coincident vertices, preserving UV and colour seams</source>
-        <translation>焊接重合顶点并保留 UV 与颜色接缝</translation>
+        <source>Weld coincident vertices within a tolerance, optionally preserving UV and colour seams</source>
+        <translation>在容差内焊接重合顶点，可选保留 UV 与颜色接缝</translation>
     </message>
     <message>
         <source>Tolerance</source>
@@ -94,6 +122,22 @@
     <message>
         <source>Maximum distance between vertices to merge, in model units</source>
         <translation>可合并顶点之间的最大距离（模型单位）</translation>
+    </message>
+    <message>
+        <source>UV seams</source>
+        <translation>UV 接缝</translation>
+    </message>
+    <message>
+        <source>Keep vertices with different texture coordinates separate, or merge across the seam</source>
+        <translation>保留纹理坐标不同的顶点，或跨接缝合并</translation>
+    </message>
+    <message>
+        <source>Colour seams</source>
+        <translation>颜色接缝</translation>
+    </message>
+    <message>
+        <source>Keep vertices with different colours separate, or merge across the seam</source>
+        <translation>保留颜色不同的顶点，或跨接缝合并</translation>
     </message>
     <message>
         <source>Welding vertices</source>
@@ -158,10 +202,6 @@
     <message>
         <source>Unknown output format</source>
         <translation>未知的输出格式</translation>
-    </message>
-    <message>
-        <source>Normals across shared vertices (smooth) or per face (flat)</source>
-        <translation>共享顶点平滑法线或逐面平面法线</translation>
     </message>
     <message>
         <source>Export the current model to a file</source>

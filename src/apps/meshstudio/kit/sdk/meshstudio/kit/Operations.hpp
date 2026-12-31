@@ -5,6 +5,7 @@
 #include <compare>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -58,27 +59,217 @@ inline constexpr double kMinimumTriangleRatio{ 0.0 };
 inline constexpr double kMaximumTriangleRatio{ 1.0 };
 
 /**
+ * @brief Whether clustering may move mesh-boundary vertices or must keep them in place.
+ *
+ * @note
+ * - The width is stated because the value travels in `SimplifyOptions`, which a plugin passes across the DLL boundary.
+ */
+enum class SimplifyBoundary : std::uint8_t
+{
+    Free,     ///< Boundary vertices take part in clustering like interior vertices.
+    Preserve, ///< Each boundary vertex is its own cluster, so the mesh outline does not move.
+};
+
+/**
  * @brief Options for simplifying a model in memory.
  *
  * @details
  * - `ratio` is the fraction of triangles to KEEP, in `(kMinimumTriangleRatio, kMaximumTriangleRatio]`. It is a target,
  *   not a promise: the grid the operation reduces with can only hit the counts its own cells allow, so the result is
  *   the resolution whose triangle count is closest to `ratio * triangleCount()`.
+ * - `boundary` decides whether vertices on open edges may collapse into cells with other vertices. `Preserve` locks
+ *   every boundary vertex into its own cluster, so the silhouette and open borders stay exact at the price of a
+ *   coarser reachable reduction.
  */
 struct SimplifyOptions {
     double ratio{ 0.5 };
+    SimplifyBoundary boundary{ SimplifyBoundary::Free };
 };
+
+/**
+ * @brief Names of `SimplifyBoundary`, in the canonical spelling order used by the GUI and CLI declarations.
+ *
+ * @return `{ "free", "preserve" }`.
+ */
+inline std::vector<vn::String> simplifyBoundaryNames()
+{
+    return { u8"free", u8"preserve" };
+}
+
+/**
+ * @brief Returns the canonical token of one `SimplifyBoundary` value.
+ *
+ * @param boundary Value to name.
+ * @return `"free"` or `"preserve"`; empty for an out-of-range enum value.
+ */
+inline vn::String simplifyBoundaryName(const SimplifyBoundary boundary)
+{
+    switch (boundary) {
+        case SimplifyBoundary::Free: return u8"free";
+        case SimplifyBoundary::Preserve: return u8"preserve";
+    }
+    return {};
+}
+
+/**
+ * @brief Parses one canonical `SimplifyBoundary` token.
+ *
+ * @param name Token to parse.
+ * @return The value, or `std::nullopt` when @p name is not a declared spelling.
+ */
+inline std::optional<SimplifyBoundary> simplifyBoundaryFromName(const vn::String& name)
+{
+    for (const vn::String& candidate : simplifyBoundaryNames()) {
+        if (name == candidate) {
+            return candidate == u8"preserve" ? SimplifyBoundary::Preserve : SimplifyBoundary::Free;
+        }
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief How `generateNormals()` shades faces.
+ *
+ * @note
+ * - The width is stated because the value travels in `GenerateNormalsOptions` across the DLL boundary.
+ */
+enum class NormalShading : std::uint8_t
+{
+    Smooth, ///< One normal per shared vertex, across every face that meets there.
+    Auto,   ///< Smooth across connected faces whose normals fit inside the crease angle; split sharper edges.
+    Flat,   ///< One face normal per triangle corner.
+};
+
+/**
+ * @brief How a face's normal contributes to a smooth vertex normal.
+ *
+ * @note
+ * - The width is stated because the value travels in `GenerateNormalsOptions` across the DLL boundary.
+ */
+enum class NormalWeighting : std::uint8_t
+{
+    Area,    ///< Weight by the face's area vector (the default smooth answer).
+    Angle,   ///< Weight by the corner angle at the vertex.
+    Uniform, ///< Average unit face normals equally.
+};
+
+/// The lower and upper ends of the crease-angle domain, in degrees; both ends are admissible.
+inline constexpr double kMinimumCreaseAngleDegrees{ 0.0 };
+inline constexpr double kMaximumCreaseAngleDegrees{ 180.0 };
 
 /**
  * @brief Options for generating normals on a model in memory.
  *
  * @details
- * - `smooth` asks for one normal per shared vertex (area-weighted across the faces that meet there); `false`
- *   asks for a flat normal per face, which duplicates each corner because one vertex cannot carry two normals.
+ * - `shading` picks the normal topology: `Smooth` keeps the vertex set, `Flat` splits each face into its own corner
+ *   vertices, and `Auto` splits a corner only where the faces around it exceed `crease_angle_degrees`.
+ * - `crease_angle_degrees` is the maximum angle between connected face normals that still shades smoothly in `Auto`
+ *   mode, in `[kMinimumCreaseAngleDegrees, kMaximumCreaseAngleDegrees]`; the default 30 degrees is the common
+ *   auto-smooth threshold. `Smooth` and `Flat` ignore it.
+ * - `weighting` decides how a face pulls a smooth vertex normal. `Area` matches the historic smooth normal, `Angle`
+ *   weights by the geometric angle at the corner, and `Uniform` gives every face the same say. `Flat` ignores it.
  */
 struct GenerateNormalsOptions {
-    bool smooth{ true };
+    NormalShading shading{ NormalShading::Smooth };
+    double crease_angle_degrees{ 30.0 };
+    NormalWeighting weighting{ NormalWeighting::Area };
 };
+
+/**
+ * @brief Names of `NormalShading`, in the canonical spelling order used by the GUI and CLI declarations.
+ *
+ * @return `{ "smooth", "auto", "flat" }`.
+ */
+inline std::vector<vn::String> normalShadingNames()
+{
+    return { u8"smooth", u8"auto", u8"flat" };
+}
+
+/**
+ * @brief Returns the canonical token of one `NormalShading` value.
+ *
+ * @param shading Value to name.
+ * @return The token, or an empty string for an out-of-range enum value.
+ */
+inline vn::String normalShadingName(const NormalShading shading)
+{
+    switch (shading) {
+        case NormalShading::Smooth: return u8"smooth";
+        case NormalShading::Auto: return u8"auto";
+        case NormalShading::Flat: return u8"flat";
+    }
+    return {};
+}
+
+/**
+ * @brief Parses one canonical `NormalShading` token.
+ *
+ * @param name Token to parse.
+ * @return The value, or `std::nullopt` when @p name is not a declared spelling.
+ */
+inline std::optional<NormalShading> normalShadingFromName(const vn::String& name)
+{
+    for (const vn::String& candidate : normalShadingNames()) {
+        if (name == candidate) {
+            if (candidate == u8"auto") {
+                return NormalShading::Auto;
+            }
+            if (candidate == u8"flat") {
+                return NormalShading::Flat;
+            }
+            return NormalShading::Smooth;
+        }
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Names of `NormalWeighting`, in the canonical spelling order used by the GUI and CLI declarations.
+ *
+ * @return `{ "area", "angle", "uniform" }`.
+ */
+inline std::vector<vn::String> normalWeightingNames()
+{
+    return { u8"area", u8"angle", u8"uniform" };
+}
+
+/**
+ * @brief Returns the canonical token of one `NormalWeighting` value.
+ *
+ * @param weighting Value to name.
+ * @return The token, or an empty string for an out-of-range enum value.
+ */
+inline vn::String normalWeightingName(const NormalWeighting weighting)
+{
+    switch (weighting) {
+        case NormalWeighting::Area: return u8"area";
+        case NormalWeighting::Angle: return u8"angle";
+        case NormalWeighting::Uniform: return u8"uniform";
+    }
+    return {};
+}
+
+/**
+ * @brief Parses one canonical `NormalWeighting` token.
+ *
+ * @param name Token to parse.
+ * @return The value, or `std::nullopt` when @p name is not a declared spelling.
+ */
+inline std::optional<NormalWeighting> normalWeightingFromName(const vn::String& name)
+{
+    for (const vn::String& candidate : normalWeightingNames()) {
+        if (name == candidate) {
+            if (candidate == u8"angle") {
+                return NormalWeighting::Angle;
+            }
+            if (candidate == u8"uniform") {
+                return NormalWeighting::Uniform;
+            }
+            return NormalWeighting::Area;
+        }
+    }
+    return std::nullopt;
+}
 
 /**
  * @brief Options for one headless file-to-file mesh job (a standalone CLI product action).
@@ -234,11 +425,12 @@ MESHSTUDIO_KIT_API ModelBounds modelBounds(const vn::models::Model& model);
  * @details
  * - The weight is the triangle's area vector (its cross product), so a large face steers a shared vertex more
  *   than a sliver does, and the result is a smooth surface normal rather than an average of unit face normals.
+ * - The accumulation is keyed by geometric position, because the loader keeps per-corner vertices: corners that
+ *   meet at one point share their smooth normal even when their vertex indices differ.
  * - The vertex set does not change: this is the smooth answer, and it is also why the panel's vertex and
  *   triangle counts stay where they were.
- * - It is the one implementation of "a smooth normal for this mesh": the `generate_normals` command, the
- *   clustered result of `simplify`, and the opener's "a source without normals still needs some to be drawn"
- *   all go through it.
+ * - It is the area-weighted smooth channel the clustered result of `simplify`, the opener's "a source without
+ *   normals still needs some to be drawn" and default `generateNormals()` use.
  *
  * @param mesh Mesh to author; its faces are read through the mesh's own triangle topology, so a quad or mixed
  *             mesh is accepted and keeps its vertices.
@@ -260,6 +452,10 @@ MESHSTUDIO_KIT_API void smoothNormals(vn::models::Mesh& mesh);
  *   the same input and ratio always produce the same mesh. The resolution search clamps its candidate grid to the
  *   implementation's resolution cap, so a target above the cap's triangle capacity still measures the closest legal
  *   grid instead of falling back to the coarsest one.
+ * - `options.boundary == SimplifyBoundary::Preserve` locks every vertex on an open boundary (an edge used by one
+ *   valid triangle, matched by geometric endpoint positions so per-corner loader output is handled) into its own
+ *   cluster. The outline stays exact while interior vertices still cluster; the resolution search spends its third
+ *   measurement on a coarser grid so a locked boundary still reduces.
  * - A mesh the grid cannot reduce without destroying it is left untouched, and the model is not marked changed
  *   when nothing at all was reduced: a caller then has nothing to announce.
  * - Progress is reported per mesh, weighted by its triangle count, and per pass within a mesh (each resolution
@@ -268,7 +464,7 @@ MESHSTUDIO_KIT_API void smoothNormals(vn::models::Mesh& mesh);
  *   back when the whole run completed, so "stop" can never leave half a model simplified.
  *
  * @param model    Model to transform in place; borrowed for the call.
- * @param options  Target triangle ratio, in (0, 1].
+ * @param options  Ratio in (0, 1] and boundary policy.
  * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise. A
  *         cancelled run reports `ok == true`, `changed == false` and a message saying so - cancellation is not a
@@ -282,7 +478,7 @@ MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const Simp
  * Same as the range-taking overload with an empty range.
  *
  * @param model   Model to transform; borrowed for the call.
- * @param options Target triangle ratio, in (0, 1].
+ * @param options Ratio in (0, 1] and boundary policy.
  * @return `ok` with `changed` telling whether any mesh was reduced; `ok == false` with a diagnostic otherwise.
  */
 MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const SimplifyOptions& options);
@@ -291,20 +487,25 @@ MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const Simp
  * @brief Authors a normal channel on a model in memory.
  *
  * @details
- * - Smooth mode replaces the normal channel of every mesh that states faces, with area-weighted per-vertex
- *   normals; it adds no vertex, so the counts the panel shows do not move. A mesh whose normals already match the
- *   computed values is left alone, and a run that changes no mesh reports `changed == false`.
- * - Flat mode rebuilds each such mesh as a triangle soup with one normal per corner, because one vertex cannot
- *   carry two face normals. That is a geometry change (more vertices, no indices), and it is what makes the
- *   faces visibly flat. A source channel whose length disagrees with the positions is dropped from the result
- *   (the mesh consumers' own channel rule); a quad or mixed mesh is normalized to its triangle soup.
+ * - `NormalShading::Smooth` replaces the normal channel of every mesh that states faces without adding vertices;
+ *   `weighting` selects area, corner-angle or uniform face weights. The accumulation is keyed by geometric position,
+ *   so per-corner loader output smooths as one surface. A mesh whose normals already match is left alone, and a run
+ *   that changes no mesh reports `changed == false`.
+ * - `NormalShading::Auto` connects faces across shared geometric edges when their unit normals differ by at most
+ *   `options.crease_angle_degrees`, splits vertices at sharper edges and emits an indexed triangle mesh whose
+ *   vertices are deduplicated by (position, group, UV, colour). A crease angle of 180 shades fully smooth, 0 keeps
+ *   only coplanar neighbours together. `weighting` applies per group as in Smooth.
+ * - `NormalShading::Flat` rebuilds each such mesh as a triangle soup with one face normal per corner. That is a
+ *   geometry change (more vertices, no indices), and it is what makes the faces visibly flat. A source channel whose
+ *   length disagrees with the positions is dropped from the result (the mesh consumers' own channel rule); a quad or
+ *   mixed mesh is normalized to its triangle soup.
  * - A model with no mesh stating faces is a genuine refusal, not an empty success: there is nothing to author.
  * - Progress is weighted by the triangle count of the meshes with faces; cancellation is polled between meshes and
  *   after the last report, and the result is staged until the whole run completes. A cancelled run returns `ok` with
  *   `changed == false` and leaves the model untouched.
  *
  * @param model    Model to transform in place; borrowed for the call.
- * @param options  Smoothing choice.
+ * @param options  Shading mode, crease angle in degrees and smooth-normal weighting; invalid values are refused.
  * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return `ok` on success (with `changed` telling whether any mesh changed); `ok == false` with a diagnostic when
  *         there was no face to author a normal for.
@@ -315,30 +516,85 @@ MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, con
  * @brief Authors normals with no progress reporting and no cancellation.
  *
  * @param model   Model to transform; borrowed for the call.
- * @param options Smoothing choice.
+ * @param options Shading mode, crease angle and weighting.
  * @return `ok` on success (with `changed` telling whether any mesh changed); `ok == false` with a diagnostic when
- *         there was no face to author a normal for.
+ *         there was no face to author a normal for or an option is invalid.
  */
 MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsOptions& options);
+
+/**
+ * @brief Whether a weld may merge across one attribute seam or must preserve it.
+ *
+ * @note
+ * - The width is stated because the value travels in `WeldOptions` across the DLL boundary.
+ */
+enum class WeldSeamMode : std::uint8_t
+{
+    Preserve, ///< Vertices with different UV coordinates (or colours) stay separate.
+    Merge,    ///< Vertices merge by position alone; the first source vertex's attribute wins.
+};
 
 /**
  * @brief Options for welding coincident vertices in memory.
  */
 struct WeldOptions {
     double tolerance{ 0.0001 }; ///< Maximum merge distance in model units; finite and non-negative; 0 = exact.
+    WeldSeamMode uv_seams{ WeldSeamMode::Preserve }; ///< Whether a differing texture coordinate blocks a merge.
+    WeldSeamMode colour_seams{ WeldSeamMode::Preserve }; ///< Whether a differing vertex colour blocks a merge.
 };
 
 /**
- * @brief Welds coincident vertices per mesh entry, preserving UV/colour seams and re-authoring smooth normals.
+ * @brief Names of `WeldSeamMode`, in the canonical spelling order used by the GUI and CLI declarations.
+ *
+ * @return `{ "preserve", "merge" }`.
+ */
+inline std::vector<vn::String> weldSeamNames()
+{
+    return { u8"preserve", u8"merge" };
+}
+
+/**
+ * @brief Returns the canonical token of one `WeldSeamMode` value.
+ *
+ * @param mode Value to name.
+ * @return `"preserve"` or `"merge"`; empty for an out-of-range enum value.
+ */
+inline vn::String weldSeamName(const WeldSeamMode mode)
+{
+    switch (mode) {
+        case WeldSeamMode::Preserve: return u8"preserve";
+        case WeldSeamMode::Merge: return u8"merge";
+    }
+    return {};
+}
+
+/**
+ * @brief Parses one canonical `WeldSeamMode` token.
+ *
+ * @param name Token to parse.
+ * @return The value, or `std::nullopt` when @p name is not a declared spelling.
+ */
+inline std::optional<WeldSeamMode> weldSeamFromName(const vn::String& name)
+{
+    for (const vn::String& candidate : weldSeamNames()) {
+        if (name == candidate) {
+            return candidate == u8"merge" ? WeldSeamMode::Merge : WeldSeamMode::Preserve;
+        }
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Welds coincident vertices per mesh entry, honoring the UV/colour seam policies, and re-authors smooth normals.
  *
  * @details
- * - Vertices within @p options.tolerance merge greedily in source order; two vertices merge only when their
- *   texture coordinates and colours agree exactly, so seams survive. Faces that collapse are dropped; a mesh whose
- *   faces would all collapse refuses the whole run. The result is indexed with the same face layout.
+ * - Vertices within @p options.tolerance merge greedily in source order; a differing texture coordinate or colour
+ *   blocks a merge only while its `WeldSeamMode` is `Preserve` (the default). Faces that collapse are dropped; a mesh
+ *   whose faces would all collapse refuses the whole run. The result is indexed with the same face layout.
  *
  * @param model   Model to transform in place.
- * @param options Weld distance and merge rule.
- * @return `ok` with `changed`; `ok == false` with a diagnostic for an invalid tolerance or total collapse.
+ * @param options Weld distance, UV seam policy and colour seam policy.
+ * @return `ok` with `changed`; `ok == false` with a diagnostic for an invalid tolerance/seam mode or total collapse.
  */
 MESHSTUDIO_KIT_API OperationResult weldVertices(vn::models::Model& model, const WeldOptions& options);
 

@@ -316,7 +316,7 @@ TEST(MeshStudioWorkbenchTest, AStaleEditIsRefusedAndLeavesTheDocumentUntouched)
 
     // Another edit commits first and moves the revision on.
     meshstudio::MeshDocument::EditRequest first = document.beginEdit();
-    const kit::OperationResult           result = kit::generateNormals(*first.model, meshstudio::kit::GenerateNormalsOptions{ false });
+    const kit::OperationResult           result = kit::generateNormals(*first.model, meshstudio::kit::GenerateNormalsOptions{ meshstudio::kit::NormalShading::Flat });
     ASSERT_TRUE(result.ok && result.changed);
     ASSERT_TRUE(document.commitEdit(first, first.model));
     const std::uint64_t revision = document.revision();
@@ -325,7 +325,7 @@ TEST(MeshStudioWorkbenchTest, AStaleEditIsRefusedAndLeavesTheDocumentUntouched)
     auto                connection = document.changed.connect([&broadcasts](vn::appfw::ContentDocument&) { ++broadcasts; });
 
     // The stale request cannot overwrite the newer content.
-    const kit::OperationResult stale_result = kit::generateNormals(*stale_request.model, meshstudio::kit::GenerateNormalsOptions{ true });
+    const kit::OperationResult stale_result = kit::generateNormals(*stale_request.model, meshstudio::kit::GenerateNormalsOptions{ meshstudio::kit::NormalShading::Smooth });
     ASSERT_TRUE(stale_result.ok && stale_result.changed);
     EXPECT_FALSE(document.commitEdit(stale_request, stale_request.model));
     EXPECT_EQ(document.revision(), revision);
@@ -384,7 +384,7 @@ TEST(MeshStudioWorkbenchTest, UndoRedoRestoresMultipleEditsAndNewEditClearsRedo)
     ASSERT_TRUE(document.commitEdit(second, second.model));
 
     meshstudio::MeshDocument::EditRequest third = document.beginEdit();
-    ASSERT_TRUE(kit::generateNormals(*third.model, kit::GenerateNormalsOptions{ false }).changed);
+    ASSERT_TRUE(kit::generateNormals(*third.model, kit::GenerateNormalsOptions{ kit::NormalShading::Flat }).changed);
     ASSERT_TRUE(document.commitEdit(third, third.model));
 
     EXPECT_EQ(document.undoDepth(), 3u);
@@ -480,7 +480,7 @@ TEST(MeshStudioWorkbenchTest, DirtyDocumentsRefuseSilentClose)
     EXPECT_TRUE(document.canClose());
 
     meshstudio::MeshDocument::EditRequest request = document.beginEdit();
-    const kit::OperationResult           result  = kit::generateNormals(*request.model, meshstudio::kit::GenerateNormalsOptions{ false });
+    const kit::OperationResult           result  = kit::generateNormals(*request.model, meshstudio::kit::GenerateNormalsOptions{ meshstudio::kit::NormalShading::Flat });
     ASSERT_TRUE(result.ok && result.changed);
     ASSERT_TRUE(document.commitEdit(request, request.model));
     EXPECT_TRUE(document.isDirty());
@@ -509,7 +509,7 @@ TEST(MeshStudioWorkbenchTest, UndoRedoCommandsMapEmptyHistoryToNotApplicable)
     EXPECT_EQ(empty_redo.status(), vn::appfw::CommandStatus::NotApplicable);
 
     meshstudio::MeshDocument::EditRequest request = host.document->beginEdit();
-    const kit::OperationResult           result  = kit::generateNormals(*request.model, meshstudio::kit::GenerateNormalsOptions{ false });
+    const kit::OperationResult           result  = kit::generateNormals(*request.model, meshstudio::kit::GenerateNormalsOptions{ meshstudio::kit::NormalShading::Flat });
     ASSERT_TRUE(result.ok && result.changed);
     ASSERT_TRUE(host.document->commitEdit(request, request.model));
     const std::uint64_t edited_revision = host.document->revision();
@@ -733,6 +733,13 @@ TEST(MeshStudioWorkbenchTest, AlgorithmParametersCarryLabelsAndSafeDefaults)
     EXPECT_FALSE(ratio->description.empty());
     ASSERT_TRUE(ratio->default_value.has_value());
     EXPECT_DOUBLE_EQ(*ratio->default_value->doubleValue(), kit::SimplifyOptions{}.ratio);
+    const auto* boundary = parameter_of(simplify_sets, u8"boundary");
+    ASSERT_NE(boundary, nullptr);
+    EXPECT_EQ(boundary->label, vn::appfw::translate("meshstudio", "Boundary"));
+    ASSERT_EQ(boundary->choices.size(), 2u);
+    ASSERT_TRUE(boundary->default_value.has_value());
+    ASSERT_NE(boundary->default_value->stringValue(), nullptr);
+    EXPECT_EQ(*boundary->default_value->stringValue(), vn::String(u8"free"));
 
     const auto generate_sets = meshstudio::GenerateNormalsCommand{}.parameterSets();
     ASSERT_EQ(generate_sets.size(), 1u);
@@ -740,10 +747,31 @@ TEST(MeshStudioWorkbenchTest, AlgorithmParametersCarryLabelsAndSafeDefaults)
     ASSERT_NE(mode, nullptr);
     EXPECT_EQ(mode->label, vn::appfw::translate("meshstudio", "Shading"));
     EXPECT_FALSE(mode->description.empty());
-    ASSERT_EQ(mode->choices.size(), 2u);
+    ASSERT_EQ(mode->choices.size(), 3u);
     ASSERT_TRUE(mode->default_value.has_value());
     ASSERT_NE(mode->default_value->stringValue(), nullptr);
     EXPECT_EQ(*mode->default_value->stringValue(), vn::String(u8"smooth"));
+    const auto* crease_angle = parameter_of(generate_sets, u8"crease_angle");
+    ASSERT_NE(crease_angle, nullptr);
+    EXPECT_EQ(crease_angle->label, vn::appfw::translate("meshstudio", "Crease angle"));
+    EXPECT_NE(crease_angle->description.as_std_str().find("degrees"), std::string::npos)
+      << "the crease angle must state its unit";
+    ASSERT_TRUE(crease_angle->default_value.has_value());
+    EXPECT_DOUBLE_EQ(*crease_angle->default_value->doubleValue(), kit::GenerateNormalsOptions{}.crease_angle_degrees);
+    ASSERT_TRUE(crease_angle->constraint.has_value());
+    const auto* crease_interval = std::get_if<vn::appfw::CommandNumberInterval>(&*crease_angle->constraint);
+    ASSERT_NE(crease_interval, nullptr);
+    ASSERT_TRUE(crease_interval->lower.has_value());
+    ASSERT_TRUE(crease_interval->upper.has_value());
+    EXPECT_DOUBLE_EQ(crease_interval->lower->value, kit::kMinimumCreaseAngleDegrees);
+    EXPECT_DOUBLE_EQ(crease_interval->upper->value, kit::kMaximumCreaseAngleDegrees);
+    const auto* weighting = parameter_of(generate_sets, u8"weighting");
+    ASSERT_NE(weighting, nullptr);
+    EXPECT_EQ(weighting->label, vn::appfw::translate("meshstudio", "Normal weighting"));
+    ASSERT_EQ(weighting->choices.size(), 3u);
+    ASSERT_TRUE(weighting->default_value.has_value());
+    ASSERT_NE(weighting->default_value->stringValue(), nullptr);
+    EXPECT_EQ(*weighting->default_value->stringValue(), vn::String(u8"area"));
 
     const auto weld_sets = meshstudio::WeldVerticesCommand{}.parameterSets();
     ASSERT_EQ(weld_sets.size(), 1u);
@@ -754,6 +782,18 @@ TEST(MeshStudioWorkbenchTest, AlgorithmParametersCarryLabelsAndSafeDefaults)
       << "the weld tolerance must state its unit";
     ASSERT_TRUE(tolerance->default_value.has_value());
     EXPECT_DOUBLE_EQ(*tolerance->default_value->doubleValue(), kit::WeldOptions{}.tolerance);
+    const auto* uv_seams = parameter_of(weld_sets, u8"uv_seams");
+    ASSERT_NE(uv_seams, nullptr);
+    EXPECT_EQ(uv_seams->label, vn::appfw::translate("meshstudio", "UV seams"));
+    ASSERT_TRUE(uv_seams->default_value.has_value());
+    ASSERT_NE(uv_seams->default_value->stringValue(), nullptr);
+    EXPECT_EQ(*uv_seams->default_value->stringValue(), vn::String(u8"preserve"));
+    const auto* colour_seams = parameter_of(weld_sets, u8"colour_seams");
+    ASSERT_NE(colour_seams, nullptr);
+    EXPECT_EQ(colour_seams->label, vn::appfw::translate("meshstudio", "Colour seams"));
+    ASSERT_TRUE(colour_seams->default_value.has_value());
+    ASSERT_NE(colour_seams->default_value->stringValue(), nullptr);
+    EXPECT_EQ(*colour_seams->default_value->stringValue(), vn::String(u8"preserve"));
 
     const auto merge_sets = meshstudio::MergeCommand{}.parameterSets();
     ASSERT_EQ(merge_sets.size(), 1u);

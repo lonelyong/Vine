@@ -64,6 +64,25 @@ if(NOT simplify_machine_output MATCHES "\"name\":\"format\"" OR NOT simplify_mac
     message(FATAL_ERROR "the simplify machine result document lost the declared format output: ${simplify_machine_output}")
 endif()
 
+# Boundary preservation is part of the simplify action's grammar and still reduces the interior of the same grid.
+execute_process(
+    COMMAND "${CLI}" simplify "${IN_OBJ}" "${OUT_SIMPLIFY_PRESERVE}" --ratio 0.5 --boundary preserve --encoding text
+    RESULT_VARIABLE simplify_preserve_result
+    OUTPUT_VARIABLE simplify_preserve_output
+    ERROR_VARIABLE simplify_preserve_error)
+if(NOT simplify_preserve_result EQUAL 0)
+    message(FATAL_ERROR "meshstudio-cli simplify --boundary preserve failed (${simplify_preserve_result}): ${simplify_preserve_output}${simplify_preserve_error}")
+endif()
+if(NOT EXISTS "${OUT_SIMPLIFY_PRESERVE}")
+    message(FATAL_ERROR "meshstudio-cli simplify --boundary preserve wrote no output file")
+endif()
+file(READ "${OUT_SIMPLIFY_PRESERVE}" simplify_preserve_stl)
+string(REGEX MATCHALL "facet normal" simplify_preserve_facets "${simplify_preserve_stl}")
+list(LENGTH simplify_preserve_facets simplify_preserve_count)
+if(simplify_preserve_count LESS 1 OR simplify_preserve_count GREATER_EQUAL 50)
+    message(FATAL_ERROR "simplify --boundary preserve did not reduce the 50 input triangles (the output holds ${simplify_preserve_count})")
+endif()
+
 # `generate-normals` is its own action and takes `--mode`; the output is a real STL naming its resolved format.
 execute_process(
     COMMAND "${CLI}" generate-normals "${IN_OBJ}" "${OUT_NORMALS}" --mode flat --encoding text
@@ -83,6 +102,24 @@ file(READ "${OUT_NORMALS}" normals_stl)
 string(REGEX MATCHALL "facet normal" normals_facets "${normals_stl}")
 if(normals_facets STREQUAL "")
     message(FATAL_ERROR "the generated-normal STL holds no facet")
+endif()
+
+# `--mode auto` combines the crease angle and the weighting choice in the same declared action.
+execute_process(
+    COMMAND "${CLI}" generate-normals "${IN_OBJ}" "${OUT_NORMALS_AUTO}" --mode auto --crease_angle 45 --weighting uniform --encoding text
+    RESULT_VARIABLE normals_auto_result
+    OUTPUT_VARIABLE normals_auto_output
+    ERROR_VARIABLE normals_auto_error)
+if(NOT normals_auto_result EQUAL 0)
+    message(FATAL_ERROR "meshstudio-cli generate-normals --mode auto failed (${normals_auto_result}): ${normals_auto_output}${normals_auto_error}")
+endif()
+if(NOT EXISTS "${OUT_NORMALS_AUTO}")
+    message(FATAL_ERROR "generate-normals --mode auto wrote no output file")
+endif()
+file(READ "${OUT_NORMALS_AUTO}" normals_auto_stl)
+string(REGEX MATCHALL "facet normal" normals_auto_facets "${normals_auto_stl}")
+if(normals_auto_facets STREQUAL "")
+    message(FATAL_ERROR "the auto-smoothed STL holds no facet")
 endif()
 
 # The ratio domain is the kit's: zero is refused by the action's declaration before any work and writes nothing.

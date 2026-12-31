@@ -43,6 +43,30 @@ class MESHSTUDIO_KIT_API WeldVerticesOperation final : public Operation
     void setTolerance(double tolerance) noexcept { options_.tolerance = tolerance; }
 
     /**
+     * @brief Whether a differing texture coordinate blocks a merge.
+     * @return Preserve or Merge.
+     */
+    WeldSeamMode uvSeams() const noexcept { return options_.uv_seams; }
+
+    /**
+     * @brief Chooses the texture-coordinate seam policy.
+     * @param mode Preserve or Merge.
+     */
+    void setUvSeams(WeldSeamMode mode) noexcept { options_.uv_seams = mode; }
+
+    /**
+     * @brief Whether a differing vertex colour blocks a merge.
+     * @return Preserve or Merge.
+     */
+    WeldSeamMode colourSeams() const noexcept { return options_.colour_seams; }
+
+    /**
+     * @brief Chooses the vertex-colour seam policy.
+     * @param mode Preserve or Merge.
+     */
+    void setColourSeams(WeldSeamMode mode) noexcept { options_.colour_seams = mode; }
+
+    /**
      * @brief The operation's name.
      * @return `weld_vertices`.
      */

@@ -51,6 +51,18 @@ class MESHSTUDIO_KIT_API SimplifyOperation final : public Operation
     void setRatio(double ratio) noexcept { options_.ratio = ratio; }
 
     /**
+     * @brief Whether boundary vertices are free to cluster or locked in place.
+     * @return Free or Preserve.
+     */
+    SimplifyBoundary boundary() const noexcept { return options_.boundary; }
+
+    /**
+     * @brief Chooses the boundary policy.
+     * @param boundary Free or Preserve.
+     */
+    void setBoundary(SimplifyBoundary boundary) noexcept { options_.boundary = boundary; }
+
+    /**
      * @brief The operation's name.
      * @return `simplify`.
      */

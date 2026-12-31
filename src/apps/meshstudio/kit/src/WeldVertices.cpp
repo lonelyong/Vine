@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -57,14 +56,6 @@ struct ExactHash {
     }
 };
 
-std::uint32_t floatBits(const float value) noexcept
-{
-    const float normalized = value == 0.0f ? 0.0f : value;
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &normalized, sizeof bits);
-    return bits;
-}
-
 Cell cellOf(const vn::math::Vec3f& p, const double tolerance) noexcept
 {
     const auto axis = [tolerance](const float value) -> std::int64_t {
@@ -77,15 +68,15 @@ Cell cellOf(const vn::math::Vec3f& p, const double tolerance) noexcept
     return Cell{ axis(p.x), axis(p.y), axis(p.z) };
 }
 
-bool sameAttributes(const std::span<const vn::math::Vec2f> uv, const bool has_uv,
-                    const std::span<const vn::math::Vec4f> colors, const bool has_color, const std::uint32_t a,
+bool sameAttributes(const std::span<const vn::math::Vec2f> uv, const bool check_uv,
+                    const std::span<const vn::math::Vec4f> colors, const bool check_color, const std::uint32_t a,
                     const std::uint32_t b)
 {
-    if (has_uv && (uv[a].x != uv[b].x || uv[a].y != uv[b].y)) {
+    if (check_uv && (uv[a].x != uv[b].x || uv[a].y != uv[b].y)) {
         return false;
     }
-    if (has_color && (colors[a].x != colors[b].x || colors[a].y != colors[b].y || colors[a].z != colors[b].z ||
-                      colors[a].w != colors[b].w)) {
+    if (check_color && (colors[a].x != colors[b].x || colors[a].y != colors[b].y || colors[a].z != colors[b].z ||
+                        colors[a].w != colors[b].w)) {
         return false;
     }
     return true;
@@ -102,6 +93,17 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
         result.message = vn::String(u8"the weld tolerance must be finite and non-negative");
         return result;
     }
+    const auto valid_seam_mode = [](const WeldSeamMode mode) {
+        return mode == WeldSeamMode::Preserve || mode == WeldSeamMode::Merge;
+    };
+    if (!valid_seam_mode(options.uv_seams) || !valid_seam_mode(options.colour_seams)) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = vn::String(u8"the weld seam mode is not supported");
+        return result;
+    }
+    const bool check_uv    = options.uv_seams == WeldSeamMode::Preserve;
+    const bool check_color = options.colour_seams == WeldSeamMode::Preserve;
 
     std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
     std::size_t                           total_work = 0u;
@@ -167,14 +169,15 @@ OperationResult weldVertices(vn::models::Model& model, const WeldOptions& option
                             continue;
                         }
                     }
-                    if (sameAttributes(texcoords, has_uv, colors, has_color, static_cast<std::uint32_t>(vertex), sources[candidate])) {
+                    if (sameAttributes(texcoords, has_uv && check_uv, colors, has_color && check_color,
+                                       static_cast<std::uint32_t>(vertex), sources[candidate])) {
                         matched = candidate;
                         break; // The bucket is ascending, so this is its smallest matching candidate.
                     }
                 }
             };
             if (options.tolerance == 0.0) {
-                const ExactKey key{ floatBits(positions[vertex].x), floatBits(positions[vertex].y), floatBits(positions[vertex].z) };
+                const ExactKey key{ detail::floatBits(positions[vertex].x), detail::floatBits(positions[vertex].y), detail::floatBits(positions[vertex].z) };
                 if (const auto found = exact.find(key); found != exact.end()) {
                     consider(found->second, true);
                 }

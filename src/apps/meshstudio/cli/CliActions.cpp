@@ -58,16 +58,26 @@ std::vector<CommandParameterSet> convertParameters()
  */
 std::vector<CommandParameterSet> simplifyParameters()
 {
+    const meshstudio::kit::SimplifyOptions defaults;
+
     CommandParameter ratio;
     ratio.name          = u8"ratio";
     ratio.kind          = CommandParameterKind::Double;
-    ratio.default_value = CommandValue(meshstudio::kit::SimplifyOptions{}.ratio);
+    ratio.default_value = CommandValue(defaults.ratio);
     ratio.description   = u8"Fraction of triangles to keep";
     ratio.constraint    = CommandNumberInterval{ .lower = CommandNumberBound{ meshstudio::kit::kMinimumTriangleRatio, true },
                                                  .upper = CommandNumberBound{ meshstudio::kit::kMaximumTriangleRatio, false } };
 
+    CommandParameter boundary;
+    boundary.name          = u8"boundary";
+    boundary.kind          = CommandParameterKind::Choice;
+    boundary.choices       = meshstudio::kit::simplifyBoundaryNames();
+    boundary.default_value = CommandValue(meshstudio::kit::simplifyBoundaryName(defaults.boundary));
+    boundary.description   = u8"Let clustering move boundary vertices (free) or keep open-boundary vertices fixed (preserve)";
+
     CommandParameterSet set = meshFileParameterSet();
     set.parameters.push_back(std::move(ratio));
+    set.parameters.push_back(std::move(boundary));
     return { std::move(set) };
 }
 
@@ -78,15 +88,35 @@ std::vector<CommandParameterSet> simplifyParameters()
  */
 std::vector<CommandParameterSet> generateNormalsParameters()
 {
+    const meshstudio::kit::GenerateNormalsOptions defaults;
+
     CommandParameter mode;
     mode.name          = u8"mode";
     mode.kind          = CommandParameterKind::Choice;
-    mode.choices       = { String(u8"smooth"), String(u8"flat") };
-    mode.default_value = CommandValue(String(meshstudio::kit::GenerateNormalsOptions{}.smooth ? u8"smooth" : u8"flat"));
-    mode.description   = u8"Normals across shared vertices (smooth) or per face (flat)";
+    mode.choices       = meshstudio::kit::normalShadingNames();
+    mode.default_value = CommandValue(meshstudio::kit::normalShadingName(defaults.shading));
+    mode.description   = u8"Smooth across shared vertices (smooth), by crease angle (auto) or per face (flat)";
+
+    CommandParameter crease_angle;
+    crease_angle.name          = u8"crease_angle";
+    crease_angle.kind          = CommandParameterKind::Double;
+    crease_angle.default_value = CommandValue(defaults.crease_angle_degrees);
+    crease_angle.description   = u8"Maximum angle between faces that still shade smoothly in auto mode, in degrees";
+    crease_angle.constraint =
+      CommandNumberInterval{ .lower = CommandNumberBound{ meshstudio::kit::kMinimumCreaseAngleDegrees, false },
+                             .upper = CommandNumberBound{ meshstudio::kit::kMaximumCreaseAngleDegrees, false } };
+
+    CommandParameter weighting;
+    weighting.name          = u8"weighting";
+    weighting.kind          = CommandParameterKind::Choice;
+    weighting.choices       = meshstudio::kit::normalWeightingNames();
+    weighting.default_value = CommandValue(meshstudio::kit::normalWeightingName(defaults.weighting));
+    weighting.description   = u8"Weight smooth normals by face area, corner angle or equally";
 
     CommandParameterSet set = meshFileParameterSet();
     set.parameters.push_back(std::move(mode));
+    set.parameters.push_back(std::move(crease_angle));
+    set.parameters.push_back(std::move(weighting));
     return { std::move(set) };
 }
 
@@ -181,6 +211,9 @@ CliActionResult runSimplify(const CliActionContext& context, const CommandArgume
 {
     meshstudio::kit::SimplifyOptions simplify;
     simplify.ratio = *arguments.value<double>(u8"ratio");
+    if (const auto boundary = meshstudio::kit::simplifyBoundaryFromName(*arguments.value<String>(u8"boundary"))) {
+        simplify.boundary = *boundary;
+    }
 
     return runMeshFileJob(context, arguments,
                           [&simplify](const meshstudio::kit::MeshFileOptions& file,
@@ -202,7 +235,13 @@ CliActionResult runSimplify(const CliActionContext& context, const CommandArgume
 CliActionResult runGenerateNormals(const CliActionContext& context, const CommandArguments& arguments)
 {
     meshstudio::kit::GenerateNormalsOptions normals;
-    normals.smooth = *arguments.value<String>(u8"mode") != u8"flat";
+    if (const auto shading = meshstudio::kit::normalShadingFromName(*arguments.value<String>(u8"mode"))) {
+        normals.shading = *shading;
+    }
+    normals.crease_angle_degrees = *arguments.value<double>(u8"crease_angle");
+    if (const auto weighting = meshstudio::kit::normalWeightingFromName(*arguments.value<String>(u8"weighting"))) {
+        normals.weighting = *weighting;
+    }
 
     return runMeshFileJob(context, arguments,
                           [&normals](const meshstudio::kit::MeshFileOptions& file,
@@ -236,8 +275,8 @@ std::vector<CliProductAction> cliActions()
     CliProductAction generate_normals;
     generate_normals.name        = u8"generate-normals";
     generate_normals.summary     = u8"Generate normals for a mesh file";
-    generate_normals.description = u8"Read a mesh file, author smooth or flat vertex normals, and write the result in "
-                                   u8"the chosen mesh format.";
+    generate_normals.description = u8"Read a mesh file, author smooth, auto-smooth or flat vertex normals, and write the "
+                                   u8"result in the chosen mesh format.";
     generate_normals.parameters  = generateNormalsParameters();
     generate_normals.outputs     = vn::apps::meshFileOutputs();
     generate_normals.run         = runGenerateNormals;

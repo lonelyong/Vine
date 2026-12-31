@@ -28,9 +28,11 @@
  *   `MeshDocumentPayload` carries no topology-map sidecar; revision 6 drops the hollow `implemented` result flag,
  *   makes every in-place operation's cancellation atomic and renames `NormalsOptions` to `GenerateNormalsOptions`;
  *   revision 7 replaces `ConvertOptions` with the common `MeshFileOptions` and adds the standalone
- *   `simplifyFile()` / `generateNormalsFile()` file actions, keeping `convert()` format conversion only.
+ *   `simplifyFile()` / `generateNormalsFile()` file actions, keeping `convert()` format conversion only;
+ *   revision 8 adds the shading/crease-angle/weighting choices to `GenerateNormalsOptions`, the boundary choice to
+ *   `SimplifyOptions` and the UV/colour seam choices to `WeldOptions`.
  * - The package's `MeshStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number is
  *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
  *   content plugin.
  */
-#define MESHSTUDIO_KIT_ABI_VERSION 7u
+#define MESHSTUDIO_KIT_ABI_VERSION 8u

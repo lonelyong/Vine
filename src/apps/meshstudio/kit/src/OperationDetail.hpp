@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 
 #include <vine/math/Vector3.hpp>
@@ -53,6 +55,95 @@ using Corners = std::array<std::uint32_t, 3>;
 
 /// "No index" sentinel for the remap tables and the node/entry references.
 constexpr std::uint32_t kNoIndex = 0xFFFFFFFFu;
+
+/**
+ * @brief Maps a float to its exact bit pattern, normalizing both zeroes to one key.
+ *
+ * @param value Float to encode.
+ * @return The bit pattern with `-0.0f` folded into `+0.0f`.
+ */
+inline std::uint32_t floatBits(const float value) noexcept
+{
+    const float normalized = value == 0.0f ? 0.0f : value;
+    std::uint32_t bits     = 0;
+    std::memcpy(&bits, &normalized, sizeof bits);
+    return bits;
+}
+
+/**
+ * @brief A vertex position's exact float bits, the geometric identity of a vertex in split/per-corner meshes.
+ *
+ * @details
+ * - The loader deliberately keeps per-face corners (`MeshLoader.cpp`), so two vertices that meet at one geometric
+ *   point can have different indices. Topology built for normals and boundary detection keys by this value instead of
+ *   by vertex index, which makes those algorithms behave the same on indexed and per-corner meshes.
+ */
+struct PositionKey {
+    std::uint32_t x{ 0 };
+    std::uint32_t y{ 0 };
+    std::uint32_t z{ 0 };
+
+    friend bool operator==(const PositionKey&, const PositionKey&) = default;
+    friend auto operator<=>(const PositionKey&, const PositionKey&) = default;
+};
+
+/**
+ * @brief Builds the geometric identity of @p position.
+ *
+ * @param position Position to encode.
+ * @return Its exact bit key.
+ */
+inline PositionKey positionKey(const vn::math::Vec3f& position) noexcept
+{
+    return PositionKey{ floatBits(position.x), floatBits(position.y), floatBits(position.z) };
+}
+
+/// One undirected geometric edge: the two endpoint position keys in ascending order.
+struct EdgeKey {
+    PositionKey first{};
+    PositionKey second{};
+
+    friend bool operator==(const EdgeKey&, const EdgeKey&) = default;
+};
+
+/**
+ * @brief Orders two position keys into one undirected edge key.
+ *
+ * @param first  One endpoint.
+ * @param second The other endpoint.
+ * @return The edge key with the smaller position first.
+ */
+inline EdgeKey edgeKey(const PositionKey& first, const PositionKey& second)
+{
+    if (second < first) {
+        return EdgeKey{ second, first };
+    }
+    return EdgeKey{ first, second };
+}
+
+struct PositionKeyHash {
+    std::size_t operator()(const PositionKey& key) const noexcept
+    {
+        std::size_t hash = 1469598103934665603ull;
+        hash ^= key.x;
+        hash *= 1099511628211ull;
+        hash ^= key.y;
+        hash *= 1099511628211ull;
+        hash ^= key.z;
+        hash *= 1099511628211ull;
+        return hash;
+    }
+};
+
+struct EdgeKeyHash {
+    std::size_t operator()(const EdgeKey& key) const noexcept
+    {
+        const PositionKeyHash hash_position;
+        std::size_t             hash = hash_position(key.first);
+        hash ^= hash_position(key.second) + 0x9e3779b97f4a7c15ull + (hash << 6u) + (hash >> 2u);
+        return hash;
+    }
+};
 
 /**
  * @brief Widens a float position into the double accumulator the geometry math uses.

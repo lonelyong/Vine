@@ -102,7 +102,9 @@ add_test(NAME meshstudio_cli_process_actions
         -DCLI=$<TARGET_FILE:MeshStudioCli>
         -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_in.obj
         -DOUT_SIMPLIFY=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_simplify.stl
+        -DOUT_SIMPLIFY_PRESERVE=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_simplify_preserve.stl
         -DOUT_NORMALS=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_normals.stl
+        -DOUT_NORMALS_AUTO=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_normals_auto.stl
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioActions.cmake)
 
 # The brepstudio product's console front end: the same host contract, a third product. Its session command list must

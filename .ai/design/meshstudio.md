@@ -208,7 +208,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   triangles are dropped, the result stores only the vertices its surviving triangles use, and the grid resolution is
   the one whose triangle count lands closest to `ratio * triangleCount()`. Stored vertices no triangle names are
   ignored while clustering and do not survive a reduction, so a deleted-triangle leftover or a stray far vertex
-  cannot stretch the grid or steer a cell's average or attributes.
+  cannot stretch the grid or steer a cell's average or attributes. With `boundary == SimplifyBoundary::Preserve`
+  every vertex on an open-boundary edge (an edge used by exactly one valid triangle) is locked into a cluster of its
+  own, keeping the outline exact while interior vertices still cluster; `Free` is the historic behaviour. Edges are
+  matched by endpoint positions, not raw vertex indices, because the loader keeps per-corner vertices: a per-corner
+  file is still one surface to the boundary rule.
 - **Why**: `G10`, `G11` — a clustering pass is linear, deterministic (same input and ratio, same mesh), cannot
   flip a triangle or create a non-manifold edge, and needs no priority queue or half-edge structure. A greedy edge
   collapse reaches a closer ratio but needs a topology with adjacency, a validity check per candidate and a
@@ -351,14 +355,16 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 ### 2.14 The GUI reaches a command's parameters through the declaration
 
 - **What**: a ribbon button runs its command through `vn::appfw::gui::executeCommandFromUi()`, which asks for the
-  declared parameters through the framework's generated form: `simplify` asks for its `ratio`, `generate_normals`
-  for its `mode`, `weld_vertices` for its `tolerance` in model units, `merge` for its scope, `export` for its output
-  path (a save dialog filtered to that format's own extension) and, in the formats that have both encodings, its
-  encoding. `export` declares one parameter SET per writable format (`meshio::allFormats()`, each spelled by
-  `meshio::formatName()`), so the form's set drop-down IS the format picker and the chosen set's name is the format
-  the command writes (`CommandArguments::setName()`; `appfw-command-arguments.md` 2.16 / F8) - a spelling never shows
-  an option it would ignore. The product contributes only the declaration (`parameterSets()`: name, kind, default,
-  label, description, choices, path filters) and reads `CommandArguments` in its body exactly as the CLI does. Labels
+  declared parameters through the framework's generated form: `simplify` asks for its `ratio` and `boundary`
+  (`free`/`preserve`), `generate_normals` for its `mode` (`smooth`/`auto`/`flat`), `crease_angle` in degrees and
+  `weighting` (`area`/`angle`/`uniform`), `weld_vertices` for its `tolerance` in model units and its `uv_seams` /
+  `colour_seams` policies, `merge` for its scope, `export` for its output path (a save dialog filtered to that
+  format's own extension) and, in the formats that have both encodings, its encoding. `export` declares one
+  parameter SET per writable format (`meshio::allFormats()`, each spelled by `meshio::formatName()`), so the form's
+  set drop-down IS the format picker and the chosen set's name is the format the command writes
+  (`CommandArguments::setName()`; `appfw-command-arguments.md` 2.16 / F8) - a spelling never shows an option it
+  would ignore. The product contributes only the declaration (`parameterSets()`: name, kind, default, label,
+  description, choices, path filters) and reads `CommandArguments` in its body exactly as the CLI does. Labels
   caption rows, descriptions state intent and units and appear as tooltips on every row, and numeric bounds stay in
   the constraint (no duplicated numbers in prose); the per-algorithm policy and industry comparison live in
   `meshstudio-workbench.md` 2.10 / F15. `compact_vertices`, `flip_normals`, `delete_triangles` and the view commands
@@ -625,10 +631,10 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | --- | --- | --- | --- |
 | F1 | Console front end | `meshstudio-cli` declares its standalone `convert`, `simplify` and `generate-normals` file actions explicitly, runs them before the host, and boots the framework/plugin/`CommandManager` for session commands in the REPL | in place |
 | F2 | Open a document | `open_document type=mesh input=file:<path>` opens a mesh file through the `mesh` type's registered formats as the current `mesh` document | in place |
-| F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
-| F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document on a worker with progress and cancellation | in place |
+| F3 | Simplify the current model | `simplify [--ratio] [--boundary free\|preserve]` clusters the current document's triangles towards the ratio, optionally locking open-boundary vertices | in place |
+| F4 | Generate normals | `generate_normals [--mode smooth\|auto\|flat] [--crease_angle] [--weighting area\|angle\|uniform]` authors normals on the current document on a worker with progress and cancellation | in place |
 | F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|visible\|selected]` serializes the current document, its visible nodes or its selection (`meshstudio-workbench.md` F9) | in place |
-| F6 | Standalone file actions | `convert <input> <output> [--format] [--encoding]`, `simplify <input> <output> [--ratio] [--format] [--encoding]` and `generate-normals <input> <output> [--mode] [--format] [--encoding]` are explicit declared `CliProductAction`s (not commands) composing load → (one operation) → export with framework parsing/help/result/lifecycle (`appfw-cli.md`) | in place |
+| F6 | Standalone file actions | `convert <input> <output> [--format] [--encoding]`, `simplify <input> <output> [--ratio] [--boundary] [--format] [--encoding]` and `generate-normals <input> <output> [--mode] [--crease_angle] [--weighting] [--format] [--encoding]` are explicit declared `CliProductAction`s (not commands) composing load → (one operation) → export with framework parsing/help/result/lifecycle (`appfw-cli.md`) | in place |
 | F7 | Content-change broadcast | `commitChange()` pushes the previous snapshot, recounts, derives dirty from the saved baseline and triggers `changed`; view rebuilds, panel refreshes (`meshstudio-workbench.md` F2) | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each session command | in place |
 | F9 | Edit/Select/View ribbon tabs and file Backstage | the product adds an Edit tab (`Document`: Undo/Redo/Reload; `Modify`: Delete Triangles/Merge Nodes; `Refine`: Simplify/Generate Normals; `Cleanup`: Weld Vertices/Compact Vertices/Flip Normals), a Select tab (`Selection`: Select All/Invert Selection/Clear Selection) and a View tab (`Navigate`: Frame Selection; `Visibility`: Hide Selected/Show All; `Panels` toggles), every button with a product icon, plus its `Export` Backstage page (`Export…`); the shell's `FilePages` builds `Open` from the mesh type's readable formats with a file suffix (`meshstudio-workbench.md` F5) | in place |
@@ -641,7 +647,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | F16 | Opening progress | `open_document` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `MeshDocumentPayload` | landed |
 | F17 | Files launched with the process | the GUI opens each positional file by running `open_document` once (type `mesh`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
 | F18 | Plugin mesh payload | `meshstudio::kit::MeshDocumentPayload` + the `mesh` type's only opener and `content` callback: a plugin hands over a `Model` and gets the ordinary mesh document, or takes the `Model` of one to write its own format | landed; revision 6 consolidated it as the one payload |
-| F19 | Weld vertices | `weld_vertices [--tolerance]` welds coincident vertices preserving UV/colour seams and re-authoring smooth normals (`meshstudio-workbench.md` F6) | in place |
+| F19 | Weld vertices | `weld_vertices [--tolerance] [--uv_seams preserve\|merge] [--colour_seams preserve\|merge]` welds coincident vertices, preserving UV/colour seams by default, and re-authoring smooth normals (`meshstudio-workbench.md` F6) | in place |
 | F20 | Compact vertices | `compact_vertices` drops unreferenced vertices of indexed triangle/quad/mixed entries (`meshstudio-workbench.md` F7) | in place |
 | F21 | Flip normals | `flip_normals` reverses face winding and negates the normal channel (`meshstudio-workbench.md` F8) | in place |
 | F22 | Rename node | `rename_node` (and the Properties panel's Name field) renames a node on a working copy; undoable (`meshstudio-workbench.md` F11) | in place |
@@ -728,9 +734,11 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 - **Behaviour**: `meshstudio/kit/Operations.hpp` is the API of `meshstudio::Kit` (§2.11), compiled once and
   linked by the commands, the opener and the suites; `MeshDocument.hpp` is the plugin's own header, beside the
   files that construct it. Each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes
-  the module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
-  reduced result of `simplify` and the document door's "a source without normals still needs some to be drawn" all
-  call it. There is ONE content payload opener (`openMeshDocumentPayload()` -> `openMeshDocument()`,
+  the module's queue when the product plugin loads. `smoothNormals()` and `generateNormals()` share the kit's one
+  weighted smooth-normal accumulation: `smoothNormals()` is the area-weighted single-mesh helper the reduced result
+  of `simplify`, the document door's "a source without normals still needs some to be drawn" and default smooth
+  generation use, while `generate_normals` additionally exposes auto-smooth crease splitting and angle/uniform
+  weighting. There is ONE content payload opener (`openMeshDocumentPayload()` -> `openMeshDocument()`,
   `MeshDocumentOpeners.hpp`), which applies the viewer acceptance and normal rule, because the built-in SMOOTH
   content stage reads vertex location 1 unconditionally: a mesh without normals would leave the stage with an input
   the geometry cannot satisfy, and the Vulkan pipeline would not be created. File reading belongs to the registered
@@ -929,19 +937,22 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `MESHSTUDIO_KIT_ABI_VERSION` | 7 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 3 was the `vn::progress::ProgressRange` seam; revision 4 briefly returned a paired B-rep tessellation result; revision 5 made `loadModel()` return `Result<sptr<Model>>` and removed the topology-map field from `MeshDocumentPayload`; revision 6 drops `OperationResult::implemented`, makes cancellation atomic across built-in operations and renames `NormalsOptions` to `GenerateNormalsOptions`; revision 7 replaces `ConvertOptions` with `MeshFileOptions` and adds the standalone file helpers while `convert()` stays format-only |
+| `MESHSTUDIO_KIT_ABI_VERSION` | 8 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 3 was the `vn::progress::ProgressRange` seam; revision 4 briefly returned a paired B-rep tessellation result; revision 5 made `loadModel()` return `Result<sptr<Model>>` and removed the topology-map field from `MeshDocumentPayload`; revision 6 drops `OperationResult::implemented`, makes cancellation atomic across built-in operations and renames `NormalsOptions` to `GenerateNormalsOptions`; revision 7 replaces `ConvertOptions` with `MeshFileOptions` and adds the standalone file helpers while `convert()` stays format-only; revision 8 adds shading/crease-angle/weighting to `GenerateNormalsOptions`, boundary to `SimplifyOptions` and UV/colour seam policies to `WeldOptions` |
 | `vn::progress::ProgressRange` | a move-only portion of the caller's scale, consumed by the call; `isCancelled()` forwards the indicator's stop state | the run-scoped seam; an empty range = unobserved (detached scope, every report a no-op); comes from the base `vn::Progress` module (`base-progress.md`) |
 | `OperationResult` | `ok`, `changed`, `message` | `ok` requested operation ran; `changed` the model differs; a cancelled in-place run answers `ok == true`, `changed == false` |
-| `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
-| `GenerateNormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
-| `MeshFileOptions` | input, output, format (`Unknown` = from extension), `text` | common file-job request for `convert`/`simplifyFile`/`generateNormalsFile`, ABI 7 |
+| `SimplifyOptions` | `ratio` in (0, 1], `boundary` (`Free`/`Preserve`) | a target the grid approximates; `Preserve` locks open-boundary vertices in their own clusters |
+| `GenerateNormalsOptions` | `shading` (`Smooth`/`Auto`/`Flat`), `crease_angle_degrees` in [0, 180], `weighting` (`Area`/`Angle`/`Uniform`) | `Smooth` keeps the vertex set; `Auto` splits vertices where connected faces exceed the crease angle; `Flat` rebuilds as a soup; `Flat` ignores crease angle/weighting and `Smooth` ignores the crease angle |
+| `NormalShading` / `NormalWeighting` | `std::uint8_t` enums | value types inside `GenerateNormalsOptions`; declared widths are part of the layout |
+| `SimplifyBoundary` / `WeldSeamMode` | `std::uint8_t` enums | value types inside `SimplifyOptions` / `WeldOptions` |
+| option-token helpers | `simplifyBoundaryName(s)` / `FromName`, `normalShadingName(s)` / `FromName`, `normalWeightingName(s)` / `FromName`, `weldSeamName(s)` / `FromName` | header-only inline vocabulary: GUI and CLI declarations share one spelling list and default mapping (`Operations.hpp`) |
+| `MeshFileOptions` | input, output, format (`Unknown` = from extension), `text` | common file-job request for `convert`/`simplifyFile`/`generateNormalsFile` |
 | `loadModel` | path (+ a `ProgressRange`) -> `Result<sptr<Model>>`, scaling disabled; a meshio format goes through `MeshLoader` (byte progress + cancellation forwarded); a B-rep suffix is unclaimed and answers `IoError::Unsupported` | one mesh loader; a stopped read answers `IoError::Cancelled`; no `Brep`/`BrepIO` dependency |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms, boxes only topology-referenced triangle/segment vertices; read-only, cyclic references cut |
-| `simplify` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | vertex clustering, deterministic; a cancelled run leaves the model untouched |
-| `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; smooth replaces the entry's mesh object; a run that changes nothing reports `changed == false`; cancellation leaves the model untouched |
-| `weldVertices` | `Model&` + `WeldOptions` (+ `ProgressRange`) -> `OperationResult` | merges near-coincident vertices per entry; UV/colour seams preserved, normals re-authored, total collapse refused; progress/cancellation overload staged atomically |
+| `simplify` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | vertex clustering, deterministic; `boundary=Preserve` locks open-boundary vertices; a cancelled run leaves the model untouched |
+| `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth/auto/flat channel with area/angle/uniform weighting; normals and crease adjacency are keyed by geometric position so per-corner loader output smooths as one surface; `Auto` splits vertices across faces sharper than the crease angle; smooth replaces the entry's mesh object; a run that changes nothing reports `changed == false`; cancellation leaves the model untouched |
+| `weldVertices` | `Model&` + `WeldOptions` (+ `ProgressRange`) -> `OperationResult` | merges near-coincident vertices per entry; UV/colour seams preserved unless the corresponding `WeldSeamMode` is `Merge`; normals re-authored, total collapse refused; progress/cancellation overload staged atomically |
 | `compactVertices` | `Model&` (+ `ProgressRange`) -> `OperationResult` | drops unreferenced vertices of indexed meshes, remapping indices and preserving layout/channels; progress/cancellation overload staged atomically |
 | `flipNormals` | `Model&` (+ `ProgressRange`) -> `OperationResult` | reverses face winding and negates normals for triangle/quad/mixed entries; progress/cancellation overload staged atomically |
 | `renameNode` | `Model&` + node index + name -> `OperationResult` | copies/replaces the node array with the new name; keeps shared meshes/materials; refuses out-of-range node and no-ops on the same name |
@@ -967,8 +978,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `open_document` (app_shell) | `open_document`, group `Document`, the shell's one open flow: `type` optional `String`, `input` optional `Source`, `format` optional `String` (named only) | no target requirement; the file suffix (or the shell's `OpenDocumentForm` file picker) selects the `mesh` type and format, and the launched-file flow dispatches `{type: mesh, input: sourceText(fileSource(path))}` |
 | `ReloadDocumentCommand` | `reload_document`, group `Document`, `document_types = {"mesh"}` | re-reads the document's source into the same document; clears history; dynamic availability refuses a source-less or unreadable document before the click (`meshstudio-reload.md`) |
 | `MeshUndoEditCommand` / `MeshRedoEditCommand` | `undo_edit` / `redo_edit`, group `Document`, `document_types = {"mesh"}` | restore the document's previous/undone snapshot; `NotApplicable` on an empty stack, reported before the click by `availability()` (`meshstudio-workbench.md` F2, F13) |
-| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--ratio` in (0, 1]; computes on a working copy on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
-| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--mode smooth\|flat`; runs on a working copy on a worker with progress/cancellation |
+| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--ratio` in (0, 1], `--boundary free\|preserve`; computes on a working copy on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
+| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning \| Undoable` | `--mode smooth\|auto\|flat`, `--crease_angle` in [0, 180] degrees, `--weighting area\|angle\|uniform`; runs on a working copy on a worker with progress/cancellation |
 | `FrameSelectionCommand` | `frame_selection`, group `View`, `needs_view = true` | frames the selected node set or selected triangles; availability greys it when nothing is selected |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope` (`all` / `visible` / `selected`) | serialization, not save; `visible` reads the view's effective visibility; `selected` covers every selected node subtree or selected triangles |
 | `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"mesh"}`, `needs_view = true`, `LongRunning \| Undoable` | removes the view's triangle selection from a working copy on a worker with progress/cancellation; availability greys it until a triangle is selected |
@@ -977,7 +988,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `HideSelectedCommand` / `ShowAllCommand` | `hide_selected` / `show_all`, group `View`, `needs_view = true` | view-only visibility actions; `hide_selected` hides every selected node (pruning hidden selection), `show_all` refuses when nothing is hidden; availability reports both before the click (`meshstudio-workbench.md` F4, F13) |
 | `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view = true` | view-only selection commands over the active domain's visible population; clear keeps the active domain; availability greys empty populations/selection before the click (`meshstudio-workbench.md` F12, F13) |
 | `MeshAvailabilityRefresh` | refreshes bound command items on current-view selection/domain/visibility changes and `currentViewChanged` | owned by `MeshStudioPlugin`; calls `CommandManager::notifyAvailabilityChanged()` (`meshstudio-workbench.md` 2.8) |
-| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `LongRunning \| Undoable` | working-copy cleanup edits on a worker with progress/cancellation (`meshstudio-workbench.md` F6-F8) |
+| `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `LongRunning \| Undoable` | `weld_vertices` takes `--tolerance`, `--uv_seams preserve\|merge`, `--colour_seams preserve\|merge`; working-copy cleanup edits on a worker with progress/cancellation (`meshstudio-workbench.md` F6-F8) |
 
 ### 4.3 Document and view
 
@@ -1119,11 +1130,15 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R8` A new session operation is one operation function plus one command class; a standalone CLI product action is
   listed explicitly in the front end's `CliActions` table and is not a command.
 - `R9` The `--format` choices equal the exporter's names, and `formatFromName(formatNames()[i])` round-trips.
-- `R10` `simplify --ratio r` lowers the triangle count of a reducible mesh towards `r`; a run that reduces nothing
-  answers `Success` with a reason and leaves the document clean (exit 0).
+- `R10` `simplify --ratio r` lowers the triangle count of a reducible mesh towards `r`, and `--boundary preserve`
+  keeps every open-boundary vertex at its original position; a run that reduces nothing answers `Success` with a
+  reason and leaves the document clean (exit 0).
 - `R11` `generate_normals --mode smooth` replaces the channel without changing the counts; `--mode flat` gives one
-  vertex per corner with that face's normal.
-- `R12` `convert` is format/encoding conversion only (`--simplify`/`--normals` are refused); `simplify --ratio <r>` reduces the triangle count and `generate-normals --mode smooth|flat` authors normals, each writing its output file.
+  vertex per corner with that face's normal; `--mode auto` splits vertices wherever connected faces exceed
+  `--crease_angle`, and `--weighting` selects area, corner-angle or uniform smooth weights.
+- `R12` `convert` is format/encoding conversion only (`--simplify`/`--normals` are refused); `simplify --ratio <r>`
+  reduces the triangle count and `generate-normals --mode smooth|auto|flat` authors normals, each writing its output
+  file.
 - `R13` The GUI shows Edit, Select and View tabs whose command buttons are greyed out (with the refusal reason) while no
   mesh document is current.
 - `R14` The structure panel lists the current document's nodes in pre-order with each node's own triangle count,
@@ -1328,18 +1343,18 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T1 | `meshstudio-cli version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
 | T2 | `list-commands` lists `open_document`, `simplify`, `generate_normals`, `export`; `convert` is an explicit action (not a command), listed by `help` and reachable as `convert --help` | `meshstudio_cli_list_commands`, `meshstudio_cli_convert_usage` (CTest) |
 | T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle and reports `format: stl` on stdout | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
-| T4 | Smooth normals point out of a known plane and leave the counts alone | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts` |
+| T4 | Smooth normals point out of a known plane, leave the counts alone and follow the selected weighting | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts`, `MeshOperationsTest.SmoothNormalWeightingChangesTheVertexNormal` |
 | T5 | A content change raises `changed` once, marks dirty and updates the counts | `MeshStudioTest.AContentChangeAnnouncesItselfAndUpdatesTheCounts` |
 | T6 | `open_document` opens a document and reports its name/type; a processing command with none refuses | `OpenDocumentTest.*` / command suites (`open_document` is a session command, not a one-shot CLI action) |
 | T7 | The info panel re-reads the counts when the current document changes | `MeshStudioTest.TheInfoPanelFollowsAContentChange` |
 | T8 | The format defaults to the extension; the option wins; an unknown extension is refused; a text encoding for a binary-only format is refused | `MeshOperationsTest.DefaultsTheFormatFromTheOutputExtension`, `MeshOperationsTest.ResolvesTheFormatFromTheOptionOrTheExtension`, `MeshOperationsTest.RefusesAnUnknownOutputFormat`, `meshstudio_cli_convert` (refusal case) |
 | T9 | The `--format` choices are the exporter's vocabulary | `MeshOperationsVocabularyTest.TheFormatChoicesAreTheExporterVocabulary` |
-| T10 | Flat normals give one vertex per corner with that face's normal | `MeshOperationsTest.FlatNormalsGiveEveryCornerItsOwnFaceNormal` |
-| T11 | Simplification lowers the triangle count, stays in the source's box, ignores unreferenced stored vertices, compacts its result and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIgnoresUnreferencedVerticesAndCompactsTheResult`, `MeshOperationsTest.SimplificationIsDeterministic` |
+| T10 | Flat normals give one vertex per corner with that face's normal; auto normals split at the crease angle and stay idempotent | `MeshOperationsTest.FlatNormalsGiveEveryCornerItsOwnFaceNormal`, `MeshOperationsTest.AutoNormalsSplitAtTheCreaseAngleAndStayStable` |
+| T11 | Simplification lowers the triangle count, stays in the source's box, ignores unreferenced stored vertices, compacts its result, locks the boundary when asked and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIgnoresUnreferencedVerticesAndCompactsTheResult`, `MeshOperationsTest.SimplificationCanLockTheBoundary`, `MeshOperationsTest.SimplificationIsDeterministic` |
 | T12 | A ratio outside (0, 1] is refused, a mesh the grid cannot reduce answers `changed == false`, and model bounds count only drawn vertices | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing`, `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets`, `MeshOperationsBoundsTest.BoundsIgnoreUnreferencedStoredVertices` |
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert` refuses processing switches; `simplify` and `generate-normals` are separate actions that write their output | `meshstudio_cli_convert` (refusal cases), `meshstudio_cli_process_actions` |
-| T15 | Each action's usage/help names its own options: `convert` has format/encoding only, `simplify` adds ratio, `generate-normals` adds mode | `meshstudio_cli_convert_usage`, `meshstudio_cli_simplify_usage`, `meshstudio_cli_generate_normals_usage` |
+| T15 | Each action's usage/help names its own options: `convert` has format/encoding only, `simplify` adds ratio and boundary, `generate-normals` adds mode, crease angle and weighting | `meshstudio_cli_convert_usage`, `meshstudio_cli_simplify_usage`, `meshstudio_cli_generate_normals_usage` |
 | T16 | The Edit, Select and View tabs exist after the shell's Render tab; Edit carries `Document` / `Modify` / `Refine` / `Cleanup` groups, Select carries `Selection`, View carries `Navigate`, `Visibility` and `Panels` toggles, every ribbon button has an icon, and the camera preference is the application's; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the mesh type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditSelectAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.EveryRibbonButtonCarriesAPicture`, `MeshStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and mirrors the view selection; the Triangles column fits its content while the node column takes the remaining width; the view's selection summary carries the selected-item state for the status bar | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioStructureTest.ThePanelTrianglesColumnFitsItsContent` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioTest.HidingANodeIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
@@ -1373,6 +1388,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T46 | cleanup algorithms preserve quad and mixed face layouts, channels and collapsed-face rules; merge bakes every placement of a shared node | `MeshOperationsTest.CompactVerticesPreservesQuadLayoutAndChannels`, `MeshOperationsTest.WeldVerticesPreservesMixedLayoutAndDropsCollapsedFaces`, `MeshOperationsEditTest.MergingTheWholeModelBakesEveryPlacementOfASharedNode` |
 | T47 | progress-aware kit edits report monotonic fractions and cancel atomically; all scalable edit commands declare `LongRunning \| Undoable` and run through `runMeshWorkerEdit()` | `MeshOperationsContextTest.WeldVerticesReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.ProgressAwareEditsReportMonotonicFractionsThatReachOne`, `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel`, `MeshStudioWorkbenchTest.ScalableEditCommandsDeclareLongRunningAndUndoable`, `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit`, `MeshStudioWorkbenchTest.CleanupCommandsCommitThroughTheWorkbenchAndUndo`, `MeshStudioStructureTest.DeleteTrianglesConsumesTheViewSelectionAndPrunesTheEntry`, `MeshStudioStructureTest.MergeTheSelectedNodeAndSelectTheMergedNode` |
 | T48 | viewport `F`/`H`/`Alt+H`/`Ctrl+I` chords frame, hide, show and invert in view state; Structure double-click frames a node and collapsed branches survive a same-document content rebuild | `MeshStudioWorkbenchTest.ViewChordsFrameHideShowAndInvertWithoutTouchingTheDocument`, `MeshStudioStructureTest.DoubleClickingANodeRowFramesItInTheView`, `MeshStudioStructureTest.CollapsedBranchesSurviveAContentRebuild` |
+| T49 | algorithm declarations expose the new simplify boundary, normals shading/crease-angle/weighting and weld seam parameters with kit-owned defaults and constraints, the option-token helpers round-trip, and the kit applies them on indexed and per-corner meshes | `MeshStudioWorkbenchTest.AlgorithmParametersCarryLabelsAndSafeDefaults`, `MeshOperationsVocabularyTest.OptionTokensRoundTripToTheirEnums`, `MeshOperationsTest.SimplificationCanLockTheBoundary`, `MeshOperationsTest.SmoothNormalWeightingChangesTheVertexNormal`, `MeshOperationsTest.SmoothNormalsJoinPerCornerVerticesAtTheSamePosition`, `MeshOperationsTest.AutoNormalsSplitAtTheCreaseAngleAndStayStable`, `MeshOperationsTest.WeldVerticesCanMergeAcrossUvSeamsWhenAsked` |
 
 ## 9. Status and Evolution
 
@@ -1532,21 +1548,29 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   panel mirrors visibility, the ten selection/visibility/history commands override `availability()`,
   `MeshAvailabilityRefresh.hpp` announces view state changes to the command manager, and the Properties panel drops
   its clear button, resets scroll on selection change, separates entry blocks and explains an empty document. These
-  are additive; `MESHSTUDIO_KIT_ABI_VERSION` stays 7.
+  are additive; the kit ABI stayed 7 in that round.
 
 - Algorithm and history hardening (2026-12-31): `kit::simplify` ignores vertices no triangle references and compacts
   the reduced mesh; `kit::modelBounds` measures only topology-referenced triangle/segment vertices; `generateNormals`
   reports triangle-weighted progress; merge avoids per-placement reserve reallocations and per-material remap tables,
   and `MeshVisibility::visibleNodes` lists shared DAG nodes once. `MeshDocument::EditRequest` carries its issuing
-  `owner`, and `commitEdit()` refuses foreign, empty-document or null-edit requests. Signatures and the kit ABI stay
-  7; the behavior changes are confined to the product's algorithms and document protocol.
+  `owner`, and `commitEdit()` refuses foreign, empty-document or null-edit requests. Signatures and the kit ABI
+  stayed 7 in that round; the behavior changes are confined to the product's algorithms and document protocol.
 
 - Progress-aware edit commands (2026-12-31): `simplify`, `generate_normals`, `delete_triangles`, `merge`,
   `weld_vertices`, `compact_vertices` and `flip_normals` are `LongRunning | Undoable` and share
   `runMeshWorkerEdit()` (working copy captured on the application thread, worker stage 0.8, install stage 0.2).
   The kit operations gain `ProgressRange` overloads with batched `WorkMeter` progress and atomic cancellation
-  (additive symbols; kit ABI stays 7). Undo/redo remain document-owned synchronous snapshot moves with no view
+  (additive symbols; kit ABI stayed 7). Undo/redo remain document-owned synchronous snapshot moves with no view
   rebuild inside; the view reacts to `changed` (`meshstudio-workbench.md` 2.9, C19, F14).
+
+- Algorithm parameter expansion (2026-12-31): `SimplifyOptions` gains `boundary` (`SimplifyBoundary`),
+  `GenerateNormalsOptions` replaces the boolean smooth flag with `shading`, `crease_angle_degrees` and
+  `weighting` (`NormalShading`, `NormalWeighting`), and `WeldOptions` gains `uv_seams` / `colour_seams`
+  (`WeldSeamMode`). The kit implements boundary locking, auto-smooth crease splitting with per-group normals,
+  area/angle/uniform weighting and optional seam-crossing weld; the GUI and CLI declarations expose the same
+  parameters with kit-owned defaults and constraints. `MESHSTUDIO_KIT_ABI_VERSION` moves 7u -> 8u
+  (`meshstudio-workbench.md` 2.10 / F15).
 
 ## 10. References
 

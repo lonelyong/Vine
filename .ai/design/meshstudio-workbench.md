@@ -285,9 +285,9 @@ view signals drive live command availability, greying ribbon items whose selecti
 
   | Algorithm | Declared parameters | Default / reason |
   |---|---|---|
-  | `simplify` | `ratio` — label "Triangle ratio", description "Fraction of triangles to keep" | `SimplifyOptions::ratio` (0.5). The clustering backend has one meaningful control: the kept fraction. Target face count, boundary preservation and texture weighting are not exposed because the backend does not implement them; edge-collapse decimation is backlog `M4`. |
-  | `generate_normals` | `mode` — label "Shading", choices `smooth`/`flat` | `smooth`. Smooth shares area-weighted vertex normals; flat splits each face into its own corner vertices. No angle threshold or auto-smooth option: the kit has no such mode. |
-  | `weld_vertices` | `tolerance` — label "Tolerance", description names model units | `WeldOptions::tolerance` (0.0001, >= 0; 0 merges exact duplicates). Merge-by-distance always preserves UV and colour seams, so that is not a toggle. |
+  | `simplify` | `ratio` — label "Triangle ratio", description "Fraction of triangles to keep"; `boundary` — label "Boundary", choices `free`/`preserve` | `SimplifyOptions::ratio` (0.5) and `SimplifyOptions::boundary` (`free`, the historic behaviour). `preserve` locks every open-boundary vertex into its own cluster so the outline stays exact at the cost of a coarser reachable ratio; the grid search swaps its finer candidate for a half-resolution one so locked boundaries still reduce, and boundary edges are matched by geometric position so per-corner loader output is handled. Target face count, symmetry, quality/planar controls and texture weighting wait for edge-collapse decimation (`M4`); MeshLab/Blender decimate offers them because they change a quadric-collapse result, not a clustering cell. |
+  | `generate_normals` | `mode` — label "Shading", choices `smooth`/`auto`/`flat`; `crease_angle` — label "Crease angle", degrees; `weighting` — label "Normal weighting", choices `area`/`angle`/`uniform` | `GenerateNormalsOptions::shading` (`smooth`), `crease_angle_degrees` (30, in [0, 180]) and `weighting` (`area`). `auto` follows Blender's Shade Auto Smooth and Maya's Soften/Harden Edge (both default to 30 degrees): connected faces whose normals differ by at most the crease angle share a vertex normal, sharper edges split it; adjacency and normals key by geometric position, so the loader's per-corner vertices smooth as one surface. `flat` ignores crease angle and weighting; `smooth` ignores crease angle. |
+  | `weld_vertices` | `tolerance` — label "Tolerance", description names model units; `uv_seams` — label "UV seams", choices `preserve`/`merge`; `colour_seams` — label "Colour seams", choices `preserve`/`merge` | `WeldOptions::tolerance` (0.0001, >= 0; 0 merges exact duplicates), `uv_seams` (`preserve`) and `colour_seams` (`preserve`, both the historic behaviour). `preserve` keeps vertices with different texture coordinates or colours apart; `merge` welds by position and keeps the first representative's attribute. |
   | `compact_vertices` | none | Deterministic drop of unreferenced vertices; no user decision exists, so the ribbon runs it without a form. |
   | `flip_normals` | none | Deterministic reverse of face winding and normal signs; no options. |
   | `delete_triangles` | none | Acts on the current triangle selection; availability greys it when the selection is empty. |
@@ -295,20 +295,27 @@ view signals drive live command availability, greying ribbon items whose selecti
   | `export` | `output`, `encoding` (formats with both variants), `scope` | Format is the parameter-set discriminant; `scope` defaults to `all`, `encoding` to `binary`. Labels caption the rows ("Output file", "Encoding", "Scope"). |
   | `rename_node` | `node`, `name` | Panel-driven metadata edit; labels already caption both required fields. |
 
+- **Industry reference**: the parameter set follows the controls a mesh-tool user already knows, not novelty:
+  Blender's Decimate modifier (ratio / symmetry / triangulate for collapse; angle limit and delimit for planar),
+  MeshLab's Quadric Edge Collapse (target faces or percentage, quality threshold, preserve boundary/normal/topology,
+  optimal placement), Blender's Shade Auto Smooth (angle, default 30 degrees), Maya's Soften/Harden Edge (angle,
+  default 30 degrees; `polySoftEdge`) and MeshLab's weld/merge-by-distance controls. The controls are admitted only
+  when the kit algorithm behind the declaration can honor them today; the remaining decimation controls are listed
+  with `M4` rather than shown as dead fields (`G8`).
 - **How**: declarations use a short `label` as the form caption and a sentence `description` for intent (units where
   needed and how choice spellings map to behaviour) without repeating numeric bounds: the `CommandNumberInterval`
   constraint remains the one owner of bounds, rendered by usage and refusal text (`appfw-command-arguments.md` N8).
-  Defaults that exist in a kit options struct read that struct rather than a copied literal. The generated form shows
-  the description as the tooltip of every row's caption and editor, not only text placeholders, so Double and Choice
-  rows explain their unit or modes on hover (`appfw-command-arguments.md` 2.15 / 2.23).
+  Defaults come from the kit options struct rather than copied literals; the crease-angle bounds are the kit's
+  `kMinimumCreaseAngleDegrees` / `kMaximumCreaseAngleDegrees`. The generated form shows the description as the
+  tooltip of every row's caption and editor, not only text placeholders, so Double and Choice rows explain their unit
+  or modes on hover (`appfw-command-arguments.md` 2.15 / 2.23).
 - **Why**: `G8`, `G4`, `G11`, `G12` — an algorithm the kit cannot honor gets no dead control; a control that does
   exist states its meaning, unit and safe default on the surface where the user answers it, and the same declaration
   feeds the GUI form, console prompt, help and CLI. `G1` — the kit options struct and the command default share one
   value; no second parameter table lives in the GUI.
-- **Boundary**: no per-user persisted last-used values, custom per-command dialogs or unsupported “advanced” options
-  in this round. Algorithmic scope stays whole-model except where a selection already owns the address
-  (`delete_triangles`, `merge` selection scope, `export` scope); applying a transform to only selected nodes is a
-  separate edit feature.
+- **Boundary**: no per-user persisted last-used values or custom per-command dialogs. Algorithmic scope stays
+  whole-model except where a selection already owns the address (`delete_triangles`, `merge` selection scope,
+  `export` scope); applying a transform to only selected nodes is a separate edit feature.
 
 ## 3. Features
 
@@ -321,7 +328,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | F3 | Dirty close and quit question | Dirty documents refuse silent close; widget hosts ask save/discard/cancel for close and quit | in place |
 | F4 | Selection framing and view commands | Frame the selected node set or triangle set in world space, Escape clears selection, hide all selected nodes and show all; viewport chords F/H/Alt+H/Ctrl+I and Structure double-click reach the same view methods | in place |
 | F5 | Ribbon tabs, task groups and panel toggles | Product Edit tab grouped Document/Modify/Refine/Cleanup, Select tab with Selection commands and View tab with Navigate/Visibility/Panels toggles and commands; every button carries a product icon | in place |
-| F6 | Weld vertices | `weld_vertices [--tolerance]` merges near-coincident vertices per entry, preserving UV/colour seams and re-authoring smooth normals | in place |
+| F6 | Weld vertices | `weld_vertices [--tolerance] [--uv_seams preserve\|merge] [--colour_seams preserve\|merge]` merges near-coincident vertices per entry, preserving UV/colour seams by default and re-authoring smooth normals | in place |
 | F7 | Compact vertices | `compact_vertices` drops unreferenced vertices of indexed triangle/quad/mixed entries and remaps indices | in place |
 | F8 | Flip normals | `flip_normals` reverses every face's winding and negates the normal channel | in place |
 | F9 | Export visible scope | `export ... --scope visible` writes the nodes no view-hidden ancestor hides; needs a view and visible geometry | in place |
@@ -330,7 +337,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | F12 | Selection commands | `select_all` / `invert_selection` / `clear_selection` act on the active domain's effectively visible population; `Ctrl+A` selects all visible; view state only | in place |
 | F13 | Live command availability | selection/visibility/history-dependent ribbon commands grey out with their refusal reason before the click; the ribbon re-asks when the view's selection, domain, visibility or current view changes | in place |
 | F14 | Progress-aware edit commands | every size-scaling edit runs on a working copy on a worker with one progress scale and atomic cancellation through `runMeshWorkerEdit()`; undo/redo remain document-only with no view rebuild inside | in place |
-| F15 | Algorithm parameter usability | only supported user decisions are declared, with short captions, intent descriptions, kit-owned defaults; parameterless cleanup runs without a form; face-scaling commands grey out on a model with no faces | in place |
+| F15 | Algorithm parameter usability | supported user decisions are declared with short captions, intent descriptions, kit-owned defaults and constraints; simplify boundary, normals shading/crease angle/weighting and weld seam modes join the earlier ratio/tolerance/scope; parameterless cleanup runs without a form; face-scaling commands grey out on a model with no faces | in place |
 
 ### 3.2 F1 Edit request and revision commit
 
@@ -397,12 +404,13 @@ view signals drive live command availability, greying ribbon items whose selecti
 ### 3.7 F6-F8 Cleanup operations
 
 - **Behaviour**: `kit::weldVertices`, `kit::compactVertices` and `kit::flipNormals` transform one working copy each
-  and are exposed as `weld_vertices` (with `--tolerance`, default 0.0001, non-negative), `compact_vertices` and
-  `flip_normals`; all three declare `CommandFlags::LongRunning | Undoable` and progress/cancellation overloads on the
-  kit functions. Weld merges vertices within tolerance only when their texture coordinates and colours agree, drops
-  collapsed faces and refuses a tolerance that would remove every face; compact preserves the triangle/quad/mixed
-  face layout and channels; flip reverses each face's corner order and negates valid normals. Each is also an
-  `Operation` subclass (`WeldVerticesOperation`, `CompactVerticesOperation`, `FlipNormalsOperation`).
+  and are exposed as `weld_vertices` (with `--tolerance`, default 0.0001, non-negative; `--uv_seams` and
+  `--colour_seams`, `preserve` by default / `merge` opt-in), `compact_vertices` and `flip_normals`; all three declare
+  `CommandFlags::LongRunning | Undoable` and progress/cancellation overloads on the kit functions. Weld merges
+  vertices within tolerance only when the selected seam rules agree, drops collapsed faces and refuses a tolerance
+  that would remove every face; compact preserves the triangle/quad/mixed face layout and channels; flip reverses each
+  face's corner order and negates valid normals. Each is also an `Operation` subclass (`WeldVerticesOperation`,
+  `CompactVerticesOperation`, `FlipNormalsOperation`).
 - **Constraints**: `C11`, `C12`.
 - **Requirements**: `R14`, `R15`, `R16`.
 - **Acceptance**: `T17`, `T18`, `T19`.
@@ -494,13 +502,15 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 3.14 F15 Algorithm parameter usability
 
-- **Behaviour**: declarations expose only supported decisions (table in `2.10`): `simplify` ratio, `generate_normals`
-  mode, `weld_vertices` tolerance, `merge` scope, `export` output/encoding/scope; `compact_vertices`, `flip_normals`
-  and `delete_triangles` declare no parameters and run without a form. Captions come from `label`, sentences from
-  `description` (units and choice meanings included, numeric bounds left to `constraint`), defaults from the kit
-  options; the generated form shows the description as tooltip on every row. `requireMeshFaces()` greys
-  `simplify`, `generate_normals`, `weld_vertices`, `compact_vertices`, `flip_normals` and `merge` with
-  "The model has no faces" when the open mesh document has no faces.
+- **Behaviour**: declarations expose the supported decisions (table in `2.10`): `simplify` ratio and boundary,
+  `generate_normals` mode/crease angle/weighting, `weld_vertices` tolerance/UV seams/colour seams, `merge` scope,
+  `export` output/encoding/scope; `compact_vertices`, `flip_normals` and `delete_triangles` declare no parameters and
+  run without a form. The kit implements every declared option (`SimplifyOptions::boundary`, `NormalShading` /
+  `NormalWeighting` / crease angle, `WeldSeamMode`); the CLI declarations carry the same names and defaults. Captions
+  come from `label`, sentences from `description` (units and choice meanings included, numeric bounds left to
+  `constraint`), defaults from the kit options; the generated form shows the description as tooltip on every row.
+  `requireMeshFaces()` greys `simplify`, `generate_normals`, `weld_vertices`, `compact_vertices`, `flip_normals` and
+  `merge` with "The model has no faces" when the open mesh document has no faces.
 - **Constraints**: `C20`.
 - **Requirements**: `R24`.
 - **Acceptance**: `T27`.
@@ -524,7 +534,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | `MeshEditSupport::staleMeshEditRefusal()` | The shared `Failed` result for a superseded edit | translated product sentence (`MeshEditSupport.hpp`) |
 | `MeshViewSupport::targetMeshView(target)` / `targetMeshView(context)` | Reads the resolved target's view as a `MeshRenderView`, or nullptr | `MeshViewSupport.hpp`; included only by commands that read view state |
 | `MeshViewSupport::meshViewAvailability(context, requirements, refusal)` | Evaluates requirements then the caller's view-state refusal, sharing its detail with the command body | `MeshViewSupport.hpp`; used by the view-reading commands |
-| `kit::weldVertices` / `compactVertices` / `flipNormals` / `deleteTriangles` / `mergeNodes` `(…, ProgressRange)` | Progress/cancellation overloads staged atomically with batched progress; existing no-range overloads remain | `Operations.hpp`; kit ABI stays 7 (additive) |
+| `kit::weldVertices` / `compactVertices` / `flipNormals` / `deleteTriangles` / `mergeNodes` `(…, ProgressRange)` | Progress/cancellation overloads staged atomically with batched progress; existing no-range overloads remain | `Operations.hpp`; the overloads were additive; current kit ABI is 8 (`meshstudio.md` 4.1) |
 | `meshstudio::closeQuestion()` / `askToQuit()` | Product question wired to `vn::apps::CloseQuestion` and shared quit order | `MeshCloseQuestion.hpp` |
 | `MeshUndoEditCommand` / `MeshRedoEditCommand` | Commands `undo_edit` / `redo_edit`, group `Document` | `NotApplicable` on empty stack |
 | `HideSelectedCommand` / `ShowAllCommand` | Commands `hide_selected` / `show_all`, group `View`, `needs_view` | view state only |
@@ -636,8 +646,9 @@ view signals drive live command availability, greying ribbon items whose selecti
 - `R12` Every mutating content command declares `CommandFlags::Undoable`.
 - `R13` The smooth-normal operation replaces the entry's mesh object, leaving an older snapshot's normal channel
   unchanged.
-- `R14` `weld_vertices` merges coincident vertices with matching UV/colour, reports `changed == false` when nothing
-  merges, and refuses an invalid tolerance or total face collapse without touching the model.
+- `R14` `weld_vertices` merges coincident vertices within tolerance when the selected UV/colour seam rules agree
+  (both `preserve` by default), reports `changed == false` when nothing merges, and refuses an invalid tolerance or
+  total face collapse without touching the model.
 - `R15` `compact_vertices` drops unreferenced vertices, remaps indices and preserves channels and face layout; a
   model with no unused vertex answers `changed == false`.
 - `R16` `flip_normals` reverses each face's winding and negates valid normals on triangle/quad/mixed entries; a model
@@ -667,9 +678,10 @@ view signals drive live command availability, greying ribbon items whose selecti
   `flip_normals` run on a worker with one progress scale and atomic cancellation; the install stage covers the
   document commit and view rebuild; `undo_edit` / `redo_edit` restore document content only and stay synchronous.
 - `R24` `simplify`, `generate_normals`, `weld_vertices`, `merge` and `export` declare the labels, intent
-  descriptions, defaults and constraints in `2.10`; `compact_vertices`, `flip_normals` and `delete_triangles` declare
-  no parameters; `simplify`, `generate_normals`, `weld_vertices`, `compact_vertices`, `flip_normals` and `merge`
-  answer `NotApplicable` with "The model has no faces" on a face-less model.
+  descriptions, defaults, choices and constraints in `2.10`; every declared option is read by its command and kit
+  operation; `compact_vertices`, `flip_normals` and `delete_triangles` declare no parameters; `simplify`,
+  `generate_normals`, `weld_vertices`, `compact_vertices`, `flip_normals` and `merge` answer `NotApplicable` with
+  "The model has no faces" on a face-less model.
 - `R25` `F` frames the current selection, `H` hides every selected node, `Alt+H` shows all hidden nodes, and `Ctrl+I`
   inverts the active domain's visible selection; these chords and a Structure row double-click leave the document
   clean and spend no history, and a same-document Structure rebuild keeps collapsed branches collapsed.
@@ -774,7 +786,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | T14 | Edit, Select and View tabs, task-group order and labels, hidden-command/empty-group rules | `MeshStudioRibbonTest.AddsTheEditSelectAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
 | T15 | View tab panel toggles follow panel collapse/restore, every panel picture resolves, and every ribbon button carries an icon | `MeshStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `MeshStudioRibbonTest.EveryPanelPictureResolves`, `MeshStudioRibbonTest.EveryRibbonButtonCarriesAPicture` |
 | T16 | The worker-run `simplify` command computes on a working copy, commits once and undoes back to the pre-edit model | `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit` |
-| T17 | Weld merges matching duplicates, keeps UV seams, refuses total collapse and is a no-op on already welded input | `MeshOperationsTest.WeldVerticesMergesCoincidentPositionsButKeepsUvSeams`, `MeshOperationsTest.WeldVerticesRefusesAToleranceThatRemovesEveryFace` |
+| T17 | Weld merges matching duplicates, keeps UV seams by default, can merge across them when asked, refuses total collapse and is a no-op on already welded input | `MeshOperationsTest.WeldVerticesMergesCoincidentPositionsButKeepsUvSeams`, `MeshOperationsTest.WeldVerticesCanMergeAcrossUvSeamsWhenAsked`, `MeshOperationsTest.WeldVerticesRefusesAToleranceThatRemovesEveryFace` |
 | T18 | Compact drops unused vertices, remaps indices and is a no-op when none are unused | `MeshOperationsTest.CompactVerticesDropsUnusedVerticesAndRemapsIndices` |
 | T19 | Flip reverses winding and negates normals; cleanup commands commit through the workbench and undo | `MeshOperationsTest.FlipNormalsReversesWindingAndNegatesNormals`, `MeshStudioWorkbenchTest.CleanupCommandsCommitThroughTheWorkbenchAndUndo` |
 | T20 | Visible export writes only unhidden nodes and leaves the document clean | `MeshStudioWorkbenchTest.ExportVisibleScopeExportsOnlyUnhiddenNodes` |
@@ -784,7 +796,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | T24 | Selection commands cover the visible active-domain population, exclude hidden subtrees, invert against that population, clear while keeping the domain, bind `Ctrl+A`, and never dirty or spend history | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
 | T25 | Live command availability greys selection/visibility/history-dependent commands with reasons, enables on state changes, refreshes the ribbon on view selection/domain/visibility changes, and hiding prunes selection and mirrors the checkboxes | `MeshStudioWorkbenchTest.CommandsGreyOutWhenTheirSelectionVisibilityOrHistoryIsEmpty`, `MeshStudioWorkbenchTest.TheAvailabilityRefreshAnnouncesViewStateChanges`, `MeshStudioWorkbenchTest.FaceAlgorithmsGreyOutWhenTheModelHasNoFaces`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
 | T26 | scalable edit commands run on a working copy on a worker with progress and atomic cancellation; a cancelled operation leaves every mesh untouched and undo/redo remain content-only | `MeshOperationsContextTest.WeldVerticesReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.ProgressAwareEditsReportMonotonicFractionsThatReachOne`, `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel`, `MeshStudioWorkbenchTest.ScalableEditCommandsDeclareLongRunningAndUndoable`, `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit`, `MeshStudioWorkbenchTest.CleanupCommandsCommitThroughTheWorkbenchAndUndo`, `MeshStudioStructureTest.DeleteTrianglesConsumesTheViewSelectionAndPrunesTheEntry`, `MeshStudioStructureTest.MergeTheSelectedNodeAndSelectTheMergedNode` |
-| T27 | algorithm declarations expose the supported parameters with labels, intent descriptions and safe defaults; parameterless cleanup runs without parameters; a face-less model greys every face-scaling command with one reason | `MeshStudioWorkbenchTest.AlgorithmParametersCarryLabelsAndSafeDefaults`, `MeshStudioWorkbenchTest.FaceAlgorithmsGreyOutWhenTheModelHasNoFaces`, `CommandParameterDialogTest.EveryRowCarriesTheDescriptionAsTooltip` |
+| T27 | algorithm declarations expose the supported parameters with labels, intent descriptions, choices, constraints and safe defaults; the kit honors smooth weighting, auto crease angle, boundary locking and weld seam modes; parameterless cleanup runs without parameters; a face-less model greys every face-scaling command with one reason | `MeshStudioWorkbenchTest.AlgorithmParametersCarryLabelsAndSafeDefaults`, `MeshStudioWorkbenchTest.FaceAlgorithmsGreyOutWhenTheModelHasNoFaces`, `CommandParameterDialogTest.EveryRowCarriesTheDescriptionAsTooltip`, `MeshOperationsVocabularyTest.OptionTokensRoundTripToTheirEnums`, `MeshOperationsTest.SmoothNormalWeightingChangesTheVertexNormal`, `MeshOperationsTest.SmoothNormalsJoinPerCornerVerticesAtTheSamePosition`, `MeshOperationsTest.AutoNormalsSplitAtTheCreaseAngleAndStayStable`, `MeshOperationsTest.SimplificationCanLockTheBoundary`, `MeshOperationsTest.WeldVerticesCanMergeAcrossUvSeamsWhenAsked` |
 | T28 | F/H/Alt+H/Ctrl+I chords frame, hide, show and invert through the view only; Structure double-click selects and frames a node; collapsed branches survive a same-document content rebuild | `MeshStudioWorkbenchTest.ViewChordsFrameHideShowAndInvertWithoutTouchingTheDocument`, `MeshStudioStructureTest.DoubleClickingANodeRowFramesItInTheView`, `MeshStudioStructureTest.CollapsedBranchesSurviveAContentRebuild` |
 
 ## 9. Status and Evolution
@@ -821,8 +833,10 @@ toggle owner and accepts the docked panels. `MeshDocument::canClose()` now recom
 always allowing; the product's close question answers the resulting refusal. `MeshRenderView` replaced `selectedNode()`
 with `selectedNodes()` and `selectNodes()` (single-node callers pass `selectNode`), and `MeshPropertiesView` now holds
 a node list (`nodes`, `singleNode()`, `node()`). `rename_node` is a new additive command and `kit::renameNode` /
-`RenameNodeOperation` are additive kit symbols; the kit ABI stays 7. Kit ABI is unchanged; the smooth-normal
-behaviour change keeps the same signature but replaces the mesh object. Selection additions: `MeshSelection::selectTriangles()`
+`RenameNodeOperation` are additive kit symbols. Kit ABI is now **8**: revision 8 adds the shading/crease-angle/
+weighting choices to `GenerateNormalsOptions`, the boundary choice to `SimplifyOptions` and the UV/colour seam choices
+to `WeldOptions` (`meshstudio.md` 4.1); the smooth-normal behaviour change keeps the same signature but replaces the
+mesh object. Selection additions: `MeshSelection::selectTriangles()`
 and `MeshRenderView::selectAll()` / `invertSelection()` are additive, and `select_all`, `invert_selection`,
 `clear_selection` are new additive commands. `MeshPanelStyle.hpp` is a product-internal header; the panel layout and
 current-view subscriptions change no public API outside the plugin. `MeshRenderView` adds `hasVisiblePopulation()`,
@@ -832,7 +846,8 @@ command descriptions name their viewport chords; hiding now prunes hidden select
 override `availability()` with the same refusals their bodies already answered; `MeshAvailabilityRefresh.hpp` is a
 product-internal helper owned by the plugin; the Properties `Name` field drops its clear affordance and the sheet
 scrolls to the top on selection change. `MeshDocument::EditRequest` adds the issuing `owner` field, and
-`commitEdit()` refuses a foreign, empty-document or null-edit request without changing state. The kit ABI stays 7.
+`commitEdit()` refuses a foreign, empty-document or null-edit request without changing state. The kit ABI is 8 after
+the option-struct additions.
 
 ## 10. References
 
