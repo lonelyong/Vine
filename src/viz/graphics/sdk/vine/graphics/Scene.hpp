@@ -341,8 +341,8 @@ class VN_GRAPHICS_API Scene : public Object {
      *   of the picture: the empty list is answered, never the list memoised while the node was still a root.
      *
      * @param camera Camera used for culling/ordering. Its own aspect is the picture's shape (see Camera - one
-     *               camera, one picture shape), and the memo matches on the view-projection it was built with, so a
-     *               camera whose shape changes gets its own selection.
+     *               camera, one picture shape), and the memo matches on the whole camera value it was built with, so
+     *               a camera whose shape or basis changes gets its own selection.
      * @param layer_mask Layers this picture draws (see Node::setLayers); part of the memo's key, because two passes
      *                   drawing the same view with different masks do NOT draw the same list.
      * @param viewport   Device-pixel rectangle this picture lands in, or null when the caller cannot state one.
@@ -362,8 +362,9 @@ class VN_GRAPHICS_API Scene : public Object {
      * - The same rules as the camera overload; the caller states the view as one value: the camera snapshot, the
      *   device-pixel area and the layers to draw (see View). A host that drives a pass itself collects this way,
      *   without owning a Camera.
-     * - The memo key is the view-projection, the eye, the viewport and the mask: two views that look differently
-     *   (or select different layers) get their own lists.
+     * - The memo key is the whole camera value (projection, view, eye, target, up, present), the layer mask, the
+     *   publication identity and - when the list declares ViewAndViewport - the viewport: two views that look
+     *   differently, select different layers or resolve different rectangles get their own lists.
      *
      * @param view The view this picture is collected for.
      * @return The shared list of collected render commands (empty when there is nothing to draw).
@@ -451,14 +452,15 @@ class VN_GRAPHICS_API Scene : public Object {
      *
      * @details
      * - THREAD [CONTENT THREAD]: drops the content-side memo on the content thread; the next collection recomputes.
-     * - The scene invalidates itself when its own folded content changes (opacity) and every built-in node mutator
-     *   announces one too (see Node::announceContentChange) - while the ROOT and the scene's own VISIBILITY are read
-     *   where the derived table is built, so neither needs an announcement. What this call
-     *   reaches is the edit no setter could see: bytes written through a buffer, a custom node's own state, a
-     *   hand-built geometry change. Call it after such an edit - it is the ONLY way the collection learns about it.
-     * - The CACHED BOUNDS (Node::invalidateBounds) are reset with it: the built-in setters announce
-     *   themselves, and this call reaches the edits they could not see, so the next collection re-derives
-     *   every box before it culls with one.
+     * - The scene invalidates itself when its own folded opacity changes and every built-in node mutator announces
+     *   one too (see Node::announceContentChange) - while the ROOT and the scene's own VISIBILITY are read where the
+     *   derived table is built, so neither needs an announcement. What this call reaches is the edit no setter could
+     *   see: a custom node's own state or a hand-built geometry change. Call it after such an edit - it is the ONLY
+     *   way the collection learns about it.
+     * - Every node's subtree-bounds stamp is reset and the next publication rebuilds the derived table once. Stream
+     *   caches (`DerivedStreamCache`, `Geometry::localBounds`) remain keyed by the exact source revisions, so a raw
+     *   byte change outside `Buffer::Edit` still follows Buffer's contract (`bumpRevision` / `setRevision`). The
+     *   built-in setters already announce themselves; this call is for what they could not see.
      */
     void invalidateContent();
 
@@ -489,11 +491,13 @@ class VN_GRAPHICS_API Scene : public Object {
      */
     void beginEdit();
 
-    /** @brief Closes an edit batch (see beginEdit()); the outermost one lets the next frame publish the whole thing.      *
-     * @details
-     * - THREAD [CONTENT THREAD]: closes an edit batch on the content thread; the next publication outside it lands the whole batch.
+    /**
+     * @brief Closes an edit batch (see beginEdit()); the outermost one lets the next frame publish the whole thing.
      *
-*/
+     * @details
+     * - THREAD [CONTENT THREAD]: closes an edit batch on the content thread; the next publication outside it lands the
+     *   whole batch.
+     */
     void endEdit();
 
     /** @brief A scoped edit batch: `{ Scene::Edit batch(scene); ... }` */
@@ -535,14 +539,15 @@ class VN_GRAPHICS_API Scene : public Object {
      */
     std::uint64_t contentCollectReuseCount() const noexcept;
 
-    /** @brief Gets how many times the graph was BAKED (see detail::ScenePublisher).
+    /** @brief Gets how many times the graph was BAKED or incrementally brought up to date (see detail::ScenePublisher).
      *
      * @details
-     * - A bake is the half of a collection that only depends on the graph: placements, world boxes and folded
-     *   state, in walk order. It is redone when the root subtree announces a change and reused by every view
-     *   meanwhile, so "one bake, N collects" is the steady state of a moving camera over a static scene.
+     * - The bake is the half of a collection that only depends on the graph: placements, world boxes and folded
+     *   state, in walk order. It is built once when the root is adopted and refreshed incrementally when the root
+     *   subtree announces a change, then reused by every view meanwhile, so "one bake, N collects" is the steady
+     *   state of a moving camera over a static scene.
      *
-     * @return The bake count since construction.
+     * @return The bake/refresh count since construction.
      */
     std::uint64_t contentBakeCount() const noexcept;
 

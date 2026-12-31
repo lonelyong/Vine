@@ -437,11 +437,20 @@ class VN_GRAPHICS_API Node : public Object {
     class ChangeObservers;
     void attachChangeObserver(detail::NodeChangeObserver& observer) const;
     void detachChangeObserver(detail::NodeChangeObserver& observer) const;
-    void notifyChangeObservers(NodeId changed) const noexcept;
+    void notifyChangeObservers(NodeId changed, bool visible_subtree) const noexcept;
+    /**
+     * @brief Bumps this subtree's bounds stamps and content epochs once per node, then signals observers once.
+     *
+     * @details
+     * - One iterative walk resets every node's cache stamps without the per-node ancestor re-walk; observers of the
+     *   root receive one `subtreeInvalidated()` call instead of one id per node (see Scene::invalidateContent).
+     */
+    void invalidateSubtree();
     mutable std::unique_ptr<ChangeObservers> change_observers_;
 
     friend class Group;
     friend class detail::NodeSubscription;
+    friend class detail::ScenePublisher;
 };
 
 VN_GRAPHICS_NS_END

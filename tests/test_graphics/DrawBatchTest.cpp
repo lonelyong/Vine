@@ -570,6 +570,58 @@ TEST(DrawBatchTest, OpaqueGroupingReportsWhenItReliesOnTheDefaultDepthPolicy)
         << "explicit authored depth makes the grouping independent of the pass depth policy";
 }
 
+TEST(DrawBatchTest, HidingOrClearingASceneNeverReusesThePreviousBatchSelection)
+{
+    const auto verify = [](const bool hide) {
+        Scene scene;
+        auto  root = vn::make_shared<Group>();
+        scene.setRoot(root);
+        root->addChild(triangleGeometry());
+        ASSERT_TRUE(scene.publish().posted());
+
+        PublicationStore store;
+        store.beginFrame(1U);
+        SnapshotSource* const first_source = store.sourceFor(scene, store.publicationFor(scene));
+        ASSERT_NE(first_source, nullptr);
+        const View view = clipBoxView();
+        const auto first = first_source->collectDrawBatches(view);
+        ASSERT_NE(first, nullptr);
+        ASSERT_EQ(first->records().size(), 1U);
+        const std::uint64_t old_selection = first->selectionRevision();
+        const std::uint64_t old_content   = first->contentRevision();
+        const auto          before        = SceneRows::snapshot(scene);
+
+        if (hide) {
+            scene.setVisible(false);
+        }
+        else {
+            scene.clear();
+        }
+        ASSERT_TRUE(scene.publish().posted());
+
+        const auto empty_snapshot = SceneRows::snapshot(scene);
+        ASSERT_NE(empty_snapshot, nullptr);
+        EXPECT_EQ(empty_snapshot->row_count, 0U);
+        EXPECT_NE(empty_snapshot->version.table, before->version.table) << "a reset is a new table generation";
+        EXPECT_NE(empty_snapshot->selection_revision, old_selection);
+        EXPECT_NE(empty_snapshot->content_revision, old_content);
+
+        // Frame 2 is still inside the shared cache's one-frame grace: an empty publication that reused the old
+        // selection revision would hand the old records to this empty content table.
+        store.beginFrame(2U);
+        SnapshotSource* const second_source = store.sourceFor(scene, store.publicationFor(scene));
+        ASSERT_NE(second_source, nullptr);
+        const auto second = second_source->collectDrawBatches(view);
+        ASSERT_NE(second, nullptr);
+        EXPECT_TRUE(second->empty());
+        EXPECT_TRUE(second->batches().empty());
+        EXPECT_EQ(second->records().size(), 0U);
+        EXPECT_NE(second->selectionRevision(), old_selection);
+    };
+    verify(true);
+    verify(false);
+}
+
 TEST(DrawBatchTest, IdleFramesKeepTheSharedBatchSelectionAlive)
 {
     Scene scene;

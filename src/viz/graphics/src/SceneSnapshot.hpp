@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include <vine/graphics/View.hpp>
@@ -89,8 +90,9 @@ struct SceneSnapshot {
     /// Which rows state this publication IS (see RowsVersion): what a next publication compares, and what says a
     /// cached one is still the answer.
     RowsVersion                                          version{};
-    /// Immutable content tables this publication references (chunk-shared with the bake and older snapshots).
-    SceneContent                                         content{};
+    /// Immutable content tables this publication references (directory- and chunk-shared with the bake and older
+    /// snapshots). Null only for a default-constructed test value; every built snapshot carries one.
+    std::shared_ptr<const SceneContent>                  content{};
     /// Split publication revisions (see RowsVersion::selection / content).
     std::uint64_t                                        selection_revision{ 0 };
     std::uint64_t                                        content_revision{ 0 };
@@ -109,14 +111,13 @@ using SceneSnapshotPtr = std::shared_ptr<const SceneSnapshot>;
  *
  * @details
  * - The three-argument overload compares every row against @p previous; it is the safe test/one-off door.
- * - The four-argument overload trusts @p dirty_chunks (the bake's set of chunks touched since the previous publication)
- *   and copies only those chunks after comparing their rows, sharing every clean chunk without visiting a row. The
- *   caller must clear the bake's dirty set after a successful build (`SceneBake::clearDirtyRows`).
+ * - The four-argument overload trusts the bake's dirty-chunk flags (one byte per chunk; a zero flag shares that chunk
+ *   without visiting a row, a set flag compares its rows). The caller must clear the bake's dirty set after a
+ *   successful build (`SceneBake::clearDirtyRows`).
  *
  * @param rows         The current rows (read only).
  * @param version      The rows state this snapshot IS (see RowsVersion); the caller compares it to decide "cached".
  * @param previous     The snapshot this one may share chunks with, or null for a full copy.
- * @param dirty_chunks Chunks the bake reports as touched since @p previous.
  * @return The new snapshot; never null.
  */
 [[nodiscard]] SceneSnapshotPtr makeSceneSnapshot(const SceneBake&        rows,
@@ -124,18 +125,19 @@ using SceneSnapshotPtr = std::shared_ptr<const SceneSnapshot>;
                                                  const SceneSnapshotPtr& previous);
 
 /**
- * @brief Builds a snapshot with the bake's dirty-chunk set, copying only the chunks it names.
+ * @brief Builds a snapshot with the bake's dirty-chunk flags, copying only the chunks they mark.
  *
- * @param rows         The current rows (read only).
- * @param version      The rows state this snapshot IS (see RowsVersion).
- * @param previous     The snapshot this one may share chunks with, or null for a full copy.
- * @param dirty_chunks Chunks touched since @p previous (see SceneBake::dirtyChunks).
+ * @param rows              The current rows (read only).
+ * @param version           The rows state this snapshot IS (see RowsVersion).
+ * @param previous          The snapshot this one may share chunks with, or null for a full copy.
+ * @param dirty_chunk_flags One byte per chunk: non-zero means touched since @p previous (see
+ *                          SceneBake::dirtyChunkFlags). A missing or mismatched vector compares every chunk.
  * @return The new snapshot; never null.
  */
-[[nodiscard]] SceneSnapshotPtr makeSceneSnapshot(const SceneBake&                rows,
-                                                 const RowsVersion&              version,
-                                                 const SceneSnapshotPtr&         previous,
-                                                 std::span<const std::uint32_t>  dirty_chunks);
+[[nodiscard]] SceneSnapshotPtr makeSceneSnapshot(const SceneBake&                 rows,
+                                                 const RowsVersion&               version,
+                                                 const SceneSnapshotPtr&          previous,
+                                                 std::span<const std::uint8_t>    dirty_chunk_flags);
 
 /**
  * @brief The pure view half of a collection, over a snapshot.

@@ -280,10 +280,11 @@ struct SceneBake {
     /// Primitive-binding slots orphaned by a geometry shape-count change since the last rebuild (compaction trigger).
     std::size_t wasted_draw_slots{ 0 };
 
-    /// Chunks touched since the last snapshot publication. A row write marks its fixed-size chunk; `makeSceneSnapshot`
-    /// copies only marked chunks and shares the rest, so an edit costs O(changed chunks) instead of O(rows).
+    /// Indices of the chunks touched since the last snapshot publication (used to clear their flags without a full
+    /// scan). A row write marks its fixed-size chunk; `makeSceneSnapshot` copies only marked chunks and shares the
+    /// rest, so an edit costs O(changed chunks) instead of O(rows).
     std::vector<std::uint32_t> dirty_chunks{};
-    /// One byte per chunk: whether `dirty_chunks` already names it (dedup).
+    /// One byte per chunk: whether that chunk was touched since the last publication (`dirty_chunks` is its index).
     std::vector<std::uint8_t> dirty_chunk_flags{};
 
     /** @brief Marks the fixed-size snapshot chunk containing @p index as changed. */
@@ -292,10 +293,10 @@ struct SceneBake {
     void markAllRowsDirty() noexcept;
     /** @brief Clears the dirty set after a snapshot consumed it. */
     void clearDirtyRows() noexcept;
-    /** @brief Gets the chunks touched since the last publication. */
-    std::span<const std::uint32_t> dirtyChunks() const noexcept
+    /** @brief Gets one flag per chunk: non-zero when that chunk was touched since the last publication. */
+    std::span<const std::uint8_t> dirtyChunkFlags() const noexcept
     {
-        return dirty_chunks;
+        return dirty_chunk_flags;
     }
 };
 
@@ -742,8 +743,12 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const SceneContent& 
 {
     Selection            selection;
     std::vector<SortKey> keys;
-    selection.commands.reserve(row_count);
-    keys.reserve(row_count);
+    // Grow from a small initial capacity rather than reserving the whole scene: a culled/masked view must not
+    // allocate (and retain in its memo) one DrawItem per row it never selected. A large visible selection grows
+    // geometrically, keeping its capacity within 2x of its size.
+    const std::size_t initial_capacity = std::min<std::size_t>(row_count, 256U);
+    selection.commands.reserve(initial_capacity);
+    keys.reserve(initial_capacity);
 
     forEachSelectedDraw(row_count, row_at, content, frustum, view, selection.viewport_used,
                         [&selection, &keys, &view](const SelectedDrawInfo& selected) {

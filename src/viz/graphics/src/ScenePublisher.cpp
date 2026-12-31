@@ -4,540 +4,19 @@
 #include "DrawBatchSelection.hpp"
 #include "DrawListBake.hpp"
 #include "DrawListMemo.hpp"
-#include "LineStream.hpp"
-#include "TriangleStream.hpp"
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
-#include <limits>
-#include <optional>
-#include <typeinfo>
 #include <utility>
 #include <vector>
 
-#include <vine/Buffer.hpp>
-#include <vine/geom/spatial/BvhBuilder.hpp>
-#include <vine/geom/spatial/TriangleBvh.hpp>
-#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
-#include <vine/graphics/ShaderAbi.hpp>
-#include <vine/math/Point3.hpp>
-#include <vine/math/Vector3.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
 namespace detail
 {
-
-namespace
-{
-
-using vn::geom::spatial::Aabbd;
-using vn::geom::spatial::Bvh;
-using vn::geom::spatial::BvhBuilder;
-using vn::math::Vec3d;
-
-std::size_t hashCombine(std::size_t seed, std::size_t value) noexcept
-{
-    return seed ^ (value + static_cast<std::size_t>(0x9E3779B97F4A7C15ULL) + (seed << 6U) + (seed >> 2U));
-}
-
-std::size_t hashPointer(const void* pointer) noexcept
-{
-    return std::hash<const void*>{}(pointer);
-}
-
-/// The exact source-stream identity of a local-bounds entry.
-struct LocalBoundsKey {
-    const void*   buffer{ nullptr };
-    std::uint64_t buffer_revision{ 0 };
-    std::size_t   offset{ 0 };
-    std::size_t   scalar_count{ 0 };
-    std::uint32_t components{ 0 };
-    std::size_t   first_vertex{ 0 };
-    std::size_t   vertex_count{ 0 };
-    std::uint64_t geometry_revision{ 0 };
-
-    bool operator==(const LocalBoundsKey& other) const noexcept = default;
-};
-
-struct LocalBoundsKeyHash {
-    std::size_t operator()(const LocalBoundsKey& key) const noexcept
-    {
-        std::size_t seed = hashPointer(key.buffer);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.buffer_revision));
-        seed             = hashCombine(seed, key.offset);
-        seed             = hashCombine(seed, key.scalar_count);
-        seed             = hashCombine(seed, key.components);
-        seed             = hashCombine(seed, key.first_vertex);
-        seed             = hashCombine(seed, key.vertex_count);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.geometry_revision));
-        return seed;
-    }
-};
-
-/// The exact source-stream identity of a triangle or segment tree entry.
-struct StreamTreeKey {
-    const void*   positions{ nullptr };
-    std::uint64_t positions_revision{ 0 };
-    std::size_t   positions_offset{ 0 };
-    std::size_t   positions_scalar_count{ 0 };
-    std::uint32_t positions_components{ 0 };
-    std::size_t   first_vertex{ 0 };
-    std::size_t   vertex_count{ 0 };
-    const void*   indices{ nullptr };
-    std::uint64_t indices_revision{ 0 };
-    std::size_t   indices_first_raw{ 0 };
-    std::size_t   indices_count_raw{ 0 };
-    std::size_t   first_index{ 0 };
-    std::size_t   index_count{ 0 };
-    Topology      topology{ Topology::Triangles };
-    std::uint64_t geometry_revision{ 0 };
-
-    bool operator==(const StreamTreeKey& other) const noexcept = default;
-};
-
-struct StreamTreeKeyHash {
-    std::size_t operator()(const StreamTreeKey& key) const noexcept
-    {
-        std::size_t seed = hashPointer(key.positions);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.positions_revision));
-        seed             = hashCombine(seed, key.positions_offset);
-        seed             = hashCombine(seed, key.positions_scalar_count);
-        seed             = hashCombine(seed, key.positions_components);
-        seed             = hashCombine(seed, key.first_vertex);
-        seed             = hashCombine(seed, key.vertex_count);
-        seed             = hashCombine(seed, hashPointer(key.indices));
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.indices_revision));
-        seed             = hashCombine(seed, key.indices_first_raw);
-        seed             = hashCombine(seed, key.indices_count_raw);
-        seed             = hashCombine(seed, key.first_index);
-        seed             = hashCombine(seed, key.index_count);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.topology));
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.geometry_revision));
-        return seed;
-    }
-};
-
-std::optional<LocalBoundsKey> makeLocalBoundsKey(const Geometry& geometry, const AttributeChannel*& positions)
-{
-    positions = geometry.buffer(attributeLocation(VertexAttribute::Position));
-    if (positions == nullptr || positions->values == nullptr || positions->components < 3u || positions->empty()) {
-        return std::nullopt;
-    }
-    LocalBoundsKey key;
-    key.buffer            = positions->values.get();
-    key.buffer_revision   = positions->values->revision();
-    key.offset            = positions->offset;
-    key.scalar_count      = positions->scalarCount;
-    key.components        = positions->components;
-    key.first_vertex      = positions->offset / positions->components;
-    key.vertex_count      = positions->vertexCount();
-    key.geometry_revision = geometry.revision();
-    return key;
-}
-
-std::optional<StreamTreeKey> makeStreamTreeKey(const Geometry& geometry, std::size_t draw, bool triangle)
-{
-    const Primitive* primitive = geometry.primitive(draw);
-    if (primitive == nullptr) {
-        return std::nullopt;
-    }
-    if (triangle) {
-        if (!isTriangleTopology(primitive->topology)) {
-            return std::nullopt;
-        }
-    }
-    else if (primitive->topology != Topology::Lines && primitive->topology != Topology::LineStrip) {
-        return std::nullopt;
-    }
-    const AttributeChannel* positions = geometry.buffer(attributeLocation(VertexAttribute::Position));
-    if (positions == nullptr || positions->values == nullptr || positions->components < 3u || positions->empty()) {
-        return std::nullopt;
-    }
-    StreamTreeKey key;
-    key.positions              = positions->values.get();
-    key.positions_revision     = positions->values->revision();
-    key.positions_offset       = positions->offset;
-    key.positions_scalar_count = positions->scalarCount;
-    key.positions_components   = positions->components;
-    key.first_vertex           = positions->offset / positions->components;
-    key.vertex_count           = positions->vertexCount();
-    if (primitive->indices.values != nullptr) {
-        key.indices             = primitive->indices.values.get();
-        key.indices_revision    = primitive->indices.values->revision();
-        key.indices_first_raw   = primitive->indices.first;
-        key.indices_count_raw   = primitive->indices.count;
-        key.first_index         = primitive->indices.begin();
-        key.index_count         = primitive->indices.size();
-    }
-    key.topology          = primitive->topology;
-    key.geometry_revision = geometry.revision();
-    return key;
-}
-
-template <typename T>
-bool sourceLeaseMatches(const wptr<const vn::Buffer<T>>& lease, const void* buffer, std::uint64_t revision, bool present)
-{
-    if (!present) {
-        return lease.expired(); // an entry without a source holds no lease
-    }
-    const sptr<const vn::Buffer<T>> live = lease.lock();
-    return live != nullptr && live.get() == buffer && live->revision() == revision;
-}
-
-struct BoundsEntry {
-    wptr<const vn::Buffer<float>> positions{};
-    Aabbd                         box{};
-};
-
-struct TreeEntry {
-    wptr<const vn::Buffer<float>>        positions{};
-    wptr<const vn::Buffer<std::uint32_t>> indices{};
-    std::shared_ptr<const Bvh<double>>   tree{};
-};
-
-struct SegmentEntry {
-    wptr<const vn::Buffer<float>>        positions{};
-    wptr<const vn::Buffer<std::uint32_t>> indices{};
-    std::shared_ptr<const SegmentBvh>    tree{};
-};
-
-struct SegmentBuildItem {
-    Aabbd         bounds{};
-    std::uint32_t ordinal{ 0 };
-};
-
-constexpr std::uint32_t kSegmentTreeLeafSize = 8u;
-
-std::uint32_t buildSegmentTree(std::vector<SegmentBuildItem>& items, std::vector<SegmentBvhNode>& nodes,
-                               std::vector<std::uint32_t>& order, std::uint32_t begin, std::uint32_t end)
-{
-    Aabbd bounds = Aabbd::empty();
-    for (std::uint32_t index = begin; index < end; ++index) {
-        bounds.expandBy(items[index].bounds);
-    }
-    const std::uint32_t node_index = static_cast<std::uint32_t>(nodes.size());
-    nodes.push_back(SegmentBvhNode{});
-    if (end - begin <= kSegmentTreeLeafSize) {
-        SegmentBvhNode node;
-        node.bounds = bounds;
-        node.first  = static_cast<std::uint32_t>(order.size());
-        node.count  = end - begin;
-        for (std::uint32_t index = begin; index < end; ++index) {
-            order.push_back(items[index].ordinal);
-        }
-        nodes[node_index] = node;
-        return node_index;
-    }
-    const auto size = bounds.size();
-    int        axis = 0;
-    if (size.y > size.x) {
-        axis = 1;
-    }
-    if ((axis == 0 ? size.x : size.y) < size.z) {
-        axis = 2;
-    }
-    const auto center_on_axis = [axis](const SegmentBuildItem& item) {
-        const auto minimum = item.bounds.min();
-        const auto maximum = item.bounds.max();
-        switch (axis) {
-        case 0: return 0.5 * (minimum.x + maximum.x);
-        case 1: return 0.5 * (minimum.y + maximum.y);
-        default: return 0.5 * (minimum.z + maximum.z);
-        }
-    };
-    const std::uint32_t middle = begin + (end - begin) / 2u;
-    std::nth_element(items.begin() + begin, items.begin() + middle, items.begin() + end,
-                     [&](const SegmentBuildItem& lhs, const SegmentBuildItem& rhs) {
-                         return center_on_axis(lhs) < center_on_axis(rhs);
-                     });
-    const std::uint32_t left  = buildSegmentTree(items, nodes, order, begin, middle);
-    const std::uint32_t right = buildSegmentTree(items, nodes, order, middle, end);
-    SegmentBvhNode      node;
-    node.bounds = bounds;
-    node.left   = left;
-    node.right  = right;
-    nodes[node_index] = node;
-    return node_index;
-}
-
-} // namespace
-
-struct DerivedStreamCache::Impl {
-    FlatIndex<LocalBoundsKey, BoundsEntry, LocalBoundsKeyHash>          bounds_entries{};
-    FlatIndex<StreamTreeKey, TreeEntry, StreamTreeKeyHash>              triangle_entries{};
-    FlatIndex<StreamTreeKey, SegmentEntry, StreamTreeKeyHash>           segment_entries{};
-    DerivedStreamCache::Stats                                           stats{};
-    std::uint64_t bound_inserts{ 0 };
-    std::uint64_t triangle_inserts{ 0 };
-    std::uint64_t segment_inserts{ 0 };
-
-    static bool pruneDue(std::size_t size, std::uint64_t& insert_count) noexcept
-    {
-        ++insert_count;
-        // Small scenes sweep eagerly (tests/editing see stale leases drop at once); large scenes amortise the sweep.
-        return size <= 64u || (insert_count & 63u) == 0u;
-    }
-};
-
-namespace
-{
-thread_local DerivedStreamCache* s_active_derived_cache = nullptr;
-}
-
-DerivedStreamCache* activeDerivedStreamCache() noexcept
-{
-    return s_active_derived_cache;
-}
-
-DerivedStreamCache* exchangeDerivedStreamCache(DerivedStreamCache* cache) noexcept
-{
-    DerivedStreamCache* previous = s_active_derived_cache;
-    s_active_derived_cache       = cache;
-    return previous;
-}
-
-DerivedStreamCache::DerivedStreamCache()
-  : impl_(std::make_unique<Impl>())
-{}
-
-DerivedStreamCache::~DerivedStreamCache() = default;
-
-Aabbd DerivedStreamCache::localBounds(const Geometry& geometry)
-{
-    const AttributeChannel* positions = nullptr;
-    const std::optional<LocalBoundsKey> key = makeLocalBoundsKey(geometry, positions);
-    if (!key.has_value()) {
-        return Aabbd::empty();
-    }
-    auto& entries = impl_->bounds_entries;
-    if (BoundsEntry* const found = entries.find(*key)) {
-        if (sourceLeaseMatches(found->positions, key->buffer, key->buffer_revision, true)) {
-            ++impl_->stats.bounds_cache_hits;
-            return found->box;
-        }
-        (void)entries.erase(*key);
-        ++impl_->stats.stale_entries_dropped;
-    }
-    const std::uint64_t scans_before = geometry.localBoundsComputationCount();
-    const Aabbd         box          = geometry.localBounds();
-    if (geometry.localBoundsComputationCount() != scans_before) {
-        ++impl_->stats.bounds_scans;
-    }
-    (void)entries.insertOrAssign(*key, BoundsEntry{ wptr<const vn::Buffer<float>>(positions->values), box });
-    if (Impl::pruneDue(entries.size(), impl_->bound_inserts)) {
-        (void)entries.eraseIf([this](const LocalBoundsKey& entry_key, const BoundsEntry& entry) {
-            if (sourceLeaseMatches(entry.positions, entry_key.buffer, entry_key.buffer_revision, true)) {
-                return false;
-            }
-            ++impl_->stats.stale_entries_dropped;
-            return true;
-        });
-    }
-    return box;
-}
-
-std::shared_ptr<const Bvh<double>> DerivedStreamCache::triangleTree(const Geometry& geometry, std::size_t draw)
-{
-    const std::optional<StreamTreeKey> key = makeStreamTreeKey(geometry, draw, true);
-    if (!key.has_value()) {
-        return {};
-    }
-    auto& entries = impl_->triangle_entries;
-    if (TreeEntry* const found = entries.find(*key)) {
-        const bool positions_live = sourceLeaseMatches(found->positions, key->positions, key->positions_revision, true);
-        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices, key->indices_revision, key->indices != nullptr);
-        if (positions_live && indices_live) {
-            ++impl_->stats.triangle_tree_hits;
-            return found->tree;
-        }
-        (void)entries.erase(*key);
-        ++impl_->stats.stale_entries_dropped;
-    }
-    DrawTriangleStream view(geometry, draw);
-    if (!view.valid() || view.stream().triangleCount() == 0u) {
-        return {};
-    }
-    auto tree = std::make_shared<Bvh<double>>();
-    if (!vn::geom::spatial::buildTriangleBvh(*tree, view.stream(), pickTreeBuilder())) {
-        return {};
-    }
-    tree->seal();
-    std::shared_ptr<const Bvh<double>> shared = tree;
-    const AttributeChannel*            positions = geometry.buffer(attributeLocation(VertexAttribute::Position));
-    const Primitive*                   primitive = geometry.primitive(draw);
-    TreeEntry                          entry;
-    if (positions != nullptr && positions->values != nullptr) {
-        entry.positions = wptr<const vn::Buffer<float>>(positions->values);
-    }
-    if (primitive != nullptr && primitive->indices.values != nullptr) {
-        entry.indices = wptr<const vn::Buffer<std::uint32_t>>(primitive->indices.values);
-    }
-    entry.tree = shared;
-    (void)entries.insertOrAssign(*key, std::move(entry));
-    ++impl_->stats.triangle_tree_builds;
-    if (Impl::pruneDue(entries.size(), impl_->triangle_inserts)) {
-        (void)entries.eraseIf([this](const StreamTreeKey& entry_key, const TreeEntry& entry) {
-            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions, entry_key.positions_revision, true);
-            const bool indices_live   = sourceLeaseMatches(entry.indices, entry_key.indices, entry_key.indices_revision, entry_key.indices != nullptr);
-            if (positions_live && indices_live) {
-                return false;
-            }
-            ++impl_->stats.stale_entries_dropped;
-            return true;
-        });
-    }
-    return shared;
-}
-
-std::shared_ptr<const SegmentBvh> DerivedStreamCache::segmentTree(const Geometry& geometry, std::size_t draw)
-{
-    const std::optional<StreamTreeKey> key = makeStreamTreeKey(geometry, draw, false);
-    if (!key.has_value()) {
-        return {};
-    }
-    const LineSegmentView view(geometry, draw);
-    if (!view.valid() || view.segmentCount() < kLazyPickTreeSegmentCount ||
-        view.segmentCount() > static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max())) {
-        return {};
-    }
-    auto& entries = impl_->segment_entries;
-    if (SegmentEntry* const found = entries.find(*key)) {
-        const bool positions_live = sourceLeaseMatches(found->positions, key->positions, key->positions_revision, true);
-        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices, key->indices_revision, key->indices != nullptr);
-        if (positions_live && indices_live) {
-            ++impl_->stats.segment_tree_hits;
-            return found->tree;
-        }
-        (void)entries.erase(*key);
-        ++impl_->stats.stale_entries_dropped;
-    }
-    std::vector<SegmentBuildItem> items;
-    items.reserve(view.segmentCount());
-    for (std::size_t ordinal = 0; ordinal < view.segmentCount(); ++ordinal) {
-        Vec3d a;
-        Vec3d b;
-        if (!view.segmentAt(ordinal, a, b)) {
-            continue; // invalid corner: skip without renumbering later segments
-        }
-        if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z) || !std::isfinite(b.x) ||
-            !std::isfinite(b.y) || !std::isfinite(b.z)) {
-            return {}; // unindexable stream: preserve the exact linear walk
-        }
-        SegmentBuildItem item;
-        item.ordinal = static_cast<std::uint32_t>(ordinal);
-        item.bounds  = Aabbd::empty();
-        item.bounds.expandBy(a);
-        item.bounds.expandBy(b);
-        items.push_back(item);
-    }
-    if (items.empty()) {
-        return {};
-    }
-    auto tree = std::make_shared<SegmentBvh>();
-    tree->nodes.reserve(items.size() * 2u);
-    tree->order.reserve(items.size());
-    (void)buildSegmentTree(items, tree->nodes, tree->order, 0u, static_cast<std::uint32_t>(items.size()));
-    std::shared_ptr<const SegmentBvh> shared = tree;
-    const AttributeChannel*           positions = geometry.buffer(attributeLocation(VertexAttribute::Position));
-    const Primitive*                  primitive = geometry.primitive(draw);
-    SegmentEntry                      entry;
-    if (positions != nullptr && positions->values != nullptr) {
-        entry.positions = wptr<const vn::Buffer<float>>(positions->values);
-    }
-    if (primitive != nullptr && primitive->indices.values != nullptr) {
-        entry.indices = wptr<const vn::Buffer<std::uint32_t>>(primitive->indices.values);
-    }
-    entry.tree = shared;
-    (void)entries.insertOrAssign(*key, std::move(entry));
-    ++impl_->stats.segment_tree_builds;
-    if (Impl::pruneDue(entries.size(), impl_->segment_inserts)) {
-        (void)entries.eraseIf([this](const StreamTreeKey& entry_key, const SegmentEntry& entry) {
-            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions, entry_key.positions_revision, true);
-            const bool indices_live   = sourceLeaseMatches(entry.indices, entry_key.indices, entry_key.indices_revision, entry_key.indices != nullptr);
-            if (positions_live && indices_live) {
-                return false;
-            }
-            ++impl_->stats.stale_entries_dropped;
-            return true;
-        });
-    }
-    return shared;
-}
-
-DerivedStreamCache::Stats DerivedStreamCache::stats() const noexcept
-{
-    return impl_->stats;
-}
-
-std::uint64_t DerivedStreamCache::boundsScanCount() const noexcept
-{
-    return impl_->stats.bounds_scans;
-}
-
-std::uint64_t DerivedStreamCache::triangleTreeBuildCount() const noexcept
-{
-    return impl_->stats.triangle_tree_builds;
-}
-
-std::uint64_t DerivedStreamCache::segmentTreeBuildCount() const noexcept
-{
-    return impl_->stats.segment_tree_builds;
-}
-
-std::uint64_t DerivedStreamCache::segmentTestCount() const noexcept
-{
-    return impl_->stats.segment_tests;
-}
-
-void DerivedStreamCache::recordSegmentTest() noexcept
-{
-    ++impl_->stats.segment_tests;
-}
-
-void DerivedStreamCache::recordSegmentTreeQuery() noexcept
-{
-    ++impl_->stats.segment_tree_queries;
-}
-
-void DerivedStreamCache::recordLinearSegmentWalk() noexcept
-{
-    ++impl_->stats.linear_segment_walks;
-}
-
-Aabbd derivedLocalBounds(const Geometry& geometry, DerivedStreamCache& cache)
-{
-    return cache.localBounds(geometry);
-}
-
-Aabbd derivedGeometrySubtreeBounds(const Geometry& geometry, DerivedStreamCache& cache)
-{
-    const Aabbd data_box = cache.localBounds(geometry);
-    const std::span<const Primitive> primitives = geometry.primitives();
-    if (primitives.empty()) {
-        return data_box;
-    }
-    Aabbd box = Aabbd::empty();
-    for (const Primitive& primitive : primitives) {
-        if (!primitive.hasInstances()) {
-            box.expandBy(data_box);
-            continue;
-        }
-        const std::size_t instances = primitive.instanceCount();
-        for (std::size_t instance = 0u; instance < instances; ++instance) {
-            const std::optional<vn::math::Mat4d> matrix = primitive.instanceMatrix(instance);
-            if (matrix.has_value()) {
-                box.expandBy(data_box.transformed(*matrix));
-            }
-        }
-    }
-    return box;
-}
 
 std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands()
 {
@@ -557,29 +36,13 @@ std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands()
  */
 SceneSnapshotPtr emptyPublication()
 {
-    static const auto kEmpty = std::make_shared<const SceneSnapshot>();
+    static const SceneSnapshotPtr kEmpty = [] {
+        auto snapshot     = std::make_shared<SceneSnapshot>();
+        snapshot->content = std::make_shared<SceneContent>();
+        return SceneSnapshotPtr{ snapshot };
+    }();
     return kEmpty;
 }
-
-namespace
-{
-/**
- * @brief Bumps every bounds stamp in @p node's subtree (a scene-level invalidation).
- *
- * One call per scene edit is rare enough that the O(nodes x depth) propagation invalidateBounds()
- * performs per node is not worth a second bump path.
- */
-void invalidateBoundsUnder(Node& node)
-{
-    node.invalidateBounds();
-    if (const auto* group = obj_cast<Group>(&node)) {
-        for (const auto& child : group->children()) {
-            invalidateBoundsUnder(*child);
-        }
-    }
-}
-
-} // namespace
 
 namespace
 {
@@ -624,13 +87,16 @@ ScenePublisher::ScenePublisher(vn::graphics::Scene& scene)
 
 ScenePublisher::~ScenePublisher() = default;
 
-bool ScenePublisher::refreshObservedChanges(const std::vector<NodeId>& changed_nodes) const
+bool ScenePublisher::refreshObservedChanges(const std::span<const NodeId> changed_nodes) const
 {
     if (content_bake_ == nullptr) {
         return false;
     }
-    std::vector<std::uint32_t> rows;
-    rows.reserve(changed_nodes.size());
+    auto& rows = refresh_scratch_.rows;
+    rows.clear();
+    if (rows.capacity() < changed_nodes.size()) {
+        rows.reserve(changed_nodes.size());
+    }
     for (const NodeId node_id : changed_nodes) {
         const auto found = row_of_node_.find(nodeKey(node_id));
         if (found == nullptr) {
@@ -659,62 +125,73 @@ bool ScenePublisher::applyRowRefreshes(const std::span<const std::uint32_t> rows
     if (content_bake_ == nullptr) {
         return false;
     }
-    std::vector<std::uint32_t> refold_rows;
-    std::vector<std::uint32_t> touched_rows;
-    refold_rows.reserve(rows.size());
-    touched_rows.reserve(rows.size());
-    bool selection_moved = false;
-    bool content_moved   = false;
+    refresh_scratch_.refold_rows.clear();
+    refresh_scratch_.touched_rows.clear();
+    if (refresh_scratch_.refold_rows.capacity() < rows.size()) {
+        refresh_scratch_.refold_rows.reserve(rows.size());
+    }
+    if (refresh_scratch_.touched_rows.capacity() < rows.size()) {
+        refresh_scratch_.touched_rows.reserve(rows.size());
+    }
 
-    const auto watch_row = [this](const std::uint32_t index) {
-        const Row& row = content_bake_->rows[index];
-        if (row.own.body.geometry_slot == kNoGeometrySlot) {
-            return;
-        }
-        const GeometrySlot& slot = content_bake_->content.geometries.at(row.own.body.geometry_slot);
-        if (slot.description != nullptr) {
-            change_feed_.watchRow(index, *slot.description);
-        }
-    };
-
-    const auto refresh_one = [&](const std::uint32_t index) -> bool {
-        if (index >= content_bake_->rows.size() || index >= content_bake_->nodes.size() ||
-            content_bake_->nodes[index] == nullptr)
-        {
-            return false;
-        }
-        // Remove the row's old buffer dependencies before re-reading: a geometry refresh may replace its immutable
-        // description (and release the old buffers), and the watch table must never hold a stale raw buffer key.
-        change_feed_.unwatchRow(index);
-        bool             content_changed = false;
-        const RowRefresh answer          = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
-        if (answer == RowRefresh::RebuildTable) {
-            return false;
-        }
-        watch_row(index);
-        if (answer == RowRefresh::RefoldSubtree) {
-            selection_moved = true;
-            refold_rows.push_back(index);
-        }
-        if (content_changed) {
-            content_moved   = true;
-            selection_moved = true;
-        }
-        touched_rows.push_back(index);
-        return true;
-    };
-
+    RefreshMarks marks;
     for (const std::uint32_t index : rows) {
-        if (!refresh_one(index)) {
+        if (!refreshRowInPlace(index, marks)) {
             return false;
         }
     }
+    if (!refreshWorldOnlyLeaves(marks)) {
+        return false;
+    }
+    resolveTopmostRefolds();
+    commitTouchedRowEpochs();
+    if (contentCompactionNeeded(*content_bake_)) {
+        return false;
+    }
+    if (marks.selection_moved) {
+        ++selection_generation_;
+    }
+    if (marks.content_moved) {
+        ++content_generation_;
+    }
+    return true;
+}
 
+bool ScenePublisher::refreshRowInPlace(const std::uint32_t index, RefreshMarks& marks) const
+{
+    if (index >= content_bake_->rows.size() || index >= content_bake_->nodes.size() ||
+        content_bake_->nodes[index] == nullptr)
+    {
+        return false;
+    }
+    // Remove the row's old buffer dependencies before re-reading: a geometry refresh may replace its immutable
+    // description (and release the old buffers), and the watch table must never hold a stale raw buffer key.
+    change_feed_.unwatchRow(index);
+    bool             content_changed = false;
+    const RowRefresh answer          = refreshRow(*content_bake_, index, derived_cache_.get(), &content_changed);
+    if (answer == RowRefresh::RebuildTable) {
+        return false;
+    }
+    watchGeometryRow(index);
+    if (answer == RowRefresh::RefoldSubtree) {
+        marks.selection_moved = true;
+        refresh_scratch_.refold_rows.push_back(index);
+    }
+    if (content_changed) {
+        marks.content_moved   = true;
+        marks.selection_moved = true;
+    }
+    refresh_scratch_.touched_rows.push_back(index);
+    return true;
+}
+
+bool ScenePublisher::refreshWorldOnlyLeaves(RefreshMarks& marks) const
+{
     // A custom leaf that answers only in WORLD space must re-read its box when an ancestor placement moves; standard
     // leaves state their box in their own frame and need nothing. The flag keeps this O(1) for the normal tree.
-    const std::size_t initial_refold_rows = refold_rows.size();
+    const std::size_t initial_refold_rows = refresh_scratch_.refold_rows.size();
     for (std::size_t position = 0U; position < initial_refold_rows; ++position) {
-        const std::uint32_t index = refold_rows[position];
+        const std::uint32_t index = refresh_scratch_.refold_rows[position];
         if (index >= content_bake_->rows.size() || !content_bake_->rows[index].resolved.contains_world_leaf) {
             continue;
         }
@@ -722,13 +199,18 @@ bool ScenePublisher::applyRowRefreshes(const std::span<const std::uint32_t> rows
         for (std::uint32_t leaf = index + 1U; leaf < end; ++leaf) {
             const Row& row = content_bake_->rows[leaf];
             if (row.own.body.world_box.has_value() && !row.own.body.local_box.has_value()) {
-                if (!refresh_one(leaf)) {
+                if (!refreshRowInPlace(leaf, marks)) {
                     return false;
                 }
             }
         }
     }
+    return true;
+}
 
+void ScenePublisher::resolveTopmostRefolds() const
+{
+    auto& refold_rows = refresh_scratch_.refold_rows;
     std::sort(refold_rows.begin(), refold_rows.end());
     refold_rows.erase(std::unique(refold_rows.begin(), refold_rows.end()), refold_rows.end());
     for (const std::uint32_t index : refold_rows) {
@@ -744,6 +226,11 @@ bool ScenePublisher::applyRowRefreshes(const std::span<const std::uint32_t> rows
             (void)resolveSubtree(*content_bake_, index);
         }
     }
+}
+
+void ScenePublisher::commitTouchedRowEpochs() const
+{
+    auto& touched_rows = refresh_scratch_.touched_rows;
     std::sort(touched_rows.begin(), touched_rows.end());
     touched_rows.erase(std::unique(touched_rows.begin(), touched_rows.end()), touched_rows.end());
     for (const std::uint32_t index : touched_rows) {
@@ -754,16 +241,6 @@ bool ScenePublisher::applyRowRefreshes(const std::span<const std::uint32_t> rows
             }
         }
     }
-    if (contentCompactionNeeded(*content_bake_)) {
-        return false;
-    }
-    if (selection_moved) {
-        ++selection_generation_;
-    }
-    if (content_moved) {
-        ++content_generation_;
-    }
-    return true;
 }
 
 DerivedStreamCache& ScenePublisher::derivedCache() const noexcept
@@ -896,17 +373,10 @@ void ScenePublisher::setContentFrame(std::uint64_t frame)
 void ScenePublisher::invalidateContent()
 {
     if (scene_.root_ != nullptr) {
-        // WHAT THIS VERB IS FOR: an edit no setter could see (bytes written through a buffer, a custom node's own
-        // state), plus the scene-level facts a REBUILD reads from the authored side - the scene's opacity is folded
-        // into the table at build time. It is NOT needed for the two facts the derived side reads itself: the root
-        // (the identity guard, see ensureRows) and the scene's visibility (read where the table is built), and
-        // announcing for those would invalidate every node's box for a switch no node states.
-        scene_.root_->announceContentChange();
-        // The bounds caches are per node and keyed by ANNOUNCEMENTS, and the built-in setters already announce - so
-        // what this reaches is the edit they could not see: data written through a buffer, a custom node's own state.
-        // Bumping every stamp makes the next collect recompute every box once (and re-cache), which is what "picked
-        // up at once" has to mean for the culling cache too.
-        invalidateBoundsUnder(*scene_.root_);
+        // ONE WHOLE-SUBTREE SIGNAL, not one node id per node: the shared node stamps are reset once in a single
+        // iterative pass (no ancestor re-walk, no N observer notifications, no inbox sort), and every observer of the
+        // root receives one invalidation flag whose next publication rebuilds once.
+        scene_.root_->invalidateSubtree();
     }
 }
 
@@ -923,21 +393,17 @@ SceneSnapshotPtr ScenePublisher::snapshot() const
     // Ensuring the rows is what makes the answer CURRENT: the build is keyed by the version, and the refresh is what
     // notices a box or material value that moved under it. The version compared is the PUBLISHED one, and that is
     // what keeps the edit batch's promise: it only advances outside a batch (see ensureRows).
-    (void)ensureRows();
+    const SceneBake&  rows    = ensureRows();
     const RowsVersion version = published_version_;
 
-    SceneBake* rows = content_bake_.get();
-    if (rows == nullptr) {
-        return makeSceneSnapshot(SceneBake{}, version, nullptr);
-    }
     const SceneSnapshotPtr& cached = publication_cache_;
     if (cached != nullptr && cached->version == version) {
         return cached; // nothing moved: the previous publication is still the answer
     }
 
-    SceneSnapshotPtr published = makeSceneSnapshot(*rows, version, cached, rows->dirtyChunks());
-    rows->clearDirtyRows();
-    publication_cache_         = published;
+    SceneSnapshotPtr published = makeSceneSnapshot(rows, version, cached, rows.dirtyChunkFlags());
+    content_bake_->clearDirtyRows();
+    publication_cache_ = published;
     return published;
 }
 
@@ -947,47 +413,23 @@ const SceneBake& ScenePublisher::ensureRows() const
         return resetToEmpty();
     }
 
-    const Node* const   root_ptr = scene_.root_.get();
-    const NodeId        root     = root_ptr->id();
-    const std::uint64_t epoch    = root_ptr->contentEpoch();
-    bool                rebuilt  = false;
+    const Node&         root       = *scene_.root_;
+    const std::uint64_t root_epoch = root.contentEpoch();
+    const RowsVersion   before     = currentRowsVersion();
+    RowsRefresh         refresh    = RowsRefresh::None;
 
-    if (content_bake_ == nullptr || baked_root_ != root || content_bake_->parent_opacity != scene_.opacity_) {
-        rebuildRows();
-        bake_epoch_ = epoch;
-        ++content_bake_count_;
-        rebuilt = true;
+    if (content_bake_ == nullptr || baked_root_ != root.id()) {
+        rebuildRows(root_epoch);
+        refresh = RowsRefresh::Rebuilt;
     }
     else {
-        bool overflowed = false;
-        const std::vector<NodeId> node_changes = change_feed_.takeNodeChanges(&overflowed);
-        if (overflowed) {
-            // The inbox lost ids (allocation failure in a noexcept mutator): rebuild from the live graph instead of
-            // guessing which edits survived.
-            rebuildRows();
-            bake_epoch_ = epoch;
-            ++content_bake_count_;
-            rebuilt = true;
-        }
-        else if (!node_changes.empty()) {
-            if (!refreshObservedChanges(node_changes)) {
-                rebuildRows();
-                rebuilt = true;
-            }
-            ++content_bake_count_;
-            bake_epoch_ = epoch;
-        }
-        else if (bake_epoch_ != epoch) {
-            if (!refreshChangedRows()) {
-                rebuildRows();
-                rebuilt = true;
-            }
-            bake_epoch_ = epoch;
-            ++content_bake_count_;
+        refresh = refreshFromChangeFeed(root_epoch);
+        if (refresh != RowsRefresh::Rebuilt) {
+            refoldSceneOpacity();
         }
     }
 
-    if (rebuilt) {
+    if (refresh == RowsRefresh::Rebuilt) {
         rebuildBufferWatches();
     }
     else {
@@ -1001,20 +443,67 @@ const SceneBake& ScenePublisher::ensureRows() const
                 }
             }
         }
-        std::vector<std::uint32_t> moved_rows;
-        if (change_feed_.takeMovedRows(moved_rows) &&
-            refreshBoxes(*content_bake_, moved_rows, derived_cache_.get()) > 0U)
+        if (change_feed_.takeMovedRows(refresh_scratch_.moved_rows) &&
+            refreshBoxes(*content_bake_, refresh_scratch_.moved_rows, derived_cache_.get()) > 0U)
         {
             ++box_generation_;
             ++selection_generation_;
         }
     }
 
-    if (edit_depth_ == 0) {
-        published_version_ = RowsVersion{ table_generation_, bake_epoch_, box_generation_, value_generation_,
-                                          selection_generation_, content_generation_ };
+    if (edit_depth_ == 0 && rowsVersionMoved(before)) {
+        published_version_ = currentRowsVersion();
     }
     return *content_bake_;
+}
+
+ScenePublisher::RowsRefresh ScenePublisher::refreshFromChangeFeed(const std::uint64_t root_epoch) const
+{
+    SceneChangeFeed::NodeChangeFlags changes;
+    change_feed_.takeNodeChanges(refresh_scratch_.changed_nodes, changes);
+    if (changes.overflowed || changes.subtree_invalidated) {
+        // The inbox lost ids or an explicit whole-subtree invalidation landed: rebuild once from the live graph
+        // instead of guessing which edits survived.
+        rebuildRows(root_epoch);
+        return RowsRefresh::Rebuilt;
+    }
+    if (!refresh_scratch_.changed_nodes.empty()) {
+        if (!refreshObservedChanges(refresh_scratch_.changed_nodes)) {
+            rebuildRows(root_epoch);
+            return RowsRefresh::Rebuilt;
+        }
+        bake_epoch_ = root_epoch;
+        ++content_bake_count_;
+        return RowsRefresh::Refreshed;
+    }
+    if (bake_epoch_ == root_epoch) {
+        return RowsRefresh::None;
+    }
+    if (changes.hidden_subtree) {
+        // Only hidden-subtree edits advanced the root clock: no published row can name them, so the table stays
+        // current and only the epoch acknowledgement moves.
+        bake_epoch_ = root_epoch;
+        return RowsRefresh::None;
+    }
+    if (!refreshChangedRows()) {
+        rebuildRows(root_epoch);
+        return RowsRefresh::Rebuilt;
+    }
+    bake_epoch_ = root_epoch;
+    ++content_bake_count_;
+    return RowsRefresh::Refreshed;
+}
+
+void ScenePublisher::refoldSceneOpacity() const
+{
+    // Scene opacity is the root fold's parent input, not a table-structure change: re-fold in place.
+    if (content_bake_->parent_opacity == scene_.opacity_) {
+        return;
+    }
+    content_bake_->parent_opacity = scene_.opacity_;
+    if (!content_bake_->rows.empty() && resolveSubtree(*content_bake_, 0U) > 0U) {
+        ++selection_generation_;
+    }
 }
 
 const SceneBake& ScenePublisher::resetToEmpty() const
@@ -1023,6 +512,7 @@ const SceneBake& ScenePublisher::resetToEmpty() const
         content_bake_ = std::make_unique<SceneBake>();
     }
     if (content_bake_->rows.empty() && content_bake_->nodes.empty() && baked_root_.isNull()) {
+        published_version_ = currentRowsVersion();
         return *content_bake_; // already the empty table: a hidden scene's steady query stays free
     }
     change_feed_.reset();
@@ -1041,7 +531,22 @@ const SceneBake& ScenePublisher::resetToEmpty() const
     ++selection_generation_;
     ++content_generation_;
     baked_root_ = NodeId{};
+    bake_epoch_ = 0U;
+    published_version_ = currentRowsVersion();
     return *content_bake_;
+}
+
+RowsVersion ScenePublisher::currentRowsVersion() const noexcept
+{
+    return RowsVersion{ table_generation_, bake_epoch_, box_generation_, value_generation_, selection_generation_,
+                        content_generation_ };
+}
+
+bool ScenePublisher::rowsVersionMoved(const RowsVersion& before) const noexcept
+{
+    return table_generation_ != before.table || box_generation_ != before.boxes ||
+           value_generation_ != before.values || selection_generation_ != before.selection ||
+           content_generation_ != before.content;
 }
 
 ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
@@ -1069,30 +574,11 @@ ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
             scan.matches = false;
             break;
         }
-        if (row.links.child_count != 0U) {
-            const auto* group = obj_cast<Group>(node);
-            if (group == nullptr || group->children().size() != row.links.child_count) {
-                scan.matches = false;
-                break;
-            }
-            // The row table's walk order IS the child order: checking the identities here catches a reorder or
-            // a same-count child swap, which no child count can see (and which the hot path must not accept).
-            std::uint32_t cursor      = index + 1U;
-            bool          children_ok = true;
-            for (const auto& child : group->children()) {
-                if (!child->isVisible()) {
-                    continue; // an invisible child states no row (see bakeSubtree)
-                }
-                if (cursor >= row.links.end || content_bake_->nodes[cursor] != child) {
-                    children_ok = false;
-                    break;
-                }
-                cursor = content_bake_->rows[cursor].links.end;
-            }
-            if (!children_ok || cursor != row.links.end) {
-                scan.matches = false;
-                break;
-            }
+        // The row table's walk order IS the child order: the same check the inbox path runs catches a reorder or
+        // a same-count child swap, which no child count can see (and which the hot path must not accept).
+        if (!childRowsMatch(*content_bake_, index, *node)) {
+            scan.matches = false;
+            break;
         }
         if (node->contentEpoch() != content_bake_->node_epochs[index]) {
             scan.changed.push_back(index);
@@ -1107,10 +593,28 @@ ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
 bool ScenePublisher::refreshChangedRows() const
 {
     const GraphScan scan = rowsStillMatchTheGraph();
-    if (!scan.matches || scan.changed.empty()) {
+    if (!scan.matches) {
         return false;
     }
+    if (scan.changed.empty()) {
+        return true; // shapes line up and no row's own epoch moved: the table is already current
+    }
     return applyRowRefreshes(scan.changed);
+}
+
+void ScenePublisher::watchGeometryRow(const std::uint32_t index) const
+{
+    if (content_bake_ == nullptr || index >= content_bake_->rows.size()) {
+        return;
+    }
+    const Row& row = content_bake_->rows[index];
+    if (row.own.body.geometry_slot == kNoGeometrySlot) {
+        return;
+    }
+    const GeometrySlot& slot = content_bake_->content.geometries.at(row.own.body.geometry_slot);
+    if (slot.description != nullptr) {
+        change_feed_.watchRow(index, *slot.description);
+    }
 }
 
 void ScenePublisher::rebuildBufferWatches() const
@@ -1120,27 +624,22 @@ void ScenePublisher::rebuildBufferWatches() const
         return;
     }
     for (std::size_t index = 0U; index < content_bake_->rows.size(); ++index) {
-        const Row& row = content_bake_->rows[index];
-        if (row.own.body.geometry_slot == kNoGeometrySlot) {
-            continue;
-        }
-        const GeometrySlot& slot = content_bake_->content.geometries.at(row.own.body.geometry_slot);
-        if (slot.description != nullptr) {
-            change_feed_.watchRow(static_cast<std::uint32_t>(index), *slot.description);
-        }
+        watchGeometryRow(static_cast<std::uint32_t>(index));
     }
 }
 
-void ScenePublisher::rebuildRows() const
+void ScenePublisher::rebuildRows(const std::uint64_t root_epoch) const
 {
     ++table_generation_;
     ++selection_generation_;
     ++content_generation_;
     baked_root_ = scene_.root_->id();
     change_feed_.observe(scene_.root_);
-    const std::uint64_t next_serial = content_bake_ != nullptr ? content_bake_->next_serial : 1U;
-    content_bake_                   = std::make_unique<SceneBake>();
-    content_bake_->next_serial      = next_serial;
+    if (content_bake_ == nullptr) {
+        content_bake_ = std::make_unique<SceneBake>();
+    }
+    // buildRows clears the row/node fields while preserving their capacities and the serial counter carried across
+    // rebuilds (see SceneBake::next_serial); a structural rebuild no longer throws away a 500k-row allocation.
     buildRows(scene_.root_, *content_bake_, scene_.opacity_, derived_cache_.get());
     row_of_node_.clear();
     row_of_node_.reserve(content_bake_->rows.size());
@@ -1150,6 +649,8 @@ void ScenePublisher::rebuildRows() const
     // The rebuild just read every node and value: pending inbox/value facts are stale by construction (a stale id for
     // a node the new table no longer holds would otherwise force a second rebuild on the next collect).
     change_feed_.syncAfterRebuild();
+    bake_epoch_ = root_epoch;
+    ++content_bake_count_;
 }
 
 std::uint64_t ScenePublisher::collectCount() const noexcept

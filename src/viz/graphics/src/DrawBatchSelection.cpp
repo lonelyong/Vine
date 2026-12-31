@@ -347,16 +347,17 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
     };
 
     vn::SmallVector<PendingBatch, 8U> pending_batches;
-    payload->records.reserve(snapshot.row_count);
-    keys.reserve(snapshot.row_count);
-    recipe_of.reserve(snapshot.row_count);
-    final_order.reserve(snapshot.row_count);
+    const std::size_t                 initial_capacity = std::min<std::size_t>(snapshot.row_count, 256U);
+    payload->records.reserve(initial_capacity);
+    keys.reserve(initial_capacity);
+    recipe_of.reserve(initial_capacity);
+    final_order.reserve(initial_capacity);
     OpaqueGroups opaque_groups;
 
     bool unsupported = false;
     forEachSelectedDraw(static_cast<std::uint32_t>(snapshot.row_count),
                         [&snapshot](const std::uint32_t index) -> const Row& { return snapshot.row(index); },
-                        snapshot.content,
+                        *snapshot.content,
                         frustum,
                         view,
                         payload->viewport_used,
@@ -422,11 +423,12 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
     }
 
     const std::size_t count = payload->records.size();
-    // The walk reserved for the whole scene so it never reallocated; a culled or filtered view must not keep that
-    // scene-sized capacity on the cached payload, so release the slack before batches take their spans.
+    // A culled or filtered view must not keep a large slack capacity on the cached payload; the walk grows from a
+    // small initial reservation, and anything still above 2x is released before batches take their spans.
     if (payload->records.capacity() > count * 2U + 8U) {
         payload->records.shrink_to_fit();
     }
+    final_order.reserve(count);
 
     const auto emit_batch = [&](const std::uint32_t recipe_index, const std::span<const std::uint32_t> raw_indices) {
         if (raw_indices.empty()) {

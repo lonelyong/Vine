@@ -250,6 +250,39 @@ TEST(SnapshotTest, AnOlderSnapshotKeepsTheMaterialDescriptionItWasPublishedWith)
     EXPECT_FLOAT_EQ(old_again.front().material_description->values().metallic, 0.0F);
 }
 
+TEST(SnapshotTest, ARowOnlyPublicationSharesTheImmutableContentObject)
+{
+    auto root   = vn::make_shared<Group>();
+    auto mover  = placed(0.0, 0.0, 0.0);
+    auto leaf   = triangle();
+    auto material = vn::make_shared<vn::graphics::Material>();
+    material->setMetallic(0.0F);
+    leaf->setMaterial(material);
+    mover->addChild(leaf);
+    root->addChild(mover);
+
+    Scene scene;
+    scene.setRoot(root);
+    const auto first = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(first->content, nullptr);
+
+    mover->setMatrix(vn::math::translate(0.25, 0.0, 0.0));
+    const auto second = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(second->content.get(), first->content.get())
+        << "a row/transform publication shares the immutable content tables";
+
+    material->setMetallic(0.5F);
+    const auto third = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(third, nullptr);
+    EXPECT_NE(third->content.get(), first->content.get())
+        << "a value edit publishes a new immutable content object (chunk-shared with the old one)";
+    ASSERT_NE(first->content->materials.at(1U).description, nullptr);
+    EXPECT_FLOAT_EQ(first->content->materials.at(1U).description->values().metallic, 0.0F)
+        << "the old publication keeps its old material values";
+}
+
 TEST(SnapshotTest, MeasureWhatOneEditCostsToPublishAndSelect)
 {
     // K1 / N2 FOR THE BRIDGE, OBSERVED AS A SHAPE RATHER THAN A CLOCK. The claim is "one edit publishes in
@@ -519,25 +552,88 @@ TEST(SnapshotTest, AVisibleEditBesideAHiddenChildStaysIncremental)
     EXPECT_NE(after->version.selection, before->version.selection);
 }
 
-TEST(SnapshotTest, ARebuildDoesNotReplayTheEditsItAlreadyIncorporated)
+TEST(SnapshotTest, AHiddenSubtreeEditNeitherRepublishesNorRebuilds)
 {
     Scene scene;
     auto  root   = vn::make_shared<Group>();
     auto  hidden = placed(0.0, 0.0, 0.0);
     hidden->setVisible(false);
+    hidden->addChild(triangle());
     root->addChild(hidden);
     scene.setRoot(root);
     ASSERT_TRUE(scene.publish().posted());
 
-    const std::uint64_t before = scene.contentBakeCount();
+    const auto          before      = vn::graphics::detail::SceneRows::snapshot(scene);
+    const std::uint64_t bakes_before = scene.contentBakeCount();
     hidden->setMatrix(vn::math::translate(1.0, 0.0, 0.0));
+    const auto result = scene.publish();
+    EXPECT_EQ(result.status, vn::graphics::ScenePublishStatus::Unchanged)
+        << "an edit wholly inside a hidden subtree cannot change a published row";
+    EXPECT_EQ(scene.contentBakeCount(), bakes_before) << "it must not rebuild the table either";
+    EXPECT_EQ(vn::graphics::detail::SceneRows::snapshot(scene).get(), before.get())
+        << "the publication the frame draws is the same immutable value";
+
+    // Showing the subtree later is the visible transition: one rebuild brings the hidden edit in.
+    hidden->setVisible(true);
+    ASSERT_TRUE(scene.publish().posted());
+    EXPECT_GT(scene.contentBakeCount(), bakes_before);
+}
+
+TEST(SnapshotTest, ARebuildDoesNotReplayTheEditsItAlreadyIncorporated)
+{
+    Scene scene;
+    auto  root = vn::make_shared<Group>();
+    root->addChild(placed(0.0, 0.0, 0.0));
+    scene.setRoot(root);
+    ASSERT_TRUE(scene.publish().posted());
+
+    const std::uint64_t before = scene.contentBakeCount();
+    root->addChild(placed(1.0, 0.0, 0.0)); // a child-list change: Group::addChild announces the root
     ASSERT_TRUE(scene.publish().posted());
     const std::uint64_t after_rebuild = scene.contentBakeCount();
-    EXPECT_GT(after_rebuild, before) << "an edit to a hidden node forces the conservative table rebuild";
+    EXPECT_GT(after_rebuild, before) << "a structural edit rebuilds the row set";
 
     (void)scene.publish();
     EXPECT_EQ(scene.contentBakeCount(), after_rebuild)
         << "the rebuild already incorporated every pending edit; its inbox must be armed empty";
+}
+
+TEST(SnapshotTest, InvalidateContentRebuildsOnceAndReArmsItsSignal)
+{
+    Scene scene;
+    auto  root   = vn::make_shared<Group>();
+    auto  hidden = placed(0.5, 0.0, 0.0);
+    hidden->setVisible(false);
+    root->addChild(placed(0.0, 0.0, 0.0));
+    root->addChild(hidden);
+    scene.setRoot(root);
+    ASSERT_TRUE(scene.publish().posted());
+    const std::uint64_t before = scene.contentBakeCount();
+
+    scene.invalidateContent();
+    ASSERT_TRUE(scene.publish().posted());
+    EXPECT_EQ(scene.contentBakeCount(), before + 1U) << "one whole-subtree invalidation is one rebuild";
+    EXPECT_FALSE(scene.publish().posted()) << "the invalidation signal is consumed by that rebuild";
+    EXPECT_EQ(scene.contentBakeCount(), before + 1U);
+}
+
+TEST(SnapshotTest, ACulledSelectionDoesNotReserveTheWholeScene)
+{
+    auto root = vn::make_shared<Group>();
+    root->addChild(triangle());
+    for (int index = 0; index < 2000; ++index) {
+        root->addChild(placed(100.0 + static_cast<double>(index), 0.0, 0.0));
+    }
+    Scene scene;
+    scene.setRoot(root);
+    const auto snapshot = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(snapshot, nullptr);
+    ASSERT_GT(snapshot->row_count, 2000U);
+
+    const vn::graphics::detail::Selection selection = vn::graphics::detail::selectSnapshot(*snapshot, clipBoxView());
+    ASSERT_EQ(selection.commands.size(), 1U);
+    EXPECT_LT(selection.commands.capacity(), snapshot->row_count)
+        << "a culled view must not reserve and retain one DrawItem per row of the scene";
 }
 
 TEST(SnapshotTest, MeasureWhatASnapshotKeepsResident)
@@ -711,7 +807,7 @@ TEST(DrawListBakeTest, AContentSlotEditReusesItsDrawRangeAndKeepsOldSnapshots)
 
     const auto before = vn::graphics::detail::makeSceneSnapshot(bake, vn::graphics::detail::RowsVersion{ 1U, 1U, 0U, 0U }, nullptr);
     ASSERT_NE(before, nullptr);
-    const std::uint32_t old_material_slot = before->content.draws.at(draw_begin).material_slot;
+    const std::uint32_t old_material_slot = before->content->draws.at(draw_begin).material_slot;
 
     // A material edit with the same primitive count rewrites the geometry's existing range copy-on-write: the table
     // does not grow, the row keeps its slot/range indices, and the published snapshot keeps its own old chunk.
@@ -724,7 +820,7 @@ TEST(DrawListBakeTest, AContentSlotEditReusesItsDrawRangeAndKeepsOldSnapshots)
     EXPECT_EQ(bake.rows[leaf_index].own.body.draw_begin, draw_begin);
     EXPECT_EQ(bake.content.draws.size(), draw_table_size) << "the range was reused instead of appended";
     EXPECT_GT(bake.content.draws.at(draw_begin).material_slot, old_material_slot);
-    EXPECT_EQ(before->content.draws.at(draw_begin).material_slot, old_material_slot)
+    EXPECT_EQ(before->content->draws.at(draw_begin).material_slot, old_material_slot)
         << "the old snapshot must keep the range it was published with";
 
     // A primitive-count change cannot keep the range length: the new range is appended, the old one is recorded as

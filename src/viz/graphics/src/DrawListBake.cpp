@@ -396,7 +396,7 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
         own.body.program_slot = programSlot(bake, state_node->program(), appended);
         mutating_slot(appended);
     }
-    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+    if (const Geometry* const geometry = obj_cast<Geometry>(node.get())) {
         const sptr<const GeometryDescription> description = geometry->description();
         const MaterialBinding                 geometry_material = geometry->material();
         const sptr<ShaderProgram>             geometry_program  = geometry->program();
@@ -443,7 +443,7 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
             }
             bake.live_draw_slots += draw_count;
             own.body.geometry_slot = static_cast<std::uint32_t>(bake.content.geometries.size());
-            bake.content.geometries.push(GeometrySlot{ geometry, description, draw_begin, draw_count });
+            bake.content.geometries.push(GeometrySlot{ vn::static_pointer_cast<Geometry>(node), description, draw_begin, draw_count });
             table_changed = true;
         }
         else {
@@ -479,11 +479,11 @@ RowOwn readRowOwn(const sptr<Node>& node, SceneBake& bake, DerivedStreamCache* c
                 bake.live_draw_slots += draw_count;
                 slot_changed = true;
             }
-            slot_changed = slot_changed || old.geometry != geometry || old.description != description ||
+            slot_changed = slot_changed || old.geometry.get() != geometry || old.description != description ||
                            old.draw_begin != draw_begin || old.draw_count != draw_count;
             if (slot_changed) {
                 bake.content.geometries.replace(existing_geometry_slot,
-                                                GeometrySlot{ geometry, description, draw_begin, draw_count });
+                                                GeometrySlot{ vn::static_pointer_cast<Geometry>(node), description, draw_begin, draw_count });
                 table_changed = true;
             }
             own.body.geometry_slot = existing_geometry_slot;
@@ -655,19 +655,34 @@ std::uint32_t refreshBoxes(SceneBake& bake, const std::span<const std::uint32_t>
     }
     const std::uint32_t refreshed = static_cast<std::uint32_t>(changed.size());
     // A changed box belongs to every box above it, so those rows have to be re-derived - one row each, from children
-    // that are already folded. The chains of several changed leaves overlap; the dedupe is what keeps a streaming
-    // buffer's cost at its own chain instead of the whole table.
+    // that are already folded. A few changed leaves simply repeat their short chains; a streaming buffer's mass
+    // edit marks shared ancestors once so the walk stays their union rather than one copy of the chain per leaf.
     const std::size_t leaves = changed.size();
-    for (std::size_t position = 0; position < leaves; ++position) {
-        for (std::uint32_t above = bake.rows[changed[position]].links.parent; above != RowLinks::kNoParent;
-             above = bake.rows[above].links.parent) {
-            changed.push_back(above);
+    constexpr std::size_t kSmallLeafBatch = 16U;
+    if (leaves <= kSmallLeafBatch) {
+        for (std::size_t position = 0; position < leaves; ++position) {
+            for (std::uint32_t above = bake.rows[changed[position]].links.parent; above != RowLinks::kNoParent;
+                 above = bake.rows[above].links.parent) {
+                changed.push_back(above);
+            }
         }
+        std::sort(changed.begin(), changed.end(), [](std::uint32_t lhs, std::uint32_t rhs) { return lhs > rhs; });
+        changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
     }
-    // Deepest first: in walk order a child always sits after its parent, so folding in DESCENDING row index means
-    // every row is folded after the children it reads.
-    std::sort(changed.begin(), changed.end(), [](std::uint32_t lhs, std::uint32_t rhs) { return lhs > rhs; });
-    changed.erase(std::unique(changed.begin(), changed.end()), changed.end());
+    else {
+        std::vector<std::uint8_t> seen(bake.rows.size(), 0U);
+        for (std::size_t position = 0; position < leaves; ++position) {
+            std::uint32_t above = bake.rows[changed[position]].links.parent;
+            while (above != RowLinks::kNoParent && seen[above] == 0U) {
+                seen[above] = 1U;
+                changed.push_back(above);
+                above = bake.rows[above].links.parent;
+            }
+        }
+        // Deepest first: in walk order a child always sits after its parent, so DESCENDING row index folds children
+        // before the rows that read them.
+        std::sort(changed.begin(), changed.end(), [](std::uint32_t lhs, std::uint32_t rhs) { return lhs > rhs; });
+    }
     for (const std::uint32_t row : changed) {
         foldRow(bake, row);
     }
@@ -703,6 +718,10 @@ std::uint32_t refreshValues(SceneBake& bake, bool* const selection_changed)
         if (slot.binding.empty()) {
             continue;
         }
+        // The revision is the value's identity: only a moved source needs the description cache (and its lock).
+        if (slot.description != nullptr && slot.description->revision() == slot.binding.revision()) {
+            continue;
+        }
         const sptr<const MaterialDescription> values = slot.binding.description();
         if (values != slot.description) {
             if (selection_changed != nullptr) {
@@ -723,6 +742,9 @@ std::uint32_t refreshValues(SceneBake& bake, bool* const selection_changed)
     for (std::size_t index = 1U; index < bake.content.programs.size(); ++index) {
         const ProgramSlot& slot = bake.content.programs.at(index);
         if (slot.program == nullptr) {
+            continue;
+        }
+        if (slot.description != nullptr && slot.description->revision() == slot.program->revision()) {
             continue;
         }
         const sptr<const ShaderProgramDescription> text = slot.program->description();

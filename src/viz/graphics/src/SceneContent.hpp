@@ -74,13 +74,13 @@ struct ProgramSlot {
 };
 
 /**
- * @brief A chunked, copy-on-write table: snapshots share chunks; a mutating bake copies only the touched chunk.
+ * @brief A chunked, copy-on-write table: snapshots share both the chunk directory and its chunks.
  *
  * @details
- * - A copy of the table object shares every chunk pointer. `push` / `replace` mutate a chunk in place only when the
- *   bake is its sole owner (`use_count() == 1`), otherwise they clone the one chunk before changing it. That gives
- *   an O(1) amortised build and an O(chunk) incremental edit while every already-published snapshot keeps its old
- *   values untouched.
+ * - A copy of the table object shares the directory and every chunk pointer in it (O(1), no allocation). `push` /
+ *   `replace` first clone the directory when a snapshot pins it (`use_count() != 1`), then clone only the touched
+ *   chunk when that chunk is also pinned. That gives an O(1) copy, an O(chunks) first mutation after a publication
+ *   and an O(chunk) incremental edit while every already-published snapshot keeps its old values untouched.
  */
 template <class T>
 class ContentTable
@@ -88,7 +88,26 @@ class ContentTable
   public:
     static constexpr std::size_t kChunkSize = 256U;
 
-    using Chunk = std::vector<T>;
+    using Chunk     = std::vector<T>;
+    using Directory = std::vector<std::shared_ptr<Chunk>>;
+
+  public:
+    ContentTable() = default;
+    ContentTable(const ContentTable&)            = default;
+    ContentTable& operator=(const ContentTable&) = default;
+    // A move transfers the directory and clears the source count, so a moved-from table reports empty.
+    ContentTable(ContentTable&& other) noexcept
+      : chunks_(std::move(other.chunks_))
+      , count_(std::exchange(other.count_, 0U))
+    {}
+    ContentTable& operator=(ContentTable&& other) noexcept
+    {
+        if (this != &other) {
+            chunks_ = std::move(other.chunks_);
+            count_  = std::exchange(other.count_, 0U);
+        }
+        return *this;
+    }
 
   public:
     std::size_t size() const noexcept
@@ -104,7 +123,7 @@ class ContentTable
     const T& at(const std::size_t index) const
     {
         assert(index < count_);
-        return chunks_[index / kChunkSize]->at(index % kChunkSize);
+        return (*chunks_)[index / kChunkSize]->at(index % kChunkSize);
     }
 
     const T& operator[](const std::size_t index) const
@@ -112,27 +131,26 @@ class ContentTable
         return at(index);
     }
 
-    /// Appends @p value, cloning only a shared tail chunk when a snapshot has pinned it.
+    /// Appends @p value, cloning the directory and tail chunk only when a snapshot has pinned them.
     void push(T value)
     {
         if (count_ % kChunkSize == 0U) {
             auto chunk = std::make_shared<Chunk>();
             chunk->reserve(kChunkSize);
             chunk->push_back(std::move(value));
-            chunks_.push_back(std::move(chunk));
+            mutableDirectory().push_back(std::move(chunk));
         }
         else {
-            Chunk& tail = mutableTailChunk();
-            tail.push_back(std::move(value));
+            mutableTailChunk().push_back(std::move(value));
         }
         ++count_;
     }
 
-    /// Replaces the entry at @p index, copying only its chunk when that chunk is shared with a snapshot.
+    /// Replaces the entry at @p index, copying only its directory/chunk when a snapshot has pinned them.
     void replace(const std::size_t index, T value)
     {
         assert(index < count_);
-        (*mutableChunk(index / kChunkSize))[index % kChunkSize] = std::move(value);
+        mutableChunk(index / kChunkSize)[index % kChunkSize] = std::move(value);
     }
 
     /**
@@ -149,14 +167,14 @@ class ContentTable
     void replaceRange(const std::size_t first, const std::span<const T> values)
     {
         assert(first <= count_ && values.size() <= count_ - first);
-        std::size_t cursor = first;
+        std::size_t cursor    = first;
         std::size_t remaining = values.size();
-        std::size_t position = 0U;
+        std::size_t position  = 0U;
         while (remaining != 0U) {
             const std::size_t chunk_index  = cursor / kChunkSize;
             const std::size_t chunk_offset = cursor % kChunkSize;
             const std::size_t available    = std::min(remaining, kChunkSize - chunk_offset);
-            Chunk&            chunk        = *mutableChunk(chunk_index);
+            Chunk&            chunk        = mutableChunk(chunk_index);
             for (std::size_t index = 0U; index < available; ++index) {
                 chunk[chunk_offset + index] = values[position + index];
             }
@@ -167,24 +185,35 @@ class ContentTable
     }
 
   private:
-    std::shared_ptr<Chunk>& mutableChunk(const std::size_t chunk_index)
+    Directory& mutableDirectory()
     {
-        auto& chunk = chunks_[chunk_index];
-        if (chunk.use_count() != 1U) {
-            auto copy = std::make_shared<Chunk>(*chunk);
-            chunk     = std::move(copy);
+        if (chunks_ == nullptr) {
+            chunks_ = std::make_shared<Directory>();
         }
-        return chunk;
+        else if (chunks_.use_count() != 1U) {
+            chunks_ = std::make_shared<Directory>(*chunks_);
+        }
+        return *chunks_;
+    }
+
+    Chunk& mutableChunk(const std::size_t chunk_index)
+    {
+        Directory&              directory = mutableDirectory();
+        std::shared_ptr<Chunk>& chunk     = directory[chunk_index];
+        if (chunk.use_count() != 1U) {
+            chunk = std::make_shared<Chunk>(*chunk);
+        }
+        return *chunk;
     }
 
     Chunk& mutableTailChunk()
     {
-        return *mutableChunk(chunks_.size() - 1U);
+        return mutableChunk(chunks_->size() - 1U);
     }
 
   private:
-    std::vector<std::shared_ptr<Chunk>> chunks_{};
-    std::size_t                         count_{ 0 };
+    std::shared_ptr<Directory> chunks_{};
+    std::size_t                count_{ 0 };
 };
 
 /**

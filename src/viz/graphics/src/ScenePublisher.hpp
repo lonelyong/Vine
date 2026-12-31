@@ -171,13 +171,61 @@ class ScenePublisher final
     static DerivedStreamCache* cacheOf(const vn::graphics::Scene& scene) noexcept;
 
   private:
+    /// What one change-feed intake did to the live row table.
+    enum class RowsRefresh
+    {
+        None,      ///< Nothing visible moved (or only a hidden subtree changed).
+        Refreshed, ///< Rows were brought up to date in place.
+        Rebuilt    ///< The whole table was rebuilt from the live graph.
+    };
+
+    /** @brief Whether an incremental refresh moved selection data and/or content-table values. */
+    struct RefreshMarks {
+        bool selection_moved{ false };
+        bool content_moved{ false };
+    };
+
+    /** @brief What comparing the row table with the graph found: whether the SHAPE still matches, and which rows moved. */
+    struct GraphScan {
+        /// True when the table's rows, the node each was read from and its recorded epoch still line up with the graph.
+        bool                       matches{ false };
+        /// The rows whose OWN content epoch moved (their ancestors' may have moved with them).
+        std::vector<std::uint32_t> changed;
+    };
+
+    /**
+     * @brief Scratch storage reused by the content-thread refresh paths.
+     *
+     * @details
+     * - One owner, one thread (the content thread): reusing these capacities is what keeps a per-frame edit or a
+     *   value refresh from allocating fresh scratch vectors on every publication.
+     */
+    struct RefreshScratch {
+        std::vector<NodeId>        changed_nodes{};
+        std::vector<std::uint32_t> rows{};
+        std::vector<std::uint32_t> refold_rows{};
+        std::vector<std::uint32_t> touched_rows{};
+        std::vector<std::uint32_t> moved_rows{};
+    };
+
+    /**
+     * @brief Consumes the change feed and brings the existing table up to date, rebuilding only when necessary.
+     *
+     * @param root_epoch The root's content epoch for this publication.
+     * @return What happened to the table (see RowsRefresh).
+     */
+    RowsRefresh refreshFromChangeFeed(std::uint64_t root_epoch) const;
+
+    /** @brief Re-folds the existing rows when the scene-level opacity input moved (a fold change, not a rebuild). */
+    void refoldSceneOpacity() const;
+
     /**
      * @brief Maps the node ids reported since the last publication to rows and applies them.
      *
      * @param changed_nodes Distinct changed node ids from the root subscription.
      * @return false when a node is hidden/removed or the graph shape changed under the table (caller rebuilds).
      */
-    [[nodiscard]] bool refreshObservedChanges(const std::vector<NodeId>& changed_nodes) const;
+    [[nodiscard]] bool refreshObservedChanges(std::span<const NodeId> changed_nodes) const;
 
     /**
      * @brief Re-reads one set of rows, their world-space leaves and their topmost subtrees in place.
@@ -194,6 +242,18 @@ class ScenePublisher final
      */
     [[nodiscard]] bool applyRowRefreshes(std::span<const std::uint32_t> rows) const;
 
+    /** @brief Re-reads row @p index, updates its watches and records what moved in @p marks. */
+    [[nodiscard]] bool refreshRowInPlace(std::uint32_t index, RefreshMarks& marks) const;
+
+    /** @brief Re-reads world-space-only leaves under each re-folded subtree; returns false when a row needs a rebuild. */
+    [[nodiscard]] bool refreshWorldOnlyLeaves(RefreshMarks& marks) const;
+
+    /** @brief Re-folds each topmost row in the change set (ancestors are re-folded by `resolveSubtree`). */
+    void resolveTopmostRefolds() const;
+
+    /** @brief Records the current node epoch on every touched row and its ancestors. */
+    void commitTouchedRowEpochs() const;
+
     /**
      * @brief Builds (once per epoch) and box-refreshes the rows a collection reads, and returns them.
      *
@@ -206,14 +266,6 @@ class ScenePublisher final
      * @return The rows, valid until the graph changes.
      */
     [[nodiscard]] const SceneBake& ensureRows() const;
-
-    /** @brief What comparing the row table with the graph found: whether the SHAPE still matches, and which rows moved. */
-    struct GraphScan {
-        /// True when the table's rows, the node each was read from and its recorded epoch still line up with the graph.
-        bool                       matches{ false };
-        /// The rows whose OWN content epoch moved (their ancestors' may have moved with them).
-        std::vector<std::uint32_t> changed;
-    };
 
     /**
      * @brief Compares the table's shape with the graph's, and collects the rows whose own epoch moved.
@@ -237,11 +289,24 @@ class ScenePublisher final
      */
     [[nodiscard]] bool refreshChangedRows() const;
 
+    /** @brief Registers the watched buffers of the geometry row @p index, when it has a geometry description. */
+    void watchGeometryRow(std::uint32_t index) const;
+
     /** @brief Registers every geometry row's watched buffers after a table build. */
     void rebuildBufferWatches() const;
 
-    /** @brief Replaces the table with one fresh build, carrying the serial counter across (see SceneBake::next_serial). */
-    void rebuildRows() const;
+    /**
+     * @brief Rebuilds the table in place, carries the serial counter across and records @p root_epoch.
+     *
+     * @param root_epoch The root's content epoch for this publication.
+     */
+    void rebuildRows(std::uint64_t root_epoch) const;
+
+    /** @brief The one construction of the rows' version value from the current generation clocks. */
+    [[nodiscard]] RowsVersion currentRowsVersion() const noexcept;
+
+    /** @brief Whether any visible-row generation moved since @p before (ignores the acknowledged root epoch). */
+    [[nodiscard]] bool rowsVersionMoved(const RowsVersion& before) const noexcept;
 
     /** @brief Empties the table for a scene with no rooted root, and drops the publication built from it. */
     const SceneBake& resetToEmpty() const;
@@ -251,61 +316,53 @@ class ScenePublisher final
 
     // Token of the content frame currently open, 0 = none (no memoising).
     std::uint64_t content_frame_ = 0;
-    // The scene-owned shared derived-geometry cache: local bounds and lazy triangle/segment BVHs keyed by exact
-    // validated stream identity. It is derived state, so it lives with the publisher and dies with the scene.
+
+    // The scene-owned derived-geometry cache: local bounds and lazy triangle/segment BVHs keyed by exact validated
+    // stream identity; it dies with the scene.
     std::unique_ptr<DerivedStreamCache> derived_cache_;
-    // The collected lists of the views in use (one per view), reused while the publication's revision does not change
-    // and dropped when nothing asked for them in the previous frame. Keyed by the publication, not by a second epoch:
-    // the snapshot's own versions are what say a list is stale (see snapshot()).
+    // The collected lists of the views in use (one per view), reused while the publication does not change and
+    // dropped when nothing asked for them in the previous frame.
     mutable std::unique_ptr<DrawListMemo> content_memo_;
-    // The GRAPH half of the same collection, keyed by the same epoch: placements, world boxes and folds, in walk
-    // order. A view reads it instead of recomputing it, which is why a moving camera costs the prune and the sort
-    // rather than a full walk.
+    // The baked graph half of the same collection: placements, world boxes and folds in walk order. A view reads it
+    // instead of recomputing it, which is why a moving camera costs the prune and the sort rather than a full walk.
     mutable std::unique_ptr<SceneBake> content_bake_;
-    // THE LAST PUBLICATION built from the rows (and the value a new one shares chunks with). It belongs HERE, not to
-    // the table: a rebuild replaces the table and must not orphan the publication, and a query that reads the table
-    // has no business owning the picture a frame draws (see `SceneBake`).
+    // The last immutable snapshot built from the rows (and the value a new one shares chunks/content with).
     mutable SceneSnapshotPtr publication_cache_;
-    // WHICH ROOT THE TABLE DESCRIBES: the one fact that says "these rows are this scene's". A
-    // content epoch is a counter the described tree owns, and a tree built by the same builder reaches the same
-    // number - so an epoch alone would let a replaced or re-rooted scene be served from the previous tree's rows,
-    // through raw node pointers that tree no longer owns. Invalid until a table is built; cleared by resetToEmpty.
-    mutable NodeId        baked_root_{};
-    // The TABLE'S GENERATION: moves on every rebuild and every reset. The epoch above is the cheap "did a node
-    // announce" clock for the incremental path; this one is the identity a publication compares, so "a new table"
-    // and "the same table, edited" stay distinguishable even when the epoch repeats (see RowsVersion).
-    mutable std::uint64_t table_generation_ = 0;
-    mutable std::uint64_t bake_epoch_            = 0;
-    mutable std::uint64_t content_bake_count_    = 0;
-    mutable std::uint64_t content_collect_count_ = 0;
-    mutable std::uint64_t content_reuse_count_   = 0;
-    // How many times a re-read box actually moved (see ensureRows): a byte edit announces itself on a buffer, not on
-    // the graph, so it does not move `bake_epoch_` - and a reader that published these rows needs a version that does.
-    mutable std::uint64_t box_generation_ = 0;
-    // How many times a VALUE moved under the rows (see detail::refreshValues): a material's values and a program's
-    // text are edited through live objects, so no node mutator announces it and `bake_epoch_` cannot see it - while
-    // the values a command carries do change (DrawItem::material_description / program_description).
-    mutable std::uint64_t value_generation_ = 0;
-    // HOW DEEP THE EDIT BATCH IS (see Scene::beginEdit), and the version a publication compares (`publish`). Inside a
-    // batch the published version stays where it was, so a frame that lands mid-batch publishes nothing; the next
-    // collection after the outermost endEdit() catches it up in one step - which is also the only moment the whole
-    // batch is read.
-    int                          edit_depth_       = 0;
-    mutable RowsVersion          published_version_{};
-    // The publication `publish()` last answered `Posted` with: the handle is also the answer `Unchanged` and
-    // `InsideBatch` hand back, so a host always receives the picture a frame would draw - and inside a batch it is
-    // what the content query answers too (see snapshot()).
+    // The publication `publish()` last posted: the answer `Posted`, `Unchanged` and `InsideBatch` all hand back.
     vn::graphics::SceneSnapshotRef published_snapshot_;
+
+    // WHICH ROOT THE ROW TABLE DESCRIBES: an epoch alone would let a replaced or re-rooted scene be served from the
+    // previous tree's rows (two trees built by the same builder reach the same epoch). Invalid until built.
+    mutable NodeId baked_root_{};
+
+    // The row table's generation clocks (see RowsVersion): `table` moves on every rebuild/reset, `epoch` is the root
+    // content epoch the rows were last brought up to date at, `boxes`/`values` move on content refreshes, and
+    // `selection`/`content` are the split publication revisions. `currentRowsVersion()` is the only assembler.
+    mutable std::uint64_t table_generation_     = 0;
+    mutable std::uint64_t bake_epoch_           = 0;
+    mutable std::uint64_t box_generation_       = 0;
+    mutable std::uint64_t value_generation_     = 0;
+    mutable std::uint64_t selection_generation_ = 0;
+    mutable std::uint64_t content_generation_   = 0;
+
+    // The version the cached publication was built at. Inside an edit batch it stays where it was, so a frame that
+    // lands mid-batch publishes nothing; the next collection after the outermost endEdit() catches it up in one
+    // step. Only a visible-row generation change advances it (hidden and no-op edits stay `Unchanged`).
+    mutable RowsVersion published_version_{};
+    // How deep the edit batch is (see Scene::beginEdit).
+    int edit_depth_ = 0;
 
     /// NodeId bits -> row index for the current table (flat open-addressed so a 500k rebuild stays one allocation).
     mutable detail::FlatIndex<std::uint64_t, std::uint32_t, std::hash<std::uint64_t>> row_of_node_{};
-
     /// All external-change observation (root subscription, value clock, watched buffers) in one owner.
     mutable SceneChangeFeed change_feed_{};
+    /// Reused scratch vectors of the incremental refresh paths (content thread only).
+    mutable RefreshScratch refresh_scratch_{};
 
-    /// Split publication revision counters (see RowsVersion::selection / content).
-    mutable std::uint64_t selection_generation_{ 0 };
-    mutable std::uint64_t content_generation_{ 0 };
+    // Observation counters exposed through Scene (content thread only).
+    mutable std::uint64_t content_bake_count_    = 0;
+    mutable std::uint64_t content_collect_count_ = 0;
+    mutable std::uint64_t content_reuse_count_   = 0;
 };
 
 } // namespace detail

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <typeinfo>
+#include <vector>
 
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -89,7 +90,7 @@ NodeSubscription::~NodeSubscription()
 
 } // namespace detail
 
-void Node::notifyChangeObservers(const NodeId changed) const noexcept
+void Node::notifyChangeObservers(const NodeId changed, const bool visible_subtree) const noexcept
 {
     if (change_observers_ == nullptr) {
         return;
@@ -98,7 +99,7 @@ void Node::notifyChangeObservers(const NodeId changed) const noexcept
     // them explicitly. No callback runs from this node's destructor.
     for (detail::NodeChangeObserver* const observer : change_observers_->observers) {
         if (observer != nullptr) {
-            observer->nodeChanged(changed);
+            observer->nodeChanged(changed, visible_subtree);
         }
     }
 }
@@ -109,13 +110,15 @@ void Node::invalidateBounds() noexcept
     // box and every ancestor's union may now be stale, and the content announcement must reach the root as well, so
     // ONE walk up the chain does both. Only UP: a subtree box lives in the node's own frame (see subtreeBounds), so
     // nothing below this node depended on what changed here.
-    Node* root = this;
+    Node* root          = this;
+    bool chain_visible = true;
     for (Node* node = this; node != nullptr; node = node->parent_) {
         root = node;
         ++node->content_epoch_;
         ++node->bounds_stamp_;
+        chain_visible = chain_visible && node->visible_;
     }
-    root->notifyChangeObservers(id_);
+    root->notifyChangeObservers(id_, chain_visible);
 }
 
 void Node::announceContentChange() noexcept
@@ -123,12 +126,41 @@ void Node::announceContentChange() noexcept
     // Scoped to the ROOT SUBTREE, not the process: every ancestor carries a count of the edits below it, so a Scene
     // reading its root's value learns about its own content only. A node still cannot reach its Scene (there is no
     // back-pointer, deliberately); the root is the value both ends can see.
-    Node* root = this;
+    Node* root          = this;
+    bool chain_visible = true;
     for (Node* node = this; node != nullptr; node = node->parent_) {
         root = node;
         ++node->content_epoch_;
+        chain_visible = chain_visible && node->visible_;
     }
-    root->notifyChangeObservers(id_);
+    root->notifyChangeObservers(id_, chain_visible);
+}
+
+void Node::invalidateSubtree()
+{
+    std::vector<Node*> pending;
+    pending.push_back(this);
+    while (!pending.empty()) {
+        Node* const node = pending.back();
+        pending.pop_back();
+        ++node->bounds_stamp_;
+        ++node->content_epoch_;
+        if (const auto* group = obj_cast<Group>(node)) {
+            for (const auto& child : group->children()) {
+                if (child != nullptr) {
+                    pending.push_back(child.get());
+                }
+            }
+        }
+    }
+    if (change_observers_ == nullptr) {
+        return;
+    }
+    for (detail::NodeChangeObserver* const observer : change_observers_->observers) {
+        if (observer != nullptr) {
+            observer->subtreeInvalidated();
+        }
+    }
 }
 
 std::uint64_t Node::contentEpoch() const noexcept
@@ -235,8 +267,23 @@ void Node::setVisible(bool visible)
     if (visible_ == visible) {
         return; // re-stating the same flag is not an edit: keep the memo and publication stable
     }
-    visible_ = visible;
-    announceContentChange();
+    const bool was_visible = visible_;
+    visible_                = visible;
+    bool ancestors_visible  = true;
+    for (const Node* node = parent_; node != nullptr; node = node->parent_) {
+        if (!node->visible_) {
+            ancestors_visible = false;
+            break;
+        }
+    }
+    Node* root = this;
+    for (Node* node = this; node != nullptr; node = node->parent_) {
+        root = node;
+        ++node->content_epoch_;
+    }
+    // A visibility flip changes published rows whenever the chain was visible on either side of it; a toggle
+    // wholly inside a hidden subtree states nothing the publication can draw.
+    root->notifyChangeObservers(id_, ancestors_visible && (was_visible || visible_));
 }
 
 std::optional<std::uint32_t> Node::layers() const

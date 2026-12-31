@@ -34,9 +34,10 @@ class ScenePublisher;    // The derived side of a scene: builds the publication 
  *   override - `RenderEngine::unbindSnapshot` is.
  *
  * @note
- * - `revision()` is the publication's identity and is what tells two publications apart: it starts at 1 for the first
- *   posted snapshot and moves by one per POSTED publication (`Unchanged` and `InsideBatch` answer with the handle
- *   they were called on, so the revision is unchanged with it).
+ * - `revision()` is the publication's identity and is what tells two publications apart. It comes from a process-wide
+ *   monotonic counter advanced for every newly built snapshot (posted, or built by a content query); `Unchanged` and
+ *   `InsideBatch` answer with the handle they were called on, so their revision is unchanged with it. It is an
+ *   identity, not a per-scene sequence number: two scenes' publications do not share a dense numbering.
  */
 class VN_GRAPHICS_API SceneSnapshotRef {
   public:

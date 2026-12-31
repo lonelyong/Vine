@@ -20,9 +20,12 @@ SceneChangeFeed::~SceneChangeFeed()
 void SceneChangeFeed::observe(const sptr<Node>& root)
 {
     // A table rebuild replaces the content table that kept the watched descriptions alive; drop the watch table before
-    // the old bake is destroyed, even when the root did not change.
+    // the old bake is destroyed, even when the root did not change. The rebuild reads the live tree, so pending
+    // node/value facts are stale by construction as well.
     clearWatches();
+    clearNodeSignals();
     if (root_.get() == root.get()) {
+        observed_value_epoch_ = contentValueEpoch();
         return;
     }
     subscription_ = NodeSubscription();
@@ -30,8 +33,6 @@ void SceneChangeFeed::observe(const sptr<Node>& root)
     if (root_ != nullptr) {
         subscription_ = NodeSubscription::attach(*root_, *this);
     }
-    changed_nodes_.clear();
-    node_inbox_overflow_  = false;
     observed_value_epoch_ = contentValueEpoch();
 }
 
@@ -39,14 +40,25 @@ void SceneChangeFeed::reset() noexcept
 {
     subscription_ = NodeSubscription();
     root_.reset();
-    changed_nodes_.clear();
-    node_inbox_overflow_  = false;
+    clearNodeSignals();
     observed_value_epoch_ = contentValueEpoch();
     clearWatches();
 }
 
-void SceneChangeFeed::nodeChanged(const NodeId node) noexcept
+void SceneChangeFeed::clearNodeSignals() noexcept
 {
+    changed_nodes_.clear();
+    node_inbox_overflow_    = false;
+    hidden_subtree_changed_ = false;
+    subtree_invalidated_    = false;
+}
+
+void SceneChangeFeed::nodeChanged(const NodeId node, const bool visible_subtree) noexcept
+{
+    if (!visible_subtree) {
+        hidden_subtree_changed_ = true;
+        return;
+    }
     if (node_inbox_overflow_) {
         return;
     }
@@ -61,25 +73,30 @@ void SceneChangeFeed::nodeChanged(const NodeId node) noexcept
     }
 }
 
-std::vector<NodeId> SceneChangeFeed::takeNodeChanges(bool* const overflowed)
+void SceneChangeFeed::subtreeInvalidated() noexcept
 {
-    if (overflowed != nullptr) {
-        *overflowed = node_inbox_overflow_;
-    }
-    node_inbox_overflow_ = false;
-    std::vector<NodeId> out;
+    subtree_invalidated_ = true;
+}
+
+void SceneChangeFeed::takeNodeChanges(std::vector<NodeId>& out, NodeChangeFlags& flags)
+{
+    flags.overflowed          = node_inbox_overflow_;
+    flags.hidden_subtree      = hidden_subtree_changed_;
+    flags.subtree_invalidated = subtree_invalidated_;
+    node_inbox_overflow_      = false;
+    hidden_subtree_changed_   = false;
+    subtree_invalidated_      = false;
+    out.clear();
     out.swap(changed_nodes_);
     if (out.size() > 1U) {
         std::sort(out.begin(), out.end());
         out.erase(std::unique(out.begin(), out.end()), out.end());
     }
-    return out;
 }
 
 void SceneChangeFeed::syncAfterRebuild() noexcept
 {
-    changed_nodes_.clear();
-    node_inbox_overflow_  = false;
+    clearNodeSignals();
     observed_value_epoch_ = contentValueEpoch();
 }
 
@@ -231,18 +248,17 @@ void SceneChangeFeed::unwatchRow(const std::uint32_t row) noexcept
 bool SceneChangeFeed::takeMovedRows(std::vector<std::uint32_t>& out)
 {
     out.clear();
-    std::vector<std::uint32_t> moved_watches;
-    moved_watches.reserve(watches_.size());
+    moved_watches_.clear();
     for (std::uint32_t index = 0U; index < watches_.size(); ++index) {
         const BufferWatch& watch = watches_[index];
         if (watch.rows == 0U || watch.buffer == nullptr) {
             continue;
         }
         if (watch.buffer->revision() != watch.revision) {
-            moved_watches.push_back(index);
+            moved_watches_.push_back(index);
         }
     }
-    if (moved_watches.empty()) {
+    if (moved_watches_.empty()) {
         return false;
     }
 
@@ -251,7 +267,7 @@ bool SceneChangeFeed::takeMovedRows(std::vector<std::uint32_t>& out)
         std::fill(row_marks_.begin(), row_marks_.end(), 0U);
         row_mark_epoch_ = 1U;
     }
-    for (const std::uint32_t watch_index : moved_watches) {
+    for (const std::uint32_t watch_index : moved_watches_) {
         const BufferWatch& watch = watches_[watch_index];
         for (std::uint32_t link = watch.head; link != kNoLink; link = links_[link].next_in_buffer) {
             const std::uint32_t row = links_[link].row;
@@ -262,7 +278,7 @@ bool SceneChangeFeed::takeMovedRows(std::vector<std::uint32_t>& out)
             out.push_back(row);
         }
     }
-    for (const std::uint32_t watch_index : moved_watches) {
+    for (const std::uint32_t watch_index : moved_watches_) {
         BufferWatch& watch = watches_[watch_index];
         watch.revision     = watch.buffer->revision();
     }

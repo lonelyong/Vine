@@ -76,6 +76,7 @@
 
 #include "FrameExpand.hpp"
 #include "PublicationStore.hpp"
+#include "SceneRows.hpp"
 #include "TestGeometryBuilders.hpp"
 #include "PlanTestSupport.hpp"
 
@@ -14535,9 +14536,9 @@ TEST(SceneContentCacheTest, EachCallerGetsItsOwnCopyOfTheMemoisedList)
 /**
  * @brief A scene-level opacity edit is re-folded through the transforms it covers.
  *
- * The scene's opacity is folded into every row as the root's parent opacity, and no node epoch carries it. The
- * incremental refresh used to re-fold from the stale baked parent opacity, so the list kept the old scene factor;
- * the scene opacity change takes the rebuild path and the picture follows both the factor and the transform.
+ * The scene's opacity is folded into every row as the root's parent opacity, and no node epoch carries it. It is a
+ * fold INPUT, so the incremental path re-folds the existing table in place; the picture follows both the factor and
+ * the transform without rebuilding the row table or losing unchanged chunk sharing.
  */
 TEST(SceneContentCacheTest, ASceneOpacityEditRefoldsThroughTheContentTransforms)
 {
@@ -14552,6 +14553,8 @@ TEST(SceneContentCacheTest, ASceneOpacityEditRefoldsThroughTheContentTransforms)
     const auto first = scene.collectDrawItems(&cam);
     ASSERT_EQ(first->size(), 1u);
     EXPECT_NEAR((*first)[0].opacity, 0.5F, 1e-5F);
+    const auto first_snapshot = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(first_snapshot, nullptr);
 
     scene.setOpacity(0.25F);
     scene.setContentFrame(2);
@@ -14560,6 +14563,12 @@ TEST(SceneContentCacheTest, ASceneOpacityEditRefoldsThroughTheContentTransforms)
     EXPECT_NEAR((*second)[0].opacity, 0.125F, 1e-5F) << "scene opacity x root opacity must both be folded";
     const vn::math::Point3d placed((*second)[0].model_matrix * vn::math::Point3d(0.0, 0.0, 0.0));
     EXPECT_NEAR(placed.z, -3.0, 1e-9) << "and the child's transform still places it where the tree says";
+    const auto second_snapshot = vn::graphics::detail::SceneRows::snapshot(scene);
+    ASSERT_NE(second_snapshot, nullptr);
+    EXPECT_EQ(second_snapshot->version.table, first_snapshot->version.table)
+        << "scene opacity is a fold input, not a table rebuild";
+    EXPECT_NE(second_snapshot->version.selection, first_snapshot->version.selection);
+    EXPECT_EQ(second_snapshot->version.content, first_snapshot->version.content);
 }
 
 // ============ Content layers (which layers a pass draws) ============

@@ -172,7 +172,8 @@ void Scene::setOpacity(float opacity)
         return; // no content change: keep the frame's memo usable
     }
     opacity_ = opacity;
-    invalidateContent();
+    // The scene multiplier is the root fold's parent-opacity input (see ScenePublisher::ensureRows), so the next
+    // publication re-folds in place; no node cache or announcement is involved.
 }
 
 sptr<Node> Scene::root() const

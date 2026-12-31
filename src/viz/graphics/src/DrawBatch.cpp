@@ -156,7 +156,7 @@ std::shared_ptr<const DrawBatchList> DrawBatchBake::bindPayload(const std::share
         return nullptr;
     }
     auto storage = std::make_shared<DrawBatchList::Storage>();
-    storage->content = std::make_shared<SceneContent>(snapshot.content);
+    storage->content = snapshot.content != nullptr ? snapshot.content : std::make_shared<const SceneContent>();
     storage->payload = payload;
     storage->content_revision = snapshot.content_revision;
     return std::shared_ptr<const DrawBatchList>(new DrawBatchList(std::move(storage)));

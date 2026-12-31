@@ -30,8 +30,19 @@ class NodeChangeObserver
   public:
     virtual ~NodeChangeObserver() = default;
 
-    /** @brief Records that @p node changed (called after its mutation, on the content thread). */
-    virtual void nodeChanged(vn::graphics::NodeId node) noexcept = 0;
+    /**
+     * @brief Records that @p node changed (called after its mutation, on the content thread).
+     *
+     * @param node           The changed node's id.
+     * @param visible_subtree Whether @p node was on a visible chain for the mutation: true when a published row can
+     *                        name it or a descendant, false when the edit stayed inside a hidden subtree (a block
+     *                        with no published rows). A visibility change that can make rows appear or disappear
+     *                        reports true.
+     */
+    virtual void nodeChanged(vn::graphics::NodeId node, bool visible_subtree) noexcept = 0;
+
+    /** @brief Records that an unspecified set of nodes below the root was invalidated as a whole. */
+    virtual void subtreeInvalidated() noexcept = 0;
 };
 
 /**
