@@ -159,3 +159,7 @@
 #      `Node::layerUnionRecomputeCount()`. Node is read through the backend contract closure, so a 44u module compiled
 #      against the removed type/method must be rebuilt.
 45 c5a4608bb463df9b8dcd2c8636945ee65e66c7ffb15488642a3cb311249d474a
+# 46 - `Node`'s subtree layer-union cache and the layer epoch are deleted (`Scene::boundingBox` now reads live rows);
+#      `Geometry`'s private keys embed the shared stream identity values. Layout/declarations in the backend closure
+#      moved, so a 45u module must be rebuilt.
+46 7eb2d857dca99eb73655238f294d7fc56aa85c178869d0f73156b0fb6b70e772

@@ -2,8 +2,6 @@
 
 #include <algorithm>
 
-#include "LayerEpoch.hpp"
-
 VN_GRAPHICS_NS_BEGIN
 
 VN_OBJECT_META_IMPL(Group, Node);
@@ -12,15 +10,10 @@ Group::Group() = default;
 
 Group::~Group()
 {
-    bool detached_child = false;
     for (const sptr<Node>& child : children_) {
         if (child != nullptr && child->parent_ == this) {
             child->parent_ = nullptr;
-            detached_child = true;
         }
-    }
-    if (detached_child) {
-        detail::announceLayerChange();
     }
 }
 
@@ -49,9 +42,8 @@ void Group::addChild(sptr<Node> child)
     }
     child->parent_ = this;
     children_.emplace_back(std::move(child));
-    // The structure changed: the union this node answers with is stale, and so is every ancestor's
-    // (see Node::announceContentChange).
-    detail::announceLayerChange();
+    // The structure changed: the derived rows re-read this subtree and every ancestor's (see
+    // Node::announceContentChange).
     announceContentChange();
 }
 
@@ -64,8 +56,8 @@ void Group::removeChild(rptr<Node> child)
     if (it != children_.end()) {
         child->parent_ = nullptr;
         children_.erase(it);
-        // The structure changed: the union this node answers with is stale (see Node::announceContentChange).
-        detail::announceLayerChange();
+        // The structure changed: the derived rows re-read this subtree and its ancestors (see
+        // Node::announceContentChange).
         announceContentChange();
     }
 }

@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 45u; appfw plugin ABI is 51u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 46u; appfw plugin ABI is 51u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -188,7 +188,7 @@
 - Identity: `vn::graphics::Handle` (gen24/domain8/index32) + `ContentRef{id, revision}`, public header `sdk/vine/graphics/ContentId.hpp`. `Node::id()` / `MaterialBase::id()` are allocated at construction and released at destruction; `Row::identity`, `RenderWorld::RowId`, delta, `RenderCommand::node`, `CompiledCommand::geometry`, `GeometryFacts::geometry` and the material table all key on it. **A table builds rows by `(id, revision)`**, and a row of an old revision keeps answering inside the parking window. An address is no longer an identity (`ADR-2026-11-11-content-identity-is-a-handle`); `Buffer`/stream upload still is an address + `ADR-2026-11-09`'s “holding is identity” (content objects, plans and compiled halves have all moved to `ContentRef`).
 - Picking tree: `Geometry::prepareBvh(draw, builder)` defaults to `pickTreeBuilder()` (`kPickTreeLeafSize = 64`), and the built tree is **sealed** (`Bvh::seal()`) — a 14M-triangle tree with a self-chosen leaf capacity of 4 went from 1.36 GB down to 88 MB. A sealed tree's query callback gets the leaf box as its second argument, which picking never uses anyway.
 - Collection: `Scene::collectRenderCommands` emits one command per primitive, snapshotting world / state / material / program / instance; sorted by `drawOrder`, opaque front-to-back and transparent back-to-front.
-- Bounding boxes: the `Geometry::localBounds` cache key = positions buffer + its revision + segment + stride (exact stream identity, no geometry revision); `Node::subtreeBounds()` computes the current union on demand (no node container-box cache); the scene's baked rows own subtree boxes and refresh them from announcements and watched position/instance buffer revisions; scene picks and region picks read those live rows. `Scene::boundingBox` counts only content that is visible and matches the layer mask.
+- Bounding boxes: the `Geometry::localBounds` cache key = positions buffer + its revision + segment + stride (exact stream identity, no geometry revision); `Node::subtreeBounds()` computes the current union on demand (no node container-box cache or layer-union cache); the scene's baked rows own subtree boxes and layer folds and refresh them from announcements and watched position/instance buffer revisions; scene picks, region picks and `Scene::boundingBox` read those live rows. `Geometry`'s per-object keys and `DerivedStreamCache` use the same `detail::ChannelStreamIdentity` / `detail::DrawStreamIdentity` values. `Scene::boundingBox` counts only content that is visible and matches the layer mask.
 - Box/line/plane types live in `vn::geometry`: `Aabb<T>` (`Aabbf/Aabbd/Aabbi`), `Obb<T>`, `Line<T>`, `Plane<T>`; `math` has numbers and transforms only — no `Rect3`, no `math::Aabb*`. See `.ai/design/geometry-primitives.md`.
 - OBB fitting: `Obb::computePca` / `computeFixedOrientation`; the eigendecomposition is `math::symmetricEigen` (ascending spectrum, upper triangle only), and matrix → quaternion is `math::toQuaternion`. The minimum-volume OBB and `merge` are not done.
 
@@ -208,7 +208,7 @@
   `DrawKind`, ...) and no Vulkan SEMANTICS at all; `check_vk_exposure.py` V2 says so. The B8 sentence above is the
   state before this move, kept as history; `keyAuditTable()` has six rows (the variant key cannot enter `PipelineKey`
   because it is no longer an SDK type). Review: `.ai/research/graphics-2026-11-23-review-8.md` 4.7/4.8.
-- Layers: `Node::setLayers` + `PassDesc::layer_mask`; the nearest declaration wins; `Node::subtreeLayerUnion` is a lazy cache driven by the layer epoch, and the three walks test `(union & mask) == 0` right after visibility.
+- Layers: `Node::setLayers` + `PassDesc::layer_mask`; the nearest declaration wins; the baked rows carry `resolved.layers` and `layers_union`, and collection / picking / scene box prune a subtree when `(layers_union & mask) == 0`. There is no per-node layer cache or layer epoch.
 - Colour: `Colorf` is linear light, `Color` is sRGB-encoded bytes; `toLinear()` / `toColor()` are the pair of conversions; clear colour and pass colour use linear values.
 - Image sources: `ImageInput` / `ImageSource`; produced (`ImageRef`: target + attachment) and imported (`Texture`) lifetimes are not merged. `MaterialImages` uploads by key `(Texture*, revision)`, and samplers are cached by value.
 
@@ -6966,3 +6966,25 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `ADR-2026-12-31-value-equality-and-host-boundary-validation.md`, amendments on the two prior 2026-12-31 ADRs,
   `graphics-geometry.md`, `graphics-scene.md`, `graphics-rendering.md`, `geometry-parametric.md`,
   `meshstudio-editing.md`, `brep-operations.md`, `docs/guides/graphics.md`; backlog T122 removed.
+
+## 2026-12-31 — Scene box reads rows, one stream identity, node layer cache deleted
+
+- **Scene box on live rows**: `Scene::boundingBox()` now reads `SceneRows::liveRows()` and unions the selected leaves'
+  row boxes (`layers_union` prunes subtrees; view-dependent placements contribute their conservative `world_box`; an
+  exact `Geometry` leaf uses the shared-cache row box, other leaves their own `boundingBox()`). `visibleWorldBox()`'s
+  node recursion is deleted. `Node::subtreeLayerUnion()`, `Node::layerUnionRecomputeCount()`, the per-node layer
+  cache fields, `LayerEpoch.hpp` and every `announceLayerChange()` call are deleted: layer/structure edits already
+  call `announceContentChange()`, and the rows are the one layer fold. Witnesses:
+  `SceneTest.TheSceneBoxFollowsTheLayerMask`,
+  `SceneTest.TheSceneBoxFollowsLayerDeclarationAndStructureChanges`,
+  `SceneTest.TheSceneBoxIsUnaffectedByNonLayerEditsButTracksVisibility`,
+  `PrimitiveInstancingTest.ABufferEditReachesSceneBoundsAndPickingWithoutAnEditCall`.
+- **One stream identity**: `detail::ChannelStreamIdentity` / `detail::IndexStreamIdentity` /
+  `detail::DrawStreamIdentity` (plus `positionStreamIdentity()` / `indexStreamIdentity()` / `drawStreamIdentity()`)
+  live in `Geometry.hpp` and key both `Geometry`'s per-object bounds/tree caches and `DerivedStreamCache`; the old
+  nested `LocalBoundsCache` field list, `TriangleIndexKey`, `DerivedStreamCache`'s `LocalBoundsKey` / `StreamTreeKey`
+  and `make*Key` builders are gone. Only the scene cache's hash functors stay local.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` is 46u (`BackendAbi.hpp`), baseline `46 7eb2d857...`.
+- **Docs/ADR**: `ADR-2026-12-31-scene-box-reads-live-rows.md`,
+  `ADR-2026-12-31-stream-identity-is-one-value.md`, amendments on the 45u ADR and the live-rows ADR,
+  `graphics-scene.md`, `graphics-geometry.md`, `graphics-rendering.md`; `.ai/backlog/graphics.md` unchanged.

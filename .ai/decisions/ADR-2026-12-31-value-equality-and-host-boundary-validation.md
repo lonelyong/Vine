@@ -70,3 +70,9 @@ Chose **C**.
 - `SceneTest.TheLayerUnionCounterReadingItDisturbsNothing`,
   `SceneTest.TheSubtreeLayerCacheInvalidatesOnDeclarationsAndStructure`.
 - `scripts/check_backend_abi.py` at 45u; `test_graphics`, `test_geom_spatial`, `test_vk`.
+
+## Amendment 2026-12-31: the layer witness is deleted with its cache
+
+`Node::subtreeLayerUnion()` and `Node::layerUnionRecomputeCount()` were removed when `Scene::boundingBox()` moved to
+live rows and the node layer cache had no remaining consumer; see
+`ADR-2026-12-31-scene-box-reads-live-rows.md`. `NodeCacheStats` / `cacheStats()` remain removed.

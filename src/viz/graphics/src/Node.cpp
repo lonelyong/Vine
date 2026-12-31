@@ -8,7 +8,6 @@
 #include <vine/graphics/Group.hpp>
 
 #include "ContentChange.hpp"
-#include "LayerEpoch.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -177,33 +176,6 @@ std::optional<Aabbd> Node::subtreeBounds() const
     return std::nullopt;
 }
 
-std::uint32_t Node::subtreeLayerUnion(std::uint32_t inherited_layers) const
-{
-    const std::uint64_t epoch = detail::layerEpoch();
-    if (cached_layer_known_ && cached_layer_epoch_ == epoch && cached_inherited_layers_ == inherited_layers) {
-        return cached_subtree_layers_;
-    }
-
-    ++layer_union_recomputes_;
-    const std::uint32_t layers       = layers_.value_or(inherited_layers);
-    std::uint32_t       union_layers = layers;
-    if (const auto* group = obj_cast<Group>(this)) {
-        for (const auto& child : group->children()) {
-            union_layers |= child->subtreeLayerUnion(layers);
-        }
-    }
-    cached_subtree_layers_   = union_layers;
-    cached_inherited_layers_ = inherited_layers;
-    cached_layer_epoch_      = epoch;
-    cached_layer_known_      = true;
-    return union_layers;
-}
-
-std::uint32_t Node::layerUnionRecomputeCount() const noexcept
-{
-    return layer_union_recomputes_;
-}
-
 Node::Node()
   : id_(ContentRegistry::instance().allocate<NodeTag>())
 {}
@@ -270,7 +242,6 @@ void Node::setLayers(std::uint32_t layers)
         return; // same declaration: resolved layers below are unchanged
     }
     layers_ = layers;
-    detail::announceLayerChange();
     announceContentChange();
 }
 
@@ -280,7 +251,6 @@ void Node::clearLayers()
         return; // already inheriting: nothing to withdraw
     }
     layers_.reset();
-    detail::announceLayerChange();
     announceContentChange();
 }
 

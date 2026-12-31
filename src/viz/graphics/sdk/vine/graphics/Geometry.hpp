@@ -343,6 +343,114 @@ struct VN_GRAPHICS_API GeometryChannel {
     bool operator==(const GeometryChannel& other) const noexcept = default;
 };
 
+namespace detail
+{
+
+/**
+ * @brief Exact identity of one attribute-channel stream: the buffer, its revision, the raw slice and the stride.
+ *
+ * @details
+ * - This is the shared key of the per-object local-bounds cache and the scene-owned `DerivedStreamCache`: both must
+ *   miss on exactly the same change (a different buffer, an announced byte edit, a different slice or stride) and
+ *   hit on the same immutable stream across placements. It carries no ownership: a cache that must prove liveness
+ *   holds its own weak lease beside the key.
+ */
+struct VN_GRAPHICS_API ChannelStreamIdentity {
+    /// Source buffer address, or null when there is no stream.
+    const void* buffer{ nullptr };
+    /// The buffer revision the bytes were read at.
+    std::uint64_t revision{ 0 };
+    /// First scalar of the channel's segment.
+    std::size_t offset{ 0 };
+    /// Scalars the channel states (0 = the rest of the buffer from @ref offset).
+    std::size_t scalar_count{ 0 };
+    /// Scalars per vertex (the stride; 1..4).
+    std::uint32_t components{ 0 };
+
+    constexpr bool operator==(const ChannelStreamIdentity&) const noexcept = default;
+};
+
+/**
+ * @brief Exact identity of one index stream: the buffer, its revision and the raw slice.
+ *
+ * @details
+ * - Null `buffer` is the canonical non-indexed stream (the other fields are zero).
+ */
+struct VN_GRAPHICS_API IndexStreamIdentity {
+    /// Index buffer address, or null for a non-indexed draw.
+    const void* buffer{ nullptr };
+    /// The buffer revision the indices were read at.
+    std::uint64_t revision{ 0 };
+    /// First index of the draw's segment.
+    std::size_t first{ 0 };
+    /// Indices the draw states (0 = the rest of the buffer from @ref first).
+    std::size_t count{ 0 };
+
+    constexpr bool operator==(const IndexStreamIdentity&) const noexcept = default;
+};
+
+/**
+ * @brief Exact identity of one draw's triangle/segment stream: positions + indices + topology.
+ */
+struct VN_GRAPHICS_API DrawStreamIdentity {
+    /// Vertex-position channel identity.
+    ChannelStreamIdentity positions{};
+    /// Index stream identity (null buffer when non-indexed).
+    IndexStreamIdentity indices{};
+    /// How the corners assemble.
+    Topology topology{ Topology::Triangles };
+
+    constexpr bool operator==(const DrawStreamIdentity&) const noexcept = default;
+};
+
+/**
+ * @brief Reads the exact identity of a position channel, or nullopt when it cannot carry a usable draw stream.
+ *
+ * @details
+ * - Usable means: the channel exists, holds a buffer, has at least three components (xyz) and covers at least one
+ *   scalar. Both the per-object and scene caches use this one rule so they cannot disagree about what a stream is.
+ *
+ * @param positions Position channel to read, or null.
+ * @return The identity, or nullopt for an absent/empty/unusable positions channel.
+ */
+[[nodiscard]] inline std::optional<ChannelStreamIdentity> positionStreamIdentity(const AttributeChannel* positions) noexcept
+{
+    if (positions == nullptr || positions->values == nullptr || positions->components < 3u || positions->empty()) {
+        return std::nullopt;
+    }
+    return ChannelStreamIdentity{ positions->values.get(), positions->values->revision(), positions->offset, positions->scalarCount,
+                                  positions->components };
+}
+
+/**
+ * @brief Reads the exact identity of @p primitive's index stream (absent indices yield a default null identity).
+ *
+ * @param primitive Draw whose index span is read.
+ * @return The index stream identity.
+ */
+[[nodiscard]] inline IndexStreamIdentity indexStreamIdentity(const Primitive& primitive) noexcept
+{
+    if (primitive.indices.values == nullptr) {
+        return {};
+    }
+    return IndexStreamIdentity{ primitive.indices.values.get(), primitive.indices.values->revision(), primitive.indices.first,
+                                primitive.indices.count };
+}
+
+/**
+ * @brief Composes a draw's exact stream identity from its position identity and @p primitive.
+ *
+ * @param positions Position channel identity (see positionStreamIdentity()).
+ * @param primitive Draw whose index span and topology complete the stream.
+ * @return The draw's exact stream identity.
+ */
+[[nodiscard]] inline DrawStreamIdentity drawStreamIdentity(const ChannelStreamIdentity& positions, const Primitive& primitive) noexcept
+{
+    return DrawStreamIdentity{ positions, indexStreamIdentity(primitive), primitive.topology };
+}
+
+} // namespace detail
+
 /**
  * @brief ONE geometry's shape as an immutable VALUE: the channels it feeds, the draws it makes, and the revision.
  *
@@ -1141,49 +1249,27 @@ class VN_GRAPHICS_API Geometry : public Node {
     /**
      * @brief What the local data box was computed from, and the box itself.
      *
-     * Keyed by the STREAM (buffer, its revision, the segment): a buffer edit announces on the buffer's revision,
-     * so a box computed from old bytes is never served for new ones. The geometry's own shape revision is NOT part
-     * of the key: changing a primitive or an unrelated channel does not change the positions stream.
+     * Keyed by the exact positions stream (`detail::ChannelStreamIdentity`): a buffer edit announces on the buffer's
+     * revision, so a box computed from old bytes is never served for new ones. The geometry's own shape revision is
+     * NOT part of the key: changing a primitive or an unrelated channel does not change the positions stream.
      */
     struct LocalBoundsCache {
-        const void*   buffer    = nullptr; // Positions buffer the box was computed from.
-        std::uint64_t revision  = 0;       // That buffer's revision at the time.
-        std::size_t   offset    = 0;       // First scalar of the positions segment.
-        std::size_t   scalars   = 0;       // Scalars the positions segment covered (0 = to the end).
-        std::uint32_t components = 0;      // Components per vertex (the stride the box scan reads).
-        Aabbd         box;                 // The box those keys describe.
-        bool          valid = false;       // False until something was computed.
+        detail::ChannelStreamIdentity identity{}; // Positions stream the box was computed from.
+        Aabbd                          box{};      // The box that stream describes.
+        bool                           valid{ false }; // False until something was computed.
     };
 
     /**
-     * @brief What one draw's cached triangle tree was built from: the exact stream and topology.
+     * @brief One draw's tree cache slot: the tree and the exact stream identity it was proved to describe.
      *
      * @details
-     * - The key is the triangle stream identity: the position buffer and revision + segment, the index buffer and
-     *   revision + slice, and the topology. The geometry's own shape revision is NOT part of it: editing an unrelated
-     *   channel or a primitive's material does not change the triangles this tree describes.
-     * - A key that does not match means "no tree", never "an old tree": rebuilding costs one build, answering from a
-     *   tree over other bytes would report hits on triangles that are not drawn.
-     */
-    struct TriangleIndexKey {
-        const void*   positions          = nullptr; // Position buffer the stream reads.
-        std::uint64_t positions_revision = 0;       // That buffer's announced revision at the time.
-        std::size_t   first_vertex       = 0;       // First vertex of the geometry's position segment.
-        std::size_t   vertex_count       = 0;       // Vertices that segment covered (resolved, not "the rest").
-        const void*   indices            = nullptr; // Index buffer, or null for a non-indexed draw.
-        std::uint64_t indices_revision   = 0;       // That buffer's announced revision at the time.
-        std::size_t   first_index        = 0;       // First index the draw reads.
-        std::size_t   index_count        = 0;       // Indices the draw read (resolved).
-        Topology      topology           = Topology::Triangles; // How those corners make triangles.
-
-        constexpr bool operator==(const TriangleIndexKey&) const noexcept = default;
-    };
-
-    /**
-     * @brief One draw's tree cache slot: the tree and the key it was proved to describe. A null tree is an empty slot.
+     * - The key is `detail::DrawStreamIdentity` (the same value the scene-owned `DerivedStreamCache` keys by): the
+     *   position stream, the index stream and the topology. The geometry's own shape revision is NOT part of it:
+     *   editing an unrelated channel or a primitive's material does not change the triangles this tree describes.
+     * - A key that does not match means "no tree", never "an old tree": a null tree is an empty slot.
      */
     struct TriangleTreeSlot {
-        TriangleIndexKey          key{};
+        detail::DrawStreamIdentity  key{};
         std::shared_ptr<const Bvh> tree{};
     };
 
@@ -1211,12 +1297,12 @@ class VN_GRAPHICS_API Geometry : public Node {
     }
 
     /**
-     * @brief Reads the key of draw @p draw's triangle stream.
+     * @brief Reads the identity of draw @p draw's triangle stream.
      *
      * @param draw Primitive index.
-     * @return The key, or `std::nullopt` when the draw is not a triangle draw with usable positions.
+     * @return The identity, or `std::nullopt` when the draw is not a triangle draw with usable positions.
      */
-    std::optional<TriangleIndexKey> triangleIndexKey(std::size_t draw) const;
+    std::optional<detail::DrawStreamIdentity> triangleIndexKey(std::size_t draw) const;
 
     /// The picker's write half of triangleTestCount() (defined by RayIntersection.cpp): the counter moves only from the
     /// code that runs the tests, so the public surface is a read-only witness.

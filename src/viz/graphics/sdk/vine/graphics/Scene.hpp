@@ -303,15 +303,17 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Computes the bounding box of the visible scene, as the picture with @p layer_mask sees it.
      *
      * @details
-     * - THREAD [CONTENT THREAD]: walks the live tree on the content thread and answers the current content, including inside an edit batch.
-     * - Hidden content contributes nothing at any depth: an invisible node prunes its whole subtree from the
-     *   union, the same rule the collection and ray walks apply. Empty when the scene itself is hidden, has
-     *   no root, the root is hidden, or the root is no longer a root (see setRoot).
+     * - THREAD [CONTENT THREAD]: reads the scene's live baked rows on the content thread and answers the current
+     *   content, including inside an edit batch.
+     * - Hidden content contributes nothing at any depth: an invisible node has no row, the same rule the collection
+     *   and ray walks apply. Empty when the scene itself is hidden, has no root, the root is hidden, or the root is
+     *   no longer a root (see setRoot).
      * - @p layer_mask selects like the collection does (see collectDrawItems): a drawn node whose
      *   resolved layers do not intersect the mask contributes nothing; a node that re-declares its layers
      *   counts under its own declaration (containers are structure); kAllLayers (the default) measures
-     *   everything visible. The per-node query (Node::boundingBox) stays purely geometric - this is the
-     *   scene's own fold, answering for what it would draw.
+     *   everything visible. A view-dependent placement contributes its conservative row `world_box`. The per-node
+     *   query (Node::boundingBox) stays purely geometric - this is the scene's own fold, answering for what it
+     *   would draw.
      *
      * @param layer_mask Layers this query measures (see Node::setLayers).
      * @return World-space AABB of the selected visible content (empty when there is none).

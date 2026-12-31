@@ -64,9 +64,9 @@ inline constexpr std::uint32_t kDefaultLayer = 1u << 0;
  *   cached, keyed by the exact position stream (buffer + revision + slice + stride). Every built-in mutation
  *   calls `announceContentChange()` so the scene's derived rows re-read the changed facts; a node whose placement
  *   or extent is computed outside those paths calls it too.
- * - THREAD [CONTENT THREAD] (default): node edits, the derived bounds/layer caches and every query belong to the
- *   content thread that owns the scene; a live node is not safe to read from another thread either, and a
- *   published `SceneSnapshotRef` is what a frame on another thread reads instead.
+ * - THREAD [CONTENT THREAD] (default): node edits and every query belong to the content thread that owns the scene;
+ *   a live node is not safe to read from another thread either, and a published `SceneSnapshotRef` is what a frame
+ *   on another thread reads instead.
  */
 class VN_GRAPHICS_API Node : public Object {
     VN_OBJECT_META_DECL;
@@ -327,40 +327,6 @@ class VN_GRAPHICS_API Node : public Object {
      */
     virtual std::optional<Aabbd> subtreeBounds() const;
 
-    /** @brief Gets the OR of every resolved layer in this subtree, served from the per-node cache.
-     *
-     * @details
-     * - The value is an OVER-APPROXIMATION of what the subtree draws: it includes every node's resolved layer
-     *   (the nearest declaration wins, `inherited_layers` when this node declares none), so a layer no drawable
-     *   actually uses can be in the union. That can only miss a prune, never make one wrong.
-     * - It is a CACHE, not a second layer field: it is derived, private and read-only. A walk may use it to skip
-     *   a whole subtree only when `(union & mask) == 0`; a positive answer is not a decision to draw anything.
-     * - The cache is valid at the layer epoch it was built at. A stale entry is recomputed here before it is
-     *   returned, so an old union is never used to prune.
-     * - Layers inherit by nearest declaration, so a declaration change can alter descendants as well as
-     *   ancestors; the epoch covers both directions without the caller having to invalidate a path.
-     *
-     * @param inherited_layers Layers this node inherits from its ancestors (kDefaultLayer at the top).
-     * @return OR of the resolved layers of this node and every node below it.
-     */
-    std::uint32_t subtreeLayerUnion(std::uint32_t inherited_layers) const;
-
-    /** @brief Gets how many times this node's subtree layer union has been rebuilt since construction.
-     *
-     * @details
-     * - OBSERVABILITY, NOT STATE: nothing in the engine reads this number and no decision depends on it - the same
-     *   witness role Geometry::localBoundsComputationCount() holds for the geometry's data box. A steady scene
-     *   recomputes nothing after the first collect; a count that keeps rising while nothing announced a change
-     *   means the layer epoch is too eager.
-     * - `subtreeLayerUnion` is keyed by the process-wide layer epoch, so the count moves only when the union is
-     *   rebuilt. Reading it does not disturb the cache.
-     * - 32 bits is deliberate: a counter that wraps after four billion rebuilds has already answered the question,
-     *   and keeping it small keeps it out of the node's layout argument.
-     *
-     * @return Number of rebuilds since construction.
-     */
-    std::uint32_t layerUnionRecomputeCount() const noexcept;
-
   private:
     NodeId id_;
     String name_;
@@ -376,16 +342,6 @@ class VN_GRAPHICS_API Node : public Object {
     // node and every ancestor up to the root, so a Scene reads its root's value to learn that its content changed.
     // NOT atomic: graph edits and collection are single-threaded by contract, exactly like the bounds cache.
     std::uint64_t content_epoch_{ 0 };
-
-    // The subtree layer union cache (see subtreeLayerUnion). It is a pure function of the layer declarations
-    // and the tree shape, so it is keyed by the process-wide layer epoch.
-    mutable std::uint32_t cached_subtree_layers_{ 0 };   // OR of resolved layers in this subtree.
-    mutable std::uint32_t cached_inherited_layers_{ 0 }; // Inherited value the union was computed with.
-    mutable std::uint64_t cached_layer_epoch_{ 0 };     // layerEpoch() when the union was computed.
-    mutable bool          cached_layer_known_{ false }; // False until the first recompute.
-
-    // The layer cache's recompute counter (see layerUnionRecomputeCount): observability only, never read by a walk.
-    mutable std::uint32_t layer_union_recomputes_{ 0 };
 
     // The root-scoped change observers: lazily allocated on a node that is observed as a tree root. The list holds
     // borrowed observer pointers; the observer's owner detaches it in its destructor (see ContentChange.hpp). The

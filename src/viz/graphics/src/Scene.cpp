@@ -1,6 +1,5 @@
 #include <vine/graphics/Scene.hpp>
 
-#include "LayerEpoch.hpp"
 #include "ScenePublisher.hpp"
 
 #include <algorithm>
@@ -10,14 +9,13 @@
 
 #include <typeinfo>
 
-#include <vine/graphics/AutoTransform.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/LightRig.hpp>
 #include <vine/graphics/DrawItem.hpp>
 
-#include "DerivedStreamCache.hpp"
+#include "SceneRows.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -56,61 +54,58 @@ sptr<Node> findNodeRecursive(const sptr<Node>& node, const String& name)
 }
 
 /**
- * @brief Unions the world-space boxes of a subtree's VISIBLE content the @p layer_mask selects.
+ * @brief Unions the live rows' world boxes that the @p layer_mask selects.
  *
- * The scene's box answers for what it would DRAW (see Scene::boundingBox), so an invisible node prunes
- * its whole subtree - the same rule the draw list's build (bakeSubtree in DrawListBake) and the ray walks
- * (RayIntersection) apply. The layers fold down (nearest declaration wins) and the mask is tested where
- * a box is contributed (the drawn node), like the collection: a container stands for structure and is
- * never pruned by the mask. Every other node answers through its own boundingBox(), which stays the
- * purely GEOMETRIC query (see Node::boundingBox) - the selection is this query's own fold, not a change
- * to what a node says about itself. A billboard (AutoTransform) is answered by its own conservative box
- * before the Group recursion: its orientation depends on the drawing camera, so a per-view box here
- * would make the scene bound depend on which pass looked last.
+ * The scene's box answers for what it would DRAW (see Scene::boundingBox), so it reads the same baked rows as the
+ * collection and geometric queries: invisible subtrees have no rows, a row's `layers_union` prunes an entire
+ * subtree that cannot match the mask, and a drawn leaf is selected by its resolved `layers`. A view-dependent row
+ * is measured by its conservative `world_box` and its subtree is not descended into: the placement is per view, so
+ * its static world is not a bound for what a frame draws.
  *
- * @param node             Subtree root to measure.
- * @param inherited_layers Layers @p node inherits from its ancestors (kDefaultLayer at the top).
- * @param layer_mask       Layers this query measures (see Node::setLayers).
+ * @param bake       Live rows of the scene.
+ * @param layer_mask Layers this query measures (see Node::setLayers).
  * @return World-space union of the selected visible content, empty when nothing in it is selected.
  */
-Aabbd visibleWorldBox(const Node& node, std::uint32_t inherited_layers, std::uint32_t layer_mask,
-                      detail::DerivedStreamCache* cache)
+Aabbd visibleWorldBox(const SceneBake& bake, std::uint32_t layer_mask)
 {
-    if (!node.isVisible()) {
-        return Aabbd::empty();
-    }
-    if ((node.subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
-        return Aabbd::empty();
-    }
-    const std::uint32_t layers = node.layers().value_or(inherited_layers);
-    if (const auto* billboard = obj_cast<AutoTransform>(&node)) {
-        // A billboard's world box depends on the camera that draws it. Its own answer is the conservative
-        // sphere-box, which is a superset of every orientation (and of every layer selection) - a scene
-        // bound may be too large, never too small.
-        return billboard->boundingBox();
-    }
-    if (const auto* group = obj_cast<Group>(&node)) {
-        Aabbd box = Aabbd::empty();
-        for (const auto& child : group->children()) {
-            const Aabbd child_box = visibleWorldBox(*child, layers, layer_mask, cache);
-            if (child_box.isValid()) {
-                box.expandBy(child_box);
+    Aabbd box = Aabbd::empty();
+    for (std::size_t index = 0u; index < bake.rows.size();) {
+        const Row& row = bake.rows[index];
+        if ((row.resolved.layers_union & layer_mask) == 0u) {
+            index = row.links.end; // the whole subtree has no layer the mask selects
+            continue;
+        }
+        if (row.own.fold.placement != nullptr) {
+            // A per-view placement covers every orientation in its conservative world box; its children's static
+            // world boxes do not include the view placement, so the subtree is measured here and not descended into.
+            if (row.resolved.world_box.isValid()) {
+                box.expandBy(row.resolved.world_box);
+            }
+            index = row.links.end;
+            continue;
+        }
+        if (row.links.child_count != 0u) {
+            ++index; // a container contributes through its children; invisible children have no rows
+            continue;
+        }
+        if ((row.resolved.layers & layer_mask) != 0u) {
+            const Node* const node = index < bake.nodes.size() ? bake.nodes[index].get() : nullptr;
+            if (node != nullptr && typeid(*node) == typeid(Geometry)) {
+                if (row.resolved.world_box.isValid()) {
+                    box.expandBy(row.resolved.world_box);
+                }
+            }
+            else if (node != nullptr) {
+                const Aabbd world = node->boundingBox();
+                if (world.isValid()) {
+                    box.expandBy(world);
+                }
             }
         }
-        return box;
+        index = row.links.end;
     }
-    // The content selection, taken where the box is contributed (the drawn node): a container stands
-    // for structure, so the mask never prunes it (see Scene::collectDrawItems).
-    if ((layers & layer_mask) == 0) {
-        return Aabbd::empty();
-    }
-    if (cache != nullptr && typeid(node) == typeid(Geometry)) {
-        return detail::derivedGeometrySubtreeBounds(static_cast<const Geometry&>(node), *cache).transformed(node.worldMatrix());
-    }
-    return node.boundingBox();
+    return box;
 }
-
-
 
 } // namespace
 
@@ -196,7 +191,6 @@ void Scene::setRoot(sptr<Node> root)
         }
     }
     root_ = std::move(root);
-    detail::announceLayerChange();
     // NO CONTENT ANNOUNCEMENT: the derived table records WHICH root it describes (`ScenePublisher::baked_root_`), so
     // the swap is caught by identity on the next collect - and announcing on the new tree would invalidate every box
     // of a tree that is only now being adopted.
@@ -223,7 +217,6 @@ void Scene::clear()
     // The table follows the root by IDENTITY (see ScenePublisher::ensureRows): dropping the share here is all it takes
     // for the next collect to answer an empty picture, and the publication cache is reset then.
     root_.reset();
-    detail::announceLayerChange();
 }
 
 void Scene::invalidateLightSet() noexcept
@@ -318,9 +311,8 @@ Aabbd Scene::boundingBox(std::uint32_t layer_mask) const
     if (!visible_ || !hasRootedRoot()) {
         return Aabbd::empty();
     }
-    detail::DerivedStreamCache*          cache = publisher_ != nullptr ? &publisher_->derivedCache() : nullptr;
-    const detail::ScopedDerivedStreamCache context(cache);
-    return detail::visibleWorldBox(*root_, kDefaultLayer, layer_mask, cache);
+    const detail::SceneBake& bake = detail::SceneRows::liveRows(*this);
+    return detail::visibleWorldBox(bake, layer_mask);
 }
 
 std::shared_ptr<const std::vector<DrawItem>>

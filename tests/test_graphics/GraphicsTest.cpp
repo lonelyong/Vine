@@ -474,108 +474,52 @@ TEST(SceneTest, TheSceneBoxFollowsTheLayerMask)
     EXPECT_TRUE(scene.boundingBox(0u).isEmpty());
 }
 
-TEST(SceneTest, TheSubtreeLayerUnionPrunesAWholeExcludedSubtree)
-{
-    // The union is what lets a walk skip a container whose entire subtree is outside the mask. A cached
-    // union must be used (not recomputed) for the excluded group: that is the whole point of the cache.
-    Scene scene;
-    auto  root      = setIdentityRoot(scene);
-    auto  near_node = makeTriangleNode(Vec3d(0.0, 0.0, 0.0), nullptr, u8"near");
-
-    auto far_group = vn::make_shared<Group>();
-    far_group->setLayers(1u << 2);
-    auto far_node = makeTriangleNode(Vec3d(30.0, 0.0, 0.0), nullptr, u8"far");
-    far_group->addChild(far_node);
-
-    root->addChild(near_node);
-    root->addChild(far_group);
-
-    ASSERT_TRUE(scene.boundingBox().isValid()) << "the warm-up walk builds the cache";
-    const std::uint32_t group_recomputes = far_group->layerUnionRecomputeCount();
-    ASSERT_GT(group_recomputes, 0U) << "the far group took part in the warm-up walk";
-
-    const Aabbd ordinary = scene.boundingBox(kDefaultLayer);
-    ASSERT_TRUE(ordinary.isValid());
-    EXPECT_NEAR(ordinary.max().x, 1.0, 1e-9) << "only the near triangle is measured";
-    EXPECT_EQ(far_group->layerUnionRecomputeCount(), group_recomputes)
-        << "the cached union proved the whole far subtree is out, before visiting its children";
-}
-
-TEST(SceneTest, TheSubtreeLayerCacheInvalidatesOnDeclarationsAndStructure)
+TEST(SceneTest, TheSceneBoxFollowsLayerDeclarationAndStructureChanges)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
     auto  group = vn::make_shared<Group>();
-    group->addChild(geometryOf(*makeUnitTriangle()));
+    auto     near = geometryOf(*makeUnitTriangle()); // 0..1 at the origin, default layer
+    group->addChild(near);
     root->addChild(group);
 
     ASSERT_TRUE(scene.boundingBox().isValid());
-    const std::uint32_t warm      = group->layerUnionRecomputeCount();
-    const std::uint32_t root_warm = root->layerUnionRecomputeCount();
-    ASSERT_GT(warm, 0U);
+    EXPECT_NEAR(scene.boundingBox().max().x, 1.0, 1e-9);
 
-    // A declaration changes not only this node's resolved layer: the child below inherits the new one.
+    // A declaration moves the subtree to layer 3: the default mask no longer measures it, that layer does.
     group->setLayers(1u << 3);
-    ASSERT_TRUE(scene.boundingBox(1u << 3).isValid());
-    EXPECT_GT(group->layerUnionRecomputeCount(), warm) << "the cached union was rebuilt for the declaration and its inherited descendants";
-    EXPECT_GT(root->layerUnionRecomputeCount(), root_warm) << "the ancestor's union also has to see the descendant's new resolved layer";
-    const std::uint32_t rebuilt = group->layerUnionRecomputeCount();
+    EXPECT_FALSE(scene.boundingBox(kDefaultLayer).isValid());
+    EXPECT_NEAR(scene.boundingBox(1u << 3).max().x, 1.0, 1e-9);
 
-    (void)scene.boundingBox(1u << 3);
-    EXPECT_EQ(group->layerUnionRecomputeCount(), rebuilt) << "the next walk reuses the rebuilt cache";
-
-    // Clearing the declaration changes the inherited base again.
+    // Clearing the declaration makes the subtree inherit the default layer again.
     group->clearLayers();
-    EXPECT_TRUE(scene.boundingBox(kDefaultLayer).isValid());
-    EXPECT_GT(group->layerUnionRecomputeCount(), rebuilt) << "clearLayers went back to the inherited layer, so the union is stale";
+    EXPECT_NEAR(scene.boundingBox(kDefaultLayer).max().x, 1.0, 1e-9);
 
-    // A structure change is also a layer change: the new child's inherited layer joins the union.
-    const std::uint32_t cleared = group->layerUnionRecomputeCount();
-    group->addChild(geometryOf(*makeUnitTriangle()));
-    (void)scene.boundingBox(kDefaultLayer);
-    EXPECT_GT(group->layerUnionRecomputeCount(), cleared) << "a child added below the declaration can change the union";
+    // A child added below a declaring container inherits the declaration and joins its mask.
+    group->setLayers(1u << 2);
+    auto far = vn::make_shared<MatrixTransform>();
+    far->setMatrix(vn::math::translate(Vec3d(10.0, 0.0, 0.0)));
+    far->addChild(geometryOf(*makeUnitTriangle())); // 10..11
+    group->addChild(far);
+    ASSERT_TRUE(scene.boundingBox(1u << 2).isValid());
+    EXPECT_NEAR(scene.boundingBox(1u << 2).max().x, 11.0, 1e-9);
+    EXPECT_FALSE(scene.boundingBox(kDefaultLayer).isValid());
 }
 
-TEST(SceneTest, TheSubtreeLayerCacheIgnoresNonLayerMutations)
+TEST(SceneTest, TheSceneBoxIsUnaffectedByNonLayerEditsButTracksVisibility)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
     auto  group = vn::make_shared<Group>();
-    group->addChild(geometryOf(*makeUnitTriangle()));
+    auto  geom  = geometryOf(*makeUnitTriangle());
+    group->addChild(geom);
     root->addChild(group);
 
     ASSERT_TRUE(scene.boundingBox().isValid());
-    const std::uint32_t warm = group->layerUnionRecomputeCount();
-    ASSERT_GT(warm, 0U);
-
-    // Opacity and transforms change the picture, not the resolved layers: the union cache must survive.
     group->setOpacity(0.5F);
-    (void)scene.boundingBox();
-    EXPECT_EQ(group->layerUnionRecomputeCount(), warm) << "a non-layer edit must not throw the subtree union away";
-}
-
-/**
- * @brief Reading the layer-union witness is not a walk: only rebuilding the union moves the count.
- */
-TEST(SceneTest, TheLayerUnionCounterReadingItDisturbsNothing)
-{
-    Scene scene;
-    auto  root  = setIdentityRoot(scene);
-    auto  group = vn::make_shared<Group>();
-    group->addChild(geometryOf(*makeUnitTriangle()));
-    root->addChild(group);
-
-    ASSERT_TRUE(scene.boundingBox().isValid());
-    const std::uint32_t after_walk = group->layerUnionRecomputeCount();
-    ASSERT_GT(after_walk, 0u) << "the walk that measured the scene built the union";
-
-    // Asking for the witness is not an operation on the cache.
-    EXPECT_EQ(group->layerUnionRecomputeCount(), after_walk);
-
-    // A declaration change rebuilds the union, and the same witness sees it.
-    group->setLayers(1u << 5);
-    ASSERT_TRUE(scene.boundingBox(1u << 5).isValid());
-    EXPECT_GT(group->layerUnionRecomputeCount(), after_walk) << "the rebuilt union is visible through the witness";
+    EXPECT_NEAR(scene.boundingBox().max().x, 1.0, 1e-9);
+    group->setVisible(false);
+    EXPECT_TRUE(scene.boundingBox().isEmpty());
 }
 
 // ============ DrawItem collection / culling ============

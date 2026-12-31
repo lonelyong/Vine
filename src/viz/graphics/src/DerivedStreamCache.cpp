@@ -45,22 +45,14 @@ std::size_t hashPointer(const void* pointer) noexcept
     return std::hash<const void*>{}(pointer);
 }
 
-/// The exact source-stream identity of a local-bounds entry.
-struct LocalBoundsKey {
-    const void*   buffer{ nullptr };
-    std::uint64_t buffer_revision{ 0 };
-    std::size_t   offset{ 0 };
-    std::size_t   scalar_count{ 0 };
-    std::uint32_t components{ 0 };
+using ChannelStreamIdentity = vn::graphics::detail::ChannelStreamIdentity;
+using DrawStreamIdentity    = vn::graphics::detail::DrawStreamIdentity;
 
-    bool operator==(const LocalBoundsKey& other) const noexcept = default;
-};
-
-struct LocalBoundsKeyHash {
-    std::size_t operator()(const LocalBoundsKey& key) const noexcept
+struct ChannelStreamIdentityHash {
+    std::size_t operator()(const ChannelStreamIdentity& key) const noexcept
     {
         std::size_t seed = hashPointer(key.buffer);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.buffer_revision));
+        seed             = hashCombine(seed, static_cast<std::size_t>(key.revision));
         seed             = hashCombine(seed, key.offset);
         seed             = hashCombine(seed, key.scalar_count);
         seed             = hashCombine(seed, key.components);
@@ -68,55 +60,27 @@ struct LocalBoundsKeyHash {
     }
 };
 
-/// The exact source-stream identity of a triangle or segment tree entry.
-struct StreamTreeKey {
-    const void*   positions{ nullptr };
-    std::uint64_t positions_revision{ 0 };
-    std::size_t   positions_offset{ 0 };
-    std::size_t   positions_scalar_count{ 0 };
-    std::uint32_t positions_components{ 0 };
-    const void*   indices{ nullptr };
-    std::uint64_t indices_revision{ 0 };
-    std::size_t   indices_first_raw{ 0 };
-    std::size_t   indices_count_raw{ 0 };
-    Topology      topology{ Topology::Triangles };
-
-    bool operator==(const StreamTreeKey& other) const noexcept = default;
-};
-
-struct StreamTreeKeyHash {
-    std::size_t operator()(const StreamTreeKey& key) const noexcept
+struct DrawStreamIdentityHash {
+    std::size_t operator()(const DrawStreamIdentity& key) const noexcept
     {
-        std::size_t seed = hashPointer(key.positions);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.positions_revision));
-        seed             = hashCombine(seed, key.positions_offset);
-        seed             = hashCombine(seed, key.positions_scalar_count);
-        seed             = hashCombine(seed, key.positions_components);
-        seed             = hashCombine(seed, hashPointer(key.indices));
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.indices_revision));
-        seed             = hashCombine(seed, key.indices_first_raw);
-        seed             = hashCombine(seed, key.indices_count_raw);
-        seed             = hashCombine(seed, static_cast<std::size_t>(key.topology));
+        ChannelStreamIdentityHash position_hash;
+        std::size_t               seed = position_hash(key.positions);
+        seed = hashCombine(seed, hashPointer(key.indices.buffer));
+        seed = hashCombine(seed, static_cast<std::size_t>(key.indices.revision));
+        seed = hashCombine(seed, key.indices.first);
+        seed = hashCombine(seed, key.indices.count);
+        seed = hashCombine(seed, static_cast<std::size_t>(key.topology));
         return seed;
     }
 };
 
-std::optional<LocalBoundsKey> makeLocalBoundsKey(const Geometry& geometry, const AttributeChannel*& positions)
+std::optional<ChannelStreamIdentity> makeLocalBoundsKey(const Geometry& geometry, const AttributeChannel*& positions)
 {
     positions = geometry.buffer(attributeLocation(VertexAttribute::Position));
-    if (positions == nullptr || positions->values == nullptr || positions->components < 3u || positions->empty()) {
-        return std::nullopt;
-    }
-    LocalBoundsKey key;
-    key.buffer            = positions->values.get();
-    key.buffer_revision   = positions->values->revision();
-    key.offset            = positions->offset;
-    key.scalar_count      = positions->scalarCount;
-    key.components        = positions->components;
-    return key;
+    return vn::graphics::detail::positionStreamIdentity(positions);
 }
 
-std::optional<StreamTreeKey> makeStreamTreeKey(const Geometry& geometry, std::size_t draw, bool triangle)
+std::optional<DrawStreamIdentity> makeStreamTreeKey(const Geometry& geometry, std::size_t draw, bool triangle)
 {
     const Primitive* primitive = geometry.primitive(draw);
     if (primitive == nullptr) {
@@ -130,24 +94,12 @@ std::optional<StreamTreeKey> makeStreamTreeKey(const Geometry& geometry, std::si
     else if (primitive->topology != Topology::Lines && primitive->topology != Topology::LineStrip) {
         return std::nullopt;
     }
-    const AttributeChannel* positions = geometry.buffer(attributeLocation(VertexAttribute::Position));
-    if (positions == nullptr || positions->values == nullptr || positions->components < 3u || positions->empty()) {
+    const std::optional<ChannelStreamIdentity> positions =
+      vn::graphics::detail::positionStreamIdentity(geometry.buffer(attributeLocation(VertexAttribute::Position)));
+    if (!positions.has_value()) {
         return std::nullopt;
     }
-    StreamTreeKey key;
-    key.positions              = positions->values.get();
-    key.positions_revision     = positions->values->revision();
-    key.positions_offset       = positions->offset;
-    key.positions_scalar_count = positions->scalarCount;
-    key.positions_components   = positions->components;
-    if (primitive->indices.values != nullptr) {
-        key.indices           = primitive->indices.values.get();
-        key.indices_revision  = primitive->indices.values->revision();
-        key.indices_first_raw = primitive->indices.first;
-        key.indices_count_raw = primitive->indices.count;
-    }
-    key.topology          = primitive->topology;
-    return key;
+    return vn::graphics::detail::drawStreamIdentity(*positions, *primitive);
 }
 
 template <typename T>
@@ -239,9 +191,9 @@ std::uint32_t buildSegmentTree(std::vector<SegmentBuildItem>& items, std::vector
 } // namespace
 
 struct DerivedStreamCache::Impl {
-    FlatIndex<LocalBoundsKey, BoundsEntry, LocalBoundsKeyHash> bounds_entries{};
-    FlatIndex<StreamTreeKey, TreeEntry, StreamTreeKeyHash>     triangle_entries{};
-    FlatIndex<StreamTreeKey, SegmentEntry, StreamTreeKeyHash>  segment_entries{};
+    FlatIndex<ChannelStreamIdentity, BoundsEntry, ChannelStreamIdentityHash> bounds_entries{};
+    FlatIndex<DrawStreamIdentity, TreeEntry, DrawStreamIdentityHash>        triangle_entries{};
+    FlatIndex<DrawStreamIdentity, SegmentEntry, DrawStreamIdentityHash>     segment_entries{};
     DerivedStreamCache::Stats                                  stats{};
     std::uint64_t                                              bound_inserts{ 0 };
     std::uint64_t                                              triangle_inserts{ 0 };
@@ -281,13 +233,13 @@ DerivedStreamCache::~DerivedStreamCache() = default;
 Aabbd DerivedStreamCache::localBounds(const Geometry& geometry)
 {
     const AttributeChannel* positions = nullptr;
-    const std::optional<LocalBoundsKey> key = makeLocalBoundsKey(geometry, positions);
+    const std::optional<ChannelStreamIdentity> key = makeLocalBoundsKey(geometry, positions);
     if (!key.has_value()) {
         return Aabbd::empty();
     }
     auto& entries = impl_->bounds_entries;
     if (BoundsEntry* const found = entries.find(*key)) {
-        if (sourceLeaseMatches(found->positions, key->buffer, key->buffer_revision, true)) {
+        if (sourceLeaseMatches(found->positions, key->buffer, key->revision, true)) {
             ++impl_->stats.bounds_cache_hits;
             return found->box;
         }
@@ -301,8 +253,8 @@ Aabbd DerivedStreamCache::localBounds(const Geometry& geometry)
     }
     (void)entries.insertOrAssign(*key, BoundsEntry{ wptr<const vn::Buffer<float>>(positions->values), box });
     if (Impl::pruneDue(entries.size(), impl_->bound_inserts)) {
-        (void)entries.eraseIf([this](const LocalBoundsKey& entry_key, const BoundsEntry& entry) {
-            if (sourceLeaseMatches(entry.positions, entry_key.buffer, entry_key.buffer_revision, true)) {
+        (void)entries.eraseIf([this](const ChannelStreamIdentity& entry_key, const BoundsEntry& entry) {
+            if (sourceLeaseMatches(entry.positions, entry_key.buffer, entry_key.revision, true)) {
                 return false;
             }
             ++impl_->stats.stale_entries_dropped;
@@ -314,14 +266,14 @@ Aabbd DerivedStreamCache::localBounds(const Geometry& geometry)
 
 std::shared_ptr<const Bvh<double>> DerivedStreamCache::triangleTree(const Geometry& geometry, std::size_t draw)
 {
-    const std::optional<StreamTreeKey> key = makeStreamTreeKey(geometry, draw, true);
+    const std::optional<DrawStreamIdentity> key = makeStreamTreeKey(geometry, draw, true);
     if (!key.has_value()) {
         return {};
     }
     auto& entries = impl_->triangle_entries;
     if (TreeEntry* const found = entries.find(*key)) {
-        const bool positions_live = sourceLeaseMatches(found->positions, key->positions, key->positions_revision, true);
-        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices, key->indices_revision, key->indices != nullptr);
+        const bool positions_live = sourceLeaseMatches(found->positions, key->positions.buffer, key->positions.revision, true);
+        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices.buffer, key->indices.revision, key->indices.buffer != nullptr);
         if (positions_live && indices_live) {
             ++impl_->stats.triangle_tree_hits;
             return found->tree;
@@ -352,9 +304,10 @@ std::shared_ptr<const Bvh<double>> DerivedStreamCache::triangleTree(const Geomet
     (void)entries.insertOrAssign(*key, std::move(entry));
     ++impl_->stats.triangle_tree_builds;
     if (Impl::pruneDue(entries.size(), impl_->triangle_inserts)) {
-        (void)entries.eraseIf([this](const StreamTreeKey& entry_key, const TreeEntry& entry) {
-            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions, entry_key.positions_revision, true);
-            const bool indices_live   = sourceLeaseMatches(entry.indices, entry_key.indices, entry_key.indices_revision, entry_key.indices != nullptr);
+        (void)entries.eraseIf([this](const DrawStreamIdentity& entry_key, const TreeEntry& entry) {
+            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions.buffer, entry_key.positions.revision, true);
+            const bool indices_live =
+              sourceLeaseMatches(entry.indices, entry_key.indices.buffer, entry_key.indices.revision, entry_key.indices.buffer != nullptr);
             if (positions_live && indices_live) {
                 return false;
             }
@@ -367,7 +320,7 @@ std::shared_ptr<const Bvh<double>> DerivedStreamCache::triangleTree(const Geomet
 
 std::shared_ptr<const SegmentBvh> DerivedStreamCache::segmentTree(const Geometry& geometry, std::size_t draw)
 {
-    const std::optional<StreamTreeKey> key = makeStreamTreeKey(geometry, draw, false);
+    const std::optional<DrawStreamIdentity> key = makeStreamTreeKey(geometry, draw, false);
     if (!key.has_value()) {
         return {};
     }
@@ -378,8 +331,8 @@ std::shared_ptr<const SegmentBvh> DerivedStreamCache::segmentTree(const Geometry
     }
     auto& entries = impl_->segment_entries;
     if (SegmentEntry* const found = entries.find(*key)) {
-        const bool positions_live = sourceLeaseMatches(found->positions, key->positions, key->positions_revision, true);
-        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices, key->indices_revision, key->indices != nullptr);
+        const bool positions_live = sourceLeaseMatches(found->positions, key->positions.buffer, key->positions.revision, true);
+        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices.buffer, key->indices.revision, key->indices.buffer != nullptr);
         if (positions_live && indices_live) {
             ++impl_->stats.segment_tree_hits;
             return found->tree;
@@ -427,9 +380,10 @@ std::shared_ptr<const SegmentBvh> DerivedStreamCache::segmentTree(const Geometry
     (void)entries.insertOrAssign(*key, std::move(entry));
     ++impl_->stats.segment_tree_builds;
     if (Impl::pruneDue(entries.size(), impl_->segment_inserts)) {
-        (void)entries.eraseIf([this](const StreamTreeKey& entry_key, const SegmentEntry& entry) {
-            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions, entry_key.positions_revision, true);
-            const bool indices_live   = sourceLeaseMatches(entry.indices, entry_key.indices, entry_key.indices_revision, entry_key.indices != nullptr);
+        (void)entries.eraseIf([this](const DrawStreamIdentity& entry_key, const SegmentEntry& entry) {
+            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions.buffer, entry_key.positions.revision, true);
+            const bool indices_live =
+              sourceLeaseMatches(entry.indices, entry_key.indices.buffer, entry_key.indices.revision, entry_key.indices.buffer != nullptr);
             if (positions_live && indices_live) {
                 return false;
             }

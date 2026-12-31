@@ -113,3 +113,10 @@ producer-reported exception), and `Mesh::set*Buffer()` throws on a contract viol
 (`ADR-2026-12-31-models-shape-setters-announce-their-revision.md`). `NodeCacheStats` / `Node::cacheStats()` are
 replaced by `Node::layerUnionRecomputeCount()` (`ADR-2026-12-31-value-equality-and-host-boundary-validation.md`), moving
 `VN_RENDER_BACKEND_ABI_VERSION` to 45u because `Node` is in the backend contract closure.
+
+## Amendment 2026-12-31: the scene box joins the same rows
+
+`Scene::boundingBox()` now reads `SceneRows::liveRows()` too, and the node layer-union cache and process-wide layer
+epoch it used have been deleted (`ADR-2026-12-31-scene-box-reads-live-rows.md`). The per-object and scene stream caches
+also share one `detail::ChannelStreamIdentity` / `DrawStreamIdentity` definition
+(`ADR-2026-12-31-stream-identity-is-one-value.md`). Backend ABI moves to 46u.

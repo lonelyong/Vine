@@ -257,8 +257,13 @@
  *      is the scalar `layerUnionRecomputeCount()` (the bounds cache those stats were shaped for is already gone).
  *      `Node` is in the contract closure through `DrawItem`; a 44u module compiled against the removed type and
  *      method must be rebuilt.
+ * 46u - `Node`'s subtree layer-union cache, its witness and the process-wide layer epoch are removed: `Scene`'s box
+ *      and every pick read the baked rows' `layers_union`, so the node cache had no consumer. `Geometry`'s private
+ *      `LocalBoundsCache` / `TriangleIndexKey` now embed the shared `detail::ChannelStreamIdentity` /
+ *      `detail::DrawStreamIdentity` values (raw slice fields; `DrawStreamIdentity` is wider than the old key). Both
+ *      are in the contract closure through `DrawItem` / `Geometry`; a 45u module must be rebuilt.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 45u
+#define VN_RENDER_BACKEND_ABI_VERSION 46u
 
 VN_GRAPHICS_NS_BEGIN
 

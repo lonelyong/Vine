@@ -550,24 +550,14 @@ Aabbd Geometry::localBounds() const
     // culling, paid before any culling decision could save anything. The key is the exact positions stream
     // (buffer, revision, slice, stride), so a byte edit or a changed slice re-derives the box while a shape
     // edit that leaves the positions stream alone does not.
-    const AttributeChannel* positions         = buffer(attributeLocation(VertexAttribute::Position));
-    const void* const       buffer_ptr        = positions != nullptr ? positions->values.get() : nullptr;
-    const std::uint64_t     buffer_revision   = positions != nullptr && positions->values != nullptr ? positions->values->revision() : 0u;
-    const std::size_t       positions_offset  = positions != nullptr ? positions->offset : 0u;
-    const std::size_t       positions_scalars = positions != nullptr ? positions->scalarCount : 0u;
-    const std::uint32_t     positions_components = positions != nullptr ? positions->components : 0u;
-
-    const bool cached = local_bounds_.valid && local_bounds_.buffer == buffer_ptr && local_bounds_.revision == buffer_revision &&
-                        local_bounds_.offset == positions_offset && local_bounds_.scalars == positions_scalars &&
-                        local_bounds_.components == positions_components;
+    const AttributeChannel* positions = buffer(attributeLocation(VertexAttribute::Position));
+    const detail::ChannelStreamIdentity identity =
+      detail::positionStreamIdentity(positions).value_or(detail::ChannelStreamIdentity{});
+    const bool cached = local_bounds_.valid && local_bounds_.identity == identity;
     if (!cached) {
-        local_bounds_.buffer     = buffer_ptr;
-        local_bounds_.revision   = buffer_revision;
-        local_bounds_.offset     = positions_offset;
-        local_bounds_.scalars    = positions_scalars;
-        local_bounds_.components = positions_components;
-        local_bounds_.box        = scanLocalBounds(this);
-        local_bounds_.valid      = true;
+        local_bounds_.identity = identity;
+        local_bounds_.box      = scanLocalBounds(this);
+        local_bounds_.valid    = true;
         ++local_bounds_computations_;
     }
     return local_bounds_.box;
@@ -623,34 +613,23 @@ std::uint64_t Geometry::localBoundsComputationCount() const noexcept
     return local_bounds_computations_;
 }
 
-std::optional<Geometry::TriangleIndexKey> Geometry::triangleIndexKey(std::size_t draw) const
+std::optional<detail::DrawStreamIdentity> Geometry::triangleIndexKey(std::size_t draw) const
 {
     const Primitive* primitive = this->primitive(draw);
     if (primitive == nullptr || !isTriangleTopology(primitive->topology)) {
         return std::nullopt;
     }
-    const AttributeChannel* positions = buffer(attributeLocation(VertexAttribute::Position));
-    if (positions == nullptr || positions->values == nullptr || positions->components < 3u) {
+    const std::optional<detail::ChannelStreamIdentity> positions =
+      detail::positionStreamIdentity(buffer(attributeLocation(VertexAttribute::Position)));
+    if (!positions.has_value()) {
         return std::nullopt;
     }
-    TriangleIndexKey key;
-    key.positions          = positions->values.get();
-    key.positions_revision = positions->values->revision();
-    key.first_vertex       = positions->offset / positions->components;
-    key.vertex_count       = positions->vertexCount();
-    if (primitive->indices.values != nullptr) {
-        key.indices          = primitive->indices.values.get();
-        key.indices_revision = primitive->indices.values->revision();
-        key.first_index      = primitive->indices.begin();
-        key.index_count      = primitive->indices.size();
-    }
-    key.topology          = primitive->topology;
-    return key;
+    return detail::drawStreamIdentity(*positions, *primitive);
 }
 
 bool Geometry::prepareBvh(std::size_t draw, const vn::geom::spatial::BvhBuilder& builder)
 {
-    const std::optional<TriangleIndexKey> key = triangleIndexKey(draw);
+    const std::optional<detail::DrawStreamIdentity> key = triangleIndexKey(draw);
     if (draw >= triangle_trees_.size() || !key.has_value()) {
         // Not a stream a tree can index: keep the answer "no tree" and drop anything a previous stream left behind.
         if (draw < triangle_trees_.size()) {
@@ -705,7 +684,7 @@ const Geometry::Bvh* Geometry::bvh(std::size_t draw) const
     if (draw >= triangle_trees_.size() || triangle_trees_[draw].tree == nullptr) {
         return nullptr;
     }
-    const std::optional<TriangleIndexKey> key = triangleIndexKey(draw);
+    const std::optional<detail::DrawStreamIdentity> key = triangleIndexKey(draw);
     if (!key.has_value() || !(triangle_trees_[draw].key == *key)) {
         return nullptr; // the stream moved: the cached tree describes bytes that are no longer drawn (C4)
     }
@@ -722,7 +701,7 @@ bool Geometry::adoptBvh(std::size_t draw, std::shared_ptr<const Bvh> tree)
     if (tree == nullptr || !tree->isBuilt() || draw >= triangle_trees_.size()) {
         return false;
     }
-    const std::optional<TriangleIndexKey> key = triangleIndexKey(draw);
+    const std::optional<detail::DrawStreamIdentity> key = triangleIndexKey(draw);
     if (!key.has_value()) {
         return false;
     }
