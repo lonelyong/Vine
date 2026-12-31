@@ -290,6 +290,16 @@ TEST(MeshRegionSelectionTest, ZeroOpacityPlacementsLeaveTheBoxSelectablePopulati
                                                     MeshRegionRule::Enclosed),
               (std::vector<std::uint32_t>{ 1u }))
       << "the zero-opacity placement neither contributes nor blocks an enclosed node";
+    const auto faded_hit = singleHit(*faded, true, { triangleHit(0u, true) });
+    EXPECT_TRUE(regionselection::regionTriangleCandidates(*mixed_model, mixed_scene, visibility, faded_hit,
+                                                          MeshRegionRule::Crossing)
+                  .empty())
+      << "the triangle resolver uses the same faded-placement gate";
+
+    // Ancestor opacity folds into the same visibility gate, not only the leaf's own opacity.
+    opaque->scene_node->setOpacity(0.0F);
+    EXPECT_FALSE(mixed_scene.isPlacementVisible(*opaque, visibility));
+    EXPECT_FALSE(selectionpopulation::hasBoxSelectablePlacement(mixed_scene, visibility));
 
     const auto faded_only_model = makeFadedModel(false);
     MeshScene  faded_only_scene;
@@ -331,6 +341,19 @@ TEST(MeshRegionSelectionTest, PlacementMappingGateIsSharedWithAvailabilityAndRes
     const vn::graphics::Primitive duplicate_second = *second.geometry->primitive(0u);
     second.geometry->addPrimitive(duplicate_second);
     EXPECT_FALSE(selectionpopulation::hasBoxSelectablePlacement(scene, visibility));
+
+    // Strip/fan topology has its own ordinal and winding rule, so the single-triangle-list mapping gate rejects it.
+    const auto strip_model = makeSharedEntryModel();
+    MeshScene  strip_scene;
+    strip_scene.build(*strip_model);
+    ASSERT_EQ(strip_scene.placements().size(), 2u);
+    for (const MeshPlacement& placement : strip_scene.placements()) {
+        vn::graphics::Primitive strip_primitive = *placement.geometry->primitive(0u);
+        strip_primitive.topology                = vn::graphics::Topology::TriangleStrip;
+        placement.geometry->setPrimitive(0u, std::move(strip_primitive));
+        EXPECT_FALSE(strip_scene.placementMappingValid(placement));
+    }
+    EXPECT_FALSE(selectionpopulation::hasBoxSelectablePlacement(strip_scene, visibility));
 }
 
 TEST(MeshRegionSelectionTest, NodeCandidatesAggregateAnyOrAllVisibleTriangleBearingPlacements)

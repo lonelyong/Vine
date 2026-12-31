@@ -30,7 +30,7 @@ namespace regionselection
  * @details
  * - This is the shared gate of both typed resolvers: a hit geometry must resolve through @p scene to a placement of
  *   the box-selectable population (@ref selectionpopulation::placementIsBoxSelectable), so visibility, opacity,
- *   triangle presence and the single instance-free triangle placement contract have one definition shared with
+ *   triangle presence and the single instance-free triangle-list placement contract have one definition shared with
  *   availability.
  *
  * @param scene      Built scene tables; borrowed.
@@ -56,8 +56,8 @@ inline const MeshPlacement* placementForHit(const MeshScene& scene, const MeshVi
  *
  * @details
  * - Each hit geometry must belong to a box-selectable placement of @p scene (visible, non-zero opacity,
- *   triangle-bearing and satisfying the one-triangle placement contract) and name a valid triangle ordinal of its
- *   model entry. @p rule decides whether only contained hits count; shared entries collapse to one `(entry, triangle)`
+ *   triangle-bearing and satisfying the one-triangle-list placement contract) and name a valid triangle ordinal of
+ *   its model entry. @p rule decides whether only contained hits count; shared entries collapse to one `(entry, triangle)`
  *   address.
  *
  * @param model        Model the scene was built from; borrowed and not mutated.

@@ -26,6 +26,7 @@
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
 #include <vine/appfw/gui/RibbonTab.hpp>
+#include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
@@ -153,6 +154,36 @@ vn::sptr<vn::models::Model> makeSharedNodeModel()
     entry.mesh = makeTriangleMesh({ 0.0F, 0.0F, 0.0F }, { 0.4F, 0.0F, 0.0F }, { 0.0F, 0.4F, 0.0F });
     model->setNodes({ root, left, right, shared });
     model->setMeshes({ entry });
+    model->setRoot(0u);
+    return model;
+}
+
+vn::sptr<vn::models::Model> makeParentAndSharedChildModel()
+{
+    auto parent_mesh = makeTriangleMesh({ 0.0F, 0.0F, 0.0F }, { 0.4F, 0.0F, 0.0F }, { 0.0F, 0.4F, 0.0F });
+    parent_mesh->setName(u8"parent_mesh");
+    auto child_mesh = makeTriangleMesh({ 0.0F, 0.0F, 0.0F }, { 0.4F, 0.0F, 0.0F }, { 0.0F, 0.4F, 0.0F });
+    child_mesh->setName(u8"child_mesh");
+
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.children = { 1u, 2u };
+    vn::models::Model::Node left;
+    left.transform = translation(-1.5, 0.0, 0.0);
+    left.meshes    = { 0u };
+    left.children  = { 3u };
+    vn::models::Model::Node right;
+    right.transform = translation(1.2, 0.0, 0.0);
+    right.meshes    = { 0u };
+    right.children  = { 3u };
+    vn::models::Model::Node shared;
+    shared.meshes = { 1u };
+    vn::models::Model::Entry parent_entry;
+    parent_entry.mesh = parent_mesh;
+    vn::models::Model::Entry child_entry;
+    child_entry.mesh = child_mesh;
+    model->setNodes({ root, left, right, shared });
+    model->setMeshes({ parent_entry, child_entry });
     model->setRoot(0u);
     return model;
 }
@@ -789,6 +820,16 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     ASSERT_NE(pass, nullptr);
     EXPECT_EQ(pass->declaration().stage, vn::graphics::PassStage::Overlay);
     EXPECT_EQ(pass->declaration().order, meshstudio::kRegionOverlayOrder);
+    const char8_t* const built_in_roles[] = { vn::graphics::BuiltinPipeline::kGizmoRole,
+                                              vn::graphics::BuiltinPipeline::kViewCubeRole,
+                                              vn::graphics::BuiltinPipeline::kStatsRole };
+    for (const char8_t* built_in_role : built_in_roles) {
+        const auto built_in_pass = chain->passByRole(vn::String(built_in_role));
+        ASSERT_NE(built_in_pass, nullptr);
+        EXPECT_GT(pass->declaration().order, built_in_pass->declaration().order)
+          << "the gesture rectangle stacks above the built-in HUD rows";
+    }
+    EXPECT_LT(pass->declaration().order, vn::graphics::passStageOrder(vn::graphics::PassStage::Preview));
     EXPECT_TRUE(chain->isPassEnabled(vn::String(meshstudio::kRegionOverlayRole)));
     EXPECT_FALSE(overlay->hasPreview());
     EXPECT_FALSE(overlay->outline()->isVisible());
@@ -828,7 +869,16 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     // The overlay's scene is outside content picking: a query for the overlay geometry is not a content hit.
     EXPECT_EQ(scene_view->scene()->findNode(vn::String(u8"meshstudio_region_overlay")), nullptr);
 
-    // A degenerate point preview must not leave the previous outline visible.
+    // A degenerate point preview must clear an existing visible outline, not just an already-empty one.
+    meshstudio::MeshBoxPreview visible_preview;
+    visible_preview.rect = vn::math::Rect2d(100.0, 100.0, 200.0, 180.0);
+    visible_preview.rule = meshstudio::MeshRegionRule::Crossing;
+    visible_preview.mode = meshstudio::SelectionMode::Replace;
+    overlay->setPreview(visible_preview);
+    ASSERT_TRUE(overlay->hasPreview());
+    ASSERT_TRUE(overlay->outline()->isVisible());
+    ASSERT_GT(overlay->outline()->triangleCount(0u), 0u);
+
     meshstudio::MeshBoxPreview point;
     point.rect = vn::math::Rect2d(120.0, 130.0, 120.0, 130.0);
     point.rule = meshstudio::MeshRegionRule::Crossing;
@@ -837,6 +887,8 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     EXPECT_FALSE(overlay->hasPreview());
     EXPECT_FALSE(overlay->outline()->isVisible());
     EXPECT_EQ(overlay->outline()->triangleCount(0u), 0u);
+    EXPECT_FALSE(overlay->outline()->hasPositions());
+    EXPECT_FALSE(overlay->outline()->hasNormals());
     overlay->clearPreview();
     EXPECT_FALSE(overlay->hasPreview());
 }
@@ -906,6 +958,62 @@ TEST(MeshBoxSelectionTest, SharedNodeBoxSelectionHighlightsEveryOccurrence)
         const auto colour = geometry->material().resolved().base_color;
         EXPECT_GT(colour.r, colour.b + 0.2F) << "both occurrences of the selected shared node carry the highlight";
     }
+
+    // The view's own frameNode path frames the union of both occurrences, not only the first table entry.
+    ASSERT_TRUE(host.view->frameNode(3u));
+    const auto camera = host.view->renderControl()->view()->camera();
+    EXPECT_NEAR(camera->target().x, 0.05, 1.0e-6);
+    EXPECT_NEAR(camera->target().y, 0.2, 1.0e-6);
+}
+
+TEST(MeshBoxSelectionTest, ParentBoxSelectionDoesNotLeakSharedChildHighlights)
+{
+    BoxHost host;
+    ASSERT_TRUE(host.open(makeParentAndSharedChildModel()));
+    const auto context = ViewFactsContext(*host.view);
+
+    meshstudio::MeshRegionRequest request;
+    request.rect   = windowRect(1.1, -0.1, 1.7, 0.5);
+    request.rule   = meshstudio::MeshRegionRule::Enclosed;
+    request.domain = meshstudio::SelectionDomain::Node;
+    host.view->selectInRegion(context, request, meshstudio::SelectionMode::Replace);
+    ASSERT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 2u }));
+
+    const auto root = host.view->renderControl()->view()->scene()->root();
+    ASSERT_NE(root, nullptr);
+    int parent_geometries   = 0;
+    int parent_highlighted  = 0;
+    int child_geometries    = 0;
+    int child_highlighted   = 0;
+    const auto collect = [&](auto&& self, const vn::sptr<vn::graphics::Node>& node) -> void {
+        if (node == nullptr) {
+            return;
+        }
+        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
+            const bool warm = geometry->material().resolved().base_color.r >
+                              geometry->material().resolved().base_color.b + 0.2F;
+            if (geometry->name() == vn::String(u8"parent_mesh")) {
+                ++parent_geometries;
+                parent_highlighted += warm ? 1 : 0;
+            }
+            else if (geometry->name() == vn::String(u8"child_mesh")) {
+                ++child_geometries;
+                child_highlighted += warm ? 1 : 0;
+            }
+            return;
+        }
+        if (const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get()); group != nullptr) {
+            for (const auto& child : group->children()) {
+                self(self, child);
+            }
+        }
+    };
+    collect(collect, root);
+    ASSERT_EQ(parent_geometries, 2);
+    ASSERT_EQ(child_geometries, 2);
+    EXPECT_EQ(parent_highlighted, 1) << "only the selected right parent's own leaf is highlighted";
+    EXPECT_EQ(child_highlighted, 0)
+      << "the shared child's non-first occurrence must not leak into the selected parent's highlight";
 }
 
 TEST(MeshBoxSelectionTest, BoxSelectionUsesTriangulatedQuadOrdinalsAndEnclosesTheNode)

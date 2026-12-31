@@ -135,8 +135,8 @@ inline bool hasVisiblePopulation(const MeshSelection& selection, const vn::model
  *
  * @details
  * - This is the one definition of the box-selectable placement population: effective visibility (including a
- *   folded opacity of zero), at least one drawn triangle, and the single instance-free triangle primitive that lets a
- *   hit's triangle ordinal be read as the model mesh's ordinal. Availability and both typed resolvers ask this
+ *   folded opacity of zero), at least one drawn triangle, and the single instance-free triangle-list primitive that
+ *   lets a hit's triangle ordinal be read as the model mesh's ordinal. Availability and both typed resolvers ask this
  *   predicate, so a malformed placement cannot enable the action and then resolve to nothing.
  *
  * @param scene      Built scene tables; borrowed.
@@ -157,7 +157,7 @@ inline bool placementIsBoxSelectable(const MeshScene& scene, const MeshPlacement
  * @details
  * - The population is per placement: a shared model node has one placement per parent path, a hidden parent removes
  *   only the placements under that path, and a placement with no triangle primitive, zero folded opacity or a broken
- *   single-triangle address contract is outside the population.
+ *   single-triangle-list address contract is outside the population.
  * - Order is the built placement table's deterministic order; callers that address set members sort their result.
  *
  * @param scene      Built scene tables; borrowed.

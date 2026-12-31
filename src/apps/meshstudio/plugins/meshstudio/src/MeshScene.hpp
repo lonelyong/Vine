@@ -95,8 +95,8 @@ class MeshScene {
      *
      * @details
      * - This is the table `SceneBuild::nodes` records (one scene node per model node index); a shared model node
-     *   has further occurrences. Use @ref nodeOccurrences for every occurrence or @ref nodeOccurrenceBounds to frame
-     *   the whole node.
+     *   has further occurrences. Use @ref nodeOccurrences for its recorded occurrences or @ref nodeOccurrenceBounds
+     *   to frame the whole node.
      *
      * @param index Model node index.
      * @return Scene node, or an empty handle when the index is absent or skipped.
@@ -104,19 +104,19 @@ class MeshScene {
     const vn::sptr<vn::graphics::Node>& nodeAt(std::uint32_t index) const noexcept;
 
     /**
-     * @brief Returns every scene-node occurrence of one model node.
+     * @brief Returns the scene-node occurrences of one model node that own or enclose a placement.
      *
      * @details
-     * - A shared model node is built once per parent path; its occurrence list is ordered by the placement table
-     *   (the build order), unique by pointer, and borrowed from the scene. A model node with no placement below it has
-     *   no occurrence to address.
+     * - A shared model node is built once per parent path; occurrences on a placement path are recorded, ordered by
+     *   the placement table (build order), unique by pointer and borrowed from the scene. A structural model node
+     *   with no placement below it has no occurrence to address.
      *
      * @param index Model node index.
-     * @return Borrowed occurrence pointers, empty when the model node has no occurrence.
+     * @return Borrowed occurrence pointers, empty when the model node has no recorded occurrence.
      */
     std::span<const vn::rptr<vn::graphics::Node>> nodeOccurrences(std::uint32_t index) const noexcept;
 
-    /// @return True when @p node is any scene-node occurrence of this scene's model nodes.
+    /// @return True when @p node is a recorded model-node scene node (a first table entry or a placement-path occurrence).
     bool isModelNode(const vn::graphics::Node* node) const noexcept
     {
         return node != nullptr && model_nodes_.contains(node);
@@ -151,7 +151,7 @@ class MeshScene {
     bool hasNode(std::uint32_t index) const noexcept;
 
     /**
-     * @brief Applies one node's visibility to every scene-node occurrence of that model node.
+     * @brief Applies one node's visibility to every recorded scene-node occurrence of that model node.
      *
      * @param index   Model node index.
      * @param visible false hides the node's subtree.
@@ -191,16 +191,17 @@ class MeshScene {
     bool placementHasTriangles(const MeshPlacement& placement) const noexcept;
 
     /**
-     * @brief Reports whether @p placement has the single plain triangle primitive MeshStudio's triangle address
+     * @brief Reports whether @p placement has the single plain triangle-list primitive MeshStudio's triangle address
      *        assumes.
      *
      * @details
-     * - MeshStudio's `SceneBuild` gives every placement one instance-free triangle primitive, so a hit's
-     *   primitive-local triangle ordinal is the model mesh's triangle ordinal. A placement that violates that
-     *   contract is outside the box-selectable population rather than reinterpreted by the resolver.
+     * - MeshStudio's `SceneBuild` gives every placement one instance-free triangle-list primitive, so a hit's
+     *   primitive-local triangle ordinal is the model mesh's triangle ordinal. A strip/fan primitive has its own
+     *   ordinal and winding rule, and any extra primitive or instance stream breaks the single-address mapping, so a
+     *   placement that violates that contract is outside the box-selectable population rather than reinterpreted.
      *
      * @param placement Placement from this scene's placement table.
-     * @return true when the leaf has one triangle primitive without an instance stream.
+     * @return true when the leaf has one triangle-list primitive without an instance stream.
      */
     bool placementMappingValid(const MeshPlacement& placement) const noexcept;
 
@@ -374,8 +375,9 @@ inline void MeshScene::build(const vn::models::Model& model)
             occurrence = occurrence->parent();
         }
     }
-    // isModelNode() is the boundary walk's stop condition: every occurrence of every model node belongs to the set,
-    // not only the first table entry, or a shared child's leaves would leak into its parent's highlight.
+    // isModelNode() is the boundary walk's stop condition: every recorded occurrence on a placement path belongs to
+    // the set, not only the first table entry, or a shared child's non-first occurrence would leak into its parent's
+    // highlight.
     for (const auto& [node_index, occurrences] : node_occurrences_) {
         (void)node_index;
         for (const vn::rptr<vn::graphics::Node> occurrence : occurrences) {
@@ -492,7 +494,8 @@ inline bool MeshScene::placementMappingValid(const MeshPlacement& placement) con
         return false;
     }
     const vn::rptr<const vn::graphics::Primitive> primitive = placement.geometry->primitive(0u);
-    return primitive != nullptr && vn::graphics::isTriangleTopology(primitive->topology) && !primitive->hasInstances();
+    return primitive != nullptr && primitive->topology == vn::graphics::Topology::Triangles &&
+           !primitive->hasInstances();
 }
 
 inline vn::geom::spatial::Aabbd MeshScene::nodeOccurrenceBounds(const std::uint32_t index) const noexcept

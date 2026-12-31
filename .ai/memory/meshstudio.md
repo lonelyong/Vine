@@ -288,7 +288,7 @@
   (`regionselection::regionNodeCandidates`/`regionTriangleCandidates`) maps hits to sorted candidates over
   `MeshSelectionPopulation::placementIsBoxSelectable` - one population predicate combining effective visibility
   (scene/model visibility and non-zero folded opacity), triangle presence and `MeshScene::placementMappingValid`
-  (single instance-free triangle primitive); availability and both resolvers ask the same predicate. Node Crossing
+  (single instance-free triangle-list primitive); availability and both resolvers ask the same predicate. Node Crossing
   is any placement, Node Enclosed is every box-selectable placement `fullyContained`.
   `MeshRenderView::selectInRegion()` calls `context.picker().pickRegion` once with the highlight-excluded mask and
   applies through `MeshSelection`/`applySelectionChange()` with the existing `SelectionMode` (`selectionModeFor`:
@@ -301,11 +301,13 @@
   activation, scene rebuild), cleared before destruction; `box_select` command / Box Select button / `B` shortcut
   arm the view. Traps: shared model nodes need `MeshScene` placement occurrence paths (`isPlacementVisible` checks scene
   tree, `MeshVisibility` and folded opacity); box availability is not active-domain-specific; `MeshScene` must
-  record every model-node occurrence for `setNodeVisible` and `isModelNode`, and `nodeOccurrences()`/
-  `nodeOccurrenceBounds()` make shared-node highlight/framing cover every occurrence. Tests:
+  record every placement-path model-node occurrence for `setNodeVisible` and `isModelNode`, and
+  `nodeOccurrences()`/`nodeOccurrenceBounds()` make shared-node highlight/framing cover every recorded occurrence.
+  Tests:
   `RegionPickerTest.*`, `MeshRegionSelectionTest.*` (including zero-opacity and placement-mapping gates),
-  `MeshBoxSelectionTest.*` (including shared-node highlight, quad triangulation ordinals and overlay restoration
-  after viewer recipe rebuild), `MeshFramingTest.*`, `MeshSceneTest` shared-node visibility.
+  `MeshBoxSelectionTest.*` (including shared-node and shared-child highlight, quad triangulation ordinals, overlay
+  restoration after viewer recipe rebuild and stale-preview cleanup), `MeshFramingTest.*`, `MeshSceneTest`
+  shared-node visibility.
 - **Plugin layering (2026-12-27, extended 2026-12-31)**: `MeshSelection`, `MeshSelectionPopulation`, `MeshVisibility`,
   `MeshFraming` and `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility`
   no graphics); `MeshRegionTypes`/`MeshRegionSelection` own box-region values and resolver, `MeshRegionOverlay` owns

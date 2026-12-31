@@ -203,10 +203,10 @@ flowchart LR
   - **A placement is a drawn geometry leaf, not a model node.** A model node may have several placements (several
     entries, or several placements of a shared node under different parents). The built scene table must answer,
     per placement, whether the leaf and every enclosing scene node are visible and non-zero folded opacity, whether
-    its geometry carries triangles, and whether it holds the single instance-free triangle primitive the MeshStudio
-    triangle address assumes (`MeshScene::placementMappingValid`). Visibility is evaluated per placement; a shared
+    its geometry carries triangles, and whether it holds the single instance-free triangle-list primitive the
+    MeshStudio triangle address assumes (`MeshScene::placementMappingValid`). Visibility is evaluated per placement; a shared
     node with one visible and one hidden parent contributes only its visible placement. A zero-opacity, line-only or
-    face-less placement, or one whose geometry violates the single-triangle mapping contract, is outside the
+    face-less placement, or one whose geometry violates the single-triangle-list mapping contract, is outside the
     selectable population and never blocks `Node` membership. Availability and both resolvers ask the same predicate,
     so a malformed placement cannot enable the action and then resolve to nothing.
   - **Triangle domain**: map each `RegionGeometryResult` through `MeshScene::placementOf()` to its `(node, entry)`;
@@ -229,10 +229,11 @@ flowchart LR
     another outside is not enclosed. Node and Triangle results derive from the same triangle facts but address
     different subjects: a shared entry can be a Triangle candidate through one contained placement while its other
     placement's node fails `Enclosed`; the resolver does not claim identical sets for the two domains.
-  - **Shared node occurrences**: a selected node is one model index, but it can own several scene-node occurrences.
-    `MeshScene::nodeOccurrences()` exposes every occurrence, `nodeOccurrenceBounds()` unions their world boxes for
-    framing, and `isModelNode()` recognises every occurrence as a model-node boundary so `MeshHighlight` applies the
-    node highlight to every own leaf of every occurrence without leaking a shared child's leaves into its parent.
+  - **Shared node occurrences**: a selected node is one model index, but it can own several scene-node occurrences
+    (those that own or enclose a placement). `MeshScene::nodeOccurrences()` exposes them, `nodeOccurrenceBounds()`
+    unions their world boxes for framing, and `isModelNode()` recognises every recorded occurrence as a model-node
+    boundary so `MeshHighlight` applies the node highlight to every own leaf of every occurrence without leaking a
+    shared child's leaves into its parent.
 - **Why**: `G1`/`G13` - a node result is derived from the same drawn triangles as a triangle result, not from a
   second world-box projection that would disagree with the picture, while the domain address determines
   any-placement versus every-placement aggregation. `G5`/`G11` - this is the only place that knows
@@ -550,7 +551,7 @@ flowchart LR
   highlight; the region query returns geometry/triangle facts only.
 - `C3` Candidate resolution is restricted to the effectively visible, addressable triangle-bearing placement
   population owned by `MeshSelectionPopulation`/`MeshScene`: scene-node and model visibility plus non-zero folded
-  opacity, at least one drawn triangle, and the single instance-free triangle mapping contract. Hidden placements,
+  opacity, at least one drawn triangle, and the single instance-free triangle-list mapping contract. Hidden placements,
   hidden subtrees, zero-opacity placements, face-less or line-only entries and contract-violating placements cannot
   be selected and never block `Node` `Enclosed`.
 - `C4` `MeshSelection` is the only selection state owner; `MeshRenderView::applySelectionChange()` is the only
@@ -663,12 +664,13 @@ flowchart LR
   second occurrences and leaks a shared child's leaves into its parent's highlight.
 - **How to detect it**: box-select a shared entry drawn by two nodes and assert the triangle set has one
   `(entry, triangle)` row; hide one parent and assert the hidden placement contributes nothing and cannot be
-  confused with an outside-rectangle placement; select a shared model node and assert every occurrence's own leaves
-  are highlighted and all occurrence bounds are framed.
+  confused with an outside-rectangle placement; select a shared model node and assert every recorded occurrence's
+  own leaves are highlighted and all occurrence bounds are framed, and select a parent with a shared child and assert
+  the child's non-first occurrence stays unhighlighted.
 - **How to prevent it**: map geometry through `MeshScene::placementOf()`, use the placement-level visibility query
   shared with `MeshSelectionPopulation`, then sort and unique in the typed resolver; use
-  `MeshScene::nodeOccurrences()`/`nodeOccurrenceBounds()` and include every occurrence in `isModelNode()`; test both
-  in `T3`, `T4` and `T7`.
+  `MeshScene::nodeOccurrences()`/`nodeOccurrenceBounds()` and include every recorded occurrence in `isModelNode()`;
+  test both in `T3`, `T4` and `T7`.
 
 ### 6.5 P5 The gesture rectangle leaks into selection state or the overlay outlives cancels
 
@@ -778,7 +780,7 @@ All criteria are covered by the cases below.
 | T4 | Node candidates follow any/all box-selectable placements, hidden/visible shared-node placements, multi-entry nodes, parent/child independence, zero-opacity and empty/line-only nodes; all results sorted/unique. | `MeshRegionSelectionTest.NodeCandidatesAggregateAnyOrAllVisibleTriangleBearingPlacements`, `MeshRegionSelectionTest.ZeroOpacityPlacementsLeaveTheBoxSelectablePopulation` |
 | T5 | Resolver returns identical sets for reordered/duplicate scene traversal inputs and never mutates model, scene or visibility. | `MeshRegionSelectionTest.ResolutionIsDeterministicAndNeverMutatesItsInputs` |
 | T6 | Replace/Add/Toggle/Remove on Node and Triangle domains follow the shared semantics including exclusive-group clearing and Node-mode chord state; Remove keeps the domain, empty Replace leaves the target empty. | `MeshBoxSelectionTest.SelectInRegionAppliesAllModesAndTheSharedExclusiveDomainRules` |
-| T7 | `selectInRegion()` routes through one `context.picker()` query and `applySelectionChange()`: highlights, signals, summary, frame request, clean document and no undo entry; shared node selection highlights every occurrence and quad placements map their triangulated ordinals; framing covers every occurrence of a shared node. | `MeshBoxSelectionTest.SelectInRegionRefreshesHighlightsSignalsAndLeavesTheDocumentClean`, `MeshBoxSelectionTest.SharedNodeBoxSelectionHighlightsEveryOccurrence`, `MeshBoxSelectionTest.BoxSelectionUsesTriangulatedQuadOrdinalsAndEnclosesTheNode`, `MeshFramingTest.SharedNodeSelectionFramesEverySceneOccurrence` |
+| T7 | `selectInRegion()` routes through one `context.picker()` query and `applySelectionChange()`: highlights, signals, summary, frame request, clean document and no undo entry; shared node selection highlights every recorded occurrence without leaking a shared child into its parent, quad placements map their triangulated ordinals, and framing (including `frameNode()`) covers every occurrence of a shared node. | `MeshBoxSelectionTest.SelectInRegionRefreshesHighlightsSignalsAndLeavesTheDocumentClean`, `MeshBoxSelectionTest.SharedNodeBoxSelectionHighlightsEveryOccurrence`, `MeshBoxSelectionTest.ParentBoxSelectionDoesNotLeakSharedChildHighlights`, `MeshBoxSelectionTest.BoxSelectionUsesTriangulatedQuadOrdinalsAndEnclosesTheNode`, `MeshFramingTest.SharedNodeSelectionFramesEverySceneOccurrence` |
 | T8 | Armed click within slop behaves as click; drag beyond slop selects once; modifiers map to modes; Node mode Ctrl-drag selects nodes; digits do not switch the captured domain; preview value matches commit and `resolveBoxPreview()` is the shared pure predicate. | `MeshBoxSelectionTest.GestureClaimsReleaseSlopModifiersDomainAndPreviewAgree` |
 | T9 | Unarmed left-drag still orbits; armed box drag itself does not move the camera; a concurrent right/middle navigation drag follows router per-button rules and the release query uses the picture at release. | `MeshBoxSelectionTest.NavigationStaysTheDefaultAndACapturedBoxDragDoesNotMoveTheCamera`, `MeshBoxSelectionTest.ABoxGestureRunsBesideAnInFlightNavigationDrag` |
 | T10 | Escape, focus loss, content change, external selection/domain/visibility mutation, deactivation and tool replacement cancel without selection mutation, clear the overlay and disarm, including an idle armed state where the host calls cancel; second Escape clears selection as before. | `MeshBoxSelectionTest.EveryCancelPathClearsThePreviewDisarmsAndChangesNoSelection` |
@@ -822,8 +824,9 @@ navigation, selection commands, highlights and context menus keep their existing
   `MeshRegionTypes.hpp`, `MeshRegionSelection.hpp` and `MeshRegionOverlay.hpp` are new product-local headers;
   `MeshRenderView` gains new methods and one signal without changing existing selection methods or signals;
   `MeshScene`/`MeshSelectionPopulation` gain placement-level visibility, mapping and population queries plus
-  occurrence accessors for shared-node highlight/framing; the first-occurrence-only framing accessor is removed,
-  and `MeshRenderView::frameNode()` / `selectionFrameBox()` use `nodeOccurrenceBounds()`.
+  occurrence accessors for shared-node highlight/framing (occurrences that own or enclose a placement); the
+  first-occurrence-only framing accessor is removed, and `MeshRenderView::frameNode()` / `selectionFrameBox()` use
+  `nodeOccurrenceBounds()`.
 - `MeshPickTool` keeps its name and file; its original two-argument constructor remains, callbacks are additive, and
   it gains the one-shot box gesture and armed state without changing the tool protocol or becoming a selection owner.
   Existing click tests remain the compatibility net.
