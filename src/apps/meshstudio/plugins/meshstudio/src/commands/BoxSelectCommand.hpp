@@ -8,14 +8,16 @@ namespace meshstudio
 {
 
 /**
- * @brief Arms the active view's one-shot box-selection gesture (`box_select`).
+ * @brief Switches the active view to the box selection tool (`box_select`), or back to the click tool.
  *
  * @details
- * - A `mesh` document with a view whose scene has a visible triangle-bearing placement is required; the action is
- *   unavailable with no box-selectable placement and is gated by the product command policy like every other View
- *   tab command. Arming changes no selection, never dirties the document and never records history.
- * - The command only arms the view; the view's pick tool owns the gesture and applies the result through the
- *   standard selection path when the rectangle is released.
+ * - The command toggles the view's `SelectionTool`: executing it switches to `Box`; executing it while the Box tool
+ *   is already active returns the view to the default `Click` tool, so the ribbon's checkable button and the `B`
+ *   shortcut enter and leave the tool with one action. Switching the tool mutates no selection, never dirties the
+ *   document and never records history.
+ * - A `mesh` document with a view is required. The tool is view state, so its availability does not depend on what
+ *   the scene currently shows; the view's pick tool owns the gesture and applies the result through the standard
+ *   selection path when the rectangle is released.
  */
 class BoxSelectCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;

@@ -234,8 +234,9 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 - **What**: `installMeshStudioRibbon()` adds two product tabs after the shell's Render tab. **Edit** is grouped by task:
   `Document` (`undo_edit` / `redo_edit` / `reload_document`), `Modify` (`delete_triangles` / `merge`), `Refine`
   (`simplify` / `generate_normals`) and `Cleanup` (`weld_vertices` / `compact_vertices` / `flip_normals`). **View**
-  holds every view-only concern in workflow order: `Selection` (`select_all` / `box_select` / `invert_selection` /
-  `clear_selection`), `Visibility` (`hide_selected` / `hide_unselected` / `show_all`), `Navigate` (`frame_selection`)
+  holds every view-only concern in workflow order: `Select` (the checkable `click_select` / `box_select` selection
+  tools), `Selection` (`select_all` / `invert_selection` / `clear_selection`), `Visibility` (`hide_selected` /
+  `hide_unselected` / `show_all`), `Navigate` (`frame_selection`)
   and `Panels` (one
   `DockPanelToggles` toggle per docked product panel - Structure on the left, Information and Properties on the
   right). Selection is view state, never dirty and never in history, so it shares the View tab with visibility and
@@ -601,7 +602,8 @@ that model with a format chosen at export time, and the CLI's standalone file ac
     visibility traversal; `MeshFraming::selectionFrameBox()` computes the world box of the current selection;
     `MeshProperties` extracts the selection/node/entry snapshot from the model and the caller's selected spans (no view
     or Qt dependency). `MeshRegionTypes.hpp`/`MeshRegionSelection.hpp` own the box-region values and typed resolver,
-    `MeshRegionOverlay.hpp` owns the HUD content, and `MeshPickTool` owns click/key and one-shot box routing.
+    `MeshRegionOverlay.hpp` owns the HUD content, `MeshSelectionTool.hpp` owns the persistent tool value (`Click` /
+    `Box`), and `MeshPickTool` reads it on every left press for click/key and box routing.
     `MeshRenderView` only installs the tool, resolves a hit through the scene placement table, forwards selection
     operations, and turns `SelectionChange` into its public signals, highlight refresh and frame request.
   - **Rendering**: `MeshScene` builds the single generic scene root from `graphics::sceneFromModel()`, its model
@@ -665,7 +667,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | F23 | Selection commands | `select_all`, `invert_selection` and `clear_selection` act on the active domain's visible population; `Ctrl+A` selects all visible and `Ctrl+I` inverts it; view state only (`meshstudio-workbench.md` F12) | in place |
 | F24 | Live command availability | undo/redo/reload/selection/frame/hide/hide-unselected/show-all commands grey out with their refusal reason before the click; the same binding serves ribbon buttons and context-menu entries; face-scaling algorithms grey out on a model with no faces; hiding prunes hidden selection and mirrors the Structure checkboxes (`meshstudio-workbench.md` F13, F15) | in place |
 | F25 | Selection context menu | the viewport and Structure panel populate one shared generic menu with command-bound entries (Frame Selection, Hide Selected, Hide Unselected, Show All); the viewport appends `Fit to window` from the framework and both surfaces apply the product command policy before adding entries (`meshstudio-workbench.md` F16) | in place |
-| F26 | Box selection | one-shot `box_select` drag over `Picker::pickRegion()`, `MeshRegionSelection` candidates and the shared `SelectionMode` path in Node/Triangle domains; `B` shortcut, View tab button, HUD overlay (`meshstudio-box-selection.md` F1-F6) | in place |
+| F26 | Box selection | persistent `SelectionTool` (`Click`/`Box`): `box_select`/`click_select` commands, View tab `Select` buttons, status-bar `Selection tool` menu; Box drag over `Picker::pickRegion()`, `MeshRegionSelection` candidates and the shared `SelectionMode` path in Node/Triangle domains; `B` shortcut, HUD overlay (`meshstudio-box-selection.md` F1-F6) | in place |
 
 ### 3.2 F1 Console front end
 
@@ -766,7 +768,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 - **Behaviour**: `installMeshStudioRibbon()` adds the Edit and View tabs after the shell's Render tab: Edit carries
   `Document` (`Undo`, `Redo`, divider, `Reload`), `Modify` (`Delete Triangles`, `Merge Nodes`), `Refine`
   (`Simplify`, `Generate Normals`) and `Cleanup` (`Weld Vertices`, `Compact Vertices`, `Flip Normals`); View carries
-  `Selection` (`Select All`, `Box Select`, `Invert Selection`, `Clear Selection`), `Visibility` (`Hide Selected`,
+  `Select` (`Click`, `Box Select`), `Selection` (`Select All`, `Invert Selection`, `Clear Selection`), `Visibility` (`Hide Selected`,
   `Hide Unselected`, `Show All`), `Navigate` (`Frame Selection`) and `Panels` (dock-panel toggles) in that order. Every ribbon button
   carries an icon from `res/icons/` (`res.qrc`), and the
   Backstage entry reads `Export…`. The details are in `meshstudio-workbench.md` F5 / 2.5.
@@ -1004,8 +1006,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `MergeCommand` | `merge`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope`, `LongRunning \| Undoable` | `selection` needs a view and merges every selected node subtree; `model` flattens the root; worker progress and post-commit selection |
 | `HideSelectedCommand` / `HideUnselectedCommand` / `ShowAllCommand` | `hide_selected` / `hide_unselected` / `show_all`, group `View`, `needs_view = true` | view-only visibility actions; `hide_selected` hides every selected node, `hide_unselected` keeps selected subtrees and ancestor paths and hides every other branch, `show_all` refuses when nothing is hidden; availability reports all three before the click (`meshstudio-workbench.md` F4, F13) |
 | `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view = true` | view-only selection commands over the active domain's visible population; clear keeps the active domain; availability greys empty populations/selection before the click (`meshstudio-workbench.md` F12, F13) |
-| `BoxSelectCommand` | `box_select`, group `Selection`, `needs_view = true` | arms the view's one-shot box-selection gesture; availability greys it without a visible triangle-bearing placement (`meshstudio-box-selection.md` F6) |
-| `MeshAvailabilityRefresh` | refreshes bound command items on current-view selection/domain/visibility changes and `currentViewChanged` | owned by `MeshStudioPlugin`; calls `CommandManager::notifyAvailabilityChanged()` (`meshstudio-workbench.md` 2.8) |
+| `BoxSelectCommand` / `ClickSelectCommand` | `box_select` / `click_select`, group `Selection`, `needs_view = true` | `box_select` toggles the view's `Box` selection tool (returns to `Click` when already Box); `click_select` selects the default `Click` tool; both available with any mesh view (`meshstudio-box-selection.md` F6) |
+| `MeshAvailabilityRefresh` | refreshes bound command items on current-view selection/domain/selection-tool/visibility changes and `currentViewChanged` | owned by `MeshStudioPlugin`; calls `CommandManager::notifyAvailabilityChanged()` (`meshstudio-workbench.md` 2.8) |
 | `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `LongRunning \| Undoable` | `weld_vertices` takes `--tolerance`, `--uv_seams preserve\|merge`, `--colour_seams preserve\|merge`; working-copy cleanup edits on a worker with progress/cancellation (`meshstudio-workbench.md` F6-F8) |
 
 ### 4.3 Document and view
@@ -1017,7 +1019,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `readMeshFormatPayload` | `(source, progress)` -> `MeshDocumentPayload` | the single format-`read` implementation for meshio; `MeshRead.hpp` |
 | `MeshSelection` / `SelectionChange` | headless selection state: active `SelectionDomain` (`Node`/`Triangle`), ordered `SelectionSet<std::uint32_t>` node set, ordered `SelectionSet<TriangleRef>`; batch `selectNodes()` / `selectTriangles()` with the shared modes; composes `appfw::SelectionDomainState`/`SelectionChange` (`appfw-selection.md`) | every mutator returns domain-exact changed facts; `MeshSelection.hpp`; no Qt or graphics dependency |
 | `MeshVisibility` | headless hidden-node set, effective visibility walk (`visibleNodes(Model)`, hidden subtree excluded) and isolation plan (`unselectedNodesToHide()` - selected subtrees plus ancestor paths kept, every other branch hidden at its topmost unselected node) | view state only; `MeshVisibility.hpp`; no Qt/scene dependency |
-| `selectionpopulation` | visible node/entry/triangle populations from model, scene and visibility; `hasVisiblePopulation()`, `boxSelectablePlacements()`/`hasBoxSelectablePlacement()` (one visible, addressable triangle-bearing placement predicate including folded opacity and placement mapping) and `pruneHiddenSelection()` keep the active domain | `MeshSelectionPopulation.hpp`; scene-aware headless view-state rule used by selection commands, box selection, availability and hiding |
+| `selectionpopulation` | visible node/entry/triangle populations from model, scene and visibility; `hasVisiblePopulation()`, `boxSelectablePlacements()`/`hasBoxSelectablePlacement()` (one visible, addressable triangle-bearing placement predicate including folded opacity and placement mapping) and `pruneHiddenSelection()` keep the active domain | `MeshSelectionPopulation.hpp`; scene-aware headless view-state rule used by selection commands, box selection and hiding |
 | `MeshRegionTypes` / `MeshRegionSelection` / `MeshRegionOverlay` | box-region value vocabulary (`MeshRegionRule`/`MeshRegionRequest`/`MeshBoxPreview`), typed headless `regionNodeCandidates()`/`regionTriangleCandidates()` resolver over visible triangle-bearing placements, and display-only HUD content | product-local headers; `MeshRenderView` owns the overlay row on the live chain; contracts in `meshstudio-box-selection.md` §2.3-§2.7 |
 | `selectionFrameBox` | `(model, scene, selection)` -> world box of the selected node set union or selected triangles, or none | `MeshFraming.hpp`; no camera/render control |
 | `MeshProperties` / `describeSelection` | headless `MeshPropertiesView` snapshot (kind None/Nodes/Triangles, node list with index/name/transform/entries, triangle count) from `(document, selectedNodes, selectedTriangles)` | `MeshProperties.hpp`; no view or Qt dependency; feeds the Properties panel |
@@ -1031,7 +1033,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `MeshRenderView::activeDomain` / `setActiveDomain` | one typed active `SelectionDomain` (`Node`/`Triangle`); the `SelectionDomains` ability exposes the ordered `node`/`triangle` options, `activeSelectionDomain()`/`setActiveSelectionDomain(const String&)`, and `activeSelectionDomainChanged`; `SelectionSummary` exposes the translated current selection summary and its event | keys `1`-`2` and the shared status mode button/menu switch domains, `Ctrl+A` selects all visible, `Ctrl+I` inverts; exclusive groups (`appfw-selection.md`); the older product signal and panel combo/readouts are retired |
 | `MeshRenderView::setNodeVisible` / `isNodeVisible` / `hasHiddenNodes` / `showAll` | hide or show a node's subtree (pruning hidden selection with `SelectionMode::Remove`), report own visibility or hidden state, show every hidden node (delegates to `MeshVisibility`) | view state; never dirties the document; `visibilityChanged` fires after state/pruning is final; the `H`/`Shift+H`/`Alt+H` window shortcuts dispatch `hide_selected`/`hide_unselected`/`show_all` |
 | `MeshRenderView::frameNode` / `frameSelection` | frame one node's world box across every scene-node occurrence; frame the selected node set's union or the selected triangles' world box | `frame_selection` and the `F` chord call `frameSelection()`; a Structure double-click calls `frameNode()`; `Escape` clears a non-empty selection |
-| `MeshRenderView::selectInRegion` / `armRegionSelection` / `cancelRegionSelection` / `hasBoxSelectablePlacement` / `regionSelectionArmedChanged` | one region request through the context's `picker()` and the typed resolver into `MeshSelection`/`applySelectionChange()`; one-shot arm/cancel facade over `MeshPickTool`; live box availability and armed-state signal | view state only; `meshstudio-box-selection.md` §4.2, F3/F4/F6 |
+| `MeshRenderView::selectInRegion` / `selectionTool` / `setSelectionTool` / `hasBoxSelectablePlacement` / `cancelRegionGesture` | one region request through the context's `picker()` and the typed resolver into `MeshSelection`/`applySelectionChange()`; persistent per-view `SelectionTool` (`Click`/`Box`, `selectionToolChanged`) read by `MeshPickTool` on every left press; `cancelRegionGesture()` ends a running box gesture; live box-selectable placement query | view state only; `MeshSelectionTool.hpp`, `meshstudio-box-selection.md` §4.2, F3/F4/F6 |
 | `MeshRenderView::selectionChanged` | `Signal<MeshRenderView&>` | the panel follows the selection through it |
 | `MeshRenderView` | rebuilds its scene on `changed`; wires `MeshPickTool`, `MeshScene`, `MeshSelection`, `MeshVisibility`, `MeshFraming` and `MeshHighlight` to render control and public signals; populates its render control context menu through `populateMeshSelectionMenu()` | one view per document; thin presentation adapter for the product modules (`2.22`) |
 | `hasMeshSelectionMenuCommands(policy)` / `populateMeshSelectionMenu(menu, policy)` | shared selection context menu builder: Frame Selection, divider, Hide Selected, Hide Unselected, Show All as command-bound `RibbonAction`s in a generic `Menu` | `MeshSelectionMenu.hpp`; used by the viewport provider and the Structure panel; product policy is checked before creating an action |
@@ -1050,7 +1052,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `installMeshStudioRibbon` | adds the Edit (Document/Modify/Refine/Cleanup) and View (Selection/Visibility/Navigate/Panels) tabs after `vine.tab.render`; returns the View tab's `DockPanelToggles` owner | called from the plugin's `load()`; panel pictures in `MeshPanelIcons.hpp`, button icons in `res/icons/`; the camera preference is the shell's |
+| `installMeshStudioRibbon` | adds the Edit (Document/Modify/Refine/Cleanup) and View (Select/Selection/Visibility/Navigate/Panels) tabs after `vine.tab.render`; returns the View tab's `DockPanelToggles` owner | called from the plugin's `load()`; panel pictures in `MeshPanelIcons.hpp`, button icons in `res/icons/`; the camera preference is the shell's |
+| `MeshSelectionToolStatusPresenter` | product-owned status-bar item `meshstudio.statusbar.selection_tool` (right side, title `Selection tool`): an icon-only menu of `kSelectionToolOptions` whose check/icon follow the current mesh view's `selectionTool()`; hidden without a current mesh view, withdrawn by `removeItems("meshstudio")` on unload | `MeshSelectionToolStatusPresenter.{hpp,cpp}`; mirrors the shell's selection-mode presenter (`meshstudio-box-selection.md` §2.8, F6) |
 | `MeshCloseQuestion` | product wording over `vn::apps::CloseQuestion`; close and quit ask the same save/discard/cancel question | `MeshCloseQuestion.hpp` |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound `Export…` entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
 | `MeshStructurePanel` | the current document's node tree (expanded on open, retaining user-collapsed branches across same-document content rebuilds, extended selection, double-click frame, right-click selection context menu, right-aligned counts), per-node visibility mirroring `visibilityChanged`, multi-row selection mirror, and the size footer | a `Control`; receives the product command policy from the plugin; resolves the current view through the window and rebinds on `CentralDocumentHost::currentViewChanged`, owns no selection/visibility state; no domain switcher or selection/domain readout (retired) |
@@ -1460,8 +1463,8 @@ select-all/invert/clear for nodes or triangles, and the Edit tab deletes selecte
 selected node subtrees; both edits rewrite the model's own arrays through the working-copy protocol and are specified in `meshstudio-editing.md` and
 `meshstudio-workbench.md`. Box selection (`meshstudio-box-selection.md`) resolves `Picker::pickRegion()` hits through
 `MeshRegionSelection` and applies the active-domain candidates through the same `MeshSelection`/`SelectionMode` path;
-its `box_select` command, Box Select button and `B` shortcut arm one one-shot viewport gesture and leave the document
-clean. The ribbon reaches every declared parameter through the framework's
+its `click_select`/`box_select` commands, the View tab `Select` buttons (`B` toggles Box) and the status-bar
+`Selection tool` menu switch the view's persistent selection tool and leave the document clean. The ribbon reaches every declared parameter through the framework's
 generated form (§2.14), so a GUI run and a CLI run send the same values. Progress and cancellation are the
 `vn::progress::ProgressRange` seam (§2.16, F15), shared by every size-scaling edit through `runMeshWorkerEdit()`
 (`meshstudio-workbench.md` F14): the command is `LongRunning`, hops to a worker, hands the worker stage's range to
@@ -1480,7 +1483,9 @@ The product plugin is layered by subject (`2.22`): `MeshDocument`/`MeshRead`/`Me
 one document door, `MeshSelection`/`MeshSelectionPopulation`/`MeshVisibility`/`MeshFraming`/`MeshProperties` own the
 headless view-state and property rules, `MeshRegionTypes`/`MeshRegionSelection`/`MeshRegionOverlay` own the box
 region values, resolver and HUD content, `MeshScene`/`MeshHighlight` own scene building and highlight resources,
-`MeshPickTool` owns click/key and one-shot box routing, and `MeshRenderView` only wires the render control, its `SelectionDomains`
+`MeshSelectionTool` owns the selection-tool value and option table and `MeshSelectionToolStatusPresenter` the
+status-bar `Selection tool` menu, `MeshPickTool` reads the view's tool on every left press for click/key and box
+routing, and `MeshRenderView` only wires the render control, its `SelectionDomains`
 option table and public signals; `MeshCommandSupport.hpp` gives commands one document-target/requirements/availability
 vocabulary, `MeshEditSupport.hpp` owns the working-copy commit and worker-progress skeleton, and `MeshViewSupport.hpp`
 gives view-reading commands their one `targetMeshView()`/`meshViewAvailability()`. The Properties panel's name editor

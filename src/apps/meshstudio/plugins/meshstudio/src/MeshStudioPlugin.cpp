@@ -23,6 +23,7 @@
 #include <vine/appfw/gui/GuiOptions.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/async/DetachedTask.hpp>
 #include <vine/io/IoError.hpp>
@@ -38,6 +39,7 @@
 #include "MeshPropertiesPanel.hpp"
 #include "MeshRead.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshSelectionToolStatusPresenter.hpp"
 #include "MeshShortcuts.hpp"
 #include "MeshStructurePanel.hpp"
 #include "MeshStudioBackstage.hpp"
@@ -194,6 +196,9 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     }
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
         wnd->setCloseGate({});
+        if (auto* status = wnd->statusBar(); status != nullptr) {
+            static_cast<void>(status->removeItems(kMeshStudioStatusProvider));
+        }
         removeMeshStudioBackstage(*wnd, backstage_pages_);
     }
     else {
@@ -204,6 +209,7 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     panel_toggles_.reset();
     shortcuts_.clear();
     availability_refresh_.reset();
+    selection_tool_status_.reset();
 }
 
 void MeshStudioPlugin::installCloseQuestion(vn::appfw::Application& app)
@@ -310,6 +316,10 @@ void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
             availability_refresh_ = std::make_unique<MeshAvailabilityRefresh>(*commands, *host);
         }
     }
+
+    // The status bar's selection-tool action follows the current mesh view like the availability refresh does; the
+    // presenter resolves the application's central host itself when the window has not adopted one yet.
+    selection_tool_status_ = std::make_unique<MeshSelectionToolStatusPresenter>(window);
 }
 
 std::unique_ptr<vn::appfw::gui::DockPanelToggles>

@@ -288,21 +288,17 @@
   (`regionselection::regionNodeCandidates`/`regionTriangleCandidates`) maps hits to sorted candidates over
   `MeshSelectionPopulation::placementIsBoxSelectable` - one population predicate combining effective visibility
   (scene/model visibility and non-zero folded opacity), triangle presence and `MeshScene::placementMappingValid`
-  (single instance-free triangle-list primitive); availability and both resolvers ask the same predicate. Node Crossing
+  (single instance-free triangle-list primitive); both resolvers ask the same predicate. Node Crossing
   is any placement, Node Enclosed is every box-selectable placement `fullyContained`.
   `MeshRenderView::selectInRegion()` calls `context.picker().pickRegion` once with the highlight-excluded mask and
   applies through `MeshSelection`/`applySelectionChange()` with the existing `SelectionMode` (`selectionModeFor`:
-  no=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). `MeshPickTool` owns the one-shot armed left-drag
-  (`resolveBoxPreview`: rightward=Enclosed, otherwise Crossing; shared click slop; preview and release agree;
-  Escape/focus/content/external view mutation cancel), `MeshRegionOverlay` owns the HUD content (solid
-  Enclosed/dashed Crossing, mode tint, degenerate point clears stale geometry) declared as `kRegionOverlayRole`
-  leaf `PassStage::Overlay` at top HUD order (`kRegionOverlayOrder`, below Preview) on the live chain after every
-  install/rebuild and lazily restored by `ensureRegionOverlay()` after a generic viewer recipe rebuild (arm, preview,
-  activation, scene rebuild), cleared before destruction; `box_select` command / Box Select button / `B` shortcut
-  arm the view. Traps: shared model nodes need `MeshScene` placement occurrence paths (`isPlacementVisible` checks scene
-  tree, `MeshVisibility` and folded opacity); box availability is not active-domain-specific; `MeshScene` must
-  record every placement-path model-node occurrence for `setNodeVisible` and `isModelNode`, and
-  `nodeOccurrences()`/`nodeOccurrenceBounds()` make shared-node highlight/framing cover every recorded occurrence.
+  no=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). `MeshSelectionTool.hpp` holds `SelectionTool { Click, Box }`
+  and `kSelectionToolOptions` (id/tool/icon/label: one table for the ribbon and the status menu); the view owns the
+  tool as persistent view state (`selectionTool()/setSelectionTool()/selectionToolChanged`, default `Click`), and
+  `MeshPickTool` reads it on every left press: `Click` claims `OnRelease` (drag orbits), `Box` claims `OnPress`
+  unless Alt is held (Alt+left reaches the manipulator orbit), previews via `resolveBoxPreview`
+  (rightward=Enclosed, otherwise Crossing; shared click slop; preview and release agree) and stays `Box` after the
+  gesture; cancels (Escape/focus/content/external view mutation/deactivation) end the gesture only.
   Tests:
   `RegionPickerTest.*`, `MeshRegionSelectionTest.*` (including zero-opacity and placement-mapping gates),
   `MeshBoxSelectionTest.*` (including shared-node and shared-child highlight, quad triangulation ordinals, overlay
@@ -311,8 +307,8 @@
 - **Plugin layering (2026-12-27, extended 2026-12-31)**: `MeshSelection`, `MeshSelectionPopulation`, `MeshVisibility`,
   `MeshFraming` and `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility`
   no graphics); `MeshRegionTypes`/`MeshRegionSelection` own box-region values and resolver, `MeshRegionOverlay` owns
-  the HUD content;
-  `MeshPickTool` owns click/key and one-shot box routing; `MeshScene` builds one generic scene root from
+  the HUD content; `MeshSelectionTool` owns the tool value and option table;
+  `MeshPickTool` owns click/key and box routing from the view's selection tool; `MeshScene` builds one generic scene root from
   `graphics::sceneFromModel()`, its node table, every model-node occurrence and `{geometry, node, entry}` placements,
   owns placement visibility/mapping queries and applies the neutral material; `MeshHighlight` owns node material
   bindings (every own leaf of every occurrence of all selected nodes), triangle overlays and restore;

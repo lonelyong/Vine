@@ -105,8 +105,8 @@ class MeshShortcut {
  *
  * @details
  * - `F` frames the selection (`frame_selection`), `H` hides selected nodes (`hide_selected`), `Shift+H` hides
- *   unselected nodes (`hide_unselected`), `Alt+H` shows all hidden nodes (`show_all`) and `B` arms box selection
- *   (`box_select`). A command the product policy withholds gets no shortcut.
+ *   unselected nodes (`hide_unselected`), `Alt+H` shows all hidden nodes (`show_all`) and `B` toggles the box
+ *   selection tool (`box_select`). A command the product policy withholds gets no shortcut.
  * - The view's own tool handler no longer interprets these keys, so a disabled or withheld command cannot run through
  *   a viewport fallback; the view keeps only its direct chords (`Ctrl+A`, `Ctrl+I`, `Escape`, `1`/`2`).
  *

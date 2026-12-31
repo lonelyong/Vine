@@ -119,22 +119,30 @@ TEST(MeshStudioRibbonTest, AddsTheEditAndViewTabsAfterTheShellsRenderTab)
     ASSERT_NE(view_tab, nullptr);
     EXPECT_EQ(view_tab->role(), guifw::RibbonTabRole::View);
     EXPECT_EQ(view_tab->title(), vn::String(u8"View"));
-    ASSERT_EQ(view_tab->numGroups(), 3) << "Selection, Visibility and Navigate exist even without docked panels";
+    ASSERT_EQ(view_tab->numGroups(), 4) << "Select, Selection, Visibility and Navigate exist even without docked panels";
+
+    auto* select_tool_group = view_tab->findGroup(u8"meshstudio.select");
+    ASSERT_NE(select_tool_group, nullptr);
+    EXPECT_EQ(view_tab->groupAt(0), select_tool_group) << "the selection tools lead the view-state tab";
+    EXPECT_EQ(select_tool_group->title(), vn::appfw::translate("meshstudio", "Select"));
+    const auto tool_buttons = select_tool_group->impl<QWidget>()->findChildren<QToolButton*>();
+    ASSERT_EQ(tool_buttons.size(), 2);
+    EXPECT_EQ(tool_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Click").as_std_str());
+    EXPECT_EQ(tool_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Box Select").as_std_str());
 
     auto* selection_group = view_tab->findGroup(u8"meshstudio.selection");
     ASSERT_NE(selection_group, nullptr);
-    EXPECT_EQ(view_tab->groupAt(0), selection_group) << "the working set leads the view-state tab";
+    EXPECT_EQ(view_tab->groupAt(1), selection_group) << "the working set follows the selection tools";
     EXPECT_EQ(selection_group->title(), vn::appfw::translate("meshstudio", "Selection"));
     const auto select_buttons = selection_group->impl<QWidget>()->findChildren<QToolButton*>();
-    ASSERT_EQ(select_buttons.size(), 4);
+    ASSERT_EQ(select_buttons.size(), 3);
     EXPECT_EQ(select_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Select All").as_std_str());
-    EXPECT_EQ(select_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Box Select").as_std_str());
-    EXPECT_EQ(select_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Invert Selection").as_std_str());
-    EXPECT_EQ(select_buttons[3]->text().toStdString(), vn::appfw::translate("meshstudio", "Clear Selection").as_std_str());
+    EXPECT_EQ(select_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Invert Selection").as_std_str());
+    EXPECT_EQ(select_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Clear Selection").as_std_str());
 
     auto* visibility_group = view_tab->findGroup(u8"meshstudio.visibility");
     ASSERT_NE(visibility_group, nullptr);
-    EXPECT_EQ(view_tab->groupAt(1), visibility_group);
+    EXPECT_EQ(view_tab->groupAt(2), visibility_group);
     EXPECT_EQ(visibility_group->title(), vn::appfw::translate("meshstudio", "Visibility"));
     const auto visibility_buttons = visibility_group->impl<QWidget>()->findChildren<QToolButton*>();
     ASSERT_EQ(visibility_buttons.size(), 3);
@@ -144,7 +152,7 @@ TEST(MeshStudioRibbonTest, AddsTheEditAndViewTabsAfterTheShellsRenderTab)
 
     auto* navigate_group = view_tab->findGroup(u8"meshstudio.navigate");
     ASSERT_NE(navigate_group, nullptr);
-    EXPECT_EQ(view_tab->groupAt(2), navigate_group);
+    EXPECT_EQ(view_tab->groupAt(3), navigate_group);
     EXPECT_EQ(navigate_group->title(), vn::appfw::translate("meshstudio", "Navigate"));
     const auto navigate_buttons = navigate_group->impl<QWidget>()->findChildren<QToolButton*>();
     ASSERT_EQ(navigate_buttons.size(), 1);
@@ -206,8 +214,8 @@ TEST(MeshStudioRibbonTest, TheViewTabOffersBothPanelsAndFollowsAClose)
     auto* group = view_tab->findGroup(u8"meshstudio.panels");
     ASSERT_NE(group, nullptr);
     EXPECT_EQ(group->title(), vn::appfw::translate("meshstudio", "Panels"));
-    EXPECT_EQ(view_tab->numGroups(), 4) << "Selection, Visibility, Navigate and Panels";
-    EXPECT_EQ(view_tab->groupAt(3), group) << "panel toggles come after the viewport commands";
+    EXPECT_EQ(view_tab->numGroups(), 5) << "Select, Selection, Visibility, Navigate and Panels";
+    EXPECT_EQ(view_tab->groupAt(4), group) << "panel toggles come after the viewport commands";
 
     ASSERT_EQ(toggles->buttons().size(), 3u);
     EXPECT_EQ(toggles->buttons()[0]->text(), vn::appfw::translate("meshstudio", "Structure"));
@@ -322,14 +330,15 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     ASSERT_NE(bar_select_hidden, nullptr);
 
     vn::appfw::CommandPolicy select_hidden;
-    select_hidden.hidden = { vn::String(u8"select_all"), vn::String(u8"box_select"), vn::String(u8"invert_selection"),
-                             vn::String(u8"clear_selection") };
+    select_hidden.hidden = { vn::String(u8"select_all"), vn::String(u8"box_select"), vn::String(u8"click_select"),
+                             vn::String(u8"invert_selection"), vn::String(u8"clear_selection") };
     meshstudio::installMeshStudioRibbon(*wnd_select_hidden, select_hidden);
 
     auto* view_select_hidden = bar_select_hidden->findTab(u8"meshstudio.tab.view");
     ASSERT_NE(bar_select_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr);
     ASSERT_NE(view_select_hidden, nullptr);
     EXPECT_EQ(view_select_hidden->findGroup(u8"meshstudio.selection"), nullptr) << "no empty group is added";
+    EXPECT_EQ(view_select_hidden->findGroup(u8"meshstudio.select"), nullptr) << "no empty tool group is added";
     EXPECT_NE(view_select_hidden->findGroup(u8"meshstudio.visibility"), nullptr);
     EXPECT_NE(view_select_hidden->findGroup(u8"meshstudio.navigate"), nullptr);
 
@@ -342,7 +351,8 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     all_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"weld_vertices"),
                           vn::String(u8"compact_vertices"), vn::String(u8"flip_normals"), vn::String(u8"delete_triangles"),
                           vn::String(u8"merge"), vn::String(u8"select_all"), vn::String(u8"box_select"),
-                          vn::String(u8"invert_selection"), vn::String(u8"clear_selection"), vn::String(u8"undo_edit"),
+                          vn::String(u8"click_select"), vn::String(u8"invert_selection"),
+                          vn::String(u8"clear_selection"), vn::String(u8"undo_edit"),
                           vn::String(u8"redo_edit"),
                           vn::String(u8"reload_document"), vn::String(u8"frame_selection"), vn::String(u8"hide_selected"),
                           vn::String(u8"hide_unselected"), vn::String(u8"show_all") };

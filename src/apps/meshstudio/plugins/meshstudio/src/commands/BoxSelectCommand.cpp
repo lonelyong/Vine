@@ -16,14 +16,11 @@ VN_OBJECT_META_IMPL(BoxSelectCommand, vn::appfw::Command)
 namespace
 {
 
-/// @return Why the command cannot arm box selection on @p view, or nullopt when it can.
+/// @return Why the command cannot switch the selection tool on @p view, or nullopt when it can.
 std::optional<vn::String> viewRefusal(const MeshRenderView* view)
 {
     if (view == nullptr) {
         return vn::appfw::translate("meshstudio", "No 3D view to box select in");
-    }
-    if (!view->hasBoxSelectablePlacement()) {
-        return vn::appfw::translate("meshstudio", "Nothing visible to select");
     }
     return std::nullopt;
 }
@@ -38,7 +35,7 @@ vn::String BoxSelectCommand::group() const
 vn::String BoxSelectCommand::description() const
 {
     return vn::appfw::translate("meshstudio",
-                                "Drag to box select visible elements in the active domain (B); Shift adds, Ctrl toggles, Ctrl+Shift removes");
+                                "Box select visible elements in the active domain (B); Shift adds, Ctrl toggles, Ctrl+Shift removes; Alt+drag orbits");
 }
 
 vn::appfw::CommandRequirements BoxSelectCommand::requirements() const
@@ -57,7 +54,7 @@ vn::async::Task<vn::appfw::CommandResult> BoxSelectCommand::execute(vn::appfw::C
     if (const auto detail = viewRefusal(view)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
-    view->armRegionSelection();
+    view->setSelectionTool(view->selectionTool() == SelectionTool::Box ? SelectionTool::Click : SelectionTool::Box);
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

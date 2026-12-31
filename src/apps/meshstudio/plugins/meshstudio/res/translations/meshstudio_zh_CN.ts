@@ -668,8 +668,24 @@
         <translation>没有可用于框选的 3D 视图</translation>
     </message>
     <message>
-        <source>Drag to box select visible elements in the active domain (B); Shift adds, Ctrl toggles, Ctrl+Shift removes</source>
-        <translation>拖拽框选当前选择域内的可见元素（B）；Shift 添加，Ctrl 切换，Ctrl+Shift 移除</translation>
+        <source>Box select visible elements in the active domain (B); Shift adds, Ctrl toggles, Ctrl+Shift removes; Alt+drag orbits</source>
+        <translation>框选当前选择域内的可见元素（B）；Shift 添加，Ctrl 切换，Ctrl+Shift 移除；Alt+拖动旋转相机</translation>
+    </message>
+    <message>
+        <source>Click to select visible elements in the active domain; drag to orbit the camera (default selection tool)</source>
+        <translation>点选当前选择域内的可见元素；拖动旋转相机（默认选择工具）</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <translation>选择工具</translation>
+    </message>
+    <message>
+        <source>Click</source>
+        <translation>点选</translation>
+    </message>
+    <message>
+        <source>Selection tool</source>
+        <translation>选择工具</translation>
     </message>
 </context>
 </TS>

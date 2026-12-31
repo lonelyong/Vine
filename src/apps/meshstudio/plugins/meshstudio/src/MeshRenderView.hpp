@@ -54,6 +54,7 @@
 #include "MeshRegionOverlay.hpp"
 #include "MeshRegionSelection.hpp"
 #include "MeshSelectionPopulation.hpp"
+#include "MeshSelectionTool.hpp"
 #include "MeshSelectionMenu.hpp"
 #include "MeshVisibility.hpp"
 
@@ -98,14 +99,10 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
           },
           .on_key = [this](const vn::windowing::KeyEvent& event) { return handleKey(event); },
           .domain = [this]() { return selection_.activeDomain(); },
+          .active_tool = [this]() { return selection_tool_; },
           .on_preview = [this](const std::optional<MeshBoxPreview>& preview) { setRegionPreview(preview); },
           .on_commit = [this](const vn::graphics::ToolContext& context, const MeshRegionRequest& request,
                               SelectionMode mode) { selectInRegion(context, request, mode); },
-          .armed_changed = [this](bool) {
-              if (!tearing_down_) {
-                  regionSelectionArmedChanged.trigger(*this);
-              }
-          },
       }))
     {
         for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
@@ -361,33 +358,45 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @details
      * - Uses the same visible triangle-bearing placement population as `selectInRegion()`'s resolver, not
      *   `hasVisiblePopulation()`'s broader structural node count: a structural or line-only model cannot be box
-     *   selected. The command availability asks this before the click so its greyed state matches the result.
+     *   selected.
      *
      * @return true when the scene has a visible placement that draws triangles.
      */
     bool hasBoxSelectablePlacement() const;
 
-    /**
-     * @brief Arms the next left press as a one-shot box-selection gesture on this view's tool.
-     *
-     * @details
-     * - Arming changes no selection and dirties no document. It is idempotent while already armed and ignored while a
-     *   box gesture is running. `regionSelectionArmedChanged` announces every transition.
-     */
-    void armRegionSelection();
+    /// @return The view's active selection tool (`Click` by default).
+    SelectionTool selectionTool() const noexcept
+    {
+        return selection_tool_;
+    }
 
     /**
-     * @brief Drops a running box gesture or an idle armed state and clears its preview, changing no selection.
+     * @brief Switches this view's selection tool: what the next left press does in the viewport.
      *
      * @details
-     * - A running gesture owned by the router is ended through the router (so its pointer capture is released too);
-     *   an idle armed state is cleared directly. The host may call this from its focus-loss hook when no gesture is
-     *   in flight, and the view calls it on deactivation and content replacement.
+     * - `Click` is the default (click selects, a drag past the slop orbits); `Box` makes a left press start the box
+     *   gesture (drag boxes, click still selects, Alt+left orbits) and stays active across gestures until it is
+     *   switched again. Changing the tool mutates no selection, dirties no document and records no history, and a
+     *   running gesture finishes under the tool it started with.
+     * - Choosing `Box` declares the region overlay row on the live chain when a viewer rebuild dropped it, so the
+     *   first preview lands on a declared row. `selectionToolChanged` announces every change.
+     *
+     * @param tool New active selection tool; the already-active tool is a no-op.
      */
-    void cancelRegionSelection();
+    void setSelectionTool(SelectionTool tool);
 
-    /// @return Whether the next left press is armed to start a box-selection gesture.
-    bool isRegionSelectionArmed() const noexcept;
+    /**
+     * @brief Ends a running box gesture through the router and clears its preview, changing no selection.
+     *
+     * @details
+     * - A no-op when no box gesture is running; the selection tool stays as it is. The host may call this from its
+     *   focus-loss hook; the view also ends a running gesture on deactivation, content replacement and external
+     *   selection/visibility/domain mutations.
+     */
+    void cancelRegionGesture();
+
+    /// Fires when the view's selection tool changes (from a command, the status bar or a view API call).
+    vn::Signal<MeshRenderView&> selectionToolChanged;
 
     /**
      * @brief Applies one box-selection request through the view's resolver and existing selection path.
@@ -405,9 +414,6 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @param mode    Selection mode applied to the resolved candidates.
      */
     void selectInRegion(const vn::graphics::ToolContext& context, const MeshRegionRequest& request, SelectionMode mode);
-
-    /// Fires when the one-shot box-selection armed state changes.
-    vn::Signal<MeshRenderView&> regionSelectionArmedChanged;
 
     /// Clears every selection fact (nodes and triangles); the active domain is kept.
     void clearSelection();
@@ -548,7 +554,7 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     void onDocumentChanged();
 
     /**
-     * @brief Cancels a running box gesture through the router or clears an idle armed state.
+     * @brief Cancels a running box gesture through the router; a no-op when none is running.
      *
      * @param reason Cancel reason used when the router owns the running gesture.
      */
@@ -648,6 +654,8 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     MeshHighlight highlight_;
     /// View-owned visibility state (hidden model node indices), retained across scene rebuilds.
     MeshVisibility visibility_;
+    /// The view's active selection tool: view state, retained across gestures and scene rebuilds (`Click` default).
+    SelectionTool selection_tool_{ SelectionTool::Click };
     /// View-owned region-selection HUD content borrowed by the live chain row.
     MeshRegionOverlay region_overlay_;
     /// The chain on which this view currently declares its region overlay row; weak because the viewer owns chains.
@@ -884,22 +892,21 @@ inline bool MeshRenderView::hasBoxSelectablePlacement() const
     return model != nullptr && selectionpopulation::hasBoxSelectablePlacement(scene_, visibility_);
 }
 
-inline void MeshRenderView::armRegionSelection()
+inline void MeshRenderView::setSelectionTool(const SelectionTool tool)
 {
+    if (selection_tool_ == tool) {
+        return;
+    }
+    selection_tool_ = tool;
     ensureRegionOverlay();
-    if (pick_tool_ != nullptr) {
-        pick_tool_->armRegionSelection();
+    if (!tearing_down_) {
+        selectionToolChanged.trigger(*this);
     }
 }
 
-inline void MeshRenderView::cancelRegionSelection()
+inline void MeshRenderView::cancelRegionGesture()
 {
     cancelRegionGesture(vn::graphics::Tool::CancelReason::FocusLost);
-}
-
-inline bool MeshRenderView::isRegionSelectionArmed() const noexcept
-{
-    return pick_tool_ != nullptr && pick_tool_->isRegionSelectionArmed();
 }
 
 inline void MeshRenderView::cancelRegionGesture(const vn::graphics::Tool::CancelReason reason)
@@ -909,9 +916,7 @@ inline void MeshRenderView::cancelRegionGesture(const vn::graphics::Tool::Cancel
     }
     if (pick_tool_->isRegionGestureActive() && view_ != nullptr) {
         view_->cancelGesture(reason);
-        return;
     }
-    pick_tool_->cancelRegionSelection();
 }
 
 inline void MeshRenderView::setRegionPreview(const std::optional<MeshBoxPreview>& preview)
@@ -1353,8 +1358,8 @@ inline void MeshRenderView::activate()
 
 inline void MeshRenderView::deactivate()
 {
-    // Switching documents is a focus loss for this 3D surface: end the running gesture and clear an idle armed state
-    // without committing anything.
+    // Switching documents is a focus loss for this 3D surface: end the running gesture without committing anything;
+    // the selection tool stays as it is.
     cancelRegionGesture(vn::graphics::Tool::CancelReason::FocusLost);
     if (view_ != nullptr) {
         view_->cancelGesture(vn::graphics::Tool::CancelReason::FocusLost);

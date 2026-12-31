@@ -79,6 +79,8 @@ target_sources(${TEST_NAME}
             # The product's ribbon contribution is an ordinary function (not plugin metadata), so the cases call
             # the same one the plugin's load() calls; that is what makes the tab's placement testable here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp
+            # The product's status-bar selection-tool action following the current mesh view.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshSelectionToolStatusPresenter.cpp
             # The file entries live in the shell's Backstage; this installer is likewise an ordinary function the
             # cases call directly, so the same code that runs in the plugin is what they pin.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp
@@ -103,6 +105,7 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ShowAllCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/SelectAllCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/BoxSelectCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ClickSelectCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/InvertSelectionCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ClearSelectionCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/WeldVerticesCommand.cpp

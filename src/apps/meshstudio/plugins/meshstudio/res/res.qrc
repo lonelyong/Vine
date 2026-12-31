@@ -20,6 +20,7 @@
         <file alias="select_node.svg">icons/select_node.svg</file>
         <file alias="select_triangle.svg">icons/select_triangle.svg</file>
         <file alias="select_all.svg">icons/select_all.svg</file>
+        <file alias="click_select.svg">icons/click_select.svg</file>
         <file alias="box_select.svg">icons/box_select.svg</file>
         <file alias="invert_selection.svg">icons/invert_selection.svg</file>
         <file alias="clear_selection.svg">icons/clear_selection.svg</file>

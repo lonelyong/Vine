@@ -4,7 +4,7 @@
 > **Last verified**: 2026-12-31
 > **Scope**: the product mechanisms that make MeshStudio safe and predictable to edit: the working-copy edit request and
 > revision-checked commit, the document-owned undo/redo history and dirty baseline, the close/quit question wiring,
-> the View tab's selection and visibility commands (including the command-bound Box Select arming action whose
+> the View tab's selection and visibility commands (including the command-bound selection-tool actions whose
 > pipeline is in `meshstudio-box-selection.md`), its panel toggles and the shared selection context menu, the
 > multi-node selection set, the export visible scope, the workbench operations built on that protocol (weld, compact
 > vertices, flip normals, node rename), the shared panel presentation style, and the Properties panel over a headless
@@ -41,9 +41,9 @@ This page states the mechanisms that make that direction real before adding more
 - Saving updates the baseline; reload/adoption clears history; undo back to the baseline is clean again.
 - A dirty document refuses silent close, and the product asks save / discard / cancel through the shared
   `ProductSession` question; quitting asks the same question through the window close gate.
-- The View tab gives every view-only state one subject - the working set (including box-selection arming),
-  visibility, framing and panel toggles - selection-scoped actions are reachable at the pointer through one shared
-  context menu, and selection and view commands never dirty the document.
+- The View tab gives every view-only state one subject - the selection tools, the working set, visibility, framing
+  and panel toggles - selection-scoped actions are reachable at the pointer through one shared context menu, and
+  selection and view commands never dirty the document.
 - Framing, clearing, selecting all, inverting and clearing selection work for both node and triangle selections over
   the effectively visible population, and all panels present the document's data through one palette-driven style.
 - Selection-, visibility- and history-dependent command items reflect the live view and document before the click:
@@ -54,8 +54,9 @@ This page states the mechanisms that make that direction real before adding more
 - No repair algorithms or transforms in this round; only the three structural cleanup operations (weld, compact,
   flip normals), which exercise the edit protocol end to end. Hole filling, degenerate cleanup and transforms are
   later features.
-- No box/rubber-band selection pipeline in this page: box selection and its View tab arming action are designed in
-  `meshstudio-box-selection.md`; grow/shrink selection remains backlog. No transform or material editing.
+- No box/rubber-band selection pipeline in this page: box selection and its View tab selection-tool actions are
+  designed in `meshstudio-box-selection.md`; grow/shrink selection remains backlog. No transform or material
+  editing.
 - No reload confirmation or undoable reload; reload clears history and establishes a new baseline.
 - No change to the mesh-only product boundary (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
@@ -65,8 +66,9 @@ An edit is a working copy taken with its document revision and owner (`beginEdit
 and installed only by `commitEdit()` when the same document still owns that revision and both models exist; the
 document then pushes its previous shallow snapshot on a bounded undo stack, derives dirty against the saved baseline
 and announces `changed` once. Close and quit ask the product's `CloseQuestion`. Edit holds only document edits; the
-View tab holds every view-only state in workflow order - Selection (select all, box select, invert, clear),
-Visibility (hide selected, hide unselected, show all), Navigate (frame selection) and Panels - and the viewport and Structure panel
+View tab holds every view-only state in workflow order - Select (click and box selection tools), Selection (select
+all, invert, clear), Visibility (hide selected, hide unselected, show all), Navigate (frame selection) and Panels - and
+the viewport and Structure panel
 offer the same selection context menu through the shared generic menu and product command entries. Hiding a node or isolating the
 selected subtree prunes hidden selection and announces `visibilityChanged`, so the Structure checkboxes mirror every
 visibility path; the same view signals drive live command availability, greying ribbon and menu items whose
@@ -144,12 +146,13 @@ selection, visibility or history is empty.
 - **What**: `installMeshStudioRibbon()` adds an **Edit** tab and a **View** tab after the shell's Render tab. Edit
   holds document edits only, grouped by task left to right: `Document` (Undo, Redo, a divider, Reload), `Modify`
   (Delete Triangles, Merge Nodes), `Refine` (Simplify, Generate Normals) and `Cleanup` (Weld Vertices, Compact
-  Vertices, Flip Normals). View holds every view-only concern on one tab, ordered by workflow: `Selection` (Select
-  All, Box Select, Invert Selection, Clear Selection), `Visibility` (Hide Selected, Hide Unselected, Show All),
-  `Navigate` (Frame Selection) and `Panels` (one `DockPanelToggles` per docked product panel; Structure on the left,
-  Information and Properties on the right, each with an icon from `MeshPanelIcons.hpp`). Every ribbon button carries
-  an icon from `res/icons/`. Selection commands build the working set in the active domain without touching the
-  document; `box_select` only arms the one-shot viewport gesture and changes no selection until its release
+  Vertices, Flip Normals). View holds every view-only concern on one tab, ordered by workflow: `Select` (the two
+  checkable selection tools, Click and Box Select), `Selection` (Select All, Invert Selection, Clear Selection),
+  `Visibility` (Hide Selected, Hide Unselected, Show All), `Navigate` (Frame Selection) and `Panels` (one
+  `DockPanelToggles` per docked product panel; Structure on the left, Information and Properties on the right, each
+  with an icon from `MeshPanelIcons.hpp`). Every ribbon button carries an icon from `res/icons/`. Selection commands
+  build the working set in the active domain without touching the document; `box_select` toggles the view's Box
+  selection tool (`click_select` selects the default Click tool) and changes no selection until a gesture releases
   (`meshstudio-box-selection.md` F6);
   `hide_selected` hides every selected node through `MeshRenderView::hideSelectedNodes()`, `hide_unselected` keeps
   the selected nodes and their subtrees plus their ancestor paths visible and hides every other branch through
@@ -348,7 +351,7 @@ selection, visibility or history is empty.
 | F2 | Document undo/redo and dirty baseline | Bounded shallow-snapshot history; undo/redo announce once, revert/raise dirty against the saved baseline, and clear on reload | in place |
 | F3 | Dirty close and quit question | Dirty documents refuse silent close; widget hosts ask save/discard/cancel for close and quit | in place |
 | F4 | Selection framing and view commands | Frame the selected node set or triangle set in world space, Escape clears selection, hide selected, hide unselected (isolate) and show all; window command shortcuts F/H/Shift+H/Alt+H, view chords Ctrl+I/Ctrl+A/Escape/1/2 and Structure double-click reach the same view methods | in place |
-| F5 | Ribbon tabs, task groups and panel toggles | Product Edit tab grouped Document/Modify/Refine/Cleanup and View tab ordered Selection/Visibility/Navigate/Panels (Selection includes the Box Select arming action, `meshstudio-box-selection.md` F6); every button carries a product icon | in place |
+| F5 | Ribbon tabs, task groups and panel toggles | Product Edit tab grouped Document/Modify/Refine/Cleanup and View tab ordered Select/Selection/Visibility/Navigate/Panels (Select holds the checkable Click and Box Select tools, `meshstudio-box-selection.md` F6); every button carries a product icon | in place |
 | F6 | Weld vertices | `weld_vertices [--tolerance] [--uv_seams preserve\|merge] [--colour_seams preserve\|merge]` merges near-coincident vertices per entry, preserving UV/colour seams by default and re-authoring smooth normals | in place |
 | F7 | Compact vertices | `compact_vertices` drops unreferenced vertices of indexed triangle/quad/mixed entries and remaps indices | in place |
 | F8 | Flip normals | `flip_normals` reverses every face's winding and negates the normal channel | in place |
@@ -419,7 +422,8 @@ selection, visibility or history is empty.
 - **Behaviour**: the ribbon installer adds the Edit and View tabs after the shell's Render tab. Edit tab groups by
   task, left to right: `Document` (Undo, Redo, divider, Reload), `Modify` (Delete Triangles, Merge Nodes), `Refine`
   (Simplify, Generate Normals) and `Cleanup` (Weld Vertices, Compact Vertices, Flip Normals). View tab holds every
-  view-only group, left to right: `Selection` (Select All, Box Select, Invert Selection, Clear Selection),
+  view-only group, left to right: `Select` (Click, Box Select), `Selection` (Select All, Invert Selection, Clear
+  Selection),
   `Visibility` (Hide Selected, Hide Unselected, Show All), `Navigate` (Frame Selection) and `Panels` (one toggle per
   docked panel, Structure/Information/Properties). Every ribbon button carries a product icon from `res/icons/`; the Backstage
   Export entry reads `Export…`. Commands hidden by the product policy get no button; empty groups and tabs are
@@ -496,22 +500,24 @@ selection, visibility or history is empty.
   with a reason, and the command's `availability()` reports the same refusal before the click so Select All, Invert
   and Clear grey out when they cannot act. `Ctrl+A` in the view runs `selectAll()` and `Ctrl+I` runs
   `invertSelection()`, and `MeshSelection::selectTriangles()` provides the batch replacement the triangle domain
-  needs. The View tab's `Selection` group carries Select All, Box Select, Invert Selection and Clear Selection; Box
-  Select arms the one-shot viewport gesture (`meshstudio-box-selection.md` F6) without changing selection itself.
+  needs. The View tab's `Select` group carries the two checkable selection tools (Click, Box Select;
+  `meshstudio-box-selection.md` F6); the `Selection` group carries Select All, Invert Selection and Clear Selection.
 - **Constraints**: `C16`, `C17`.
 - **Requirements**: `R20`, `R21`.
 - **Acceptance**: `T24`, `T25`.
 
 ### 3.12 F13 Live command availability
 
-- **Behaviour**: `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`, `invert_selection`,
-  `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected` and `show_all` override
+- **Behaviour**: `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`, `click_select`,
+  `invert_selection`, `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected`
+  and `show_all` override
   `availability()` to inspect the live document/view: history (`canUndo`/`canRedo`), reloadable source, non-empty
-  visible population (or a visible triangle-bearing placement for `box_select`), any selection, a selected node, a
+  visible population, any selection, a selected node, a
   selected triangle, or any hidden node. `show_all` also refuses in its body when nothing is hidden.
   Each refusal is `NotApplicable` with the same translated detail its body uses. `MeshAvailabilityRefresh` is owned
   by the plugin (created after the ribbon/pages and reset on unload); it subscribes to the current view's
-  `selectionChanged`, `triangleSelectionChanged`, `activeSelectionDomainChanged` and `visibilityChanged` plus
+  `selectionChanged`, `triangleSelectionChanged`, `activeSelectionDomainChanged`, `selectionToolChanged` and
+  `visibilityChanged` plus
   `CentralDocumentHost::currentViewChanged`, and calls `CommandManager::notifyAvailabilityChanged()` once per event.
   `CommandBinding` then greys/enables every bound button and entry and appends the detail to the tooltip.
 - **Constraints**: `C17`.
@@ -600,7 +606,7 @@ selection, visibility or history is empty.
 | `MeshUndoEditCommand` / `MeshRedoEditCommand` | Commands `undo_edit` / `redo_edit`, group `Document` | `NotApplicable` on empty stack |
 | `HideSelectedCommand` / `HideUnselectedCommand` / `ShowAllCommand` | Commands `hide_selected` / `hide_unselected` / `show_all`, group `View`, `needs_view` | view state only; `hide_unselected` keeps selected subtrees and their ancestor paths |
 | `SelectAllCommand` / `InvertSelectionCommand` / `ClearSelectionCommand` | Commands `select_all` / `invert_selection` / `clear_selection`, group `Selection`, `needs_view`; visible-population selection or clear-keeping-domain | view state only (`F12`) |
-| `BoxSelectCommand` | Command `box_select`, group `Selection`, `needs_view`; arms the view's one-shot box-selection gesture; unavailable without a visible triangle-bearing placement | view state only; pipeline in `meshstudio-box-selection.md` F6 |
+| `BoxSelectCommand` / `ClickSelectCommand` | Commands `box_select` / `click_select`, group `Selection`, `needs_view`; `box_select` toggles the view's Box selection tool (executing it while Box is active returns to Click), `click_select` selects the default Click tool | view state only; status-bar mirror `MeshSelectionToolStatusPresenter` (`meshstudio-box-selection.md` F6) |
 | `WeldVerticesCommand` / `CompactVerticesCommand` / `FlipNormalsCommand` | Commands `weld_vertices` / `compact_vertices` / `flip_normals`, group `Mesh`, `LongRunning \| Undoable` | worker edits through `runMeshWorkerEdit()` with progress/cancellation (`meshstudio::Kit` operations in `Operations.hpp`) |
 | `WeldVerticesOperation` / `CompactVerticesOperation` / `FlipNormalsOperation` | Kit `Operation` subclasses wrapping the three cleanup functions | `kit/sdk/meshstudio/kit/*Operation.hpp` |
 | `RenameNodeCommand` | Command `rename_node`, group `Mesh`, `Undoable`; required `node` (int) and `name` (non-empty string); edits a working copy | `RenameNodeCommand.hpp`; dispatch also used by the Properties panel |
@@ -621,10 +627,11 @@ selection, visibility or history is empty.
 | `MeshRenderView::showAll()` / `visibleNodes()` | Clears hidden set and shows every scene node; returns effectively visible model node indices (delegates to `MeshVisibility`) | view state only; hidden subtrees excluded |
 | `MeshRenderView::hideSelectedNodes()` / `hideUnselectedNodes()` | Snapshot the selected node set and hide it (`hideSelectedNodes`) or hide every branch outside the selected subtrees and ancestor paths (`hideUnselectedNodes`); false when nothing is selected | shared by `hide_selected` / `hide_unselected`, their `H` / `Shift+H` window shortcuts and Structure visibility actions |
 | `MeshRenderView::hasVisiblePopulation()` | Tests whether the active domain has any effectively visible node/triangle without building the triangle list | delegates to `MeshSelectionPopulation`; used by `select_all`/`invert_selection` availability |
-| `MeshRenderView` box-selection facade | `hasBoxSelectablePlacement()`, `armRegionSelection()`, `cancelRegionSelection()`, `isRegionSelectionArmed()`, `selectInRegion()`, `regionSelectionArmedChanged`; view state only, applies through `MeshSelection`/`applySelectionChange()` | `MeshRenderView.hpp`; gesture, query, resolver and overlay are `meshstudio-box-selection.md` §2.5-§2.7 |
+| `MeshRenderView` box-selection facade | `hasBoxSelectablePlacement()`, `selectionTool()`, `setSelectionTool()`, `selectionToolChanged`, `cancelRegionGesture()`, `selectInRegion()`; view state only, applies through `MeshSelection`/`applySelectionChange()` | `MeshRenderView.hpp`; gesture, query, resolver and overlay are `meshstudio-box-selection.md` §2.5-§2.7 |
 | `MeshRenderView::selectAll()` / `invertSelection()` | Replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty | view state only; delegates populations to `MeshSelectionPopulation` |
-| Command `availability()` overrides | `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`, `invert_selection`, `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected`, `show_all` answer `NotApplicable` with detail when their live state is empty | `commands/*Command.{hpp,cpp}`; same reason/status as the body refusal |
-| `MeshAvailabilityRefresh` | Binds the central document host's current mesh view and calls `CommandManager::notifyAvailabilityChanged()` on selection, active-domain or visibility changes and on `currentViewChanged` | `MeshAvailabilityRefresh.hpp`; owned by `MeshStudioPlugin` until unload |
+| Command `availability()` overrides | `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`, `click_select`, `invert_selection`, `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected`, `show_all` answer `NotApplicable` with detail when their live state is empty | `commands/*Command.{hpp,cpp}`; same reason/status as the body refusal |
+| `MeshAvailabilityRefresh` | Binds the central document host's current mesh view and calls `CommandManager::notifyAvailabilityChanged()` on selection, active-domain, selection-tool or visibility changes and on `currentViewChanged` | `MeshAvailabilityRefresh.hpp`; owned by `MeshStudioPlugin` until unload |
+| `MeshSelectionToolStatusPresenter` | Status-bar item `meshstudio.statusbar.selection_tool` (right side, role `Document`, provider `meshstudio`, title `Selection tool`, overflow `kOverflowPriorityAction`) with an icon-only menu listing Click and Box Select from `kSelectionToolOptions`; a pick calls `MeshRenderView::setSelectionTool()`, the check and icon follow `selectionToolChanged` | `MeshSelectionToolStatusPresenter.{hpp,cpp}`; product-owned, withdraw by `removeItems("meshstudio")` on unload |
 | `ExportCommand` `scope` | `all` \| `visible` \| `selected`; `visible` derives a temporary subset from the current view; `selected` includes every selected node's subtree or the selected triangles | `ExportCommand.cpp` |
 | `describeSelection(document, selectedNodes, selectedTriangles)` | Returns `MeshPropertiesView` (`kind` None/Nodes/Triangles, `nodes` with index/name/transform/entries, triangle count) | `MeshProperties.hpp`; headless, no view or Qt dependency |
 | `MeshPropertiesPanel` | Right-docked scrollable Control rendering `MeshPropertiesView` with section labels, monospaced transform grid, divider-separated entry blocks, selection/document/current-view signals, scroll-to-top on selection change and a single-node name editor dispatching `rename_node` (Escape restores) | `MeshPropertiesPanel.hpp`; icon `kPropertiesPanelIcon`; no clear button, empty-document prompt |
@@ -633,7 +640,7 @@ selection, visibility or history is empty.
 | `MeshPanelStyle.hpp` | Shared palette-driven panel margins, section labels, captions, wrapping value labels and dividers | used by the three panels |
 | `MeshRenderView` keys | `Ctrl+A` selects all effectively visible elements of the active domain; `Ctrl+I` inverts it; `1`/`2` switch domain; `Escape` clears a non-empty selection | `MeshHighlight`/`MeshPickTool` keep these direct chords; the product shortcuts (`F`/`H`/`Shift+H`/`Alt+H`/`B`) are window actions, not view chords |
 | `MeshShortcut` / `installMeshStudioShortcuts(window, policy)` | Product helper installing `F` (`frame_selection`), `H` (`hide_selected`), `Shift+H` (`hide_unselected`), `Alt+H` (`show_all`) and `B` (`box_select`) as window-level `QAction`s over command-bound `RibbonAction`s; a policy-withheld command gets no shortcut | `MeshShortcuts.hpp`; product-local, not appfw API; the plugin owns the returned vector and clears it on unload |
-| `installMeshStudioRibbon(window, policy, panels)` | Adds Edit and View tabs; returns the View tab's `DockPanelToggles` owner or null | `MeshStudioRibbon.hpp`; View groups Selection/Visibility/Navigate/Panels |
+| `installMeshStudioRibbon(window, policy, panels)` | Adds Edit and View tabs; returns the View tab's `DockPanelToggles` owner or null | `MeshStudioRibbon.hpp`; View groups Select/Selection/Visibility/Navigate/Panels |
 | `kInfoPanelIcon` / `kStructurePanelIcon` / `kPropertiesPanelIcon` | Panel picture resource paths | `MeshPanelIcons.hpp` |
 
 ## 5. Constraints, Requirements and Invariants
@@ -714,9 +721,9 @@ selection, visibility or history is empty.
   it frames the world box of their union and refuses when nothing valid is selected.
 - `R10` `Escape` clears a non-empty selection and leaves the active selection domain unchanged; `hide_selected` and
   `show_all` change view visibility only.
-- `R11` The View tab orders Selection (Select All/Box Select/Invert Selection/Clear Selection), Visibility (Hide
-  Selected/Hide Unselected/Show All), Navigate (Frame Selection) and Panels toggles, and the Edit tab orders Document,
-  Modify, Refine and Cleanup document-edit groups.
+- `R11` The View tab orders Select (Click/Box Select tools), Selection (Select All/Invert Selection/Clear Selection),
+  Visibility (Hide Selected/Hide Unselected/Show All), Navigate (Frame Selection) and Panels toggles, and the Edit tab
+  orders Document, Modify, Refine and Cleanup document-edit groups.
 - `R12` Every mutating content command declares `CommandFlags::Undoable`.
 - `R13` The smooth-normal operation replaces the entry's mesh object, leaving an older snapshot's normal channel
   unchanged.
@@ -736,14 +743,15 @@ selection, visibility or history is empty.
   `changed == false` on an unchanged name; the Properties panel dispatches it for a single selected node and restores
   the field when the call is refused or the typed name is empty.
 - `R20` `select_all` and `invert_selection` operate on the active domain's visible population (hidden nodes and their
-  subtrees excluded); `clear_selection` clears both domains and keeps the active domain; `box_select` arms the
-  one-shot region gesture and refuses with `NotApplicable` without a visible triangle-bearing placement; `Ctrl+A`
+  subtrees excluded); `clear_selection` clears both domains and keeps the active domain; `box_select` toggles the
+  view's Box selection tool against the default Click tool and `click_select` selects Click, both refusing only
+  without a view; `Ctrl+A`
   selects all visible; these view commands leave the document clean and history empty.
-- `R21` `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`, `invert_selection`,
+- `R21` `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`, `click_select`, `invert_selection`,
   `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected` and `show_all` answer
   unavailable with a reason when their live state is empty (`canUndo`/`canRedo`, no source, empty visible
-  population/box-selectable placement, empty selection, no selected node or triangle, no hidden node);
-  `MeshAvailabilityRefresh` announces view selection/domain/visibility and current-view changes to
+  population, empty selection, no selected node or triangle, no hidden node);
+  `MeshAvailabilityRefresh` announces view selection/domain/selection-tool/visibility and current-view changes to
   `CommandManager::notifyAvailabilityChanged()`.
 - `R22` Hiding a node prunes it (and its selected descendants, and selected triangles on entries no visible node draws)
   from the selection without changing the active domain, fires `visibilityChanged`, and the Structure panel's
@@ -900,9 +908,9 @@ pruning and a visibility signal mirrored into the Structure panel, `select_all`/
 and `Ctrl+A`/`Ctrl+I`, Structure double-click framing and collapse retention, the product Edit and View tabs with
 their task groups and panel toggles, live command availability through `Command::availability()` and
 `MeshAvailabilityRefresh`, the window-level `F`/`H`/`Shift+H`/`Alt+H` command shortcuts, the refreshed icon set, the
-shared panel style with the scrollable Properties sheet, the undoable `rename_node` command, and the View tab's
-command-bound `box_select` action (Box Select button and `B` shortcut; the box-selection pipeline is in
-`meshstudio-box-selection.md`).
+shared panel style with the scrollable Properties sheet, the undoable `rename_node` command, the View tab's
+selection tools (`click_select`/`box_select`, the checkable ribbon buttons, the `B` shortcut toggle and the
+`Selection tool` status-bar item; the box-selection pipeline is in `meshstudio-box-selection.md`).
 
 ### 9.2 Known Gaps and Backlog
 
@@ -934,7 +942,8 @@ current-view subscriptions change no public API outside the plugin. `MeshRenderV
 `hasHiddenNodes()`, `hideSelectedNodes()`, `hideUnselectedNodes()` and the `visibilityChanged` signal; the view keeps
 `Ctrl+A`/`Ctrl+I`/`Escape`/`1`/`2` chords, the window gains the product-installed `F`/`H`/`Shift+H`/`Alt+H`
 command shortcuts, the Structure panel adds node double-click framing, collapse retention and its context menu, and
-command descriptions name the matching shortcuts; `box_select` and the `B` shortcut are additive (`meshstudio-box-selection.md` 9.3); hiding now prunes hidden selection; the listed commands override `availability()` with
+command descriptions name the matching shortcuts; `click_select`, `box_select` and the `B` shortcut are additive
+(`meshstudio-box-selection.md` 9.3); hiding now prunes hidden selection; the listed commands override `availability()` with
 the same refusals their bodies already answered; `MeshAvailabilityRefresh.hpp` is a product-internal helper owned by
 the plugin; the Properties `Name` field drops its clear affordance and the sheet scrolls to the top on selection
 change. `MeshDocument::EditRequest` adds the issuing `owner` field, and

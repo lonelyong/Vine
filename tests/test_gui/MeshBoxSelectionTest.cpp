@@ -26,10 +26,13 @@
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
 #include <vine/appfw/gui/RibbonTab.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
+#include <vine/appfw/gui/StatusBarItem.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
+#include <vine/graphics/FrameContext.hpp>
 #include <vine/graphics/PassChain.hpp>
 #include <vine/graphics/PassDesc.hpp>
 #include <vine/graphics/RenderPass.hpp>
@@ -48,6 +51,7 @@
 
 #include <QAction>
 #include <QKeySequence>
+#include <QMenu>
 #include <QToolButton>
 #include <QWidget>
 
@@ -55,9 +59,12 @@
 #include "MeshRegionSelection.hpp"
 #include "MeshAvailabilityRefresh.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshSelectionTool.hpp"
+#include "MeshSelectionToolStatusPresenter.hpp"
 #include "MeshShortcuts.hpp"
 #include "MeshStudioRibbon.hpp"
 #include "commands/BoxSelectCommand.hpp"
+#include "commands/ClickSelectCommand.hpp"
 #include "MeshDocument.hpp"
 #include "MeshPickTool.hpp"
 
@@ -583,28 +590,28 @@ TEST(MeshBoxSelectionTest, GestureClaimsReleaseSlopModifiersDomainAndPreviewAgre
       vn::windowing::ModifierKey::Control | vn::windowing::ModifierKey::Shift);
     EXPECT_EQ(remove_preview.mode, meshstudio::SelectionMode::Remove);
 
-    int armed_signals = 0;
-    auto connection = host.view->regionSelectionArmedChanged.connect([&](meshstudio::MeshRenderView&) { ++armed_signals; });
-    host.view->armRegionSelection();
-    EXPECT_TRUE(host.view->isRegionSelectionArmed());
-    host.view->armRegionSelection();
-    EXPECT_EQ(armed_signals, 1);
+    int tool_signals = 0;
+    auto connection = host.view->selectionToolChanged.connect([&](meshstudio::MeshRenderView&) { ++tool_signals; });
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
+    EXPECT_EQ(tool_signals, 1);
 
-    // Press and movement inside the slop change nothing; release within the slop is a click.
+    // Press and movement inside the slop change nothing; release within the slop is a click and the tool stays Box.
     const vn::math::Rect2d left = windowRect(-1.6, -1.1, -0.4, 1.1);
     scene_view->pushEvent(pressEvent(100.0, 200.0));
-    EXPECT_TRUE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
     EXPECT_TRUE(host.view->selectedNodes().empty());
     scene_view->pushEvent(moveEvent(101.0, 200.5));
     EXPECT_EQ(overlayOf(*host.view) != nullptr ? overlayOf(*host.view)->hasPreview() : false, false);
     scene_view->pushEvent(releaseEvent(102.0, 201.0));
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box)
+      << "the tool is view state and survives the gesture";
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u }))
       << "a release inside the slop runs ordinary click selection";
-    EXPECT_GT(armed_signals, 1);
 
-    // Rightward drag is Enclosed and commits exactly the preview value.
-    host.view->armRegionSelection();
+    // Rightward drag is Enclosed and commits exactly the preview value; the Box tool persists for the next drag.
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
     auto* overlay = overlayOf(*host.view);
@@ -616,12 +623,11 @@ TEST(MeshBoxSelectionTest, GestureClaimsReleaseSlopModifiersDomainAndPreviewAgre
     EXPECT_EQ(preview.rect, left);
     scene_view->pushEvent(releaseEvent(left.xmax, left.ymax));
     EXPECT_FALSE(overlay->hasPreview());
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u }));
 
     // Leftward drag is Crossing; Shift chooses Add; Ctrl chooses Toggle; Ctrl+Shift chooses Remove.
     host.view->selectNode(2u);
-    host.view->armRegionSelection();
     scene_view->pushEvent(pressEvent(left.xmax, left.ymin, vn::windowing::ModifierKey::Shift));
     scene_view->pushEvent(moveEvent(left.xmin, left.ymax, vn::windowing::ModifierKey::Shift));
     ASSERT_TRUE(overlay->hasPreview());
@@ -630,7 +636,6 @@ TEST(MeshBoxSelectionTest, GestureClaimsReleaseSlopModifiersDomainAndPreviewAgre
     scene_view->pushEvent(releaseEvent(left.xmin, left.ymax, vn::windowing::ModifierKey::Shift));
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u, 2u }));
 
-    host.view->armRegionSelection();
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin, vn::windowing::ModifierKey::Control));
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax, vn::windowing::ModifierKey::Control));
     ASSERT_TRUE(overlay->hasPreview());
@@ -641,7 +646,6 @@ TEST(MeshBoxSelectionTest, GestureClaimsReleaseSlopModifiersDomainAndPreviewAgre
     // Node-mode Ctrl-drag selects nodes (never the triangle chord) and domain digits do not switch it.
     const vn::math::Rect2d right = windowRect(0.4, -1.1, 1.6, 1.1);
     host.view->selectNode(1u);
-    host.view->armRegionSelection();
     scene_view->pushEvent(pressEvent(right.xmin, right.ymin, vn::windowing::ModifierKey::Control));
     scene_view->pushEvent(moveEvent(right.xmax, right.ymax, vn::windowing::ModifierKey::Control));
     vn::windowing::KeyEvent digit;
@@ -655,6 +659,7 @@ TEST(MeshBoxSelectionTest, GestureClaimsReleaseSlopModifiersDomainAndPreviewAgre
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u, 2u }))
       << "Ctrl-drag in Node mode toggles nodes, not the Node-mode triangle chord";
     EXPECT_EQ(overlay->preview(), std::nullopt);
+    EXPECT_EQ(tool_signals, 1) << "gestures never change the selection tool";
 }
 
 TEST(MeshBoxSelectionTest, NavigationStaysTheDefaultAndACapturedBoxDragDoesNotMoveTheCamera)
@@ -665,21 +670,36 @@ TEST(MeshBoxSelectionTest, NavigationStaysTheDefaultAndACapturedBoxDragDoesNotMo
     const auto camera     = scene_view->camera();
     const vn::math::Vec3d eye_before = camera->eye();
 
-    // Unarmed left-drag still orbits.
+    // The Click tool is the default: left-drag still orbits.
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
     scene_view->pushEvent(pressEvent(200.0, 200.0));
     scene_view->pushEvent(moveEvent(240.0, 230.0));
     scene_view->pushEvent(releaseEvent(240.0, 230.0));
     EXPECT_NE(camera->eye().x, eye_before.x);
 
-    // Re-fit the known camera, then drag an armed rectangle: the box gesture itself never moves the camera.
+    // The Box tool owns left-drag: the gesture itself never moves the camera, and a second drag needs no re-arm.
     BoxHost::setCamera(*host.view);
     const vn::math::Vec3d box_eye_before = camera->eye();
-    host.view->armRegionSelection();
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
     dragBox(*host.view, windowRect(-1.6, -1.1, -0.4, 1.1));
     EXPECT_NEAR(camera->eye().x, box_eye_before.x, 1e-9);
     EXPECT_NEAR(camera->eye().y, box_eye_before.y, 1e-9);
     EXPECT_NEAR(camera->eye().z, box_eye_before.z, 1e-9);
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u }));
+    host.view->selectNode(2u);
+    dragBox(*host.view, windowRect(-1.6, -1.1, -0.4, 1.1), true, vn::windowing::ModifierKey::Shift);
+    EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u, 2u }))
+      << "the Box tool stays active after a gesture until it is switched";
+    EXPECT_NEAR(camera->eye().x, box_eye_before.x, 1e-9);
+
+    // Alt+left is navigation's while the Box tool owns the bare left button: the drag orbits and opens no box.
+    scene_view->pushEvent(pressEvent(200.0, 200.0, vn::windowing::ModifierKey::Alt));
+    scene_view->pushEvent(moveEvent(240.0, 230.0, vn::windowing::ModifierKey::Alt));
+    EXPECT_EQ(overlayOf(*host.view) != nullptr ? overlayOf(*host.view)->hasPreview() : false, false)
+      << "an Alt press is declined to navigation and opens no box";
+    scene_view->pushEvent(releaseEvent(240.0, 230.0, vn::windowing::ModifierKey::Alt));
+    EXPECT_NE(camera->eye().x, box_eye_before.x);
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 }
 
 TEST(MeshBoxSelectionTest, ABoxGestureRunsBesideAnInFlightNavigationDrag)
@@ -701,7 +721,7 @@ TEST(MeshBoxSelectionTest, ABoxGestureRunsBesideAnInFlightNavigationDrag)
 
     // The box starts after the navigation drag; its next move also advances the other button's pan by a small
     // amount, and the rectangle still encloses the left triangle.
-    host.view->armRegionSelection();
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
     scene_view->pushEvent(pressEvent(20.0, 60.0));
     const vn::math::Vec3d target_before_box_move = camera->target();
     scene_view->pushEvent(moveEvent(182.0, 342.0));
@@ -710,7 +730,7 @@ TEST(MeshBoxSelectionTest, ABoxGestureRunsBesideAnInFlightNavigationDrag)
     scene_view->pushEvent(releaseEvent(182.0, 342.0));
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u }))
       << "the box commits after release alongside the other button's navigation";
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 
     vn::windowing::MouseEvent right_release;
     right_release.button  = vn::windowing::MouseButton::Right;
@@ -721,7 +741,7 @@ TEST(MeshBoxSelectionTest, ABoxGestureRunsBesideAnInFlightNavigationDrag)
     EXPECT_FALSE(scene_view->inputRouter().isGestureRunning());
 }
 
-TEST(MeshBoxSelectionTest, EveryCancelPathClearsThePreviewDisarmsAndChangesNoSelection)
+TEST(MeshBoxSelectionTest, EveryCancelPathClearsThePreviewKeepsTheToolAndChangesNoSelection)
 {
     BoxHost host;
     ASSERT_TRUE(host.open(makeTwoNodeModel()));
@@ -730,8 +750,8 @@ TEST(MeshBoxSelectionTest, EveryCancelPathClearsThePreviewDisarmsAndChangesNoSel
     auto* overlay         = overlayOf(*host.view);
     ASSERT_NE(overlay, nullptr);
 
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
     host.view->selectNode(2u);
-    host.view->armRegionSelection();
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
     ASSERT_TRUE(overlay->hasPreview());
@@ -740,67 +760,66 @@ TEST(MeshBoxSelectionTest, EveryCancelPathClearsThePreviewDisarmsAndChangesNoSel
     escape.code    = vn::windowing::KeyCode::Escape;
     scene_view->pushEvent(escape);
     EXPECT_FALSE(overlay->hasPreview());
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box) << "a cancel ends the gesture, not the tool";
     EXPECT_FALSE(scene_view->inputRouter().isGestureRunning());
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 2u }));
-    // The next Escape performs the ordinary clear-selection chord.
+    // The next Escape performs the ordinary clear-selection chord; the tool still stays Box.
     scene_view->pushEvent(escape);
     EXPECT_TRUE(host.view->selectedNodes().empty());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 
-    // Escape while merely armed disarms without clearing selection; the following Escape clears it as usual.
+    // With no gesture running, Escape clears a non-empty selection in one press and the tool stays.
     host.view->selectNode(1u);
-    host.view->armRegionSelection();
-    scene_view->pushEvent(escape);
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
-    EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u }));
     scene_view->pushEvent(escape);
     EXPECT_TRUE(host.view->selectedNodes().empty());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 
-    // Host focus loss cancels both a running gesture and an idle armed state.
-    host.view->armRegionSelection();
+    // Host focus loss cancels a running gesture without applying it; the tool stays.
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
     ASSERT_TRUE(overlay->hasPreview());
-    host.view->cancelRegionSelection();
+    host.view->cancelRegionGesture();
     EXPECT_FALSE(overlay->hasPreview());
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
     EXPECT_FALSE(scene_view->inputRouter().isGestureRunning());
     EXPECT_TRUE(host.view->selectedNodes().empty());
-    host.view->armRegionSelection();
-    host.view->cancelRegionSelection();
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    host.view->cancelRegionGesture();
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 
-    // External view mutations cancel a running gesture or an idle arm.
-    host.view->armRegionSelection();
+    // External view mutations cancel a running gesture and leave the tool alone.
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
     ASSERT_TRUE(overlay->hasPreview());
     host.view->setActiveDomain(meshstudio::SelectionDomain::Triangle);
     EXPECT_FALSE(overlay->hasPreview());
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
     EXPECT_FALSE(scene_view->inputRouter().isGestureRunning());
 
     host.view->setActiveDomain(meshstudio::SelectionDomain::Node);
-    host.view->armRegionSelection();
+    scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
+    scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
+    ASSERT_TRUE(overlay->hasPreview());
     host.view->setNodeVisible(2u, false);
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_FALSE(overlay->hasPreview()) << "a visibility change cancels the running box gesture";
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 
-    // Deactivation clears idle arm and preview without selection changes.
-    host.view->armRegionSelection();
+    // Deactivation clears the running gesture's preview and keeps the tool.
+    scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
+    scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
+    ASSERT_TRUE(overlay->hasPreview());
     host.view->deactivate();
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
     EXPECT_FALSE(overlay->hasPreview());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
 
     // Content replacement cancels a running gesture before rebuilding.
     BoxHost::setCamera(*host.view);
     host.view->selectNode(2u);
-    host.view->armRegionSelection();
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax));
     ASSERT_TRUE(overlay->hasPreview());
     ASSERT_TRUE(editRootName(*host.document));
     EXPECT_FALSE(overlay->hasPreview());
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
     EXPECT_FALSE(scene_view->inputRouter().isGestureRunning());
     EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 2u }))
       << "content replacement cancels without applying the box";
@@ -816,6 +835,13 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     auto* overlay = overlayOf(*host.view);
     ASSERT_NE(overlay, nullptr);
     EXPECT_EQ(chain->overlayContent(vn::String(meshstudio::kRegionOverlayRole)), overlay);
+    const auto published_revision = [&]() {
+        scene_view->update(vn::graphics::FrameContext{});
+        return overlay->content()->publishedSnapshot().revision();
+    };
+    const std::uint64_t idle_revision = published_revision();
+    ASSERT_NE(idle_revision, 0u) << "the overlay's FrameUpdate publishes its content scene before a frame draws it";
+    EXPECT_EQ(published_revision(), idle_revision) << "a frame with no preview edit keeps the publication";
     const auto pass = chain->passByRole(vn::String(meshstudio::kRegionOverlayRole));
     ASSERT_NE(pass, nullptr);
     EXPECT_EQ(pass->declaration().stage, vn::graphics::PassStage::Overlay);
@@ -837,7 +863,7 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     EXPECT_FALSE(scene_view->scene()->root() == nullptr);
 
     const auto left = windowRect(-1.6, -1.1, -0.4, 1.1);
-    host.view->armRegionSelection();
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
     scene_view->pushEvent(pressEvent(left.xmin, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmin + 1.0, left.ymin + 1.0));
     EXPECT_FALSE(overlay->hasPreview()) << "no preview is shown inside the click slop";
@@ -847,6 +873,8 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     const auto solid_triangles = overlay->outline()->triangleCount(0u);
     const auto solid_color     = overlay->outline()->material().resolved().base_color;
     EXPECT_GT(solid_triangles, 0u);
+    const std::uint64_t preview_revision = published_revision();
+    EXPECT_NE(preview_revision, idle_revision) << "a preview edit is published by the next frame's overlay update";
 
     // Toggle uses a different tint; leftward Crossing uses a dashed outline (more triangle pieces).
     scene_view->pushEvent(moveEvent(left.xmax, left.ymax, vn::windowing::ModifierKey::Control));
@@ -857,8 +885,10 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     EXPECT_FALSE(overlay->outline()->isVisible());
     EXPECT_TRUE(chain->isPassEnabled(vn::String(meshstudio::kRegionOverlayRole)))
       << "gesture transitions never commit the pass table";
+    const std::uint64_t cleared_revision = published_revision();
+    EXPECT_NE(cleared_revision, preview_revision)
+      << "the cleared outline is published too, so the frame draws an empty overlay";
 
-    host.view->armRegionSelection();
     scene_view->pushEvent(pressEvent(left.xmax, left.ymin));
     scene_view->pushEvent(moveEvent(left.xmin, left.ymax));
     ASSERT_TRUE(overlay->hasPreview());
@@ -878,6 +908,9 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     ASSERT_TRUE(overlay->hasPreview());
     ASSERT_TRUE(overlay->outline()->isVisible());
     ASSERT_GT(overlay->outline()->triangleCount(0u), 0u);
+    const std::uint64_t direct_revision = published_revision();
+    EXPECT_NE(direct_revision, cleared_revision)
+      << "a direct preview edit is published by the next frame's overlay update";
 
     meshstudio::MeshBoxPreview point;
     point.rect = vn::math::Rect2d(120.0, 130.0, 120.0, 130.0);
@@ -889,6 +922,7 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     EXPECT_EQ(overlay->outline()->triangleCount(0u), 0u);
     EXPECT_FALSE(overlay->outline()->hasPositions());
     EXPECT_FALSE(overlay->outline()->hasNormals());
+    EXPECT_NE(published_revision(), direct_revision) << "a degenerate point preview publishes the cleared outline";
     overlay->clearPreview();
     EXPECT_FALSE(overlay->hasPreview());
 }
@@ -1051,15 +1085,13 @@ TEST(MeshBoxSelectionTest, OverlayIsRestoredAfterAViewerRecipeRebuild)
     ASSERT_NE(scene_view->chain(), nullptr);
     EXPECT_EQ(overlayOf(*host->view), nullptr) << "the generic viewer rebuild dropped the product row";
 
-    // Arming restores the row before the gesture starts.
-    host->view->armRegionSelection();
-    auto* const armed_overlay = overlayOf(*host->view);
-    ASSERT_NE(armed_overlay, nullptr);
-    EXPECT_EQ(scene_view->chain()->overlayContent(role), armed_overlay);
-    host->view->cancelRegionSelection();
+    // Choosing the Box tool restores the row before the gesture starts.
+    host->view->setSelectionTool(meshstudio::SelectionTool::Box);
+    auto* const box_overlay = overlayOf(*host->view);
+    ASSERT_NE(box_overlay, nullptr);
+    EXPECT_EQ(scene_view->chain()->overlayContent(role), box_overlay);
 
-    // A recipe rebuild between arming and the drag's first preview is repaired by the preview itself.
-    host->view->armRegionSelection();
+    // A recipe rebuild between choosing the tool and the drag's first preview is repaired by the preview itself.
     recipe.stats_overlay = !recipe.stats_overlay;
     ASSERT_TRUE(control->setRecipe(recipe));
     EXPECT_EQ(overlayOf(*host->view), nullptr);
@@ -1067,10 +1099,10 @@ TEST(MeshBoxSelectionTest, OverlayIsRestoredAfterAViewerRecipeRebuild)
     ASSERT_NE(overlayOf(*host->view), nullptr);
     EXPECT_EQ(scene_view->chain()->overlayContent(role), overlayOf(*host->view));
     EXPECT_FALSE(overlayOf(*host->view)->hasPreview());
-    EXPECT_FALSE(host->view->isRegionSelectionArmed());
+    EXPECT_EQ(host->view->selectionTool(), meshstudio::SelectionTool::Box);
 }
 
-TEST(MeshBoxSelectionTest, BoxSelectCommandArmsWithLiveAvailabilityAndNoDocumentMutation)
+TEST(MeshBoxSelectionTest, SelectToolCommandsToggleAndStayAvailableAsViewState)
 {
     BoxHost host;
     ASSERT_TRUE(host.open(makeTwoNodeModel()));
@@ -1078,49 +1110,178 @@ TEST(MeshBoxSelectionTest, BoxSelectCommandArmsWithLiveAvailabilityAndNoDocument
     auto* app = vn::appfw::Application::current();
     ASSERT_NE(app, nullptr);
     vn::appfw::CommandManager commands(app);
-    const vn::String              command(u8"box_select");
-    ASSERT_TRUE(commands.registerCommand<meshstudio::BoxSelectCommand>(command));
+    const vn::String              box_command(u8"box_select");
+    const vn::String              click_command(u8"click_select");
+    ASSERT_TRUE(commands.registerCommand<meshstudio::BoxSelectCommand>(box_command));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ClickSelectCommand>(click_command));
     meshstudio::MeshAvailabilityRefresh availability_refresh(commands, *host.host);
-    int                               availability_notices = 0;
-    auto                              notice_connection = commands.availability_changed.connect(
-      [&availability_notices](vn::appfw::CommandManager&, vn::EventArgs&) { ++availability_notices; });
 
     const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&host.window);
     EXPECT_EQ(vn::appfw::gui::targetView(target), host.view);
-    const auto available = commands.commandAvailability(
-      command, vn::appfw::makeCommandAvailabilityContext(app, target));
-    EXPECT_TRUE(available.isAvailable()) << available.detail.as_std_str();
+    const auto context = vn::appfw::makeCommandAvailabilityContext(app, target);
+    EXPECT_TRUE(commands.commandAvailability(box_command, context).isAvailable());
+    EXPECT_TRUE(commands.commandAvailability(click_command, context).isAvailable());
 
-    const auto result = vn::appfw::MainThreadDispatcher::runToCompletion(commands.executeCommandAsync(command, target));
-    ASSERT_EQ(result.status(), vn::appfw::CommandStatus::Success) << result.message().as_std_str();
-    EXPECT_TRUE(host.view->isRegionSelectionArmed());
+    const auto run = [&](const vn::String& name) {
+        return vn::appfw::MainThreadDispatcher::runToCompletion(commands.executeCommandAsync(name, target));
+    };
+
+    // box_select enters the Box tool; executing it while Box is active toggles back to the default Click tool.
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
+    ASSERT_EQ(run(box_command).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
     EXPECT_FALSE(host.document->isDirty());
     EXPECT_EQ(host.document->undoDepth(), 0u);
     EXPECT_TRUE(host.view->selectedNodes().empty());
+    ASSERT_EQ(run(box_command).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
 
-    host.view->cancelRegionSelection();
+    // click_select always selects the default Click tool.
+    EXPECT_EQ(run(click_command).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
+    ASSERT_EQ(run(box_command).status(), vn::appfw::CommandStatus::Success);
+    ASSERT_EQ(run(click_command).status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
 
-    // Hiding/removing the only visible triangle-bearing placement greys the command, announces availability and
-    // refuses the click.
-    const int notices_before_hide = availability_notices;
+    // The tool is view state: hiding every visible placement keeps both tool commands available, so a checked tool
+    // never greys out while its content is momentarily empty.
     host.view->setNodeVisible(1u, false);
     host.view->setNodeVisible(2u, false);
-    EXPECT_GT(availability_notices, notices_before_hide);
     EXPECT_FALSE(host.view->hasBoxSelectablePlacement());
-    const auto unavailable = commands.commandAvailability(
-      command, vn::appfw::makeCommandAvailabilityContext(app, target));
-    EXPECT_FALSE(unavailable.isAvailable());
-    const auto refused = vn::appfw::MainThreadDispatcher::runToCompletion(commands.executeCommandAsync(command, target));
-    EXPECT_EQ(refused.status(), vn::appfw::CommandStatus::NotApplicable);
-    EXPECT_FALSE(host.view->isRegionSelectionArmed());
+    EXPECT_TRUE(commands.commandAvailability(box_command, context).isAvailable());
+    EXPECT_TRUE(commands.commandAvailability(click_command, context).isAvailable());
 
-    // Structural and line-only models have no box-selectable placement either.
+    // Structural and line-only models have no box-selectable placement either; the view query names that fact.
     BoxHost line_host;
     ASSERT_TRUE(line_host.open(makeLineOnlyModel()));
     EXPECT_FALSE(line_host.view->hasBoxSelectablePlacement());
     BoxHost structural_host;
     ASSERT_TRUE(structural_host.open(makeStructuralModel()));
     EXPECT_FALSE(structural_host.view->hasBoxSelectablePlacement());
+}
+
+TEST(MeshBoxSelectionTest, SelectToolRibbonButtonsReflectAndSwitchTheViewTool)
+{
+    BoxHost host;
+    ASSERT_TRUE(host.open(makeTwoNodeModel()));
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    // The ribbon's command bindings subscribe to the application's manager, so the test registers there.
+    auto* commands = app->commandManager();
+    ASSERT_NE(commands, nullptr);
+    commands->unregisterCommand(vn::String(u8"box_select"));
+    commands->unregisterCommand(vn::String(u8"click_select"));
+    ASSERT_TRUE(commands->registerCommand<meshstudio::BoxSelectCommand>(vn::String(u8"box_select")));
+    ASSERT_TRUE(commands->registerCommand<meshstudio::ClickSelectCommand>(vn::String(u8"click_select")));
+    meshstudio::MeshAvailabilityRefresh availability_refresh(*commands, *host.host);
+
+    auto toggles = meshstudio::installMeshStudioRibbon(host.window, vn::appfw::CommandPolicy{});
+    EXPECT_EQ(toggles, nullptr) << "no docked panel means no panel toggles";
+    auto* bar      = host.window.ribbonBar();
+    auto* view_tab = bar->findTab(u8"meshstudio.tab.view");
+    ASSERT_NE(view_tab, nullptr);
+    auto* tool_group = view_tab->findGroup(u8"meshstudio.select");
+    ASSERT_NE(tool_group, nullptr);
+    const auto buttons = tool_group->impl<QWidget>()->findChildren<QToolButton*>();
+    ASSERT_EQ(buttons.size(), 2);
+    QToolButton* click_button = nullptr;
+    QToolButton* box_button   = nullptr;
+    for (QToolButton* button : buttons) {
+        if (button->text().toStdString() == vn::appfw::translate("meshstudio", "Click").as_std_str()) {
+            click_button = button;
+        }
+        if (button->text().toStdString() == vn::appfw::translate("meshstudio", "Box Select").as_std_str()) {
+            box_button = button;
+        }
+    }
+    ASSERT_NE(click_button, nullptr);
+    ASSERT_NE(box_button, nullptr);
+    EXPECT_TRUE(click_button->isCheckable());
+    EXPECT_TRUE(box_button->isCheckable());
+    EXPECT_TRUE(click_button->isChecked()) << "the view's default Click tool is the checked tool";
+    EXPECT_FALSE(box_button->isChecked());
+
+    // A tool switch from the view side (the B shortcut runs the same command) moves the ribbon's check.
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
+    EXPECT_FALSE(click_button->isChecked());
+    EXPECT_TRUE(box_button->isChecked());
+    host.view->setSelectionTool(meshstudio::SelectionTool::Click);
+    EXPECT_TRUE(click_button->isChecked());
+    EXPECT_FALSE(box_button->isChecked());
+    commands->unregisterCommand(vn::String(u8"box_select"));
+    commands->unregisterCommand(vn::String(u8"click_select"));
+}
+
+TEST(MeshBoxSelectionTest, SelectToolStatusItemFollowsTheViewToolAndMenuPicksSetIt)
+{
+    BoxHost host;
+    ASSERT_TRUE(host.open(makeTwoNodeModel()));
+    auto* bar = host.window.statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    auto presenter = std::make_unique<meshstudio::MeshSelectionToolStatusPresenter>(host.window, host.host);
+    auto* item = bar->findItem(vn::String(meshstudio::kMeshSelectionToolStatusItemId));
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->title(), vn::appfw::translate("meshstudio", "Selection tool"));
+    EXPECT_EQ(item->role(), vn::appfw::gui::StatusBarItemRole::Document);
+    EXPECT_EQ(item->side(), vn::appfw::gui::StatusBarSide::Right);
+    EXPECT_EQ(item->provider(), vn::String(meshstudio::kMeshStudioStatusProvider));
+    EXPECT_EQ(item->overflowPriority(), vn::appfw::gui::StatusBarItem::kOverflowPriorityAction);
+    EXPECT_TRUE(bar->isItemVisible(item));
+
+    auto* widget = item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
+    ASSERT_NE(widget, nullptr);
+    auto* button = qobject_cast<QToolButton*>(widget);
+    ASSERT_NE(button, nullptr);
+    EXPECT_EQ(button->objectName(), QStringLiteral("selectionToolButton"));
+    auto* menu = button->menu();
+    ASSERT_NE(menu, nullptr);
+    const auto text_of = [](const vn::String& text) {
+        return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+    };
+    const auto action_for = [menu](const char8_t* id) -> QAction* {
+        const QString wanted = QString::fromUtf8(reinterpret_cast<const char*>(id));
+        for (QAction* action : menu->actions()) {
+            if (action->data().toString() == wanted) {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+
+    ASSERT_EQ(menu->actions().size(), 2);
+    QAction* click_action = action_for(u8"click");
+    QAction* box_action   = action_for(u8"box");
+    ASSERT_NE(click_action, nullptr);
+    ASSERT_NE(box_action, nullptr);
+    EXPECT_EQ(click_action->text(), text_of(vn::appfw::translate("meshstudio", "Click")));
+    EXPECT_EQ(box_action->text(), text_of(vn::appfw::translate("meshstudio", "Box Select")));
+    EXPECT_FALSE(click_action->icon().isNull());
+    EXPECT_FALSE(box_action->icon().isNull());
+    EXPECT_TRUE(click_action->isChecked()) << "the Click tool is the default";
+    EXPECT_FALSE(box_action->isChecked());
+    EXPECT_TRUE(button->toolTip().contains(text_of(vn::appfw::translate("meshstudio", "Click"))));
+
+    // A switch from the view side reaches the button and the menu check.
+    host.view->setSelectionTool(meshstudio::SelectionTool::Box);
+    EXPECT_TRUE(box_action->isChecked());
+    EXPECT_FALSE(click_action->isChecked());
+
+    // A menu pick calls the view and mirrors the result; the tool stays view state only.
+    click_action->trigger();
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
+    EXPECT_TRUE(click_action->isChecked());
+    EXPECT_FALSE(host.document->isDirty()) << "the selection-tool action changes view state only";
+    box_action->trigger();
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Box);
+    EXPECT_TRUE(box_action->isChecked());
+    EXPECT_EQ(host.document->undoDepth(), 0u);
+
+    // The plugin unload path withdraws the item by provider before releasing the presenter.
+    EXPECT_EQ(bar->removeItems(vn::String(meshstudio::kMeshStudioStatusProvider)), 1);
+    EXPECT_EQ(bar->findItem(vn::String(meshstudio::kMeshSelectionToolStatusItemId)), nullptr);
+    presenter.reset();
+    EXPECT_EQ(bar->numItems(), 0);
 }
 
 TEST(MeshBoxSelectionTest, ShortcutsAndRibbonBindTheOneBoxSelectAction)
@@ -1150,10 +1311,15 @@ TEST(MeshBoxSelectionTest, ShortcutsAndRibbonBindTheOneBoxSelectAction)
     auto* bar = ribbon_window->ribbonBar();
     auto* view_tab = bar->findTab(u8"meshstudio.tab.view");
     ASSERT_NE(view_tab, nullptr);
+    auto* tool_group = view_tab->findGroup(u8"meshstudio.select");
+    ASSERT_NE(tool_group, nullptr);
+    const auto tool_buttons = tool_group->impl<QWidget>()->findChildren<QToolButton*>();
+    ASSERT_EQ(tool_buttons.size(), 1u) << "only box_select is withheld from the tool group";
+    EXPECT_EQ(tool_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Click").as_std_str());
     auto* selection_group = view_tab->findGroup(u8"meshstudio.selection");
     ASSERT_NE(selection_group, nullptr);
     const auto buttons = selection_group->impl<QWidget>()->findChildren<QToolButton*>();
-    EXPECT_EQ(buttons.size(), 3u) << "only box_select is withheld";
+    EXPECT_EQ(buttons.size(), 3u) << "the selection set commands are untouched by a hidden tool";
     for (QToolButton* button : buttons) {
         EXPECT_NE(button->text().toStdString(), vn::appfw::translate("meshstudio", "Box Select").as_std_str());
     }

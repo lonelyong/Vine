@@ -21,8 +21,9 @@ namespace meshstudio
  *   commands answer `Command::availability()` before the click, and the binding re-asks when the owner of the fact
  *   announces a change through `CommandManager::notifyAvailabilityChanged()`.
  * - This owner binds the window's current mesh view and announces once for every view state change the dynamic half
- *   reads: node/triangle selection, active selection domain and visibility. It also re-binds and announces when the
- *   host installs or switches the current view, so a lazily built view never leaves the ribbon stale.
+ *   reads: node/triangle selection, active selection domain, selection tool and visibility. It also re-binds and
+ *   announces when the host installs or switches the current view, so a lazily built view never leaves the ribbon
+ *   stale.
  * - The class holds connections only and owns no view or command state; destroying it disconnects both the host and
  *   the current view (the plugin owns one until unload).
  */
@@ -59,6 +60,7 @@ class MeshAvailabilityRefresh {
         view_connections_.push_back(view->triangleSelectionChanged.connect([this](MeshRenderView&) { notify(); }));
         view_connections_.push_back(view->activeSelectionDomainChanged.connect(
           [this](vn::appfw::gui::SelectionDomains&, vn::EventArgs&) { notify(); }));
+        view_connections_.push_back(view->selectionToolChanged.connect([this](MeshRenderView&) { notify(); }));
         view_connections_.push_back(view->visibilityChanged.connect([this](MeshRenderView&) { notify(); }));
     }
 

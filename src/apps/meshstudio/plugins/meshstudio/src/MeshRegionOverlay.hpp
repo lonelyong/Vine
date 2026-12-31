@@ -14,6 +14,7 @@
 #include <vine/math/Vector3.hpp>
 
 #include <vine/graphics/Camera.hpp>
+#include <vine/graphics/FrameUpdate.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Light.hpp>
@@ -49,8 +50,12 @@ inline constexpr int kRegionOverlayOrder = vn::graphics::passStageOrder(vn::grap
  * - The overlay never queries the scene and never feeds the resolver or selection state; its camera maps logical
  *   pixels to normalized device coordinates while the pass viewport maps them to device pixels once per surface
  *   layout.
+ * - A frame draws the content scene's publication and never its live tree: the overlay is a `FrameUpdate` beside
+ *   `Object` and `onFrame()` posts that publication, exactly as the built-in HUD overlays do (`AxisGizmo`,
+ *   `FpsOverlay`, `ViewCube`). The chain runs it once per frame before the frame is built, so the outline the last
+ *   preview edit wrote is the picture the next frame draws; a frame with no edit answers `Unchanged`.
  */
-class MeshRegionOverlay final : public vn::Object {
+class MeshRegionOverlay final : public vn::Object, public vn::graphics::FrameUpdate {
     VN_OBJECT_META(MeshRegionOverlay, vn::Object)
 
   public:
@@ -124,6 +129,18 @@ class MeshRegionOverlay final : public vn::Object {
     /// Hides and clears the outline; no pixels remain and the pass stays declared.
     void clearPreview();
 
+    /**
+     * @brief Posts the content scene's publication for the frame about to be built.
+     *
+     * @details
+     * - A frame draws a scene's publication and never its live tree, so the outline `setPreview()`/`clearPreview()`
+     *   write reaches the picture through this hook: the chain's `update()` runs it once per frame before the frame
+     *   is compiled, as for the built-in HUD overlays. The publication is cheap when nothing changed (`Unchanged`).
+     *
+     * @param context This frame's context; the overlay posts its content and reads none of its fields.
+     */
+    void onFrame(const vn::graphics::FrameContext& context) override;
+
   private:
     /// Rebuilds the outline geometry for @p preview in logical surface coordinates.
     void rebuildOutline(const MeshBoxPreview& preview);
@@ -178,6 +195,12 @@ inline MeshRegionOverlay::MeshRegionOverlay()
     auto ambient = vn::graphics::Light::createAmbient();
     ambient->setIntensity(1.0F);
     content_->addLight(std::move(ambient));
+}
+
+inline void MeshRegionOverlay::onFrame(const vn::graphics::FrameContext&)
+{
+    // The frame draws the publication, not the live outline: this hook is where a preview edit becomes the picture.
+    (void)content_->publish();
 }
 
 inline void MeshRegionOverlay::onSurfaceResized(const int width, const int height, const double pixel_ratio)

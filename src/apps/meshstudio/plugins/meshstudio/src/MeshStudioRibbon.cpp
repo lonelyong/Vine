@@ -2,16 +2,49 @@
 
 #include <memory>
 
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandItems.hpp>
 #include <vine/appfw/gui/DockPanelToggles.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
 #include <vine/appfw/gui/RibbonTab.hpp>
 
+#include "MeshRenderView.hpp"
+#include "MeshSelectionTool.hpp"
+
 namespace meshstudio
 {
+
+namespace
+{
+
+/**
+ * @brief The current mesh view whose selection tool the checkable tool entries mirror, or nullptr.
+ *
+ * @details
+ * - The window adopts the central host only when the first document is shown; until then the application's host is
+ *   the one that will hold the views. Either way the provider is asked when the binding refreshes, so a tool switch
+ *   from any source (command, status bar, view API) re-reads the view's own tool instead of a cached copy.
+ *
+ * @param window Host window whose ribbon carries the entries; borrowed.
+ * @return The current mesh view, or nullptr when no mesh view is current.
+ */
+MeshRenderView* currentMeshView(const vn::appfw::gui::MainWindow& window)
+{
+    auto* host = window.centralDocumentHost();
+    if (host == nullptr) {
+        if (auto* app = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current()); app != nullptr) {
+            host = app->centralDocumentHost();
+        }
+    }
+    return host != nullptr ? dynamic_cast<MeshRenderView*>(host->currentView()) : nullptr;
+}
+
+} // namespace
 
 std::unique_ptr<vn::appfw::gui::DockPanelToggles>
 installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::CommandPolicy& policy,
@@ -86,17 +119,35 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         bar->addTab(edit_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.render"));
     }
 
-    // THE VIEW TAB HOLDS EVERY VIEW STATE, ONE TAB FOR ONE STATE OWNER: the working set (selection), what geometry
-    // is hidden (visibility), how the camera frames the selection (navigate) and which panels are open (panels) are
-    // all view state - never dirty, never in history. Selection leads because it is the entry: select, then hide or
-    // frame in the groups right beside it. The hidden-selection helpers in the Visibility group name the two sides
-    // of the same working-set action so "select, then hide" never changes tabs.
+    // THE VIEW TAB HOLDS EVERY VIEW STATE, ONE TAB FOR ONE STATE OWNER: what a left press does (the selection tool),
+    // the working set (selection commands), what geometry is hidden (visibility), how the camera frames the selection
+    // (navigate) and which panels are open (panels) are all view state - never dirty, never in history. The tool group
+    // leads because it is the mode everything else works in: Select (click) and Box Select are the two checkable,
+    // mutually exclusive tools, each with its checked state read from the current view's SelectionTool. The Selection
+    // group holds the set commands that act on the selection now. The hidden-selection helpers in the Visibility group
+    // name the two sides of the same working-set action so "select, then hide" never changes tabs.
+    auto* select_tool_group = vn::appfw::gui::buildCommandGroup(
+        u8"meshstudio.select",
+        vn::appfw::translate("meshstudio", "Select"),
+        {
+            { vn::appfw::translate("meshstudio", "Click"), u8":/meshstudio/icons/click_select.svg", u8"click_select",
+              [&window] {
+                  auto* view = currentMeshView(window);
+                  return view != nullptr && view->selectionTool() == SelectionTool::Click;
+              } },
+            { vn::appfw::translate("meshstudio", "Box Select"), u8":/meshstudio/icons/box_select.svg", u8"box_select",
+              [&window] {
+                  auto* view = currentMeshView(window);
+                  return view != nullptr && view->selectionTool() == SelectionTool::Box;
+              } },
+        },
+        policy);
+
     auto* selection_group = vn::appfw::gui::buildCommandGroup(
         u8"meshstudio.selection",
         vn::appfw::translate("meshstudio", "Selection"),
         {
             { vn::appfw::translate("meshstudio", "Select All"), u8":/meshstudio/icons/select_all.svg", u8"select_all" },
-            { vn::appfw::translate("meshstudio", "Box Select"), u8":/meshstudio/icons/box_select.svg", u8"box_select" },
             { vn::appfw::translate("meshstudio", "Invert Selection"), u8":/meshstudio/icons/invert_selection.svg",
               u8"invert_selection" },
             { vn::appfw::translate("meshstudio", "Clear Selection"), u8":/meshstudio/icons/clear_selection.svg",
@@ -128,7 +179,7 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
     view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
     view_tab->setTitle(vn::appfw::translate("meshstudio", "View"));
 
-    for (auto* group : { selection_group, visibility_group, navigate_group }) {
+    for (auto* group : { select_tool_group, selection_group, visibility_group, navigate_group }) {
         if (group != nullptr) {
             view_tab->addGroup(group);
         }

@@ -16,6 +16,7 @@
 #include <vine/windowing/InputEvent.hpp>
 
 #include "MeshRegionTypes.hpp"
+#include "MeshSelectionTool.hpp"
 
 namespace meshstudio
 {
@@ -45,17 +46,21 @@ inline MeshBoxPreview resolveBoxPreview(const vn::math::Vec2d& press, const vn::
 }
 
 /**
- * @brief The view's click/key tool: turns a completed click, product chord or one-shot box gesture back to the view.
+ * @brief The view's click/key tool: turns a completed click, product chord or box gesture back to the view.
  *
  * @details
  * - A click is `Claim::OnRelease`: pressing only arms the gesture, and releasing inside the click slop completes it;
  *   once the pointer travels past the slop the router hands the gesture to navigation, and this tool receives
  *   `onCancel(Abandoned)`. "Orbit the camera" and "pick something" are thus two router rules instead of a distance
  *   check in this class (`InputRouter::kClickSlopPixels` is the one shared slop).
- * - A box gesture is one-shot: `armRegionSelection()` arms the next left press, which claims `Claim::OnPress`, records
- *   the press point and target domain, and previews one rectangle while the pointer moves. Release beyond the slop
- *   commits the same preview value through the commit callback; release inside the slop runs ordinary click
- *   selection. Every terminal/cancel clears the preview and disarms, and press changes no selection.
+ * - THE VIEW'S PERSISTENT SELECTION TOOL (`SelectionTool`) decides every left press: the active tool is read through
+ *   the owner's callback when the press arrives. `Click` claims `OnRelease` (the click rule above); `Box` claims
+ *   `OnPress`, records the press point and target domain, and previews one rectangle while the pointer moves.
+ *   Release beyond the slop commits the same preview value through the commit callback; release inside the slop runs
+ *   ordinary click selection. The tool stays active after the gesture; only a cancel clears a running gesture, and
+ *   it leaves the tool unchanged.
+ * - `Box` declines a press that carries Alt (`Claim::None`): the camera manipulator receives the left press and
+ *   orbits, so navigation stays reachable while the tool owns the bare left button.
  * - Picking uses only `ToolContext::picker()`: viewport size, camera, scene and presented picture come from the view,
  *   and this class keeps no copy of any of them (`graphics-interaction.md` `N4`).
  * - Left button only: other buttons answer `Claim::None` and remain available to the window and navigation.
@@ -72,8 +77,11 @@ class MeshPickTool final : public vn::graphics::Tool {
     /// A key callback receiving a key event while this view is active; returns whether it consumed the key.
     using Key = std::function<bool(const vn::windowing::KeyEvent& event)>;
 
-    /// Supplies the view's active selection domain, captured when an armed press starts.
+    /// Supplies the view's active selection domain, captured when a box press starts.
     using Domain = std::function<SelectionDomain()>;
+
+    /// Supplies the view's active selection tool, read when a left press is decided.
+    using ActiveTool = std::function<SelectionTool()>;
 
     /// Receives the current preview value, or an empty value when the preview is hidden.
     using Preview = std::function<void(const std::optional<MeshBoxPreview>& preview)>;
@@ -82,17 +90,14 @@ class MeshPickTool final : public vn::graphics::Tool {
     using Commit = std::function<void(const vn::graphics::ToolContext& context, const MeshRegionRequest& request,
                                       SelectionMode mode)>;
 
-    /// Receives every armed-state transition.
-    using ArmedChanged = std::function<void(bool armed)>;
-
     /// All callbacks one tool instance is wired to; `on_click` is the only required one for click selection.
     struct Callbacks {
-        Click        on_click;
-        Key          on_key;
-        Domain       domain;
-        Preview      on_preview;
-        Commit       on_commit;
-        ArmedChanged armed_changed;
+        Click      on_click;
+        Key        on_key;
+        Domain     domain;
+        ActiveTool active_tool;
+        Preview    on_preview;
+        Commit     on_commit;
     };
 
     /**
@@ -102,7 +107,7 @@ class MeshPickTool final : public vn::graphics::Tool {
      * @param on_key   Key callback; the view owns its product chords. May be empty.
      */
     explicit MeshPickTool(Click on_click, Key on_key = {})
-      : MeshPickTool(Callbacks{ std::move(on_click), std::move(on_key), {}, {}, {}, {} })
+      : MeshPickTool(Callbacks{ .on_click = std::move(on_click), .on_key = std::move(on_key) })
     {}
 
     /**
@@ -114,9 +119,9 @@ class MeshPickTool final : public vn::graphics::Tool {
       : on_click_(std::move(callbacks.on_click))
       , on_key_(std::move(callbacks.on_key))
       , on_domain_(std::move(callbacks.domain))
+      , on_active_tool_(std::move(callbacks.active_tool))
       , on_preview_(std::move(callbacks.on_preview))
       , on_commit_(std::move(callbacks.on_commit))
-      , on_armed_changed_(std::move(callbacks.armed_changed))
     {}
 
   public:
@@ -127,22 +132,24 @@ class MeshPickTool final : public vn::graphics::Tool {
 
     void onDeactivate() override
     {
-        // The router cancels a running gesture before deactivation; an idle armed state still reports its transition
-        // so a host that replaces or removes the tool never leaves a stale armed hint.
+        // The router cancels a running gesture before deactivation; drop the preview so a host that replaces or
+        // removes the tool never leaves a stale rectangle behind.
         clearState();
         context_ = nullptr;
     }
 
     Claim onPress(const vn::windowing::MouseEvent& event) override
     {
-        if (event.button != vn::windowing::MouseButton::Left) {
+        if (event.button != vn::windowing::MouseButton::Left || gesture_active_) {
             return Claim::None;
         }
-        if (gesture_active_) {
-            return Claim::None;
-        }
-        if (!armed_) {
+        if (on_active_tool_ == nullptr || on_active_tool_() != SelectionTool::Box) {
             return Claim::OnRelease;
+        }
+        // ALT LEAVES THE LEFT BUTTON TO NAVIGATION: the box tool owns left-drag, so an Alt press is declined and the
+        // camera manipulator's left-drag orbit stays reachable without leaving the tool.
+        if (vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Alt)) {
+            return Claim::None;
         }
         press_          = vn::math::Vec2d(event.x, event.y);
         current_        = press_;
@@ -156,7 +163,7 @@ class MeshPickTool final : public vn::graphics::Tool {
     void onMove(const vn::windowing::MouseEvent& event) override
     {
         if (!gesture_active_) {
-            return; // No hover feedback; movement while unarmed belongs to navigation and is not observed here.
+            return; // No hover feedback; movement the tool did not capture belongs to navigation.
         }
         current_   = vn::math::Vec2d(event.x, event.y);
         modifiers_ = event.modifiers;
@@ -173,7 +180,6 @@ class MeshPickTool final : public vn::graphics::Tool {
             const SelectionDomain target_domain = target_domain_;
             gesture_active_                     = false;
             setPreview(std::nullopt);
-            setArmed(false);
             if (drag) {
                 if (context_ != nullptr && on_commit_) {
                     MeshRegionRequest request;
@@ -200,10 +206,6 @@ class MeshPickTool final : public vn::graphics::Tool {
             updatePreview();
             return true;
         }
-        if (armed_ && event.pressed && event.code == vn::windowing::KeyCode::Escape) {
-            cancelRegionSelection();
-            return true; // Disarm before the view's Escape-clears-selection rule can run.
-        }
         return on_key_ && on_key_(event);
     }
 
@@ -214,27 +216,6 @@ class MeshPickTool final : public vn::graphics::Tool {
     }
 
   public:
-    /// Arms the next left press as a box gesture; idempotent while armed and ignored while a gesture is running.
-    void armRegionSelection()
-    {
-        if (gesture_active_ || armed_) {
-            return;
-        }
-        setArmed(true);
-    }
-
-    /// Drops any running gesture, preview and armed state without changing selection.
-    void cancelRegionSelection()
-    {
-        clearState();
-    }
-
-    /// @return Whether the next left press is armed to start a box gesture.
-    bool isRegionSelectionArmed() const noexcept
-    {
-        return armed_;
-    }
-
     /// @return Whether a box gesture currently has the captured pointer.
     bool isRegionGestureActive() const noexcept
     {
@@ -274,36 +255,22 @@ class MeshPickTool final : public vn::graphics::Tool {
         }
     }
 
-    /// Updates the armed bit and announces a change.
-    void setArmed(const bool armed)
-    {
-        if (armed_ == armed) {
-            return;
-        }
-        armed_ = armed;
-        if (on_armed_changed_) {
-            on_armed_changed_(armed_);
-        }
-    }
-
-    /// Clears gesture, preview and armed state, announcing each transition to the owner.
+    /// Clears the gesture and its preview, announcing the preview's disappearance to the owner.
     void clearState()
     {
         gesture_active_ = false;
         setPreview(std::nullopt);
-        setArmed(false);
     }
 
   private:
-    Click        on_click_;
-    Key          on_key_;
-    Domain       on_domain_;
-    Preview      on_preview_;
-    Commit       on_commit_;
-    ArmedChanged on_armed_changed_;
+    Click      on_click_;
+    Key        on_key_;
+    Domain     on_domain_;
+    ActiveTool on_active_tool_;
+    Preview    on_preview_;
+    Commit     on_commit_;
     /// Live view query; valid only while activated (`N7`).
     vn::graphics::ToolContext* context_ = nullptr;
-    bool                       armed_{ false };
     bool                       gesture_active_{ false };
     vn::math::Vec2d            press_{};
     vn::math::Vec2d            current_{};

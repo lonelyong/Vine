@@ -29,6 +29,7 @@ namespace meshstudio
 {
 
 class MeshAvailabilityRefresh;
+class MeshSelectionToolStatusPresenter;
 class MeshShortcut;
 
 /**
@@ -142,6 +143,9 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
 
     /// Keeps command-item availability in step with the current view's selection/visibility (widget hosts).
     std::unique_ptr<MeshAvailabilityRefresh> availability_refresh_;
+
+    /// The status bar's selection-tool action following the current mesh view (widget hosts).
+    std::unique_ptr<MeshSelectionToolStatusPresenter> selection_tool_status_;
 
     /// Connection to `Application::bootFinished()`; cancelled in `unload()` so a reloaded plugin adds its own.
     vn::Connection boot_finished_;
