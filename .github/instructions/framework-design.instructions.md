@@ -49,6 +49,13 @@ file does not repeat the table.
   "A Finding About a Public Surface" in `.github/copilot-instructions.md`).
 - **One fact one home.** Do not restate a header contract, a test or a principle body in a
   design doc; cite the `G#`, the header or the test name.
+- **Name the remedy, not only the symptom.** A review finding or design objection proposes the
+  named restructuring and the `G#` it serves; a refactor must reduce the number of concepts a
+  reader holds (`G7`), not relocate the same complexity.
+- **Doubt non-trivial decisions before they stand.** For changes that cross a boundary, alter a
+  public/ABI surface or assert a property the compiler cannot check (lifetime, threading,
+  ownership), run `.github/skills/doubt-driven-review/SKILL.md`: the reviewer receives the artifact
+  and its contract, never the author's conclusion.
 
 ## Scope
 

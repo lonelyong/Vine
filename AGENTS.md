@@ -15,6 +15,8 @@ Copilot-specific instructions stay under `.github/`.
   reviews.
 - `.github/skills/design-docs/SKILL.md` — documentation workflow and templates for `.ai/design`, `.ai/decisions`,
   `.ai/backlog`, `.ai/memory` and `.ai/bugs`.
+- `.github/skills/doubt-driven-review/SKILL.md` — adversarial fresh-context review for non-trivial design,
+  boundary, lifetime and threading decisions.
 
 ## Working rules
 
@@ -22,6 +24,8 @@ Copilot-specific instructions stay under `.github/`.
 - Keep one fact one home: contracts live in headers, behaviour in tests, current design in `.ai/design/`, history
   in `.ai/decisions/`, open work in `.ai/backlog/`, and live traps in `.ai/memory/`.
 - New documentation under `.ai/**` and `.github/**` is written in English.
+- Never silence, skip or relax a gate to get green; gates and exceptions follow `.github/copilot-instructions.md`
+  → Quality Gates.
 - After changing `.ai/` documentation, update `.ai/README.md` when files are added or removed and run:
   - `python3 scripts/check_ai_docs.py --strict`
   - `python3 scripts/check_design_docs.py`
