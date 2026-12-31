@@ -66,11 +66,14 @@ sptr<RenderPass> PassTable::pass(const String& name) const
     return sptr<RenderPass>();
 }
 
-sptr<RenderPass> PassTable::passFor(const String& name, const void* owner) const
+sptr<RenderPass> PassTable::passFor(const String& name, PassScope owner) const
 {
+    if (!owner.isValid()) {
+        return sptr<RenderPass>();
+    }
     const std::lock_guard<std::mutex> lock(table_mutex_);
     for (const Entry& entry : entries_) {
-        if (entry.pass != nullptr && (owner == nullptr || entry.owner == owner) && entry.pass->name() == name) {
+        if (entry.pass != nullptr && entry.owner == owner && entry.pass->name() == name) {
             return entry.pass;
         }
     }
@@ -88,12 +91,13 @@ std::optional<int> PassTable::passOrder(const sptr<RenderPass>& pass) const
     return std::nullopt;
 }
 
-Plan PassTable::collectPlan(const void* owner) const
+Plan PassTable::collectPlan(PassScope owner) const
 {
     Plan plan;
     plan.passes.reserve(entries_.size());
+    const bool scoped = owner.isValid();
     for (const Entry& entry : entries_) {
-        if (entry.pass == nullptr || (owner != nullptr && entry.owner != owner)) {
+        if (entry.pass == nullptr || (scoped && entry.owner != owner)) {
             continue;
         }
         PassDesc desc = entry.pass->declaration();
@@ -105,8 +109,11 @@ Plan PassTable::collectPlan(const void* owner) const
     return plan;
 }
 
-Plan PassTable::planFor(const void* owner) const
+Plan PassTable::planFor(PassScope owner) const
 {
+    if (!owner.isValid()) {
+        return Plan{};
+    }
     const std::lock_guard<std::mutex> lock(table_mutex_);
     return collectPlan(owner);
 }
@@ -114,7 +121,7 @@ Plan PassTable::planFor(const void* owner) const
 Plan PassTable::plan() const
 {
     const std::lock_guard<std::mutex> lock(table_mutex_);
-    return collectPlan(nullptr);
+    return collectPlan(PassScope{});
 }
 
 FrameTable PassTable::frameTable(std::span<const PassCost> answered) const
@@ -165,7 +172,7 @@ FrameTable PassTable::frameTable(std::span<const PassCost> answered) const
     return table;
 }
 
-PlanResult PassTable::applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
+PlanResult PassTable::applyPlan(const Plan& plan, PassScope owner, PlanScope scope, PendingEffects& effects)
 {
     // THE WHOLE DIFF IS ONE TABLE TRANSACTION AGAINST READERS: a getter running concurrently sees the table before or
     // after it, never a row erased on the way to its replacement. No host callback runs here (reports and releases
@@ -185,7 +192,7 @@ PlanResult PassTable::applyPlan(const Plan& plan, const void* owner, PlanScope s
     // passes are not in this plan, so they are external inputs exactly like a host binding. THE LIVE NAMES, not the
     // frame's head copy: a plan is applied between frames and must see a binding published a moment ago (C23).
     std::vector<String> external = resources_.hostBindingNames();
-    if (owner != nullptr) {
+    if (owner.isValid()) {
         for (const Entry& entry : entries_) {
             if (entry.pass == nullptr || entry.owner == owner) {
                 continue;
@@ -199,38 +206,36 @@ PlanResult PassTable::applyPlan(const Plan& plan, const void* owner, PlanScope s
         }
     }
 
-    PlanResult result;
     // A PLAN'S NAMES ARE ITS OWN: validation checks one pass per name INSIDE this plan. Another owner's entry of the
     // same name is a different identity - `(owner, name)` is the table's key - so two contributors (two views, each
     // with its own "main") may coexist; `pass(name)` answers the first entry and `passFor(name, owner)` is unambiguous.
-    result.problems = validatePlan(plan, std::span<const String>(external.data(), external.size()));
-    if (result.problems.empty() && owner != nullptr) {
+    std::vector<PlanProblem> problems = validatePlan(plan, std::span<const String>(external.data(), external.size()));
+    if (problems.empty() && owner.isValid()) {
         // THE RESULTING TABLE, NOT ONLY THE PLAN: a sibling entry that survives this scoped apply shares the
         // session-wide transient table with the entries this plan states, so a contradicting declaration is refused
         // before anything is removed or replaced (see appendSurvivingTransientConflicts).
-        appendSurvivingTransientConflicts(plan, owner, scope, result.problems);
+        appendSurvivingTransientConflicts(plan, owner, scope, problems);
     }
-    if (!result.problems.empty()) {
+    if (!problems.empty()) {
         // ALL OR NOTHING: a half-applied table would be a state nobody declared. The answer is the return value; the
         // diagnostic is for the log, one per problem per CALL (a host call, not a frame, so the call is the episode) -
         // collected here and emitted after the engine releases the phase gate (see PendingEffects).
-        for (const PlanProblem& problem : result.problems) {
+        for (const PlanProblem& problem : problems) {
             effects.reports.push_back(detail::engineProblem(
                 u8"engine.compile.plan_refused", vn::graphics::DiagnosticCategory::PassProtocolViolation,
                 vn::format(u8"plan refused [{}]: {}", planCodeText(problem.code), problem.detail)));
         }
-        result.outcome = PlanResult::Outcome::Invalid;
-        return result;
+        return PlanResult{ PlanResult::Status::Invalid, std::move(problems) };
     }
 
     applyValidatedPlan(plan, owner, scope, effects);
-    return result;
+    return PlanResult{ PlanResult::Status::Applied };
 }
 
 
-void PassTable::appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const
+void PassTable::appendSurvivingTransientConflicts(const Plan& plan, PassScope owner, PlanScope scope, std::vector<PlanProblem>& problems) const
 {
-    if (owner == nullptr) {
+    if (!owner.isValid()) {
         return; // a whole-session plan replaces every entry; validatePlan checked its own passes
     }
     const auto named_by_plan = [&plan](const String& name) {
@@ -270,7 +275,7 @@ void PassTable::appendSurvivingTransientConflicts(const Plan& plan, const void* 
     }
 }
 
-void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
+void PassTable::applyValidatedPlan(const Plan& plan, PassScope owner, PlanScope scope, PendingEffects& effects)
 {
     // A PASS-TABLE CHANGE INVALIDATES THE LAST COMPILE'S PASS PUBLICATIONS: their passes may be removed, re-pointed or
     // renamed here, so `resolve()` must not read a publication through a stale identity until the next frame compiles.
@@ -286,7 +291,7 @@ void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScop
         if (entry.pass == nullptr) {
             continue;
         }
-        if (owner != nullptr && (scope == PlanScope::Merge || entry.owner != owner)) {
+        if (owner.isValid() && (scope == PlanScope::Merge || entry.owner != owner)) {
             continue;
         }
         const String name  = entry.pass->name();
@@ -311,7 +316,7 @@ void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScop
         // state a pass of the same name (two views of one engine, each with its own "main").
         Entry* existing = nullptr;
         for (Entry& entry : entries_) {
-            if (entry.pass == nullptr || (owner != nullptr && entry.owner != owner)) {
+            if (entry.pass == nullptr || (owner.isValid() && entry.owner != owner)) {
                 continue;
             }
             if (entry.pass->name() == desc.name) {
@@ -339,7 +344,7 @@ void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScop
         }
 
         // A NAME THAT CHANGED KIND cannot become the other object: replace it, keeping who owned it.
-        const void* existing_owner = nullptr;
+        PassScope existing_owner;
         if (existing != nullptr) {
             existing_owner = existing->owner;
             removePass(existing->pass, effects);
@@ -348,7 +353,7 @@ void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScop
         Entry entry;
         entry.pass  = makePassNode(desc, effects);
         entry.order = order;
-        entry.owner = owner != nullptr ? owner : existing_owner;
+        entry.owner = owner.isValid() ? owner : existing_owner;
         insertEntry(std::move(entry));
     }
 
@@ -389,7 +394,7 @@ rptr<Scene> PassTable::contentOf(const sptr<RenderPass>& pass) const
     return nullptr;
 }
 
-void PassTable::removePassesOwnedBy(const void* owner, PendingEffects& effects)
+void PassTable::removePassesOwnedBy(PassScope owner, PendingEffects& effects)
 {
     const std::lock_guard<std::mutex> lock(table_mutex_);
     // EVERY entry of that owner: the bound is the ticket not handed out yet, so every entry that exists now is inside
@@ -397,14 +402,14 @@ void PassTable::removePassesOwnedBy(const void* owner, PendingEffects& effects)
     removeOwnedPasses(owner, next_ticket_, effects);
 }
 
-void PassTable::deferTakeBack(const void* owner)
+void PassTable::deferTakeBack(PassScope owner)
 {
-    if (owner == nullptr) {
+    if (!owner.isValid()) {
         return; // unowned passes belong to whoever added them; no chain can take them back
     }
     // THE TICKET IS TAKEN NOW, WITH THE ENGINE'S PHASE GATE HELD (see the header): every entry that exists at this
-    // instant has a smaller one, and every entry a later object registers at the same address gets a larger one - so
-    // the drain can tell the requester's entries from a stranger's, which the address alone no longer can.
+    // instant has a smaller one, and every entry a later registration under the same scope gets a larger one - so the
+    // drain removes exactly the rows that existed when the scope asked.
     const std::lock_guard<std::mutex> lock(deferred_mutex_);
     deferred_take_backs_.push_back(DeferredTakeBack{ owner, next_ticket_ });
 }
@@ -450,9 +455,9 @@ void PassTable::flushPendingEffects(const PendingEffects& effects, RenderBackend
     }
 }
 
-void PassTable::removeOwnedPasses(const void* owner, std::uint64_t before_ticket, PendingEffects& effects)
+void PassTable::removeOwnedPasses(PassScope owner, std::uint64_t before_ticket, PendingEffects& effects)
 {
-    if (owner == nullptr) {
+    if (!owner.isValid()) {
         return; // unowned passes belong to whoever added them; no chain can take them back
     }
     resources_.clearPublications();

@@ -206,7 +206,7 @@
 | F3 | Content identity and generation | `Handle` + typed id + `ContentRef`; a stale handle answers gone; the content ROOT carries one too (`Scene::id()`), which is what the publication channel's override is keyed by | landed (the scene's id: review 19 `Z6`) |
 | F4 | Residency follows the references | a snapshot row holds the shape / values it names, and a backend entry is ended by the frame end whose sweep finds no other holder (`graphics-content-lifecycle.md` 2.10, `vk-backend.md` 2.25) | landed (the reference backend's engine-wide row table is retired with it; no engine-side content table exists) |
 | F5 | An entry ends when nobody else names its key | `releaseContent` forgets it now and parks its objects; the frame-end sweep ends what has no outside holder - culling and hiding move no holding, so they end nothing | landed |
-| F6 | A plan is a value | a by-name difference at a frame boundary + plan validation with stable codes | landed: `Plan` + `validatePlan` + `applyPlan` (session and scope forms, `PlanResult` three states) + `plan()` / `planFor(owner)`; `Target` is still an explicit `RenderTarget` handle |
+| F6 | A plan is a value | a by-name difference at a frame boundary + plan validation with stable codes | landed: `Plan` + `validatePlan` + `applyPlan` (session and scope forms, `PlanResult` three states) + `plan()` / `planFor(scope)`; `Target` is still an explicit `RenderTarget` handle |
 | F7 | Preparation entry point | `prepare()` answers what is needed; after it, recording's `builds` delta is 0 | landed: one planner (`ContentPlanner::planCommand` / `planFullscreen`) answers preparation and the frame head; `RenderEngine::prepare()` → `prepareFrame(value)` pre-builds halves / sets / uploads / pipeline identity from the same answer |
 | F9 | `publish` returns a result | an explicit "not published" inside a batch, no null | landed: the public `Scene::publish()` has three states (`Posted`/`Unchanged`/`InsideBatch`); the old four-state `PublishOutcome` is gone |
 | F10 | Prototypes and instances | `Instance` references a prototype; fold once; acyclicity and the row budget | not done |
@@ -469,7 +469,7 @@
 | `RenderEngine::applyPlan() → PlanResult` / `plan()` | three states: `Applied` / `Invalid` + `problems` / `Refused` + `PlanRefusal` | landed |
 | `RenderEngine::frame() → FrameCallOutcome` | `Ran` / `Submitted`; `NotReady` + `EngineNotReadyReason` | landed |
 | `RenderEngine::frameResult() → FrameResult` | every fact of the previous frame when it was answered: `query` (snapshot / view) + passes / draws / diagnostics / present | landed (`poses` waits on F10) |
-| `RenderEngine::pass(name)` / `passFor(name, owner)` | reads a registered pass node back by name (`owner` is the scope's contributor) | landed |
+| `RenderEngine::pass(name)` / `passFor(name, scope)` | reads a registered pass node back by name (`PassScope` is the contributor scope) | landed |
 | `Session::frame(FrameRequest) → FrameResult` | submits one frame; `FrameRequest` carries a `View` (one surface per frame) | the target (`executeFrame` + `presentWindow` today) |
 | `FrameResult{ frame, present, query, passes, draws, diagnostics }` | the value the host reads (`query` = snapshot + view) | landed (F12; `poses` waits on F10) |
 | `Plan` / `Pass` / `Target` | the frame graph declaration (the only shape; `FrameTable` is the compiled frame table) | landed |

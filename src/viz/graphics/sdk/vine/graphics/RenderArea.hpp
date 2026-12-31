@@ -5,6 +5,7 @@
 
 #include <vine/Ptr.hpp>
 
+#include "PassChain.hpp"
 #include "RenderDiagnostic.hpp"
 #include "ReportOnce.hpp"
 #include "WindowPresentTarget.hpp"
@@ -185,8 +186,10 @@ class VN_GRAPHICS_API RenderArea {
      * @param width        Surface width in logical pixels (<= 0 is ignored, with the ratio).
      * @param height       Surface height in logical pixels (<= 0 is ignored, with the ratio).
      * @param pixel_ratio  Device pixels per logical pixel; <= 0 keeps the ratio this area last saw.
+     * @return What the presenting view's chain layout answered (see ChainOutcome); `Applied` when no view presents
+     *         or the size was ignored.
      */
-    void resize(int width, int height, double pixel_ratio = 0.0);
+    ChainOutcome resize(int width, int height, double pixel_ratio = 0.0);
 
     /** @brief Gets the device pixel ratio this area last saw (resize).
      *

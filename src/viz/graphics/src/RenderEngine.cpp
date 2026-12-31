@@ -104,13 +104,13 @@ std::optional<EngineNotReadyReason> RenderEngine::notReadyReason() const
     return std::nullopt;
 }
 
-void RenderEngine::setDevice(sptr<RenderBackend> device)
+EngineLifecycleOutcome RenderEngine::setDevice(sptr<RenderBackend> device)
 {
     // Re-assigning the same device is a no-op (idempotent), read under the composition state lock.
     {
         const std::lock_guard<std::mutex> lock(state_mutex_);
         if (device_.get() == device.get()) {
-            return;
+            return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Applied };
         }
     }
     // A FRAME IN FLIGHT IS FINISHED FIRST - BOTH HALVES. The driver about to go back is the one the engine half may be
@@ -122,12 +122,12 @@ void RenderEngine::setDevice(sptr<RenderBackend> device)
     const detail::FramePump::Build lease = pump_->beginLifecycle();
     if (!lease) {
         if (device_change_episode_.shouldReport()) {
-            reportEngineProblem(detail::engineProblem(
+            reportDiagnostic(detail::engineProblem(
                 u8"engine.device.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
                 u8"setDevice() was called while this engine's frame interval is held by the calling thread; the device swap "
                 u8"cannot wait for itself - nothing was changed, call it after the frame returns"));
         }
-        return;
+        return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Refused, EngineLifecycleRefusal::Reentrant };
     }
     // A CONCURRENT CALL MAY HAVE APPLIED THE SAME DEVICE WHILE THIS ONE WAITED FOR THE INTERVAL (`G4`): the first
     // check was only the fast no-op; re-checking under the lease makes "setting the same instance again is a no-op"
@@ -135,7 +135,7 @@ void RenderEngine::setDevice(sptr<RenderBackend> device)
     {
         const std::lock_guard<std::mutex> lock(state_mutex_);
         if (device_.get() == device.get()) {
-            return;
+            return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Applied };
         }
     }
     device_change_episode_.rearm();
@@ -199,6 +199,7 @@ void RenderEngine::setDevice(sptr<RenderBackend> device)
             session_ = new_session;
         }
     }
+    return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Applied };
 }
 
 void RenderEngine::setDiagnosticSink(DiagnosticSink sink)
@@ -226,7 +227,7 @@ bool RenderEngine::diagnosticsClean() const noexcept
     return diagnostics_.clean();
 }
 
-void RenderEngine::reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
+void RenderEngine::reportHostProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
 {
     // THE HOST'S FORM (see the header): the caller named no finer cause than the category, and the report is
     // marked Host so the engine's own count (diagnosticCount) stays decidable.
@@ -238,7 +239,7 @@ void RenderEngine::reportEngineProblem(vn::graphics::DiagnosticSeverity severity
     diagnostics_.report(diagnostic);
 }
 
-void RenderEngine::reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic)
+void RenderEngine::reportDiagnostic(const vn::graphics::RenderDiagnostic& diagnostic)
 {
     // ONE DOOR: the host's own reports and the engine's land on the same route. The compile's checks do not come
     // through here - they collect their findings in the pass table, which decides what becomes an episode (see
@@ -276,7 +277,7 @@ FrameReport RenderEngine::frameReport() const noexcept
     return session_ != nullptr ? session_->frameReport() : FrameReport{};
 }
 
-bool RenderEngine::initialize()
+EngineLifecycleOutcome RenderEngine::initialize()
 {
     // LIFECYCLE ENTRY (see setDevice / shutdown): the attach mutates the surface target, the engine's ready state and the
     // window half, so another host thread waits for the frame in flight and keeps the interval; a call from the thread
@@ -284,13 +285,13 @@ bool RenderEngine::initialize()
     const detail::FramePump::Build lease = pump_->beginLifecycle();
     if (!lease) {
         if (initialize_episode_.shouldReport()) {
-            reportEngineProblem(detail::engineProblem(
+            reportDiagnostic(detail::engineProblem(
                 u8"engine.initialize.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
                 u8"initialize() was called on the thread that already holds this engine's frame interval (a hook or a "
                 u8"diagnostic sink inside a frame); the attach cannot wait for itself - nothing was changed, call it "
                 u8"after the frame returns"));
         }
-        return false;
+        return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Refused, EngineLifecycleRefusal::Reentrant };
     }
     sptr<RenderBackend> device;
     {
@@ -298,7 +299,7 @@ bool RenderEngine::initialize()
         device = device_;
     }
     if (device == nullptr) {
-        return false;
+        return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Refused, EngineLifecycleRefusal::NoDevice };
     }
     // THE DEVICE IS BORROWED, so whether it is up is its CREATOR's doing (RenderDevice::initialize): an engine never
     // brings it up - that would take a device shared with another engine down under it - and never takes it down.
@@ -310,13 +311,13 @@ bool RenderEngine::initialize()
             initialized_ = false;
         }
         if (device_not_up_.shouldReport()) {
-            reportEngineProblem(detail::engineProblem(u8"engine.device.not_up",
+            reportDiagnostic(detail::engineProblem(u8"engine.device.not_up",
                                                       DiagnosticCategory::UnsupportedRequest,
                                                       u8"RenderEngine::initialize(): the device this engine borrows is not up - the party "
                                                       u8"that created it brings it up (RenderDevice::initialize); this engine only drives "
                                                       u8"frames through it"));
         }
-        return false;
+        return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Refused, EngineLifecycleRefusal::DeviceNotUp };
     }
     // A device that brings up a window of its OWN (the host named none) is asked for that target here, once (see
     // detail::SurfaceLedger::attach): the frame path has to have something to present through, and the device is the
@@ -337,10 +338,10 @@ bool RenderEngine::initialize()
         initialized_ = true;
     }
     initialize_episode_.rearm();
-    return true;
+    return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Applied };
 }
 
-void RenderEngine::shutdown()
+EngineLifecycleOutcome RenderEngine::shutdown()
 {
     // A TEARDOWN IS AN INTERVAL ENTRY (design 2.20 / C25): what it releases - the transients the frame allocates and
     // the surface it presents through - is what a frame being BUILT or ANSWERED on any thread is using, and it joins
@@ -358,23 +359,26 @@ void RenderEngine::shutdown()
         // (it reports, and the host tears the engine down after the frame returns), so repeating it buys nothing.
         if (shutdown_episode_.shouldReport()) {
             if (build.refusal() == detail::FramePump::Build::Refusal::Reentrant) {
-                reportEngineProblem(detail::engineProblem(
+                reportDiagnostic(detail::engineProblem(
                     u8"engine.shutdown.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
                     u8"shutdown() was called from inside this engine's own frame (a hook or a diagnostic sink running on "
                     u8"the frame thread); the frame is using what the teardown would release, and a thread cannot join "
                     u8"itself - nothing was torn down, shut the engine down after the frame returns"));
             }
             else {
-                reportEngineProblem(detail::engineProblem(
+                reportDiagnostic(detail::engineProblem(
                     u8"engine.shutdown.refused_in_flight", DiagnosticCategory::PassProtocolViolation,
                     u8"shutdown() was called from another host thread while a frame was being built; the teardown "
                     u8"releases the tables that compile is walking, so nothing was torn down - ask between frames"));
             }
         }
-        return;
+        return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Refused, build.refusal() == detail::FramePump::Build::Refusal::Reentrant
+                                                   ? EngineLifecycleRefusal::Reentrant
+                                                   : EngineLifecycleRefusal::Concurrent };
     }
     shutdown_episode_.rearm();
     teardown();
+    return EngineLifecycleOutcome{ EngineLifecycleOutcome::Status::Applied };
 }
 
 void RenderEngine::teardown()
@@ -443,7 +447,7 @@ PrepareReport RenderEngine::prepare()
     // yet". The answer is re-checked under the interval after the claim (below), because a lifecycle verb may land
     // between this snapshot and the claim.
     if (const std::optional<EngineNotReadyReason> why = notReadyReason(); why.has_value()) {
-        return PrepareReport{ PrepareReport::Outcome::NotReady, *why };
+        return PrepareReport{ PrepareReport::Status::NotReady, *why };
     }
 
     // A REQUEST FROM INSIDE THIS ENGINE'S OWN FRAME IS REFUSED, NOT WAITED OUT: the frame in flight IS the caller (a
@@ -469,14 +473,14 @@ PrepareReport RenderEngine::prepare()
     // answer, see FramePump::publishAnswer).
     const detail::FramePump::Build build = pump_->beginBuild();
     if (!build) {
-        return PrepareReport{ PrepareReport::Outcome::NotReady,
+        return PrepareReport{ PrepareReport::Status::NotReady,
                               build.refusal() == detail::FramePump::Build::Refusal::Reentrant ? EngineNotReadyReason::Reentrant
                                                                                               : EngineNotReadyReason::Concurrent };
     }
     // THE INTERVAL IS HELD NOW, so no lifecycle verb can change readiness underneath this build: a frame/prepare that
     // raced a shutdown observes the post-shutdown state here and builds nothing.
     if (const std::optional<EngineNotReadyReason> why = notReadyReason(); why.has_value()) {
-        return PrepareReport{ PrepareReport::Outcome::NotReady, *why };
+        return PrepareReport{ PrepareReport::Status::NotReady, *why };
     }
     pump_->waitIdle();
     detail::EngineFrame& frame = build.frame();
@@ -613,13 +617,13 @@ FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode)
                                                      : FrameThreadingOutcome::Status::RefusedInFlight;
     if (frame_thread_change_episode_.shouldReport()) {
         if (refusal == detail::FramePump::Build::Refusal::Reentrant) {
-            reportEngineProblem(detail::engineProblem(u8"engine.threading.refused_from_frame",
+            reportDiagnostic(detail::engineProblem(u8"engine.threading.refused_from_frame",
                                                       DiagnosticCategory::PassProtocolViolation,
                                                       u8"setFrameThreading() was called from this engine's own frame thread; the mode a "
                                                       u8"frame is running under cannot be changed from inside it - ask between frames"));
         }
         else {
-            reportEngineProblem(detail::engineProblem(u8"engine.threading.refused_in_flight",
+            reportDiagnostic(detail::engineProblem(u8"engine.threading.refused_in_flight",
                                                       DiagnosticCategory::PassProtocolViolation,
                                                       u8"setFrameThreading() was called from another host thread while a frame was being "
                                                       u8"built; switching the mode ends by joining the frame thread, so it is an entry that "
@@ -1001,7 +1005,7 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginPassTableChange(c
     return std::nullopt;
 }
 
-void RenderEngine::removePassesOwnedBy(const void* owner)
+void RenderEngine::removePassesOwnedBy(PassScope scope)
 {
     // A TAKE-BACK IS THE ONE PASS-TABLE CHANGE ITS CALLER CANNOT RETRY: a destructor asks for it
     // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied
@@ -1010,8 +1014,8 @@ void RenderEngine::removePassesOwnedBy(const void* owner)
     // release `removePass` performs.
     //
     // THE DECISION AND THE TICKET ARE ONE CRITICAL SECTION: the ask records the registration count under the gate a
-    // registration takes, so the drain later removes the entries this owner had NOW and never an entry a new object at
-    // the same address registers in between.
+    // registration takes, so the drain later removes the entries this scope had NOW and never an entry a later
+    // registration under the same scope states in between.
     detail::PassTable::PendingEffects effects;
     std::unique_lock<std::mutex>     gate    = pump_->phaseGate();
     if (!pump_->recording()) {
@@ -1022,32 +1026,40 @@ void RenderEngine::removePassesOwnedBy(const void* owner)
         // releasing the gate lets a lifecycle verb start; a local strong handle keeps that device alive and names the
         // right one for the releases without racing the engine's `device_` field.
         const sptr<RenderBackend> device = deviceSnapshot();
-        pass_table_->removePassesOwnedBy(owner, effects);
+        pass_table_->removePassesOwnedBy(scope, effects);
         gate.unlock();
         pass_table_->flushPendingEffects(effects, device.get());
         return;
     }
     // NO REPORT: `engine.pass.changed_during_frame` tells a caller to wait or to change between frames, and a
     // destructor can do neither - the accepted-and-deferred answer is the whole answer (graphics-threading.md 2.19).
-    pass_table_->deferTakeBack(owner);
+    pass_table_->deferTakeBack(scope);
 }
 
 PlanResult RenderEngine::applyPlan(const Plan& plan)
 {
-    return applyPlan(plan, nullptr, PlanScope::Merge, PlanWait::Refuse);
+    return applyPlanInternal(plan, PassScope{}, PlanScope::Merge, PlanWait::Refuse);
 }
 
 PlanResult RenderEngine::applyPlan(const Plan& plan, const PlanWait wait)
 {
-    return applyPlan(plan, nullptr, PlanScope::Merge, wait);
+    return applyPlanInternal(plan, PassScope{}, PlanScope::Merge, wait);
 }
 
-PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope)
+PlanResult RenderEngine::applyPlan(const Plan& plan, PassScope scope, PlanScope mode)
 {
-    return applyPlan(plan, owner, scope, PlanWait::Refuse);
+    return applyPlan(plan, scope, mode, PlanWait::Refuse);
 }
 
-PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const PlanWait wait)
+PlanResult RenderEngine::applyPlan(const Plan& plan, PassScope scope, PlanScope mode, const PlanWait wait)
+{
+    if (!scope.isValid()) {
+        return PlanResult{ PlanResult::Status::Refused, {}, PlanRefusal::InvalidScope };
+    }
+    return applyPlanInternal(plan, scope, mode, wait);
+}
+
+PlanResult RenderEngine::applyPlanInternal(const Plan& plan, PassScope scope, PlanScope mode, const PlanWait wait)
 {
     // THE PLAN IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
     // the one rule every pass-table change obeys still holds here (see beginPassTableChange). A busy engine is a
@@ -1057,12 +1069,9 @@ PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScop
     detail::PassTable::PendingEffects           effects;
     std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("applyPlan", wait);
     if (!allowed.has_value()) {
-        PlanResult refused;
-        refused.outcome = PlanResult::Outcome::Refused;
-        refused.refusal = PlanRefusal::Busy;
-        return refused;
+        return PlanResult{ PlanResult::Status::Refused, {}, PlanRefusal::Busy };
     }
-    PlanResult result = pass_table_->applyPlan(plan, owner, scope, effects);
+    PlanResult result = pass_table_->applyPlan(plan, scope, mode, effects);
     // THE DEVICE IS CAPTURED UNDER THE GATE: these effects belong to the device the plan was applied against, and
     // once the gate is released a lifecycle verb may start; a local strong handle keeps that device alive for the
     // releases without reading the engine's changing `device_` field outside the lock.
@@ -1078,18 +1087,6 @@ bool RenderEngine::releaseContent(rptr<const Object> content)
 {
     rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(content);
-}
-
-bool RenderEngine::releaseContent(const Material& material)
-{
-    rptr<RenderBackend> target = device();
-    return target != nullptr && target->releaseContent(material);
-}
-
-bool RenderEngine::releaseContent(const MaterialInstance& instance)
-{
-    rptr<RenderBackend> target = device();
-    return target != nullptr && target->releaseContent(instance);
 }
 
 bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
@@ -1122,14 +1119,12 @@ ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, s
     // act on. `wait` is the caller's answer to a busy engine (see PlanWait).
     std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("bindPassContent", wait);
     if (!allowed.has_value()) {
-        ContentBindOutcome refused;
-        refused.status = ContentBindOutcome::Status::Refused;
-        return refused;
+        return ContentBindOutcome{ ContentBindOutcome::Status::Refused };
     }
     detail::PassTable::PendingEffects effects;
-    ContentBindOutcome                  outcome; // NotRegistered until the table says otherwise
+    ContentBindOutcome                  outcome = ContentBindOutcome{ ContentBindOutcome::Status::NotRegistered };
     if (pass_table_->bindPassContent(pass, std::move(content), effects)) {
-        outcome.status = ContentBindOutcome::Status::Bound;
+        outcome = ContentBindOutcome{ ContentBindOutcome::Status::Bound };
     }
     // Captured under the gate, like applyPlan's effects: the release belongs to the device the bind was made against
     // and must survive a lifecycle swap that starts the moment the gate is released.
@@ -1151,9 +1146,9 @@ sptr<RenderPass> RenderEngine::pass(const String& name) const
     return pass_table_->pass(name);
 }
 
-sptr<RenderPass> RenderEngine::passFor(const String& name, const void* owner) const
+sptr<RenderPass> RenderEngine::passFor(const String& name, PassScope scope) const
 {
-    return pass_table_->passFor(name, owner);
+    return pass_table_->passFor(name, scope);
 }
 
 Plan RenderEngine::plan() const
@@ -1161,9 +1156,9 @@ Plan RenderEngine::plan() const
     return pass_table_->plan();
 }
 
-Plan RenderEngine::planFor(const void* owner) const
+Plan RenderEngine::planFor(PassScope scope) const
 {
-    return pass_table_->planFor(owner);
+    return pass_table_->planFor(scope);
 }
 
 std::size_t RenderEngine::transientTargetCount() const noexcept
@@ -1214,7 +1209,7 @@ void RenderEngine::publish(const String& name, sptr<RenderTarget> target)
 {
     const String problem = resources_->publish(name, std::move(target));
     if (!problem.empty()) {
-        reportEngineProblem(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem));
+        reportDiagnostic(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem));
     }
 }
 

@@ -39,13 +39,13 @@ VN_GRAPHICS_NS_BEGIN
  *   because it was THIS call that made it resident (see ADR-2026-11-14).
  *
  * @note
- * - A backend that keeps nothing compiled (an offline renderer, a test double) answers #Outcome::Unsupported rather
+ * - A backend that keeps nothing compiled (an offline renderer, a test double) answers #Status::Unsupported rather
  *   than a zero-filled `Prepared`: "there is nothing to prebuild" and "I prebuilt nothing" are different facts, and a
  *   host reading the second one would believe the next frame is free.
  */
 struct VN_GRAPHICS_API PrepareReport {
     /** @brief What became of one prepare request. */
-    enum class Outcome : std::uint8_t
+    enum class Status : std::uint8_t
     {
         Prepared,    // A backend walked the frame and built what it needed, without submitting the FRAME (its own
                      // transfer batch is not a frame; see RenderFrameExecutor::prepareFrame).
@@ -54,8 +54,8 @@ struct VN_GRAPHICS_API PrepareReport {
         Unsupported, // The backend keeps nothing compiled, so there is nothing to prepare.
     };
 
-    Outcome       outcome{ Outcome::NotReady }; // What became of the request (see Outcome).
-    EngineNotReadyReason reason{ EngineNotReadyReason::NoDevice }; // Why, when @ref outcome is #Outcome::NotReady.
+    Status        status{ Status::NotReady }; // What became of the request (see Status).
+    EngineNotReadyReason reason{ EngineNotReadyReason::NoDevice }; // Why, when @ref status is #Status::NotReady.
     std::uint64_t        passes{ 0 };                              // Passes with an EFFECT: a draw packet or an announced clear (see FrameCounts).
     std::uint64_t        draw_packets{ 0 };                        // Draw packets those passes issue - one per view (see DrawPacket).
     std::uint64_t        draws{ 0 };                               // Draw items those packets submit (what a profiler calls draw calls).
@@ -66,11 +66,11 @@ struct VN_GRAPHICS_API PrepareReport {
 
     /** @brief Gets whether a backend prepared the frame.
      *
-     * @return true when @ref outcome is #Outcome::Prepared.
+     * @return true when @ref status is #Status::Prepared.
      */
     bool prepared() const noexcept
     {
-        return outcome == Outcome::Prepared;
+        return status == Status::Prepared;
     }
 
     /** @brief Gets the same answer as @ref prepared, for a caller that tests the report directly.

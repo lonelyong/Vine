@@ -32,27 +32,35 @@ This file defines the current design of the graphics architecture: device, engin
 
 2.1 **Mechanisms go into the SDK, composition belongs to the application layer**: split-screen layout, several transients borrowing depth, and the boundaries of convenience objects are not made engine policy.
 2.2 **Declaration and execution separated**: a pass is a declaration, the frame compiles into values (`FrameDescription` / `FrameTable`), the backend only consumes values.
-2.3 **One fact, one home**: pass registration is only `PassRegistry`; named outputs only `OutputRegistry`; diagnostics only
-    `DiagnosticsHandle`; presentation only `RenderArea`'s present table.
+2.3 **One fact, one home**: pass registration lives in `detail::PassTable` behind the `PassRegistry` handle and the
+    `RenderEngine` facade (same verb names and outcomes; the handle is the narrow weak-lifetime view a recipe depends on,
+    the engine facade the host's direct entry); named outputs use `OutputRegistry` / `RenderEngine` the same way;
+    diagnostics use `DiagnosticsHandle` / `RenderEngine`; presentation is only `RenderArea`'s present table. The two
+    reach levels forward to one implementation and one vocabulary - no second rule lives in the facade.
 2.4 **A device is not a window**: `RenderDevice` owns the GPU device and queues and can serve several windows; window targets are issued by the device.
 2.5 **There is one scheduler implementation, and it schedules PASSES**: the engine's `detail::PassScheduler` sorts the frame's passes by declared dependency (`PassSchedule`); the backend no longer reorders by dependency and no longer reports cycles. The noun is the pass, not the frame: this class never decides when a frame may run, and `FrameScheduler` is the name the industry gives to that other job (frame pacing).
 Its producer half is the PASS' OWN answer - `RenderPass::writesTarget()` (`graphics-rendering.md` 2.16): the same
 predicate the produced table and the wiring's filler check read, so the order cannot disagree with them about who writes a target.
 
-2.6 **Content belongs to the pass's declaration**: `PassDesc::content` is the only storage; the engine's table entry holds only order / owner / transient / ticket.
+2.6 **Content belongs to the pass's declaration**: `PassDesc::content` is the only storage; the engine's table entry holds only order / scope / transient / ticket. A contributor scope is a `PassScope` token minted once and never reused (not an address), and a deferred take-back still keeps its registration ticket so a later row under a reused scope survives the older take-back.
 Why: a pass is one declaration (`RenderPass.hpp`'s "ONE FACT, ONE STORAGE"), the content is written by the declarer and read by the compiler; a second copy in the engine
 would immediately become two writable values. Boundary: the same pass instance registered with two engines shares its content — a direct consequence of "one declaration"; for two pictures use two passes.
-`applyPlan(plan, owner)` only writes declarations; clearing uses `bindPassContent(pass, nullptr)` (or the plan no longer names that row) -
+`applyPlan(plan, scope, mode)` only writes declarations (the overload without a scope is the whole-session form; an invalid `PassScope` is refused with `PlanRefusal::InvalidScope`); clearing uses `bindPassContent(pass, nullptr)` (or the plan no longer names that row) -
 and both doors take the same gate, because the declaration is what a compile walks (see `graphics-threading.md` 2.18 / C20).
 The TAKE-BACK is the one ask that gate never refuses: `removePassesOwnedBy` is reached from a destructor, which cannot
 retry, so a take-back that meets a frame is applied at the next frame head instead (`graphics-threading.md` 2.19 / C24).
 It satisfies `G1` / `G4`; for `G1` it gives up "one instance, several contents".
 
 2.7 **A change that can fail is visible from the return value**: `applyPlan` returns the three-state `PlanResult` (`Applied` / `Invalid` + problems /
-`Refused` + `PlanRefusal::Busy`), `bindPassContent` / `PassRegistry::bindContent` return the three-state `ContentBindOutcome` (bound / not registered /
+`Refused` + `PlanRefusal`), `bindPassContent` / `PassRegistry::bindPassContent` return the three-state `ContentBindOutcome` (bound / not registered /
 refused while a frame records - the same gate `applyPlan` takes, see `graphics-threading.md` 2.18),
 `frame()`'s `FrameCallOutcome` answers only Ran / Submitted (`NotReady` + `EngineNotReadyReason` is a precondition, not a frame ending),
-`prepare()` reuses the same `EngineNotReadyReason`.
+`prepare()` reuses the same `EngineNotReadyReason`. `setDevice` / `initialize` / `shutdown` return
+`EngineLifecycleOutcome` (`Applied` or `Refused` + `EngineLifecycleRefusal::Reentrant / Concurrent / NoDevice / DeviceNotUp`)
+instead of `void` / `bool` with diagnostic-only reasons; `PassChain::resize` and `SceneView::resize` / `setChain`
+return the chain layout's `ChainOutcome` (`RenderArea::resize` forwards the same answer). Outcome structs have no default
+success: a default-constructed `PlanResult`, `ChainOutcome`, `ContentBindOutcome`, `SceneBindOutcome` or
+`FrameThreadingOutcome` does not exist, and the preconditions have a value reason.
 `PassChain`'s commit verbs (`apply` / `restate` / `rebindContent` / `restyle` / `setShadingMode` / `setPassEnabled`) return the five-state
 `ChainOutcome` (`Applied` / `NotStated` / `CannotExpress` / `Invalid` + problems / `Refused` + `PlanRefusal`), so a chain edit answers the
 same question at the level the host called it; `SceneView::setScene` returns `SceneBindOutcome` (`Bound` / `NotBound` + the chain's
@@ -347,9 +355,9 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     object, the per-frame worker, the layout) when it has one - and `apply()` projects that table into the single plan
     the engine takes.
     Why: the declarations, the roles and the overlays were three vectors keyed by the same thing and maintained by six
-    verbs, so nothing kept them equal. A role could name two passes (`pass(role)` answered the first while `update()`
-    ran both), `overlayPass(role)` was a verbatim alias of `pass(role)`, and the plan was copied into `apply()` and
-    stored back for nothing (`PassRegistry::apply` takes it by value). One table makes "a role names one pass" TRUE
+    verbs, so nothing kept them equal. A role could name two passes (`passByRole(role)` answered the first while `update()`
+    ran both), `overlayPass(role)` was a verbatim alias of `passByRole(role)`, and the plan was copied into `apply()` and
+    stored back for nothing (`PassRegistry::applyPlan` takes it by value). One table makes "a role names one pass" TRUE
     where it used to be a doc sentence - a second declaration under an existing role is refused and reported - and it
     is why the plan the caller stated and the table the engine holds cannot drift: the rows ARE the declaration.
     Boundary: a REGISTRATION is a declaration; `apply()` is the chain's only commit, and `addOverlay` follows the same
@@ -473,11 +481,11 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 | # | Feature | Notes |
 |---|---|---|
-| F9 | Building a chain | `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`: the built-in recipe - it states its passes on a `PassChain` and returns the handle. The request carries the structural choice (`path`), the background, `shadows` (does this picture show them) and `samples` (forward only; see `graphics-rendering.md` 2.7 / 2.17). A shading mode is a STYLE, never a request field: what the built picture can express is asked of the description (`BuiltinPipeline::canExpress`) or of the chain (`PassChain::canExpress`) - one rule, two doors. `PassChain` itself is composed by the host. |
+| F9 | Building a chain | `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, PassScope])`: the built-in recipe - it states its passes on a `PassChain` and returns the handle. The request carries the structural choice (`path`), the background, `shadows` (does this picture show them) and `samples` (forward only; see `graphics-rendering.md` 2.7 / 2.17). A shading mode is a STYLE, never a request field: what the built picture can express is asked of the description (`BuiltinPipeline::canExpress`) or of the chain (`PassChain::canExpress`) - one rule, two doors. `PassChain` itself is composed by the host. |
 | F10 | Unregistration | Chain destruction hands the registered passes back to the engine; the engine dies first ⇒ the handle is invalid and the chain idles. |
 | F11 | Picture facts | `draws(scene)` / `presentingPass()` / `picturePass()` / `target(name)` (a recipe's names are its public constants: `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`). |
 | F12 | Runtime switches | `setShadingMode` / `restyle(style, rows)` (a whole style: the picture's `PictureStyle` - mode + backface-culling switch + background colour - and the rows stated beside it, ONE plan) / `setPassEnabled(role, on)` (a LEAF pass: an overlay, a background) / `resize`. A structural pass is chosen by the recipe's request value, never switched (`G1` / `G10`). |
-| F13 | overlay | role + content object + pass, one row; `pass(role)` / `overlayContent(role)`; a third overlay changes no class. |
+| F13 | overlay | role + content object + pass, one row; `passByRole(role)` / `overlayContent(role)`; a third overlay changes no class. |
 | F22 | Composition | `addPass` / `addOverlay` / `apply` / `setWindowPass` / `setPicturePass` / `addTarget` / `addOwnedScene` / `rebindContent`: a host builds and maintains its own chain without the recipe. Every registration is a DECLARATION and `apply()` is the chain's only commit. |
 
 ### 3.4 One frame
@@ -503,13 +511,13 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 | Interface | Purpose |
 |---|---|
-| `initialize()` / `shutdown()` | Lifetime |
+| `initialize()` / `shutdown()` | Lifetime; both return `EngineLifecycleOutcome` (Applied / Refused + reason) |
 | `frame()` | Compile and execute one frame; returns `FrameCallOutcome` (Ran / Submitted; `NotReady` + `EngineNotReadyReason`) |
 | `passes()` / `outputs()` / `diagnostics()` | The three facades |
-| `device()` / `setDevice()` | Borrow/install a device |
+| `device()` / `setDevice()` | Borrow/install a device; `setDevice` returns `EngineLifecycleOutcome` (a frame-thread call refuses as `Reentrant`) |
 | `createArea()` | Create the one area |
-| `applyPlan()` / `applyPlan(plan, owner)` / `plan()` / `planFor(owner)` | The host's and a contributor's plan (`PlanResult` three states; the `addPass` family is deleted) |
-| `publish()` / `resolve()` / `unpublish()` | Named outputs (equivalent to `outputs()`) |
+| `applyPlan()` / `applyPlan(plan, scope, mode)` / `plan()` / `planFor(scope)` | The host's whole-session plan and a contributor's `PassScope`-scoped plan (`PlanResult` three states; the `addPass` family is deleted) |
+| `publish()` / `resolve()` / `unpublish()` | Named outputs (equivalent to `outputs()`, same verb vocabulary) |
 | `transientTarget()` | Transient target |
 | `releaseContent()` | Release content's GPU residency |
 | `frameTable()` / `frameDescription()` | This frame's compiled products |
@@ -519,11 +527,11 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 | Interface | Purpose |
 |---|---|
-| `PassRegistry::add(PassDesc)` / `remove()` / `count()` | Pass registration |
-| `PassRegistry::orderOf()` / `contentOf()` / `bindContent()` | A pass's order / content; `bindContent` answers `ContentBindOutcome` (the declaration changed / no such pass / a frame refused it) |
+| `PassRegistry::applyPlan(plan, scope, mode)` / `pass()` / `passFor()` / `passCount()` | The narrow pass-table handle; verb names and outcomes match the engine facade |
+| `PassRegistry::passOrder()` / `contentOf()` / `bindPassContent()` / `clearOwnedBy(scope)` | A pass's order / content; `bindPassContent` answers `ContentBindOutcome` (the declaration changed / no such pass / a frame refused it) |
 | `OutputRegistry::publish()` / `resolve()` / `unpublish()` | Named outputs |
-| `OutputRegistry::transientTarget()` / `transientCount()` | Transients |
-| `DiagnosticsHandle::setSink()` / `count()` / `isClean()` | Diagnostics |
+| `OutputRegistry::transientTarget()` / `transientTargetCount()` | Transients |
+| `DiagnosticsHandle::setDiagnosticSink()` / `diagnosticCount()` / `diagnosticsClean()` / `reportEngineProblem()` | Diagnostics; `RenderEngine::reportHostProblem` marks Host, `RenderEngine::reportDiagnostic` preserves the diagnostic's origin, and the handle's report marks Engine |
 | `RenderBackendRegistry::registerFactory(factory, abi)` / `(factory)` | The gate: accepts only this module's SDK revision; the one-argument overload refuses when the module states nothing |
 | `RenderBackendRegistry::diagnostics()` | The registry's own route: where a refused registration is reported (a load-time event has no engine) |
 | `isRenderBackendAbiCompatible(abi)` / `vineRenderBackendAbi()` | The rule and the handshake a loader asks before it trusts a module (2.16) |
@@ -537,7 +545,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 
 | Interface | Purpose |
 |---|---|
-| `PassChain(registry, diagnostics[, scope])` | The chain's registration scope (null = the chain itself) |
+| `PassChain(registry, diagnostics[, scope])` | The chain's registration scope (invalid scope = a token the chain mints and owns; `passScope()` reads it back) |
 | `addPass(desc[, role])` / `addOverlay(role, content, desc, layout)` / `apply()` | Declare the rows (each answers whether it was taken), then commit them as one plan |
 | `setWindowPass(name)` / `presentingPass()` | What presents the picture to the window (resolved from the name on every read) |
 | `setPicturePass(name)` / `picturePass()` | What turns geometry into the picture - the pass a mode overrides and the pass whose attachment-0 clear is the picture's background (the deferred composite names its lighting pass, not its present copy) |
@@ -545,11 +553,11 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | `addOwnedScene(scene)` / `publishContent()` | The scenes the chain owns (a background, a transparent layer) |
 | `rebindContent(previous, replacement)` | Restates every pass that draws that content |
 | `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
-| `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit |
+| `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit; returns `ChainOutcome` (a refused layout leaves targets and rows unchanged) |
 | `setShadingMode()` / `restyle(style, rows)` / `canExpress(mode)` / `shadingMode()` / `style()` | What the picture means (`PictureStyle`: mode + backface-culling switch + background colour), how the style and the rows beside it are stated as ONE plan, and the ASK that says whether this chain can say it (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
 | `restate(desc)` / `restate(descs)` | State one or several of this chain's rows as one plan: all or nothing, and the table follows only a plan the engine took |
-| `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
-| `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
+| `passByRole(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup (distinct from the plan-name lookup `RenderEngine::pass(name)`) and the switch over a leaf pass |
+| `BuiltinPipeline::build(engine, desc[, scope])` | Build one of the two built-in pictures; passing `view->passScope()` is the rebuild form |
 | `BuiltinPipeline::canExpress(path, mode)` | The description-side ask: whether a picture built on `path` can express `mode` (the same rule `PassChain::canExpress` reads off the built picture pass) |
 | `BuiltinPipeline::canSample(path, samples)` | The same kind of ask for the sample count: the deferred path refuses multisampling, and this is that rule without a build |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
@@ -561,7 +569,8 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | Interface | Purpose |
 |---|---|
 | `SceneView::setEngine()` / `setScene()` / `camera()` | Binding and the view's own camera handle; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7); a null scene is a fresh empty scene, so the view's scene is never null and a later setScene re-binds cleanly |
-| `SceneView::setChain()` / `chain()` | Adopt the recipe |
+| `SceneView::resize()` | Returns the layout `ChainOutcome` (a presenting view forwards `RenderArea::resize`'s answer) |
+| `SceneView::setChain()` / `chain()` / `passScope()` | Adopt the recipe (returns the layout `ChainOutcome`); `passScope()` is the view-owned scope a rebuilt chain restates |
 | `SceneView::presentingPass()` | Forward the surface's question |
 | `SceneView::resize()` / `addSurfaceResizeHandler()` | Follow the size |
 | `RenderArea::present(view)` / `present(pass)` | Declare presentation |

@@ -390,7 +390,7 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
         std::vector<ImageSource> resolved = shapes[index].resolved;
         const auto               pass     = vn::test::applyPassForTest(engine, shapes[index].desc);
         ASSERT_NE(pass, nullptr) << shapes[index].what;
-        pass->resolveInputTextures(resolved);
+        detail::PassNode::resolveInputs(*pass, resolved);
 
         PassDraw   draw;
         const bool announced = pass->describe(pass->content(), draw);

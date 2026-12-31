@@ -25,8 +25,8 @@ VN_GRAPHICS_NS_BEGIN
  *   resolved inputs and everything the pass issues (see FrameDescription / PassDraw / DrawPacket). There is no
  *   pass scope, no incremental state setter and no call order to keep: what a frame ran and what it drew is the SHAPE
  *   of the value, so the sequence rules this layer used to document cannot be violated - they cannot be expressed.
- *   The engine compiles the frame and hands that value over (see RenderEngine::frameDescription); a host that drives
- *   one pass itself builds the same shape (RenderPass::execute -> singlePassFrame).
+ *   The engine compiles the frame and hands that value over (see RenderEngine::frameDescription). The single-pass
+ *   shape is still the same value (`singlePassFrame`); the engine is the SDK path that compiles and drives a frame.
  * - THE ORDER IS THE ENGINE'S, AND IT IS KEPT. Dependency ordering (producer before consumer, borrowed depth
  *   before its borrower) happens in the engine's scheduler, so the order the value carries IS the execution order;
  *   an executor records the entries as given and never reorders them. A host that drives one pass sees one entry
@@ -65,7 +65,7 @@ VN_GRAPHICS_NS_BEGIN
  *   correctness - the host calls them because a pass or target is gone.
  * - THREADING. ONE FRAME AT A TIME PER EXECUTOR, CHECKED; SEVERAL EXECUTORS MAY RUN AT ONCE. A call from a second
  *   thread WAITS for THIS executor's frame in flight, and a call made from the thread that is already driving one is
- *   REFUSED (`PresentOutcome::Refused`, `PrepareReport::Outcome::Refused`) with one diagnostic - waiting there would
+ *   REFUSED (`PresentOutcome::Refused`, `PrepareReport::Status::Refused`) with one diagnostic - waiting there would
  *   be the caller waiting for itself. A device that hands out drivers through `RenderDevice::createFrameDriver()` may run
  *   their frame bodies CONCURRENTLY (`.ai/design/graphics-sessions.md` S1–S7): two engines then cost two
  *   frames' worth of host time rather than two assets' worth, and what they share - content caches, allocator, targets,
@@ -119,7 +119,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      *
      * @details
      * - THREAD [ANY-THREAD WAIT]: same per-executor gate as executeFrame: another host thread waits for the frame in flight; the thread already driving one
-     *   is refused with PrepareReport::Outcome::Refused.
+     *   is refused with PrepareReport::Status::Refused.
      * - ONE WIRE, TWO VERBS. `prepare` takes the SAME value `executeFrame` takes - the engine compiles the frame once
      *   and hands that shape over - so there is no second description of a frame and no second grammar of what it
      *   contains. What differs is only how far the backend walks it: `prepare` stops where the CONTENT is complete
@@ -167,7 +167,7 @@ class VN_GRAPHICS_API RenderFrameExecutor {
         (void)present_to;
         // A backend that keeps nothing compiled has nothing to prepare, and says so rather than answering zeros: the
         // two are different facts (see PrepareReport).
-        return PrepareReport{ PrepareReport::Outcome::Unsupported };
+        return PrepareReport{ PrepareReport::Status::Unsupported };
     }
 
     /** @brief Gets this executor's own report about its frames (see FrameReport).

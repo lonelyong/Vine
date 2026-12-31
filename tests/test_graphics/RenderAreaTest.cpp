@@ -43,7 +43,7 @@ sptr<PassChain> buildFor(const sptr<SceneView>& view, const sptr<RenderEngine>& 
     BuiltinPipelineDesc request                 = options;
     request.camera                    = view->camera();
     request.content                   = view->scene();
-    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view.get());
+    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view->passScope());
     if (pipeline != nullptr) {
         view->setChain(pipeline);
     }
@@ -300,7 +300,7 @@ TEST(RenderAreaTest, ThePassFollowsARebuiltPipeline)
     // the CHAIN, and that is what it reads back; the new recipe's overlay is what proves the new shape applied.
     EXPECT_EQ(surface->presentingPass(), first) << "same name, same scope: an update, not a new node";
     EXPECT_EQ(surface->presentingPass(), view->chain()->presentingPass());
-    EXPECT_NE(view->chain()->pass(BuiltinPipeline::kGizmoRole), nullptr) << "the new recipe's overlay is in the frame";
+    EXPECT_NE(view->chain()->passByRole(BuiltinPipeline::kGizmoRole), nullptr) << "the new recipe's overlay is in the frame";
     EXPECT_EQ(surface->presentedView(), view.get());
 }
 

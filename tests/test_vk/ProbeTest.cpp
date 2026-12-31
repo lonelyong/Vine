@@ -244,7 +244,7 @@ TEST(VkProbeTest, AProbeDeviceBringsUpItsOwnWindowAndPresents)
 
     // PREPARING A WINDOW FRAME touches neither the swapchain nor the queue (see RenderFrameExecutor::prepareFrame).
     const PrepareReport prepared = backend->prepareFrame(windowFrame(), target);
-    EXPECT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.outcome);
+    EXPECT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.status);
     EXPECT_EQ(prepared.passes, 1U);
     EXPECT_EQ(prepared.draw_packets, 1U);
 

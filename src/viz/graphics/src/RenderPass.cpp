@@ -265,6 +265,11 @@ void PassNode::resolveTarget(RenderPass& pass, sptr<RenderTarget> target) noexce
     pass.resolveTarget(std::move(target));
 }
 
+void PassNode::resolveInputs(RenderPass& pass, std::span<const ImageSource> inputs)
+{
+    pass.resolveInputTextures(inputs);
+}
+
 void PassNode::setDrawSize(RenderPass& pass, int width, int height) noexcept
 {
     pass.setDrawSize(width, height);

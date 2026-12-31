@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <vine/String.hpp>
@@ -67,8 +68,9 @@ struct VN_GRAPHICS_API PlanProblem {
  */
 enum class PlanRefusal : std::uint8_t
 {
-    Busy,       // A frame is being recorded; the pass table is edited between frames.
-    EngineGone, // The registry handle's engine no longer exists (PassRegistry::apply only).
+    Busy,        // A frame is being recorded; the pass table is edited between frames.
+    EngineGone,  // The registry handle's engine no longer exists (PassRegistry::applyPlan only).
+    InvalidScope, // The scoped form received an invalid PassScope (PassScope{} names no contributor).
 };
 
 /**
@@ -98,16 +100,16 @@ enum class PlanWait : std::uint8_t
  * @details
  * - #Merge is the upsert: a scoped plan states what this contributor draws, so a row it does not name is somebody
  *   else's business (or its own row from an earlier statement) and stays.
- * - #Replace is the restatement: @p owner's rows become EXACTLY the plan's rows, so a pass the new plan no longer
+ * - #Replace is the restatement: @p scope's rows become EXACTLY the plan's rows, so a pass the new plan no longer
  *   states is removed from the frame. This is what a recipe change needs - without it a rebuild that drops an overlay
  *   leaves the old pass drawing (backlog `T95`).
- * - It has no meaning without an owner: the whole-session form always replaces (a pass the plan omits is removed),
+ * - It has no meaning without a contributor scope: the whole-session form always replaces (a pass the plan omits is removed),
  *   which is stated once in `applyPlan`'s contract instead of being asked of the caller twice.
  */
 enum class PlanScope : std::uint8_t
 {
-    Merge,   // Upsert this owner's rows; every other row of the scope stays.
-    Replace, // This owner's rows become exactly the plan's rows (the rest of that scope is removed).
+    Merge,   // Upsert this contributor's rows; every other row stays.
+    Replace, // This contributor's rows become exactly the plan's rows (the rest are removed).
 };
 
 /**
@@ -115,10 +117,10 @@ enum class PlanScope : std::uint8_t
  *
  * @details
  * - THREE MUTUALLY EXCLUSIVE ANSWERS (`G4`), not a bool plus an empty vector:
- *   - #Outcome::Applied: the plan was valid and the pass table now states it. Both payloads are empty/default.
- *   - #Outcome::Invalid: the plan itself has problems; `problems` carries every one of them and NOTHING changed.
- *   - #Outcome::Refused: the plan was not examined because the engine cannot take a pass-table change now; `refusal`
- *     says which precondition failed. Applying the same plan later is the move.
+ *   - #Status::Applied: the plan was valid and the pass table now states it. Both payloads are empty/default.
+ *   - #Status::Invalid: the plan itself has problems; `problems` carries every one of them and NOTHING changed.
+ *   - #Status::Refused: the plan was not examined because a precondition failed; `refusal`
+ *     says which one (frame busy, engine gone, or an invalid `PassScope`). Applying the same plan later is the move.
  * - The distinction is what a host acts on: an invalid plan has to be edited, a refused one only retried (between
  *   frames, or against an engine that still exists).
  * - A refused call still reports ONE PassProtocolViolation diagnostic per episode (see RenderEngine::applyPlan); the
@@ -128,45 +130,63 @@ struct VN_GRAPHICS_API PlanResult {
     /**
      * @brief The answer (see the struct's own note for what each one means).
      */
-    enum class Outcome : std::uint8_t
+    enum class Status : std::uint8_t
     {
         Applied, // The plan was valid and the pass table now states it.
         Invalid, // The plan has problems; nothing changed (see problems).
         Refused, // A precondition failed; the plan was not applied (see refusal).
     };
 
-    Outcome                  outcome{ Outcome::Applied }; ///< Which of the three answers this is.
-    std::vector<PlanProblem> problems;                     ///< Every problem found when #outcome is Invalid.
-    PlanRefusal              refusal{ PlanRefusal::Busy }; ///< The failed precondition when #outcome is Refused.
+    /**
+     * @brief Builds one explicit answer.
+     *
+     * @details
+     * - There is no default answer: a caller cannot hold a PlanResult without stating whether the plan applied, was
+     *   invalid or was refused - "nothing happened yet" is not one of the three.
+     *
+     * @param answer What the apply did.
+     * @param issues The plan problems when @p answer is Invalid.
+     * @param cause  The failed precondition when @p answer is Refused.
+     */
+    PlanResult(Status answer, std::vector<PlanProblem> issues = {}, PlanRefusal cause = PlanRefusal::Busy)
+      : status(answer)
+      , problems(std::move(issues))
+      , refusal(cause)
+    {}
+
+
+    Status                   status;                       ///< Which of the three answers this is.
+    std::vector<PlanProblem> problems;                   ///< Every problem found when #status is Invalid.
+    PlanRefusal              refusal{ PlanRefusal::Busy }; ///< The failed precondition when #status is Refused.
 
     /**
      * @brief Gets whether the plan was applied to the pass table.
      *
-     * @return true when @ref outcome is #Outcome::Applied.
+     * @return true when @ref status is #Status::Applied.
      */
     bool applied() const noexcept
     {
-        return outcome == Outcome::Applied;
+        return status == Status::Applied;
     }
 
     /**
      * @brief Gets whether the plan itself has problems (see @ref problems).
      *
-     * @return true when @ref outcome is #Outcome::Invalid.
+     * @return true when @ref status is #Status::Invalid.
      */
     bool invalid() const noexcept
     {
-        return outcome == Outcome::Invalid;
+        return status == Status::Invalid;
     }
 
     /**
      * @brief Gets whether a precondition refused the plan (see @ref refusal).
      *
-     * @return true when @ref outcome is #Outcome::Refused.
+     * @return true when @ref status is #Status::Refused.
      */
     bool refused() const noexcept
     {
-        return outcome == Outcome::Refused;
+        return status == Status::Refused;
     }
 
     /**
@@ -210,7 +230,7 @@ inline constexpr std::size_t kMaxPlanPasses = 64;
  *   `describe()` is not registrable at all (it was the escape hatch of the old `addPass` family). What is custom
  *   about a picture is stated as data: a program override, a viewport, a depth band, a hook (see PassDesc).
  * - WHAT IT DOES NOT CARRY: measured facts (the record time of the last frame) and the engine's own
- *   bookkeeping (owner, the transient a compile resolved). Those belong to the compiled frame, which
+ *   bookkeeping (scope, the transient a compile resolved). Those belong to the compiled frame, which
  *   is a different value (`FrameTable`) - one describes what the frame SHOULD be, the other what the engine
  *   compiled, and neither can be mistaken for the other.
  * - It holds references (a camera, a scene, a target), so copying a plan copies handles, not pictures:

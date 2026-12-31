@@ -147,3 +147,7 @@
 #      `Features::Feature::BatchedDraws`, `VineBatchView`, `isOpaqueOrderIndependent`, `applyMaterialSides`) and the
 #      root-scoped `Node` change-observer subscription. DrawPacket grew, DrawListSource gained a virtual slot.
 42 3a702528ab9858febcca6b160e34dc461c81689a8d27faca4b142ce78f51d289
+# 43 - `RenderDevice::releaseContent` lost the two Material / MaterialInstance overloads (materials keep no
+#      per-material GPU state; a release was a no-op returning a success-shaped bool). Two virtual slots removed, so
+#      a module compiled against 42u carries the old vtable and must be rebuilt.
+43 a63fd1588ce7bf13fbc229f102624f3b03b3192ddbed030b1c31bcf9210561c0

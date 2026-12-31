@@ -16,54 +16,51 @@ bool PassRegistry::isValid() const noexcept
     return !engine_.expired();
 }
 
-PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope)
+PlanResult PassRegistry::applyPlan(const Plan& plan, PassScope scope, PlanScope mode)
 {
-    return apply(plan, owner, scope, PlanWait::Refuse);
+    return applyPlan(plan, scope, mode, PlanWait::Refuse);
 }
 
-PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope, const PlanWait wait)
+PlanResult PassRegistry::applyPlan(const Plan& plan, PassScope scope, PlanScope mode, const PlanWait wait)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        return engine->applyPlan(plan, owner, scope, wait);
+        return engine->applyPlan(plan, scope, mode, wait);
     }
-    PlanResult refused;
-    refused.outcome = PlanResult::Outcome::Refused;
-    refused.refusal = PlanRefusal::EngineGone;
-    return refused;
+    return PlanResult{ PlanResult::Status::Refused, {}, PlanRefusal::EngineGone };
 }
 
-sptr<RenderPass> PassRegistry::find(const String& name) const
+sptr<RenderPass> PassRegistry::pass(const String& name) const
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->pass(name) : sptr<RenderPass>();
 }
 
-sptr<RenderPass> PassRegistry::findFor(const String& name, const void* owner) const
+sptr<RenderPass> PassRegistry::passFor(const String& name, PassScope scope) const
 {
     const sptr<RenderEngine> engine = engine_.lock();
-    return engine != nullptr ? engine->passFor(name, owner) : sptr<RenderPass>();
+    return engine != nullptr ? engine->passFor(name, scope) : sptr<RenderPass>();
 }
 
-std::size_t PassRegistry::count() const
+std::size_t PassRegistry::passCount() const
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->passCount() : 0;
 }
 
-std::optional<int> PassRegistry::orderOf(const sptr<RenderPass>& pass) const
+std::optional<int> PassRegistry::passOrder(const sptr<RenderPass>& pass) const
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->passOrder(pass) : std::nullopt;
 }
 
-ContentBindOutcome PassRegistry::bindContent(const sptr<RenderPass>& pass, sptr<Scene> content)
+ContentBindOutcome PassRegistry::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
         return engine->bindPassContent(pass, std::move(content));
     }
-    // A GONE ENGINE KNOWS NO SUCH PASS: the same answer `find` / `contentOf` give (null), and the honest one - the
+    // A GONE ENGINE KNOWS NO SUCH PASS: the same answer `pass` / `contentOf` give (null), and the honest one - the
     // pass is not in a table this handle can reach, so nothing changed.
-    return ContentBindOutcome{};
+    return ContentBindOutcome{ ContentBindOutcome::Status::NotRegistered };
 }
 
 rptr<Scene> PassRegistry::contentOf(const sptr<RenderPass>& pass) const
@@ -72,10 +69,10 @@ rptr<Scene> PassRegistry::contentOf(const sptr<RenderPass>& pass) const
     return engine != nullptr ? engine->contentOf(pass) : nullptr;
 }
 
-void PassRegistry::clearOwnedBy(const void* owner) noexcept
+void PassRegistry::clearOwnedBy(PassScope scope) noexcept
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        engine->removePassesOwnedBy(owner);
+        engine->removePassesOwnedBy(scope);
     }
 }
 

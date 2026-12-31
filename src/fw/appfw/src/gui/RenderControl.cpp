@@ -64,6 +64,8 @@ struct RenderControl::Impl : public ControlData {
     QWidget* container     = nullptr;
     /// Connection to the application theme; cancelling it is the handle's job (see ConsolePanel's pattern).
     vn::Connection theme_handler{};
+    /// The contributor scope this control owns for host-contributed pass rows (see RenderControl::passScope).
+    vn::graphics::PassScope pass_scope{ vn::graphics::PassScope::create() };
     /// The palette background this control last stated to its viewer. A host background that differs from it is kept
     /// across theme changes (the host stated a colour, not a theme registration).
     vn::Colorf theme_background{};
@@ -229,6 +231,11 @@ vn::sptr<vn::graphics::SceneView> RenderControl::view() const
 vn::sptr<vn::graphics::RenderArea> RenderControl::area() const
 {
     return dptr()->surface->area();
+}
+
+vn::graphics::PassScope RenderControl::passScope() const noexcept
+{
+    return dptr()->pass_scope;
 }
 
 Viewer* RenderControl::viewer() const

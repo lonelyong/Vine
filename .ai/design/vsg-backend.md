@@ -193,7 +193,7 @@ swapBuffers()     FrameCompiler compiles → VsgExecutor records → submit → 
   for `<=4` is correct (the dynamic branch above 4 reads out of bounds; measured as an assertion). Two consequences: at most 4 `vsg::Device`s exist at once; and the `<=4`
   branch's `operator[]` does not bounds-check, so a fifth device **must be refused by us** — today there is no guard (§9.2).
 - **Diagnostic readings**: `FrameReport::locking` is the per-frame cache-lock delta (from `FrameGate::Counters`); the frame head's and the submission's acquisitions are
-  constants and `waits` is 0; `diagnosticCount()` counts the engine + the device only (a host's `reportEngineProblem` is counted separately).
+  constants and `waits` is 0; `diagnosticCount()` counts the engine + the device only (a host's `reportHostProblem` is counted separately).
 
 ## 3. Features
 

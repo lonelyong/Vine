@@ -9,6 +9,7 @@
 
 #include <vine/async/Task.hpp>
 
+#include <vine/graphics/PassScope.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 
 #include "Control.hpp"
@@ -274,6 +275,17 @@ class VN_APPFW_API RenderControl : public Control {
      * @return The control's render surface (shared with this control), or an empty handle when there is none.
      */
     vn::sptr<vn::graphics::RenderArea> area() const;
+
+    /** @brief Gets the pass scope this control owns for host-contributed pass rows.
+     *
+     * @details
+     * - A host that states its own passes beside a view's chain (for example a demo's diagnostic slots) applies
+     *   them with this scope; the rows belong to the control and are updated in place when a layout step restates
+     *   them. The token is stable for the life of the control and is not the control's address (see PassScope).
+     *
+     * @return The control's valid pass scope.
+     */
+    vn::graphics::PassScope passScope() const noexcept;
 
     /** @brief Attaches the backend to the native surface and initializes it.
      *

@@ -348,7 +348,7 @@ and every cache has a witness a test can read.**
   their driver by `ContentBatchId`, and a replaced image parks to the watermark. Sampled targets (a full-screen source / a pass input) also take a target lease.
   **Cases**: `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`,
   `VkConcurrentFrameTest.AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHanging`.
-- **Release**: `releaseContent` (five overloads: `Object`, `Material`, `MaterialInstance`, the two `Buffer`s) and `releaseRenderTarget` do not take the body gate: they wait for one cache operation only (the lock the frame head's
+- **Release**: `releaseContent` (three overloads: `Object` and the two `Buffer` types; materials keep no per-material GPU state) and `releaseRenderTarget` do not take the body gate: they wait for one cache operation only (the lock the frame head's
   resolution holds), and safety comes from the cache lock + park + the watermark's open-frame rule. An entry in `targets` is a `shared_ptr<TargetObjects>` (a release hands
   the reference to the park, and a frame that already resolved it still holds a valid pointer), `released_nodes` is atomic, and the queue's readers
   (`retirementNumbers` / `frameReport`) take `timeline_mutex` too.

@@ -644,7 +644,7 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   scene). Appending is for a geometry of SEVERAL parts.
      * - A new draw changes the picture, so the call announces the geometry's content change: a scene memo
      *   cannot answer from the list it built before this call. It does NOT move @ref revision - that stays
-     *   the caller's separate announcement for the DATA (see setRevision).
+     *   the caller's separate announcement for the shape (see setRevision).
      * - Order is the draw order of this geometry's parts (the collection sorts the commands it produces
      *   with everything else, so an opaque part is not drawn after a transparent one by accident).
      *

@@ -37,7 +37,7 @@ namespace detail
 class BuiltinPipelineBuilder {
   public:
     /** @brief Constructs a builder targeting @p engine (may be empty, then nothing builds). */
-    explicit BuiltinPipelineBuilder(const sptr<RenderEngine>& engine, const void* owner = nullptr);
+    explicit BuiltinPipelineBuilder(const sptr<RenderEngine>& engine, PassScope scope = {});
 
     /** @brief Assembles @p desc into a chain whose rows are declared but NOT yet applied (see BuiltinPipeline::build). */
     sptr<PassChain> build(const BuiltinPipelineDesc& desc);
@@ -193,8 +193,8 @@ class BuiltinPipelineBuilder {
 
   private:
     sptr<RenderEngine> engine_;
-    /// The scope the chain's rows belong to (see PassChain's constructor); null means "the chain is its own scope".
-    const void* owner_{ nullptr };
+    /// The scope the chain's rows belong to (see PassChain's constructor); invalid means "the chain is its own scope".
+    PassScope scope_{};
     /// The scene the background pass draws, derived from the request and owned by the chain from the moment it is
     /// built (see BuiltinPipelineDesc::background).
     sptr<Scene> background_scene_;

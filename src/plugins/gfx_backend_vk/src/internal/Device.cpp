@@ -197,9 +197,9 @@ vn::graphics::RenderFrameExecutor* Device::createFrameDriver()
     return impl->extra_sessions.back().get();
 }
 
-void Device::releaseFrameDriver(vn::graphics::RenderFrameExecutor& session)
+void Device::releaseFrameDriver(vn::graphics::RenderFrameExecutor& executor)
 {
-    if (&session == impl->session.get()) {
+    if (&executor == impl->session.get()) {
         return; // the device's own driver is not a host's to return (see the header)
     }
     const FrameGate::Exclusive guard = impl->enterHostVerb(u8"releaseFrameDriver()");
@@ -208,8 +208,8 @@ void Device::releaseFrameDriver(vn::graphics::RenderFrameExecutor& session)
         // would be a use-after-free, and the refusal was reported by enterHostVerb.
         return;
     }
-    const auto found = std::find_if(impl->extra_sessions.begin(), impl->extra_sessions.end(), [&session](const std::unique_ptr<FrameDriver>& candidate) {
-        return candidate.get() == &session;
+    const auto found = std::find_if(impl->extra_sessions.begin(), impl->extra_sessions.end(), [&executor](const std::unique_ptr<FrameDriver>& candidate) {
+        return candidate.get() == &executor;
     });
     if (found == impl->extra_sessions.end()) {
         return; // not one this device handed out
@@ -302,20 +302,6 @@ PresentOutcome Device::executeFrame(const FrameDescription& frame, PresentTarget
     // THE FRAME IS THE DRIVER'S (see FrameDriver): this verb exists because a device is also a RenderFrameExecutor
     // (RenderBackend is the aggregate), so it answers the driver `executor()` hands out.
     return impl->session->executeFrame(frame, present_to);
-}
-
-bool Device::releaseContent(const vn::graphics::Material& material)
-{
-    (void)material;
-    // MATERIALS KEEP NO PER-MATERIAL GPU STATE: their values are packed into each draw's uniform buffer. The
-    // object is content, so a live device accepts the release; a shut-down device has nothing to answer for.
-    return initialized();
-}
-
-bool Device::releaseContent(const vn::graphics::MaterialInstance& instance)
-{
-    (void)instance;
-    return initialized();
 }
 
 bool Device::releaseContent(vn::rptr<const vn::Object> content)

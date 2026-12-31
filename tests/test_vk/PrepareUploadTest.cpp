@@ -280,7 +280,7 @@ TEST(VkPrepareUploadTest, APreparedTexturedFrameUploadsNothingWhenItRuns)
     // (positions + indices) and one texture image: `VkResidencyTest.PrepareBuildsWhatTheFrameNeedsAndSubmitsNothing`
     // reports 2 for the same scene WITHOUT a texture, so the third upload is the texture, not a stream.
     const PrepareReport prepared = backend->prepareFrame(scene.frame);
-    ASSERT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.outcome);
+    ASSERT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.status);
     EXPECT_EQ(prepared.uploads, 3U) << "2 stream uploads (positions + indices) + 1 texture image";
     EXPECT_EQ(prepared.passes, 1U);
     EXPECT_EQ(prepared.draw_packets, 1U);
@@ -353,7 +353,7 @@ TEST(VkPrepareUploadTest, ASecondPrepareSubmitsNothing)
     const TexturedScene scene = makeTexturedScene();
 
     const PrepareReport first = backend->prepareFrame(scene.frame);
-    ASSERT_TRUE(first.prepared()) << "outcome " << static_cast<int>(first.outcome);
+    ASSERT_TRUE(first.prepared()) << "outcome " << static_cast<int>(first.status);
     ASSERT_GT(first.uploads, 0U) << "the first prepare had to build the content";
 
     // ZERO WORK, ZERO SUBMIT: nothing is built, so the second call records no copy and submits no command buffer -

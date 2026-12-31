@@ -774,7 +774,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     EXPECT_EQ(static_cast<const void*>(readout),
               static_cast<const void*>(vn::obj_cast<vn::graphics::FpsOverlay>(pipeline->overlayContent(stats_role))))
         << "读数必须是那条链里的一个，不是另挂在引擎上的孤儿 pass";
-    auto readout_pass = pipeline->pass(stats_role);
+    auto readout_pass = pipeline->passByRole(stats_role);
     ASSERT_NE(readout_pass, nullptr);
     EXPECT_TRUE(readout_pass->isEnabled());
     EXPECT_TRUE(pipeline->isPassEnabled(stats_role));
@@ -789,7 +789,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     // 宿主想关掉读数：开关只切 pass 的 enabled（引擎跳过被禁用的 pass），链与 pass 表都不动。
     EXPECT_TRUE(pipeline->setPassEnabled(stats_role, false).applied());
     EXPECT_FALSE(readout_pass->isEnabled());
-    EXPECT_FALSE(pipeline->pass(stats_role)->isEnabled());
+    EXPECT_FALSE(pipeline->passByRole(stats_role)->isEnabled());
     EXPECT_EQ(engine->passCount(), registered);
     EXPECT_EQ(scene_view->chain(), pipeline) << "开关不该重建链";
     EXPECT_TRUE(pipeline->setPassEnabled(stats_role, true).applied());
@@ -814,7 +814,7 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
 
     // 改大小安全：读数的摆位与尺寸由链在 resize 时算（不再有查看器那套 layout 步）。
     scene_view->resize(400, 300, control->devicePixelRatio());
-    EXPECT_TRUE(scene_view->chain()->pass(stats_role)->isEnabled());
+    EXPECT_TRUE(scene_view->chain()->passByRole(stats_role)->isEnabled());
 }
 
 TEST(MeshStudioTest, EachDocumentViewOwnsItsOwnRenderArea)

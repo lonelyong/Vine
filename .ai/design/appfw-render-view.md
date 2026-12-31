@@ -424,7 +424,7 @@ are business logic.
 
 ### 6.7 A scoped apply is an upsert, so it is not a rebuild
 
-- How it fails: a chain (or a viewer) restates its rows through a scoped plan, the engine updates the names it sees and leaves every other row of that scope alone - so a pass the new plan no longer names keeps running, keeps drawing, and keeps being found by `pass(role)`. A rebuild that passes the view as `owner` (2.6) loses the removal it used to get from `~PassChain`, and nobody sees the leftover pass until something asks the scope for its plan.
+- How it fails: a chain (or a viewer) restates its rows through a scoped plan, the engine updates the names it sees and leaves every other row of that scope alone - so a pass the new plan no longer names keeps running, keeps drawing, and keeps being found by `passByRole(role)`. A rebuild that passes the view's `PassScope` (2.6) loses the removal it used to get from `~PassChain`, and nobody sees the leftover pass until something asks the scope for its plan.
 - How to detect it: compare `planFor(view)` with the recipe that was just stated - the extra name is the row that did not leave. `ADroppedPassLeavesNoRow` is the case.
 - How to prevent it: state the scoped REPLACE (remove this owner's rows the plan does not name, then upsert) as the only way a recipe reaches the chain (`PlanScope::Replace`); never "clear the scope then apply", which removes the node identity the in-place update is for.
 

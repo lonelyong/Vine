@@ -13,38 +13,38 @@ bool DiagnosticsHandle::isValid() const noexcept
     return !engine_.expired();
 }
 
-void DiagnosticsHandle::setSink(vn::graphics::DiagnosticSink sink)
+void DiagnosticsHandle::setDiagnosticSink(vn::graphics::DiagnosticSink sink)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
         engine->setDiagnosticSink(std::move(sink));
     }
 }
 
-std::size_t DiagnosticsHandle::count() const noexcept
+std::size_t DiagnosticsHandle::diagnosticCount() const noexcept
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->diagnosticCount() : 0;
 }
 
-std::size_t DiagnosticsHandle::count(vn::graphics::DiagnosticOrigin origin) const noexcept
+std::size_t DiagnosticsHandle::diagnosticCount(vn::graphics::DiagnosticOrigin origin) const noexcept
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->diagnosticCount(origin) : 0;
 }
 
-std::size_t DiagnosticsHandle::count(vn::graphics::DiagnosticCategory category) const noexcept
+std::size_t DiagnosticsHandle::diagnosticCount(vn::graphics::DiagnosticCategory category) const noexcept
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->diagnosticCount(category) : 0;
 }
 
-bool DiagnosticsHandle::isClean() const noexcept
+bool DiagnosticsHandle::diagnosticsClean() const noexcept
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine == nullptr || engine->diagnosticsClean();
 }
 
-void DiagnosticsHandle::report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
+void DiagnosticsHandle::reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
         // THE ENGINE'S FINDING, delivered through its handle (see the header): a recipe says what it could not
@@ -55,16 +55,16 @@ void DiagnosticsHandle::report(vn::graphics::DiagnosticSeverity severity, vn::gr
         diagnostic.severity = severity;
         diagnostic.category = category;
         diagnostic.message  = message;
-        engine->reportEngineProblem(diagnostic);
+        engine->reportDiagnostic(diagnostic);
     }
 }
 
-void DiagnosticsHandle::report(const vn::graphics::RenderDiagnostic& diagnostic)
+void DiagnosticsHandle::reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
         vn::graphics::RenderDiagnostic forwarded = diagnostic;
         forwarded.origin                          = vn::graphics::DiagnosticOrigin::Engine;
-        engine->reportEngineProblem(forwarded);
+        engine->reportDiagnostic(forwarded);
     }
 }
 

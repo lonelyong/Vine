@@ -772,13 +772,13 @@ void addBlendedPair(vn::graphics::Group* root, const BlendedPlacement& at)
  *
  * @details
  * - THE DEMO OWNS THESE ROWS, the viewer owns the chain: applying them as a SCOPED plan
- *   (`RenderEngine::applyPlan(plan, owner)`) upserts exactly the named pass and leaves everything the chain registered
+ *   (`RenderEngine::applyPlan(plan, scope, mode)`) upserts exactly the named pass and leaves everything the chain registered
  *   alone, which is what lets one engine carry both.
  * - The declaration IS the pass (see PassDesc): the demo states it as a value, so a re-statement is the same call with
  *   one field changed (a layout step restating a viewport, for instance).
  *
  * @param engine  Engine to state the pass on.
- * @param owner   The demo's identity in that engine (its render control: rows belong to it, not to the chain).
+ * @param scope   The demo's PassScope in that engine (its render control: rows belong to it, not to the chain).
  * @param desc    Declaration of the pass to state.
  * @param content Scene the pass draws (null for a content-agnostic pass).
  * @param order   Execution order.
@@ -787,7 +787,7 @@ void addBlendedPair(vn::graphics::Group* root, const BlendedPlacement& at)
  *         to know.
  */
 bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
-                 vn::rptr<vn::Object>                       owner,
+                 vn::graphics::PassScope                       scope,
                  vn::graphics::PassDesc                        desc,
                  vn::sptr<vn::graphics::Scene>                 content,
                  int                                           order)
@@ -800,7 +800,7 @@ bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
     // takes in FramePump::beginFrame, taken by the party that changes the pass table.
     const vn::graphics::Plan       plan{ { desc } };
     const vn::graphics::PlanResult result =
-        engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, vn::graphics::PlanWait::Wait);
+        engine->applyPlan(plan, scope, vn::graphics::PlanScope::Merge, vn::graphics::PlanWait::Wait);
     return result.applied();
 }
 
@@ -810,13 +810,13 @@ bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
  * @param outcome The outcome a `prepare()` answered.
  * @return A stable lower-case name; "unknown" is unreachable today and says so rather than lying.
  */
-const char* prepareOutcomeName(vn::graphics::PrepareReport::Outcome outcome)
+const char* prepareStatusName(vn::graphics::PrepareReport::Status status)
 {
-    switch (outcome) {
-        case vn::graphics::PrepareReport::Outcome::Prepared: return "prepared";
-        case vn::graphics::PrepareReport::Outcome::NotReady: return "not ready";
-        case vn::graphics::PrepareReport::Outcome::Refused: return "refused";
-        case vn::graphics::PrepareReport::Outcome::Unsupported: return "unsupported";
+    switch (status) {
+        case vn::graphics::PrepareReport::Status::Prepared: return "prepared";
+        case vn::graphics::PrepareReport::Status::NotReady: return "not ready";
+        case vn::graphics::PrepareReport::Status::Refused: return "refused";
+        case vn::graphics::PrepareReport::Status::Unsupported: return "unsupported";
     }
     return "unknown";
 }
@@ -1006,7 +1006,7 @@ void addOffscreenValidationPass(vn::appfw::gui::RenderControl* render_control)
         if (chain_ptr == nullptr) {
             return;
         }
-        const auto screen = chain_ptr->pass(u8"SceneColor");
+        const auto screen = chain_ptr->passByRole(u8"SceneColor");
         if (screen == nullptr) {
             return;
         }
@@ -1088,7 +1088,7 @@ void addSlotOverlayDemo(vn::appfw::gui::RenderControl* render_control)
         pass.camera      = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
         pass.attachments = vn::graphics::AttachmentPolicy::drawOver(); // overlay: no clear + no depth -> on-top
         pass.state.depth = vn::graphics::DepthPolicy::Disabled;
-        addDemoPass(engine, render_control, pass, overlay, 20); // its own (master camera, order 20) slot
+        addDemoPass(engine, render_control->passScope(), pass, overlay, 20); // its own (master camera, order 20) slot
     });
 }
 
@@ -1133,7 +1133,7 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     pass_main.camera      = vn::sptr<vn::graphics::Camera>(render_control->view()->camera());
     pass_main.target      = vn::graphics::Target::explicitTarget(target);
     pass_main.output      = vn::graphics::Output::nameOnly(u8"MultiColor");
-    addDemoPass(engine, render_control, pass_main, render_control->view()->scene(), -2); // content = view scene
+    addDemoPass(engine, render_control->passScope(), pass_main, render_control->view()->scene(), -2); // content = view scene
 
     // Slot 1: an extra scene drawn on top (no clear -> on-top, depth-off).
     auto overlay      = vn::make_shared<vn::graphics::Scene>();
@@ -1154,7 +1154,7 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     pass_top.output        = vn::graphics::Output::nameOnly(u8"MultiColor"); // publishes the same baked target
     pass_top.attachments   = vn::graphics::AttachmentPolicy::drawOver();     // no clear + no depth -> on-top slot
     pass_top.state.depth   = vn::graphics::DepthPolicy::Disabled;
-    addDemoPass(engine, render_control, pass_top, overlay, -1); // slot = (master, -1)
+    addDemoPass(engine, render_control->passScope(), pass_top, overlay, -1); // slot = (master, -1)
 
     // PiP full-screen pass sampling the baked texture into the window.
     const double dpr   = render_control->devicePixelRatio();
@@ -1185,7 +1185,7 @@ void addOffscreenMultiSlotDemo(vn::appfw::gui::RenderControl* render_control)
     // target, and the engine answers it from "a pass draws into it", not from a promise.
     screen.inputs        = { vn::graphics::ImageInput::byTarget(target) };
     screen.viewport      = vn::graphics::Viewport{ sx, sy, pip_w, pip_h };
-    addDemoPass(engine, render_control, screen, nullptr, 100);
+    addDemoPass(engine, render_control->passScope(), screen, nullptr, 100);
 }
 
 // The deferred / G-buffer previews reuse the PassChain Deferred
@@ -1226,7 +1226,7 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
     gbuf.program           = vn::graphics::defaultGbufferGeometryProgram();
     // The G-buffer's only writer owns the hand-off (design §14).
     gbuf.output            = vn::graphics::Output::wholeTarget(u8"GBuffer");
-    addDemoPass(engine, render_control, gbuf, render_control->view()->scene(), -3);
+    addDemoPass(engine, render_control->passScope(), gbuf, render_control->view()->scene(), -3);
 
     // Preview each colour attachment of the same published target: each preview declares the SAME wire
     // at the grain it really is — one image, not "a name plus an attachment index". The identity is
@@ -1255,7 +1255,7 @@ void addGbufferDemo(vn::appfw::gui::RenderControl* render_control)
         screen.inputs.push_back(vn::graphics::ImageInput::byImage(image));
         const int x     = 8 + attachment * (pip_w + 8);
         screen.viewport = vn::graphics::Viewport{ x, 8, pip_w, pip_h };
-        addDemoPass(engine, render_control, screen, nullptr, 120 + attachment);
+        addDemoPass(engine, render_control->passScope(), screen, nullptr, 120 + attachment);
     }
 }
 
@@ -1292,7 +1292,7 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     gbuf.program             = vn::graphics::defaultGbufferGeometryProgram();
     // The G-buffer's only writer owns the hand-off (design §14).
     gbuf.output              = vn::graphics::Output::wholeTarget(u8"GBuffer");
-    addDemoPass(engine, render_control, gbuf, render_control->view()->scene(), -3);
+    addDemoPass(engine, render_control->passScope(), gbuf, render_control->view()->scene(), -3);
 
     // Deferred-lighting preview: a fullscreen program sampling the G-buffer.
     const double dpr   = render_control->devicePixelRatio();
@@ -1308,7 +1308,7 @@ void addDeferredDemo(vn::appfw::gui::RenderControl* render_control)
     // The content scene must be bound to THIS pass too: FullscreenPass forwards a scene's lights to the
     // fullscreen program, and a program pass with no scene is handed the backend's default ambient
     // only (no directional term) - a flat image contradicting this function's own documentation.
-    addDemoPass(engine, render_control, light, render_control->view()->scene(), 130);
+    addDemoPass(engine, render_control->passScope(), light, render_control->view()->scene(), 130);
 }
 
 /**
@@ -1523,7 +1523,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn:
             const int x      = 8 + attachment * (pip_w + 8);
             preview.viewport = vn::graphics::Viewport{ x, 8, pip_w, pip_h }; // the layout step re-fits it to the source's aspect
             previews.push_back(preview);
-            addDemoPass(engine, render_control, preview, nullptr, 120 + attachment);
+            addDemoPass(engine, render_control->passScope(), preview, nullptr, 120 + attachment);
         }
     }
 
@@ -1544,9 +1544,10 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn:
     // each row before restating it. It captures the VIEW, not a way to look one up: a step is registered on the view,
     // so it only runs while that view is alive (see SceneView::addSurfaceResizeHandler) - while the control behind
     // `render_control` is already gone when the widget tree tears a surface down (a step that called back into it for
-    // `view()` crashed the shutdown: the control's Impl was destroyed before its QWindow). `render_control` is only
-    // the plan's owner identity here, which is one value and not a call.
-    view->addSurfaceResizeHandler([engine, view, render_control, previews = std::move(previews), preview_source, pip_w, pip_h](int, int) mutable {
+    // `view()` crashed the shutdown: the control's Impl was destroyed before its QWindow). The scope is captured by
+    // value: it is the plan's identity, not a way to reach the control.
+    const vn::graphics::PassScope scope = render_control->passScope();
+    view->addSurfaceResizeHandler([engine, view, scope, previews = std::move(previews), preview_source, pip_w, pip_h](int, int) mutable {
         if (preview_source == nullptr || previews.empty()) {
             return;
         }
@@ -1567,7 +1568,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn:
             const vn::graphics::Viewport rect   = fitPreviewRect(source_width, source_height, slot_x, 8, pip_w, pip_h);
             // ONE FIELD OF ONE DECLARATION: the row the demo stated is re-stated with the fitted rectangle.
             previews[index].viewport = rect;
-            (void)addDemoPass(engine, render_control, previews[index], nullptr, 120 + static_cast<int>(index));
+            (void)addDemoPass(engine, scope, previews[index], nullptr, 120 + static_cast<int>(index));
         }
     });
 }
@@ -1762,10 +1763,10 @@ bool DemoScene::runFrameBenchmark()
         const auto [again, again_us] = timed_prepare();
         VN_LOGI("[demo] bench warm-up: {} in {:.2f} ms - {} pass(es), {} draw packet(s), {} draw(s), built halves {}, sets {}, uploads {}, "
                 "pipelines {}",
-                prepareOutcomeName(first.outcome), static_cast<double>(first_us) / 1000.0, first.passes,
+                prepareStatusName(first.status), static_cast<double>(first_us) / 1000.0, first.passes,
                 first.draw_packets, first.draws, first.halves, first.sets, first.uploads, first.pipelines);
         VN_LOGI("[demo] bench warm-up again: {} in {:.2f} ms - built halves {}, sets {}, uploads {}, pipelines {}",
-                prepareOutcomeName(again.outcome), static_cast<double>(again_us) / 1000.0, again.halves, again.sets,
+                prepareStatusName(again.status), static_cast<double>(again_us) / 1000.0, again.halves, again.sets,
                 again.uploads, again.pipelines);
     }
 

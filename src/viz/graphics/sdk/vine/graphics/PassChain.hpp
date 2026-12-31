@@ -18,6 +18,7 @@
 #include "Node.hpp"
 #include "PassDesc.hpp"
 #include "PassRegistry.hpp"
+#include "PassScope.hpp"
 #include "PassStage.hpp"
 #include "PictureStyle.hpp"
 #include "Plan.hpp"
@@ -64,9 +65,22 @@ struct VN_GRAPHICS_API ChainOutcome {
         Refused,       // A precondition failed; nothing changed (see refusal).
     };
 
-    Status                   status{ Status::Refused };     ///< Which answer this is.
-    std::vector<PlanProblem> problems;                      ///< The engine's problems when #status is #Status::Invalid.
-    PlanRefusal              refusal{ PlanRefusal::Busy };  ///< The failed precondition when #status is #Status::Refused.
+    /**
+     * @brief Builds one explicit answer (there is no default-constructed answer).
+     *
+     * @param answer  What the commit did.
+     * @param issues  The engine's plan problems when @p answer is Invalid.
+     * @param cause   The failed precondition when @p answer is Refused.
+     */
+    ChainOutcome(Status answer, std::vector<PlanProblem> issues = {}, PlanRefusal cause = PlanRefusal::Busy)
+      : status(answer)
+      , problems(std::move(issues))
+      , refusal(cause)
+    {}
+
+    Status                   status;                       ///< Which answer this is.
+    std::vector<PlanProblem> problems;                     ///< The engine's problems when #status is #Status::Invalid.
+    PlanRefusal              refusal{ PlanRefusal::Busy }; ///< The failed precondition when #status is #Status::Refused.
 
     /**
      * @brief Gets whether the shape became the engine's.
@@ -173,12 +187,13 @@ class VN_GRAPHICS_API PassChain {
      *
      * @param registry    Handle over the engine's one pass table (empty is accepted; nothing is registered then).
      * @param diagnostics Handle over the engine's one diagnostic route (empty silences the chain's refusals).
-     * @param scope       Owner the rows belong to (see RenderEngine::applyPlan(plan, owner)); null means the chain
-     *                    itself. A rebuild states the SAME scope so the replacement updates the rows in place
-     *                    instead of colliding with the rows the outgoing chain still owns; a scope the chain does
-     *                    not own is left to that scope when the chain dies (see ~PassChain).
+     * @param scope       The contributor scope the rows belong to (see RenderEngine::applyPlan(plan, scope, mode)).
+     *                    An invalid scope mints one for this chain. A rebuild states the SAME scope so the
+     *                    replacement updates the rows in place instead of colliding with the rows the outgoing chain
+     *                    still owns; a scope the chain does not own is left to that scope when the chain dies
+     *                    (see ~PassChain).
      */
-    PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, const void* scope = nullptr);
+    PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, PassScope scope = {});
 
     /** @brief Destroys the chain: it hands every pass it registered back to the engine while the engine is still
      *         there, and answers nothing once it is gone.
@@ -194,6 +209,20 @@ class VN_GRAPHICS_API PassChain {
     PassChain& operator=(const PassChain&) = delete;
 
   public:
+    /** @brief Gets the scope this chain's rows belong to.
+     *
+     * @details
+     * - The token is the chain's own when the constructor was given no scope; a view-owned rebuild scope is handed
+     *   back unchanged so the caller can state the same scope on the replacement.
+     *
+     * @return The scope this chain states rows under (never invalid).
+     */
+    PassScope passScope() const noexcept
+    {
+        return scope_;
+    }
+
+  public:
     /**
      * @brief Declares one pass of this chain (see apply for the commit).
      *
@@ -204,19 +233,19 @@ class VN_GRAPHICS_API PassChain {
      *   a whole. A host that states one row still calls apply() once, and every live edit is restate().
      * - The name is the row's identity (a plan identifies a pass by name), so a second declaration under one name
      *   replaces the first - keeping whatever overlay half (see addOverlay) that row already had. The role is this
-     *   chain's own bookkeeping: what pass(role) finds it by, and a role names ONE pass.
+     *   chain's own bookkeeping: what passByRole(role) finds it by, and a role names ONE pass.
      *
      * @param desc The declaration (see PassDesc).
      * @param role Name the pass is asked for by (empty for a pass nothing asks for by name).
      * @return true when the pass is now a row of this chain; false when @p role already names a DIFFERENT pass (a role
-     *         that answered two rows would make pass(role) and setPassEnabled(role) mean "whichever is first"), or
+     *         that answered two rows would make passByRole(role) and setPassEnabled(role) mean "whichever is first"), or
      *         when @p desc has no name.
      */
     bool addPass(const PassDesc& desc, const String& role = String());
 
     /**
      * @brief States every declaration this chain has added, as one plan scoped to this chain (see
-     *        RenderEngine::applyPlan(plan, owner)).
+     *        RenderEngine::applyPlan(plan, scope, mode)).
      *
      * @details
      * - THREAD [CONTENT THREAD]: commits the row table as a pass-table change: waits for the frame interval (PlanWait::Wait), refuses from the frame
@@ -500,7 +529,7 @@ class VN_GRAPHICS_API PassChain {
      * @param role Role the pass was added under.
      * @return The pass, or an empty handle when this chain has no row under that role.
      */
-    sptr<RenderPass> pass(const String& role) const noexcept;
+    sptr<RenderPass> passByRole(const String& role) const noexcept;
 
     /** @brief Gets an overlay's CONTENT object (see addOverlay).
      *
@@ -570,8 +599,10 @@ class VN_GRAPHICS_API PassChain {
      * @param width       New surface width in LOGICAL pixels (<= 0 is ignored), as reported to SceneView::resize.
      * @param height      New surface height in LOGICAL pixels (<= 0 is ignored).
      * @param pixel_ratio Device pixel ratio of that surface (<= 0 is treated as 1).
+     * @return What the commit did (see ChainOutcome); `Applied` when the size was ignored or no row needed restating,
+     *         otherwise the restate's own answer (a refusal leaves the rows and named targets unchanged).
      */
-    void resize(int width, int height, double pixel_ratio);
+    ChainOutcome resize(int width, int height, double pixel_ratio);
 
     /** @brief Gets the mode this chain's picture is currently drawn with.
      *
@@ -687,7 +718,7 @@ class VN_GRAPHICS_API PassChain {
      */
     struct StatedPass {
         PassDesc             declaration;        ///< What apply() hands over; `declaration.name` is the row's identity.
-        String               role;               ///< What pass(role) finds it by; empty for a pass nothing asks for.
+        String               role;               ///< What passByRole(role) finds it by; empty for a pass nothing asks for.
         rptr<Object>      content{ nullptr }; ///< The overlay's content object, BORROWED (see addOverlay).
         rptr<FrameUpdate> worker{ nullptr };  ///< The overlay's per-frame worker, BORROWED (see update).
         OverlayPlacement     layout;             ///< Lays the overlay out on a surface change (empty: it does not).
@@ -762,7 +793,7 @@ class VN_GRAPHICS_API PassChain {
     PassRegistry     registry_;
     DiagnosticsHandle diagnostics_;
     /// This chain's own rows, in declaration order: the ONE shape `apply()` hands over (see StatedPass). Every pass
-    /// the chain registered also lives in the engine's pass table with `scope_` as owner (see RenderEngine::applyPlan),
+    /// the chain registered also lives in the engine's pass table under `scope_` (see RenderEngine::applyPlan),
     /// so "a pass the chain registered is a pass the chain unregisters" needs no second list here (see the destructor).
     std::vector<StatedPass> rows_;
     /// The targets this chain owns and sizes (see addTarget). Names are the chain's own vocabulary; a recipe's names
@@ -770,8 +801,8 @@ class VN_GRAPHICS_API PassChain {
     std::vector<NamedTarget> named_targets_;
     /// The scenes this chain owns and publishes (see addOwnedScene), in registration order.
     std::vector<sptr<Scene>> owned_scenes_;
-    /// The scope the rows belong to (see the constructor): `this` unless the host named one.
-    const void* scope_{ nullptr };
+    /// The scope the rows belong to (see the constructor): a fresh token unless the host named one.
+    PassScope scope_{};
     /// Whether this chain owns its scope (the default): only then does its destructor take the rows back.
     bool scope_owned_{ true };
     /// The pass that presents the picture, by name (resolved on read: a plan identifies a pass by name).

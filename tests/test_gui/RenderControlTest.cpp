@@ -633,7 +633,7 @@ TEST(RenderControlTest, AResizeWaitsForTheFrameInFlightBeforeItRestatesTheChain)
 
     vn::sptr<vn::graphics::PassChain> chain = control->view()->chain();
     ASSERT_NE(chain, nullptr);
-    const vn::sptr<vn::graphics::RenderPass> overlay = chain->pass(vn::String(vn::graphics::BuiltinPipeline::kStatsRole));
+    const vn::sptr<vn::graphics::RenderPass> overlay = chain->passByRole(vn::String(vn::graphics::BuiltinPipeline::kStatsRole));
     ASSERT_NE(overlay, nullptr);
     const std::optional<vn::graphics::Viewport> laid_out = overlay->declaration().viewport;
     ASSERT_TRUE(laid_out.has_value());

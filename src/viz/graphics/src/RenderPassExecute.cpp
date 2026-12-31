@@ -1,3 +1,5 @@
+#include "RenderPassExecute.hpp"
+
 #include <vine/graphics/RenderPass.hpp>
 
 #include <utility>
@@ -11,7 +13,10 @@
 
 VN_GRAPHICS_NS_BEGIN
 
-void RenderPass::execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<PresentTarget> present_to)
+namespace detail
+{
+
+void executeSinglePass(RenderPass& pass, rptr<Scene> scene, rptr<RenderBackend> backend, rptr<PresentTarget> present_to)
 {
     if (backend == nullptr) {
         return;
@@ -21,7 +26,7 @@ void RenderPass::execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<Pr
     // a frame with one pass in it (see singlePassFrame), which is the same shape the engine builds for a whole frame.
     // The target is what its default framebuffer row resolves to, and the EXECUTOR presents through it at the tail.
     PassDraw description;
-    if (!describe(scene, description)) {
+    if (!pass.describe(scene, description)) {
         return;
     }
     // A PASS DRIVEN BY ITS OWNER PUBLISHES TOO: the picture it is about to hand the backend is the one this call just
@@ -35,7 +40,9 @@ void RenderPass::execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<Pr
     }
     detail::expandPass(description,
                        backend->capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws));
-    backend->executor().executeFrame(singlePassFrame(this, /*order*/ 0, /*inputs*/ {}, std::move(description)), present_to);
+    backend->executor().executeFrame(singlePassFrame(&pass, /*order*/ 0, /*inputs*/ {}, std::move(description)), present_to);
 }
+
+} // namespace detail
 
 VN_GRAPHICS_NS_END

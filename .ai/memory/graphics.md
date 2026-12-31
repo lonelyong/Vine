@@ -42,7 +42,7 @@
   adopts it. The built-in pictures are `BuiltinPipeline::build(engine, BuiltinPipelineDesc[, owner])`.
 - **Implemented 2026-12-02 (C1, `../decisions/ADR-2026-12-02-builtin-pipeline-is-a-recipe.md`)**: `PassChain` is the
   general handle (`addPass` / `apply` / `setWindowPass` / `setPicturePass` + `picturePass` / `addTarget` + `target` /
-  `addOwnedScene` / `rebindContent` / `pass(role)` / generic `setOverlayVisible(role, on)`), and the recipe is
+  `addOwnedScene` / `rebindContent` / `passByRole(role)` / generic `setOverlayVisible(role, on)`), and the recipe is
   `BuiltinPipeline` + `BuiltinPipelineDesc` + public role/target constants + `setBackgroundMap(chain, map)`.
   `shadingPath()` / `setGizmoVisible` / `setStatsVisible` / `offscreenTarget` / `compositeTarget` / `setBackgroundMap`
   on the chain are gone, and `SceneView::setScene` rebinds EVERY pass that names the scene (`rebindContent`).
@@ -57,7 +57,7 @@
   node, which meant an overlay could not read a name a later pass publishes); `addPass` answers whether the row was
   taken, and a role that already names another pass is refused and reported once. `setOverlayVisible` /
   `isOverlayVisible` became `setPassEnabled` / `isPassEnabled` (the background goes through the same verb and is not an
-  overlay); `overlayPass(role)` was a verbatim alias of `pass(role)` and is gone; `presentingPass()` resolves its name on
+  overlay); `overlayPass(role)` was a verbatim alias of `passByRole(role)` and is gone; `presentingPass()` resolves its name on
   read like `picturePass()` (the old cached `intrusive_ptr` kept one node alive past its engine, so `isValid()` could
   answer false while `presentingPass()` still answered a pass); `resize` lays every overlay out in ONE apply. The recipe
   builder no longer copies the request into six members (the recipe functions take `BuiltinPipelineDesc`), and
@@ -140,7 +140,7 @@
   (hiding the area would stop the repair frame). Device verbs (`createSurfaceTarget` / `setWindowHandle` / `initialize`) are **between-frame** operations; `RenderEngine::setDevice` waits for the frame in flight itself (2026-11-19).
 - **One frame at a time is a “checked fact”, not a comment (2026-11-15, T47)**: `backend/FrameGate.hpp` — `executeFrame` /
   `prepareFrame` takes a **lease** on entry: another thread **waits**, the same thread re-entering is **refused** (`PresentOutcome::Refused` /
-  `PrepareReport::Outcome::Refused`, one `*.session.frame_reentry` diagnostic). The SDK ships one implementation, so the answer cannot differ per backend. Why a lease rather than `enter/leave`: a frame has several early returns, and forgetting `leave` wedges the next frame,
+  `PrepareReport::Status::Refused`, one `*.session.frame_reentry` diagnostic). The SDK ships one implementation, so the answer cannot differ per backend. Why a lease rather than `enter/leave`: a frame has several early returns, and forgetting `leave` wedges the next frame,
   while a lease makes “forgetting” inexpressible. It guards only the **frame machine** (command pool / fence / ring / descriptor pool); host verbs (`setRenderTarget` /
   `releaseContent`) are still between-frame calls.
 - Collection memo: `detail::DrawListMemo` is shared by `Scene` and `RenderWorldSource` (key = view projection / eye point / viewport / layer mask, state =
@@ -1192,7 +1192,7 @@
   (no acquire, no present, no touch of `FrameProgress::submitted` / `presented`), but may submit **one command buffer containing only transfers**:
   copies + layout transitions, no render pass, no draw.
 - **Changed the contract text (not only the backend)**: `RenderFrameExecutor::prepareFrame`'s "must not submit" splits into
-  "submits no frame / may submit one transfers-only batch"; `PrepareReport::Outcome::Prepared` and the `uploads` comments change with it
+  "submits no frame / may submit one transfers-only batch"; `PrepareReport::Status::Prepared` and the `uploads` comments change with it
   (`uploads` now counts **streams + textures**, same meaning as `FrameUploads`); design doc §3.7 / §6.11 `P11` / §7 `D13` / §8 `T35`;
   `.ai/README.md` index +1.
 - **vk implementation** (`Device::prepareFrame`): lazily allocate one command buffer (only at the first serviceable pass), each pass calls
@@ -1307,7 +1307,7 @@
 - `RenderPass::describe` writes only VIEW (camera / lights values), not content; `buildFrameValue` binds after describe.
   `FrameExpander` (bind + `unbound()`) is deleted entirely — binding was its only job; `PublicationStore::sourceOf` now looks up by
   `Scene`, lookup only, no creation (not published ⇒ null ⇒ draws nothing, `FrameExpandTest.ADrawNoPublicationAnswersDrawsNothing`).
-- `RenderPass::execute` (the host driving one pass itself) publishes + binds itself: `PublicationStore` must outlive `expandPass`; putting it in the
+- The internal single-pass execution helper (`RenderPassExecute.hpp`, no longer a public `RenderPass` method) publishes + binds itself: `PublicationStore` must outlive `expandPass`; putting it in the
   `if` scope is a use-after-free (hit locally, `RenderPassTest.Execute*` segfaults).
 - Tests: `FrameExpanderTest` → `FrameExpandTest` (6 cases; file and suite both renamed), `FrameRunnerTest` / `ValueChannelTest`
   changed to pass the publication source, `PassDrawTest` goes through binding too. `test_graphics` 558 / `test_vsg` 546 all green.
@@ -1345,7 +1345,7 @@
   scope teardown); `PassRegistry::add` ×3 / `remove` / `clear` / `addOwnedBy`; `PassProblemCode::SubclassPassWouldBeRebuilt`
   (a plan expresses only `PassKind`, subclass passes no longer exist).
 - **Added**: `applyPlan(plan, const void* owner)` (scope form: **upsert only, no deletion**, identity is `(owner, name)`),
-  `planFor(owner)`, `pass(name)` / `passFor(name, owner)`; `PassRegistry::apply` / `find` / `findFor` / `clearOwnedBy`.
+  `planFor(scope)`, `pass(name)` / `passFor(name, scope)`; `PassRegistry::applyPlan` / `pass` / `passFor` / `clearOwnedBy(scope)`.
 - **Chains**: `PassChain` only collects declarations (`addPass` no longer touches the engine), `apply()` submits the whole plan at once (so "one pass reads another's produced
   name" validates as a whole); `PassChain::build(engine, desc, owner)` lets the host name the scope, **a rebuild restates the same scope** (nodes update in place,
   backend state untouched); `SceneView` is its chain's scope and `clearOwnedBy(this)` on destruction; `Viewer` / `buildFor` pass the view.
@@ -1364,7 +1364,7 @@
   (`EngineNotReady::{NoDevice, NotInitialized}`), predicates `ran()` / `submitted()` / `driven()`. `NotReady` is a precondition,
   not a frame ending; `prepare()` reuses the same `EngineNotReady` (`Outcome::NotReady` + `reason`).
 - **`applyPlan()` three states**: returns `PlanResult` — `Applied` / `Invalid` + `problems` / `Refused` + `PlanRefusal`
-  (`Busy` / `EngineGone`); `PassRegistry::apply` has the same shape. `SessionBusy` is deleted from `PlanProblemCode` (`planCodeText` loses one entry),
+  (`Busy` / `EngineGone` / `InvalidScope`); `PassRegistry::applyPlan` has the same shape. `SessionBusy` is deleted from `PlanProblemCode` (`planCodeText` loses one entry),
   busy -> `Refused{Busy}` (answered before validation, diagnostics still come from `sessionChangeAllowed` once per episode).
 - **Migration window closed**: the "MIGRATION ENTRY" notes on `applyPlan` / `plan` / `bindSnapshot` / `prepare` are deleted, the design docs and
   `docs/guides/graphics.md` follow; the guide's old `addPass` example gains W9d's registration spelling note (the example fields are still `RenderPass`
@@ -2717,7 +2717,7 @@
 - **Never put a per-frame measurement in a session cell** - the two-writer cell is the defect. Peers agree: Filament's
   `Renderer::getFrameInfoHistory()` returns `FrameInfo`s keyed by `frameId`, Godot publishes `get_frame_profile()` WITH
   `get_frame_profile_frame()`, timestamp readback rings key results by frame index.
-- **Traps**: `MockBackend` answers `PrepareReport::Outcome::Unsupported` from `prepare()` (it keeps nothing compiled), so a
+- **Traps**: `MockBackend` answers `PrepareReport::Status::Unsupported` from `prepare()` (it keeps nothing compiled), so a
   prepare test must assert "not NotReady", not `Prepared`; a table read is a diagnostic path, so a copy + linear scan per
   read is the right cost.
 - **Witnesses** (mutation-checked): `AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswered` (uses `GatedBackend` to
@@ -4117,7 +4117,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   with no light term builds no shadow pass, the bias is constant + `dFdx/dFdy` slope, and `ShadowSettings::strength`
   stopped being a hard-coded 1 in `ContentDraw::buildShadowBlock`. The deferred role loop had a sentinel bug: an absent
   background left `background_writer == 1`, which is where the blended pass landed - `kNoWriter` now means "none".
-- **Trap**: `PassChain::pass(String)` is ROLE-keyed, not name-keyed. A test that wants a pass by its declared name gets
+- **Trap**: `PassChain::passByRole(String)` is ROLE-keyed, not name-keyed. A test that wants a pass by its declared name gets
   null (and a segfault if it dereferences); a recipe pass a host must reach needs a role constant, not just a name.
 - **Trap**: a test double that answers `Capabilities{}` says "1 sample, a 1-pixel extent". A build that pre-checks
   `Limits` (right: the shape is asked before it is made) then refuses every offscreen recipe - the doubles must state
@@ -4877,9 +4877,10 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   and returned by `effectiveMaterial`). `MaterialParameterId` (stable bits) and `MaterialParameterMask` replace
   the bit helpers; `applyMaterialOverrides` copies masked items. The 13 forwarding getters and
   `MaterialDescription::isTransparent` are gone (use `resolved().<field>` and `alphaModeSortsTransparent`).
-- **Object and release**: `Material` / `MaterialInstance` no longer derive `Object`; `RenderDevice` and
-  `RenderEngine` add typed `releaseContent(const Material&)` / `(const MaterialInstance&)` overloads; the Vulkan
-  device returns `initialized()` for them. `ObjectFamilyTest` pins the non-Object status.
+- **Object and release**: `Material` / `MaterialInstance` no longer derive `Object`; the typed
+  `releaseContent(const Material&)` / `(const MaterialInstance&)` overloads added here were later removed by
+  `ADR-2026-12-31-graphics-identity-and-outcome-unification` (they were documented no-ops returning a success-shaped
+  bool; materials keep no per-material GPU state). `ObjectFamilyTest` pins the non-Object status.
 - **ABI / tests**: `VN_RENDER_BACKEND_ABI_VERSION` 36u -> 37u (baseline line appended); `test_graphics`,
   `test_vk`, `test_gui`, `test_robotstudio`, `test_meshstudio` green; `backend_abi`, `header_symbols`,
   `public_docs`, `include_hygiene`, `api_style` clean. ADR:

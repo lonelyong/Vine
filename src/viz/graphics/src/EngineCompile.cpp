@@ -367,7 +367,7 @@ void PassTable::buildFrameValue(CompileContext& context)
         const auto pass_started = std::chrono::steady_clock::now();
         // The declared inputs were resolved by the compile (see compileFrame's compiled passes), and the pass is told them
         // here: they are what a full-screen pass' effect reads, and they are part of what the pass describes.
-        pass->resolveInputTextures(compiled.inputs);
+        detail::PassNode::resolveInputs(*pass, compiled.inputs);
 
         // Reuse the entry this index had last frame: the input list keeps its capacity (assign, not a fresh copy) and
         // an already-described pass keeps its description's draw list, which fillPassFacts clears but does not free.

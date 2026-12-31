@@ -857,7 +857,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `fullscreenCopyProgram` keys on (attachment, channels). Pin: `EmbeddedShadersTest.EveryBuiltInProgramIsOneObjectPerText`.
   One trap the ADR predicted: a static handed out as an `intrusive_ptr` must be owned by the static, and the identity
   has to be process-wide because the vk cache is keyed by the description pointer.
-- `B2` `PlanScope { Merge, Replace }` on `applyPlan(plan, owner, scope)`; `PassChain`'s commit passes `Replace` (its rows
+- `B2` `PlanScope { Merge, Replace }` on `applyPlan(plan, scope, mode)`; `PassChain`'s commit passes `Replace` (its rows
   ARE the shape). Pin: `PlanTest.AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose`.
 - `B3` the viewer builds with the VIEW as `owner` (rows restate in place, dropped rows leave). **Deviation**: still a
   new chain object in that scope, not a restatement into one held chain - same observable contract, no consumer of

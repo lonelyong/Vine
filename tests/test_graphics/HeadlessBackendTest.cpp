@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "PlanTestSupport.hpp"
+#include "RenderPassExecute.hpp"
 
 using namespace vn::graphics;
 using vn::sptr;
@@ -110,7 +111,7 @@ class HeadlessBackend : public RenderBackend {
         prepared_passes = static_cast<std::uint32_t>(frame.passes.size());
         prepared_present_targets.push_back(present_to);
         PrepareReport report;
-        report.outcome = PrepareReport::Outcome::Prepared;
+        report.status = PrepareReport::Status::Prepared;
         report.passes  = prepared_passes;
         return report;
     }
@@ -128,20 +129,6 @@ class HeadlessBackend : public RenderBackend {
         }
         ++released;
         last_released = content;
-        return true;
-    }
-
-    bool releaseContent(const Material& material) override
-    {
-        ++released;
-        last_released_material = &material;
-        return true;
-    }
-
-    bool releaseContent(const MaterialInstance& instance) override
-    {
-        ++released;
-        last_released_instance = &instance;
         return true;
     }
 
@@ -169,10 +156,8 @@ class HeadlessBackend : public RenderBackend {
     /// How many passes the last executed frame carried, so a case can say the warm-up saw the same value.
     std::uint32_t executed_passes           = 0;
     /// What releaseContent() was asked to drop (see RenderDevice::releaseContent).
-    std::size_t            released               = 0;
-    rptr<const vn::Object> last_released          = nullptr;
-    rptr<const Material>   last_released_material = nullptr;
-    rptr<const MaterialInstance> last_released_instance = nullptr;
+    std::size_t            released      = 0;
+    rptr<const vn::Object> last_released = nullptr;
 };
 
 /**
@@ -466,7 +451,7 @@ TEST(HeadlessBackendTest, PrepareHandsOverTheSameFrameTheNextFrameRunsAndRunsNot
 
     // THE WARM-UP: the value the next frame would build, compiled and collected - and nothing else.
     const PrepareReport warmed = engine->prepare();
-    EXPECT_EQ(warmed.outcome, PrepareReport::Outcome::Prepared);
+    EXPECT_EQ(warmed.status, PrepareReport::Status::Prepared);
     EXPECT_EQ(warmed.passes, 1u) << "the one pass the next frame would run";
     EXPECT_EQ(backend->prepares, 1);
     EXPECT_EQ(backend->prepared_passes, 1u);
@@ -498,7 +483,7 @@ TEST(HeadlessBackendTest, PrepareHandsOverTheSameFrameTheNextFrameRunsAndRunsNot
  * questions (which handle, re-announce it) live on `WindowPresentTarget`, which a host that OWNS a window asks.
  *
  * A host that drives one pass itself is the shortest path to that: it hands its presenter over
- * (RenderPass::execute) and the pass presents through it - no window, no device factory, no area.
+ * (the internal single-pass helper) and the pass presents through it - no window, no device factory, no area.
  */
 TEST(HeadlessBackendTest, APresenterThatIsNotAWindowIsNamedByTheFrameItsHostDrives)
 {
@@ -531,7 +516,7 @@ TEST(HeadlessBackendTest, APresenterThatIsNotAWindowIsNamedByTheFrameItsHostDriv
     vn::graphics::detail::PassNode::adopt(pass, std::move(pass_desc));
 
     RecordingSink sink;
-    pass.execute(scene.get(), backend.get(), &sink);
+    vn::graphics::detail::executeSinglePass(pass, scene.get(), backend.get(), &sink);
 
     EXPECT_EQ(backend->frames, 1) << "the pass handed the device the frame its host built";
     ASSERT_EQ(backend->present_targets.size(), 1u);
@@ -814,10 +799,10 @@ TEST(HeadlessBackendTest, TheEngineForwardsAContentReleaseToItsDevice)
     auto device = vn::make_shared<HeadlessBackend>();
     engine->setDevice(device);
 
-    const auto material = vn::make_shared<Material>();
-    EXPECT_TRUE(engine->releaseContent(*material));
+    const auto program = vn::make_shared<ShaderProgram>();
+    EXPECT_TRUE(engine->releaseContent(program.get()));
     EXPECT_EQ(device->released, 1U) << "the engine's entry is the device's entry, not a second cache";
-    EXPECT_EQ(device->last_released_material, material.get());
+    EXPECT_EQ(device->last_released, program.get());
 
     EXPECT_FALSE(engine->releaseContent(nullptr));
     EXPECT_EQ(device->released, 1U) << "null never becomes a release announcement";

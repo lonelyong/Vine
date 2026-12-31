@@ -48,7 +48,7 @@ SceneView::~SceneView()
     // into freed memory.
     pipeline_ = nullptr;
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        engine->passes(engine).clearOwnedBy(this);
+        engine->passes(engine).clearOwnedBy(scope_);
     }
 }
 
@@ -87,10 +87,15 @@ sptr<PassChain> SceneView::chain() const
     return pipeline_;
 }
 
-void SceneView::setChain(sptr<PassChain> pipeline)
+PassScope SceneView::passScope() const noexcept
+{
+    return scope_;
+}
+
+ChainOutcome SceneView::setChain(sptr<PassChain> pipeline)
 {
     if (pipeline_.get() == pipeline.get()) {
-        return;
+        return ChainOutcome{ ChainOutcome::Status::Applied };
     }
     const bool adopting = pipeline != nullptr;
     const bool dropping = pipeline_ != nullptr && pipeline == nullptr;
@@ -100,8 +105,8 @@ void SceneView::setChain(sptr<PassChain> pipeline)
     // chain only replaces rows under ITS scope, so the view's rows would otherwise survive beside it and draw twice.
     // A chain that carries this view's scope has already replaced those rows in its own apply(), so nothing is
     // cleared for it.
-    const bool releases_view_scope = pipeline_ != nullptr && pipeline_->scope_ == this &&
-                                     (pipeline == nullptr || pipeline->scope_ != this);
+    const bool releases_view_scope = pipeline_ != nullptr && pipeline_->scope_ == scope_ &&
+                                     (pipeline == nullptr || pipeline->scope_ != scope_);
     pipeline_ = std::move(pipeline);
     // View chrome belongs to the picture that declared its overlay. Replacing the chain withdraws it while the chrome
     // is still whole; the composer re-attaches its chrome after adopting the new chain.
@@ -111,7 +116,7 @@ void SceneView::setChain(sptr<PassChain> pipeline)
     // The take-back is the same accepted/deferred one the destructor uses, so it is safe inside a frame as well.
     if (dropping || releases_view_scope) {
         if (const sptr<RenderEngine> engine = engine_.lock()) {
-            engine->passes(engine).clearOwnedBy(this);
+            engine->passes(engine).clearOwnedBy(scope_);
         }
     }
     // ADOPTING A CHAIN SIZES IT AT ONCE: the view brings what a chain cannot know - the surface size it comes out of
@@ -122,12 +127,15 @@ void SceneView::setChain(sptr<PassChain> pipeline)
     // creator's callback, so the drop path must not call one (the view's destruction is a drop: it happens inside the
     // creator's own teardown, where the callback's captures may already be gone).
     if (adopting) {
-        applySurfaceGeometry();
+        const ChainOutcome layout = applySurfaceGeometry();
+        checkChainContent();
+        return layout;
     }
     // The one thing the two halves can disagree on: the chain may have been built for OTHER content. Reported once
     // per episode (see checkChainContent) - the structure is legal, and drawing a scene nobody has is exactly
     // what an empty surface looks like from the host's side.
     checkChainContent();
+    return ChainOutcome{ ChainOutcome::Status::Applied };
 }
 
 void SceneView::checkChainContent()
@@ -144,7 +152,7 @@ void SceneView::checkChainContent()
     if (!content_mismatch_.shouldReport()) {
         return;
     }
-    engine->reportEngineProblem(
+    engine->reportDiagnostic(
         detail::engineProblem(u8"engine.view.content_mismatch",
                               vn::graphics::DiagnosticCategory::ContentSkipped,
                               u8"this view adopted a pipeline whose passes draw other content: none of them draws the view's scene, so the"
@@ -168,13 +176,15 @@ double SceneView::surfacePixelRatio() const noexcept
     return surface_ != nullptr ? surface_->pixel_ratio_ : resize_.pixelRatio();
 }
 
-void SceneView::applySurfaceGeometry()
+ChainOutcome SceneView::applySurfaceGeometry()
 {
     const int surface_w = areaWidth();
     const int surface_h = areaHeight();
     if (surface_w <= 0 || surface_h <= 0) {
-        return;
+        return ChainOutcome{ ChainOutcome::Status::Applied };
     }
+
+    ChainOutcome outcome = ChainOutcome{ ChainOutcome::Status::Applied };
 
     // The view's own step runs first and in one place: the camera's shape, the manipulator's aspect, then the
     // adopted pipeline's targets and HUD boxes. Everything else is a step registered against the layout (see
@@ -185,7 +195,7 @@ void SceneView::applySurfaceGeometry()
     // the frame in flight on its own - a chain commit is a UI verb, so the engine takes the wait (PlanWait::Wait, the
     // same wait the next frame takes in FramePump::beginFrame; `graphics-threading.md` R8). No timeout lives here:
     // the wait ends when the frame it waits for does.
-    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this](int width, int height, double ratio) {
+    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this, &outcome](int width, int height, double ratio) {
         // 1) The camera's shape: the surface IS the picture this view's projection is built for (one camera, one
         //    shape - see Camera), so the shape is pushed where the size is known. The manipulator is told the same
         //    size for its own aspect, and it drags the camera rather than holding a shape of its own.
@@ -200,9 +210,10 @@ void SceneView::applySurfaceGeometry()
         //    pass draws the whole of it (a pass with no viewport of its own - the view states none: one area draws
         //    one picture, and its rectangle is the area).
         if (pipeline_ != nullptr) {
-            pipeline_->resize(width, height, ratio);
+            outcome = pipeline_->resize(width, height, ratio);
         }
     });
+    return outcome;
 }
 
 void SceneView::update(const FrameContext& context)
@@ -266,7 +277,7 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                     // The scene was NOT changed, so say that here instead of letting checkChainContent read a torn
                     // state - and name the reason the chain answered, because the two ask for different moves.
                     if (rebound.invalid()) {
-                        engine->reportEngineProblem(
+                        engine->reportDiagnostic(
                             detail::engineProblem(u8"engine.view.content_not_bound",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   u8"this view's scene was not changed: its chain refused the rebind because the shape"
@@ -274,7 +285,7 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                                                   u8" repair the chain's declarations and call setScene again"));
                     }
                     else {
-                        engine->reportEngineProblem(
+                        engine->reportDiagnostic(
                             detail::engineProblem(u8"engine.view.content_not_bound",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   u8"this view's scene was not changed: its chain refused the rebind - a frame was"
@@ -526,28 +537,27 @@ bool SceneView::hasSurface() const noexcept
     return surface_ != nullptr;
 }
 
-void SceneView::resize(int width, int height, double pixel_ratio)
+ChainOutcome SceneView::resize(int width, int height, double pixel_ratio)
 {
     if (width <= 0 || height <= 0) {
-        return;
+        return ChainOutcome{ ChainOutcome::Status::Applied };
     }
     if (surface_ != nullptr) {
         // While this view presents a surface, the size of the thing the picture ends up in is that SURFACE's
         // fact: it is recorded there and fanned out to every view that presents it, so a host still spelling the
         // size this way (the entry a view with no surface uses) still states ONE size for the whole surface - and
         // the other panes are not left behind.
-        surface_->resize(width, height, pixel_ratio);
-        return;
+        return surface_->resize(width, height, pixel_ratio);
     }
-    setOwnSurfaceSize(width, height, pixel_ratio > 0.0 ? pixel_ratio : surfacePixelRatio());
+    return setOwnSurfaceSize(width, height, pixel_ratio > 0.0 ? pixel_ratio : surfacePixelRatio());
 }
 
-void SceneView::setOwnSurfaceSize(int width, int height, double pixel_ratio)
+ChainOutcome SceneView::setOwnSurfaceSize(int width, int height, double pixel_ratio)
 {
     resize_.resize(width, height, pixel_ratio);
     // One place turns {surface size, viewport, ratio} into this view's rectangle: the camera aspect, the window
     // pass viewport, the size the default pipeline and the resize steps are told (see applySurfaceGeometry).
-    applySurfaceGeometry();
+    return applySurfaceGeometry();
 }
 
 ResizeParticipant::StepId SceneView::addSurfaceResizeHandler(std::function<void(int width, int height)> handler)

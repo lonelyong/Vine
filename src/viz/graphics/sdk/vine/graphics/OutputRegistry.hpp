@@ -94,7 +94,7 @@ class VN_GRAPHICS_API OutputRegistry {
      *
      * @return The number of DISTINCT live transients (not the frame count).
      */
-    std::size_t transientCount() const noexcept;
+    std::size_t transientTargetCount() const noexcept;
 
   private:
     friend class RenderEngine;

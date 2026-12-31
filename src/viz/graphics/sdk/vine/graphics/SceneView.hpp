@@ -57,7 +57,18 @@ struct VN_GRAPHICS_API SceneBindOutcome {
         NotBound, // The chain kept the view on its previous scene; see `chain` for why.
     };
 
-    Status status{ Status::Bound }; ///< Which answer this is.
+    /**
+     * @brief Builds one explicit answer (there is no default-constructed answer).
+     *
+     * @param answer       Whether the view took the scene.
+     * @param chain_answer The chain's answer carried when @p answer is NotBound (Applied otherwise).
+     */
+    SceneBindOutcome(Status answer, ChainOutcome chain_answer = ChainOutcome{ ChainOutcome::Status::Applied }) noexcept
+      : status(answer)
+      , chain(std::move(chain_answer))
+    {}
+
+    Status status; ///< Which answer this is.
     /// The rebind's answer when #status is #Status::NotBound (Busy = asked from inside the frame, Invalid = repair the chain); Applied otherwise.
     ChainOutcome chain{ ChainOutcome::Status::Applied };
 
@@ -296,8 +307,10 @@ class VN_GRAPHICS_API SceneView {
      * @param width        New surface width in logical pixels (<= 0 is ignored).
      * @param height       New surface height in logical pixels (<= 0 is ignored).
      * @param pixel_ratio  Device pixels per logical pixel (devicePixelRatio); <= 0 keeps the current one.
+     * @return What the chain relayout answered (see ChainOutcome): `Applied` when the view has no chain or the
+     *         chain applied the layout; a refusal leaves the chain's geometry unchanged.
      */
-    void resize(int width, int height, double pixel_ratio = 0.0);
+    ChainOutcome resize(int width, int height, double pixel_ratio = 0.0);
 
     /** @brief Registers a creator-managed surface-resize step.
      *
@@ -349,11 +362,12 @@ class VN_GRAPHICS_API SceneView {
      */
     bool removeSurfaceResizeHandler(ResizeParticipant::StepId id) noexcept;
 
-    /** @brief Removes all registered surface-resize steps.      *
-     * @details
-     * - THREAD [CONTENT THREAD]: edits the content-thread step list; safe from inside a resize step because iteration runs a snapshot it started with.
+    /** @brief Removes all registered surface-resize steps.
      *
-*/
+     * @details
+     * - THREAD [CONTENT THREAD]: edits the content-thread step list; safe from inside a resize step because iteration
+     *   runs a snapshot it started with.
+     */
     void clearSurfaceResizeHandlers();
 
     /** @brief The surface width (logical px) this view derives its picture from.
@@ -479,7 +493,7 @@ class VN_GRAPHICS_API SceneView {
      *
      * @details
      * - The handle for inspection and micro-tuning: `presentingPass()` (what presents this view), `picturePass()`
-     *   (the pass a shading mode overrides), `pass(role)` / `overlayContent(role)` (the recipe's roles are
+     *   (the pass a shading mode overrides), `passByRole(role)` / `overlayContent(role)` (the recipe's roles are
      *   `BuiltinPipeline::kGizmoRole` / `kStatsRole` / `kViewCubeRole`; an overlay's pass state IS its visibility), `target(name)`
      *   (the recipe's targets are `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`), `setShadingMode()`.
      * - The view shares ownership of it, so it stays alive while the view draws through it; letting it go is
@@ -488,6 +502,16 @@ class VN_GRAPHICS_API SceneView {
      * @return The adopted chain (shared with this view), or an empty handle when this view has none.
      */
     sptr<PassChain> chain() const;
+
+    /** @brief Gets the scope this view's pass rows belong to (see BuiltinPipeline::build).
+     *
+     * @details
+     * - A rebuild hands this scope to the builder so the replacement updates the view's rows in place; a chain built
+     *   with it does not clear them itself, because the view owns the scope and clears it when the chain is dropped.
+     *
+     * @return The view's valid pass scope.
+     */
+    PassScope passScope() const noexcept;
 
     /** @brief Adopts @p pipeline as what draws this view (build one with BuiltinPipeline::build).
      *
@@ -509,8 +533,10 @@ class VN_GRAPHICS_API SceneView {
      *   chrome after adopting the new one.
      *
      * @param pipeline Pipeline that draws this view; null drops the current one.
+     * @return What laying the chain out answered (see ChainOutcome); a refused layout still adopted the chain handle
+     *         (call `resize` or restate the declarations to try again) and leaves the engine's rows unchanged.
      */
-    void setChain(sptr<PassChain> pipeline);
+    ChainOutcome setChain(sptr<PassChain> pipeline);
 
     /** @brief Gets whether this view presents a surface (RenderArea::present bound it to one).
      *
@@ -547,7 +573,7 @@ class VN_GRAPHICS_API SceneView {
      * @param height       Surface height in logical pixels.
      * @param pixel_ratio  Device pixels per logical pixel; <= 0 keeps the current one.
      */
-    void setOwnSurfaceSize(int width, int height, double pixel_ratio);
+    ChainOutcome setOwnSurfaceSize(int width, int height, double pixel_ratio);
 
     /** @brief Turns {surface size, pixel ratio} into this view's picture, in one place.
      *
@@ -556,7 +582,7 @@ class VN_GRAPHICS_API SceneView {
      *   step this view runs on its own when it presents nothing; not host API either way - the announcement
      *   that leads here is resize() / RenderArea::resize.
      */
-    void applySurfaceGeometry();
+    ChainOutcome applySurfaceGeometry();
 
     /** @brief Reports once per episode when the adopted chain draws none of this view's content.
      *
@@ -628,6 +654,9 @@ class VN_GRAPHICS_API SceneView {
     // area. The handles in it are the chain's own - this one only keeps it alive, and dropping it is what
     // takes the passes out of the frame.
     sptr<PassChain> pipeline_;
+    // The contributor scope the view's rebuilt chains state their rows under. A chain built with it does not clear
+    // the rows itself (the view owns the scope); dropping/replacing such a chain clears this scope.
+    PassScope scope_{ PassScope::create() };
 
     // "The adopted chain draws none of this view's content" is one condition, not a per-call event (see
     // checkChainContent).

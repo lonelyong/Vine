@@ -150,9 +150,9 @@ struct ShadowCasterCount {
 
 } // namespace
 
-BuiltinPipelineBuilder::BuiltinPipelineBuilder(const sptr<RenderEngine>& engine, const void* owner)
+BuiltinPipelineBuilder::BuiltinPipelineBuilder(const sptr<RenderEngine>& engine, PassScope scope)
   : engine_(engine)
-  , owner_(owner)
+  , scope_(scope)
 {}
 
 sptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc& request)
@@ -164,7 +164,7 @@ sptr<PassChain> BuiltinPipelineBuilder::build(const BuiltinPipelineDesc& request
     // The chain IS its registration: each pass is filed with it as owner, so a build that stops half way (or a host
     // that drops the handle) takes its passes back out of the frame. The handles are leases; the engine may die
     // first and the chain then answers "gone" instead of reaching into freed memory.
-    auto pipeline = vn::make_shared<PassChain>(engine_->passes(engine_), engine_->diagnostics(engine_), owner_);
+    auto pipeline = vn::make_shared<PassChain>(engine_->passes(engine_), engine_->diagnostics(engine_), scope_);
     // THE BACKGROUND'S CONTENT IS BUILT BEFORE THE ROWS: the pass it is drawn by references it and the live map switch
     // writes into its material, so the chain takes both in hand here - once, rather than from inside a recipe (see
     // BuiltinPipelineDesc::background). It is a SCENE OF ITS OWN on purpose: content would be re-programmed by the
@@ -386,10 +386,10 @@ void BuiltinPipelineBuilder::reportBuildRefusal(const char8_t* code, String mess
         return;
     }
     // The value is BUILT first and handed over as one value: the cause is named by this function's caller (the literal
-    // at that call site), and the route only carries what was built (see DiagnosticsHandle::report).
+    // at that call site), and the route only carries what was built (see DiagnosticsHandle::reportEngineProblem).
     const RenderDiagnostic diagnostic =
         detail::engineProblem(code, vn::graphics::DiagnosticCategory::UnsupportedRequest, std::move(message), String(), std::move(limit));
-    engine_->reportEngineProblem(diagnostic);
+    engine_->reportDiagnostic(diagnostic);
 }
 
 BuiltinPipelineBuilder::OffscreenExtent BuiltinPipelineBuilder::offscreenExtent(const BuiltinPipelineDesc& request) const
@@ -616,7 +616,7 @@ BuiltinPipelineBuilder::buildShadowPass(PassChain& pipeline, const sptr<const Li
     // `std::invalid_argument` out of `Camera::lookAt` / `setOrthographic` once the extent is corrupt, and that message
     // cannot carry the numbers. The warning names the box, so a host log shows the extent that broke the build.
     if (shadowBoundsLookImplausible(shadow_bounds)) {
-        engine_->reportEngineProblem(detail::engineProblem(
+        engine_->reportDiagnostic(detail::engineProblem(
           u8"engine.shadow.bounds_implausible", vn::graphics::DiagnosticCategory::GeometryRejected,
           vn::format(u8"the shadow camera's content bounds ({}, {}, {}) .. ({}, {}, {}) are non-finite or beyond what a "
                      u8"light camera can frame: a vertex of the content is corrupt",
@@ -1044,7 +1044,7 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
     // it holds the visibility, and this is the one place that states both - so a chain can never sample an environment
     // it does not draw, or draw with none. A chain with no background answers through its own switch, which reports
     // the absent role once per episode: the same condition and the same sentence any role-keyed call gives.
-    const sptr<RenderPass> pass     = chain.pass(String(kBackgroundRole));
+    const sptr<RenderPass> pass     = chain.passByRole(String(kBackgroundRole));
     // THE OBJECT TYPE IS ASKED THROUGH THE SCENE META CHAIN (see graphics-architecture.md 2.24): the recipe's
     // private Backdrop is an Object-derived Scene, and a host's own scene under the same role is never one.
     auto* const backdrop = pass != nullptr ? vn::obj_cast<detail::Backdrop>(pass->content()) : nullptr;
@@ -1069,12 +1069,12 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
     return true;
 }
 
-sptr<PassChain> BuiltinPipeline::build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, const void* owner)
+sptr<PassChain> BuiltinPipeline::build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, PassScope scope)
 {
     // THE RECIPE STATES, THE BUILD COMMITS ONCE: the builder assembles rows (overlays included), and ONE apply states
     // them as the SCOPE's rows - a whole plan, so a pass reading a name another pass of the chain publishes validates.
     // The plan's refusals are the build's answer (reported once, see PassChain::apply).
-    sptr<PassChain> chain = detail::BuiltinPipelineBuilder(engine, owner).build(desc);
+    sptr<PassChain> chain = detail::BuiltinPipelineBuilder(engine, scope).build(desc);
     if (chain == nullptr) {
         return nullptr;
     }

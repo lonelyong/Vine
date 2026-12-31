@@ -661,7 +661,7 @@ TEST(BrepStudioTest, TheViewBackgroundFollowsTheApplicationTheme)
         ASSERT_NE(chain, nullptr);
         const vn::Colorf expected = window_background();
         EXPECT_EQ(chain->style().background, expected) << "opening a model in the light theme uses the window background";
-        const auto main = chain->pass(vn::String(vn::graphics::BuiltinPipeline::kMainRole));
+        const auto main = chain->passByRole(vn::String(vn::graphics::BuiltinPipeline::kMainRole));
         ASSERT_NE(main, nullptr);
         EXPECT_EQ(main->clearColor(0), expected) << "the pass that clears the picture carries the theme background";
 

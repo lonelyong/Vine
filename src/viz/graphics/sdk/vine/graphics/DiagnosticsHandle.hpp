@@ -20,8 +20,7 @@ class RenderEngine;
  *   and it must say it through the same route every other report uses - otherwise the host installs one sink and the
  *   count is half the truth. A chain therefore holds this handle, not the engine.
  * - REPORTING DURING A COMPILE goes through the engine's rule: what a compile finds is collected and said once per
- *   episode (see RenderEngine::reportEngineProblem), and this handle preserves that - it is a view, not a second
- *   route.
+ *   episode, and this handle forwards to the same route - it is a view, not a second route.
  * - The engine may be destroyed first and the handle knows it (a `wptr`): once it is gone a report is a
  *   no-op and the counts answer zero.
  * - THREAD [ANY-THREAD VALUE] / [ANY-THREAD LOCKED]: the weak handle itself is safe to hold and query after its
@@ -52,7 +51,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @param sink Callback invoked for every report; must only record and return.
      */
-    void setSink(vn::graphics::DiagnosticSink sink);
+    void setDiagnosticSink(vn::graphics::DiagnosticSink sink);
 
     /** @brief Gets how many diagnostics the ENGINE and its DEVICE reported through the route.
      *
@@ -62,7 +61,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @return The total count (0 when the engine is gone).
      */
-    std::size_t count() const noexcept;
+    std::size_t diagnosticCount() const noexcept;
 
     /** @brief Gets how many diagnostics of @p origin the route has seen.
      *
@@ -73,7 +72,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @return The count for that origin (0 when the engine is gone).
      */
-    std::size_t count(vn::graphics::DiagnosticOrigin origin) const noexcept;
+    std::size_t diagnosticCount(vn::graphics::DiagnosticOrigin origin) const noexcept;
 
     /** @brief Gets how many diagnostics of @p category the ENGINE and its DEVICE reported.
      *
@@ -84,7 +83,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @return The count for that category (0 when the engine is gone).
      */
-    std::size_t count(vn::graphics::DiagnosticCategory category) const noexcept;
+    std::size_t diagnosticCount(vn::graphics::DiagnosticCategory category) const noexcept;
 
     /** @brief Gets whether nothing has been reported.
      *
@@ -94,7 +93,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @return true when the count is zero (also true when the engine is gone).
      */
-    bool isClean() const noexcept;
+    bool diagnosticsClean() const noexcept;
 
     /** @brief Reports one diagnostic through the engine's route: the cause is the ENGINE's finding.
      *
@@ -105,7 +104,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *   The compile's own findings are collected separately by the pass table and emitted once per episode (see
      *   `detail::PassTable::reportCompileProblems`); this handle is the immediate recipe/engine-door report. The
      *   origin is Engine, because the handle is how a RECIPE (a chain, a layout) reports what it could not express on
-     *   the engine's behalf - a host's own findings go through RenderEngine::reportEngineProblem, which marks them
+     *   the engine's behalf - a host's own findings go through RenderEngine::reportHostProblem, which marks them
      *   Host.
      * - NAMING NO CODE: the caller's sentence is all there is, so this is the migration form the diagnostic gate
      *   ratchets; the engine's own coded findings are built as RenderDiagnostic values by its internal route.
@@ -114,7 +113,7 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      * @param category Machine-matchable category the host can switch on.
      * @param message  Human-readable sentence.
      */
-    void report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
+    void reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
 
     /**
      * @brief Reports one coded diagnostic through the engine's route, with the handle's Engine origin.
@@ -126,11 +125,11 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *   subject in `diagnostic.subject`, and the sentence the host can read - through the same route and episode
      *   counters as a report from the engine itself.
      * - The origin is set to Engine: the handle is the engine-side door a recipe uses on the engine's behalf; a host
-     *   reporting its own finding uses RenderEngine::reportEngineProblem (origin Host).
+     *   reporting its own finding uses RenderEngine::reportHostProblem (origin Host).
      *
      * @param diagnostic The diagnostic to report.
      */
-    void report(const vn::graphics::RenderDiagnostic& diagnostic);
+    void reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic);
 
   private:
     friend class RenderEngine;

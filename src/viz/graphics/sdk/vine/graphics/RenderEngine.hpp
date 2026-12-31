@@ -26,6 +26,7 @@
 #include "OutputRegistry.hpp"
 #include "PassDesc.hpp"
 #include "PassRegistry.hpp"
+#include "PassScope.hpp"
 #include "Plan.hpp"
 #include "PrepareReport.hpp"
 #include "RenderDiagnostic.hpp"
@@ -161,7 +162,16 @@ struct VN_GRAPHICS_API FrameThreadingOutcome {
         RefusedInFlight,  // Another host thread is building a frame: a switch is an entry between frames.
     };
 
-    Status status{ Status::Applied }; ///< Which answer this is.
+    /**
+     * @brief Builds one explicit answer (there is no default-constructed answer).
+     *
+     * @param answer What the mode change did.
+     */
+    explicit FrameThreadingOutcome(Status answer) noexcept
+      : status(answer)
+    {}
+
+    Status status; ///< Which answer this is.
 
     /**
      * @brief Gets whether the mode is the one the call asked for.
@@ -181,6 +191,87 @@ struct VN_GRAPHICS_API FrameThreadingOutcome {
     bool refused() const noexcept
     {
         return status != Status::Applied;
+    }
+};
+
+/**
+ * @brief Why an engine lifecycle verb refused to change the engine.
+ *
+ * @details
+ * - REENTRANT / CONCURRENT follow the frame interval's two refusal rules: the calling thread already holds the
+ *   interval (a hook or a diagnostic sink inside a frame) or another host thread is building/answering a frame.
+ * - NO_DEVICE / DEVICE_NOT_UP describe `initialize()`'s two attach preconditions; the engine borrows a device and
+ *   never brings it up itself.
+ */
+enum class EngineLifecycleRefusal : std::uint8_t
+{
+    Reentrant,   // Called from the thread that holds this engine's frame interval; nothing changed.
+    Concurrent,  // Another host thread was recording; the lifecycle verb was refused rather than queued.
+    NoDevice,    // initialize(): setDevice() was never called.
+    DeviceNotUp, // initialize(): the borrowed device has not been brought up by its creator.
+};
+
+/**
+ * @brief What one lifecycle verb (`setDevice`, `initialize`, `shutdown`) answered.
+ *
+ * @details
+ * - TWO MUTUALLY EXCLUSIVE ANSWERS (`G4`): Applied means the requested state now holds; Refused means nothing changed
+ *   and `reason` names the precondition that blocked it. A refusal is a value first; the one-per-episode diagnostic is
+ *   the log half, not the only way a host can learn it.
+ * - There is no default-constructed answer: success must be stated, never assumed.
+ */
+struct VN_GRAPHICS_API EngineLifecycleOutcome {
+    /**
+     * @brief The answer (see the struct's own note).
+     */
+    enum class Status : std::uint8_t
+    {
+        Applied, // The requested state now holds (including an idempotent no-op).
+        Refused, // Nothing changed; see reason.
+    };
+
+    /**
+     * @brief Builds one explicit answer (there is no default-constructed answer).
+     *
+     * @param answer Whether the lifecycle verb changed the engine.
+     * @param why    The blocking precondition when @p answer is Refused.
+     */
+    EngineLifecycleOutcome(Status answer, EngineLifecycleRefusal why = EngineLifecycleRefusal::Reentrant) noexcept
+      : status(answer)
+      , reason(why)
+    {}
+
+    Status                 status; ///< Which answer this is.
+    EngineLifecycleRefusal reason{ EngineLifecycleRefusal::Reentrant }; ///< Why, when #status is Refused.
+
+    /**
+     * @brief Gets whether the requested state now holds.
+     *
+     * @return true when the verb applied (including an idempotent no-op).
+     */
+    bool applied() const noexcept
+    {
+        return status == Status::Applied;
+    }
+
+    /**
+     * @brief Gets whether the verb changed nothing.
+     *
+     * @return true when the lifecycle entry was refused; see @ref reason.
+     */
+    bool refused() const noexcept
+    {
+        return status == Status::Refused;
+    }
+
+    /**
+     * @brief Gets the same answer as @ref applied, for a caller that tests the result directly.
+     *
+     * @return true when the verb applied.
+     */
+    explicit operator bool() const noexcept
+    {
+        return applied();
     }
 };
 
@@ -275,8 +366,8 @@ class VN_GRAPHICS_API RenderEngine {
      * - THREAD [HOST SERIALIZED]: mints a weak observer from the caller's own handle; call it while that handle keeps the engine alive (the returned handle
      *   carries its own lease).
      * - The narrow contract a recipe (PassChain) depends on: registration, order, content access, and the owner
-     *   relation that makes "the chain takes back what it registered" one call. The flat methods below
-     *   (`passCount`, `passOrder`, ...) are shorthands for this handle.
+     *   scope relation that makes "the chain takes back what it registered" one call. The flat methods below
+     *   (`passCount`, `passOrder`, ...) are shorthands for this handle and share its verb names and outcomes.
      * - The handle carries a lease, so it may outlive the engine: `isValid()` then answers false and every call is
      *   a no-op.
      *
@@ -347,8 +438,10 @@ class VN_GRAPHICS_API RenderEngine {
      *   (the target a new device makes, or the one bound to the area, is then resolved afresh).
      *
      * @param device Device used for drawing, or null to clear.
+     * @return `Applied` when the swap landed (or the same device was already set); `Refused` with `Reentrant` when the
+     *         calling thread holds the frame interval and the swap cannot wait for itself.
      */
-    void setDevice(sptr<RenderBackend> device);
+    EngineLifecycleOutcome setDevice(sptr<RenderBackend> device);
 
     /** @brief Installs the sink that receives diagnostics.
      *
@@ -415,7 +508,7 @@ class VN_GRAPHICS_API RenderEngine {
      * - ONE NUMBER, because there is one route: what the engine could not wire and what the backend could
      *   not serve are counted in the same place.
      * - THE HOST IS NOT PART OF IT (see DiagnosticOrigin): a report the layer above injected through
-     *   reportEngineProblem is counted by the route but not here, so "how many problems did the engine find"
+     *   reportHostProblem or reportDiagnostic(origin Host) is counted by the route but not here, so "how many problems did the engine find"
      *   stays decidable - a host bug and a wiring bug no longer read as one number.
      * - Counted whether or not a sink is installed, so a host can gate on "did anything unexpected
      *   happen" without listening.
@@ -476,7 +569,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @param category What it is about.
      * @param message  Human-readable detail, naming the object it is about.
      */
-    void reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
+    void reportHostProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
 
     /** @brief Reports one problem as a whole diagnostic (see RenderDiagnostic).
      *
@@ -486,23 +579,23 @@ class VN_GRAPHICS_API RenderEngine {
      * - THE FORM THAT CARRIES A CODE: a compile problem names its cause (`engine.compile.*`), its subject (the pass)
      *   and its own severity, so a host can act on it and a test can assert on it rather than on the sentence.
      * - DURING A COMPILE the compile's own checks collect their findings in the pass table and its episode rule
-     *   emits the survivors (see `detail::PassTable::reportCompileProblems`); this entry is the host / borrowed-handle
-     *   door and reports the diagnostic as it is called.
+     *   emits the survivors (see `detail::PassTable::reportCompileProblems`); this raw route entry reports the
+     *   diagnostic with the origin it carries, so a caller uses it when it owns a coded `RenderDiagnostic`.
      * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the sink runs borrowed on the caller's thread and
      *   must keep the engine alive; it must not release the engine's last owning handle.
      *
      * @param diagnostic What to report.
      */
-    void reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic);
+    void reportDiagnostic(const vn::graphics::RenderDiagnostic& diagnostic);
 
 
     /** @brief Attaches this engine to the device it borrows: ready to drive frames.
      *
      * @details
      * - THREAD [INTERVAL ENTRY]: waits for the frame in flight from another host thread and attaches under the interval; from the interval holder it
-     *   returns false, reports `engine.initialize.refused_from_frame` once per episode, and changes nothing. A call
-     *   moved to another host thread is safe only while the content thread is idle (the interval orders frames, not
-     *   content edits).
+     *   answers `Refused` (`Reentrant`), reports `engine.initialize.refused_from_frame` once per episode, and changes
+     *   nothing. A call moved to another host thread is safe only while the content thread is idle (the interval
+     *   orders frames, not content edits).
      * - The DEVICE IS NOT INITIALIZED HERE. It belongs to its creator (see RenderDevice::initialize), which brings it
      *   up (and follows a re-announced window) before this call; an engine that brought it up would tear a shared
      *   device down under whoever else is drawing through it.
@@ -515,14 +608,14 @@ class VN_GRAPHICS_API RenderEngine {
      * - AN INTERVAL ENTRY like setDevice (`graphics-threading.md` 2.24 / C28): another host thread waits for the
      *   frame in flight before the attach mutates the surface and readiness; a call from the thread that already
      *   holds the interval (a hook or a diagnostic sink inside a frame) cannot wait for itself, changes NOTHING and
-     *   returns false, reporting `engine.initialize.refused_from_frame` once per episode.
+     *   answers `Refused` (`Reentrant`), reporting `engine.initialize.refused_from_frame` once per episode.
      * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the device may report through this engine's route
      *   while it is asked for its target; the host's sink runs borrowed and must keep the engine alive.
      *
-     * @return true when the engine is ready to render; false when it has no device, the device is not up, or the
-     *         call was refused because the calling thread already holds the frame interval.
+     * @return `Applied` when the engine is ready to render; `Refused` otherwise, with `NoDevice`, `DeviceNotUp` or
+     *         `Reentrant` naming the precondition that blocked the attach.
      */
-    bool initialize();
+    EngineLifecycleOutcome initialize();
 
     /** @brief Detaches from the device: unbinds the area's target and stops driving frames.
      *
@@ -548,8 +641,11 @@ class VN_GRAPHICS_API RenderEngine {
      *   holds no owning handle, but the destructor waits for it to be answered and joins the frame thread first, so
      *   the teardown runs with the interval quiet; releasing the last owning handle from the frame thread itself is
      *   out of contract.
+     *
+     * @return `Applied` when the engine is detached; `Refused` with `Reentrant` or `Concurrent` when the interval
+     *         blocked the teardown (nothing was torn down in that case).
      */
-    void shutdown();
+    EngineLifecycleOutcome shutdown();
 
     /**
      * @brief States which publication of @p scene this engine draws from now on.
@@ -647,8 +743,8 @@ class VN_GRAPHICS_API RenderEngine {
      *   declarations are read as they stand - which pass runs when, what its declared inputs resolve to,
      *   what is wrong with the set - and that same pass produces the frame's VALUE (FrameDescription).
      * - What the frame RUNS is that value: a disabled pass (its chain's PassChain::setPassEnabled) has no entry and
-     *   does not run, and no pass is described or executed a second time. A pass whose work must run therefore
-     *   puts it where the compile looks - see RenderPass::execute.
+     *   does not run, and no pass is described or executed a second time. A pass whose work must run states it in
+     *   its declaration (PassDesc) or through a FrameUpdate; the engine is the one path that compiles and runs it.
      *
      * - The frame is what the declarations ARE: there is no clock and no per-frame context to pass in. Content that
      *   animates measures its own time (an overlay's own wall clock, or a host that calls FrameUpdate::onFrame()
@@ -1032,7 +1128,7 @@ class VN_GRAPHICS_API RenderEngine {
      *   target released). No separate add/remove call is involved, which is the
      *   point: the plan is one value, and applying it is one call.
      * - WHAT "IN PLACE" DOES NOT COVER: a pass whose KIND changed (Scene -> Fullscreen) cannot become the other
-     *   object, so that name is removed and re-added under the same owner and role. Every other field a
+     *   object, so that name is removed and re-added under the same scope and name. Every other field a
      *   PassDesc states is adopted as the pass' new declaration.
      * - THE PLAN'S VOCABULARY IS `DrawKind` (Scene / Fullscreen), and the node built from a declaration is the built-in
      *   of its kind: a custom pass CLASS (a subclass overriding `describe()`) is not registrable - what is custom
@@ -1040,8 +1136,9 @@ class VN_GRAPHICS_API RenderEngine {
      *   no custom-kind registry (`G8`).
      * - THE WHOLE PLAN IS CHECKED FIRST (see validatePlan) and a plan with ANY problem is applied ENTIRELY
      *   or not at all: a half-applied table would be a state nobody declared.
-     * - A PASS THE PLAN DOES NOT NAME IS REMOVED (the whole-session form; a scoped plan removes nothing). A pass
-     *   whose name is empty cannot be stated at all, which is why every plan pass must be named.
+     * - A PASS THE PLAN DOES NOT NAME IS REMOVED by the whole-session form; the scoped overload leaves the rows the
+     *   plan does not name alone unless its `PlanScope` says otherwise. A pass whose name is empty cannot be stated
+     *   at all, which is why every plan pass must be named.
      *
      * @warning
      * - THE PASS TABLE IS EDITED BETWEEN FRAMES: a call that lands while this engine is BUILDING a frame (its
@@ -1072,27 +1169,27 @@ class VN_GRAPHICS_API RenderEngine {
     [[nodiscard]] PlanResult applyPlan(const Plan& plan, PlanWait wait);
 
     /**
-     * @brief Applies @p plan as @p owner's rows: an upsert that leaves every other contributor's rows alone.
+     * @brief Applies @p plan as @p scope's rows: an upsert that leaves every other contributor's rows alone.
      *
      * @details
      * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Busy while a frame records, PlanWait::Wait waits for
      *   the answer (the interval holder is still refused Busy); an invalid or refused plan changes nothing.
      * - WHAT A SCOPED PLAN IS FOR. One engine is drawn by several contributors (a view's chain, a demo's own passes,
-     *   a host's overlay), and each states its own rows. A scoped apply resolves the plan against the rows @p owner
-     *   already has: a name it already owns is updated IN PLACE (the node, and every backend state keyed by it,
-     *   survives), a name it does not own is ADDED, and every row owned by someone else is left exactly as it is.
-     * - WHAT IT DOES WITH THE ROWS IT NO LONGER NAMES is @p scope's answer (`PlanScope`): #PlanScope::Merge leaves
+     *   a host's overlay), and each states its own rows under a `PassScope`. A scoped apply resolves the plan against
+     *   the rows @p scope already owns: a name it already owns is updated IN PLACE (the node, and every backend state
+     *   keyed by it, survives), a name it does not own is ADDED, and every row owned by someone else is left as it is.
+     * - WHAT IT DOES WITH THE ROWS IT NO LONGER NAMES is @p mode's answer (`PlanScope`): #PlanScope::Merge leaves
      *   them (a scoped plan states what this contributor draws, not what the session is), #PlanScope::Replace removes
      *   them, so this scope's rows become exactly the plan's rows - which is what a rebuild needs (a recipe that drops
-     *   an overlay must leave no pass drawing it, backlog `T95`). Removal of a whole owner is still
+     *   an overlay must leave no pass drawing it, backlog `T95`). Whole-scope teardown is
      *   RenderEngine::removePassesOwnedBy (a destructor's take-back).
      * - A NAME IS SCOPED BY ITS OWNER: a plan is refused with `DuplicatePassName` when it names one pass twice, while
-     *   another contributor's row of the same name is a different identity `(owner, name)` - two views on one engine
-     *   may each state their own "main". `pass(name)` answers the first matching row; `passFor(name, owner)` names
+     *   another contributor's row of the same name is a different identity `(scope, name)` - two views on one engine
+     *   may each state their own "main". `pass(name)` answers the first matching row; `passFor(name, scope)` names
      *   one contributor's row unambiguously.
      * - THE WHOLE RESULTING TABLE IS VALIDATED: a scoped plan is checked against itself (`validatePlan`) AND against
      *   the rows that survive beside it for session-wide identities - a transient target is shared by name across
-     *   every owner, so a scoped declaration with another shape or extent than a surviving row is refused with
+     *   every scope, so a scoped declaration with another shape or extent than a surviving row is refused with
      *   `TransientConflict` before anything is removed or replaced.
      *
      * @warning
@@ -1100,29 +1197,28 @@ class VN_GRAPHICS_API RenderEngine {
      *   frame (see applyPlan).
      *
      * @param plan  The rows this contributor states (name = identity, as in the whole-session form).
-     * @param owner The contributor the rows belong to (an identity; null means the whole session, see above).
-     * @param scope What to do with this owner's rows the plan does not name (see PlanScope; meaningless without an
-     *              owner, where the whole-session form always replaces).
+     * @param scope The contributor scope the rows belong to (an invalid scope is refused as a precondition).
+     * @param mode  What to do with this scope's rows the plan does not name (see PlanScope).
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PassScope scope, PlanScope mode);
 
-    /** @brief Applies @p plan as @p owner's rows, doing what @p wait states when a frame is being built or answered.
+    /** @brief Applies @p plan as @p scope's rows, doing what @p wait states when a frame is being built or answered.
      *
      * @details
      * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Busy while a frame records, PlanWait::Wait waits for
      *   the answer (the interval holder is still refused Busy); an invalid or refused plan changes nothing.
      * - THE WAITING FORM OF THE SCOPED APPLY: with #PlanWait::Wait the call waits for the frame in flight to be
      *   answered and applies the plan between frames (refused only from inside that frame, which cannot wait for
-     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, owner, scope)`.
+     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, scope, mode)`.
      *
      * @param plan  The rows this contributor states (see Plan).
-     * @param owner The contributor the rows belong to (see applyPlan).
-     * @param scope What to do with this owner's rows the plan does not name (see PlanScope).
+     * @param scope The contributor scope the rows belong to (see applyPlan).
+     * @param mode  What to do with this scope's rows the plan does not name (see PlanScope).
      * @param wait  What the call does when a frame is being built or answered (see PlanWait).
      * @return What the call did (see PlanResult).
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PlanWait wait);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PassScope scope, PlanScope mode, PlanWait wait);
 
     /**
      * @brief Finds the registered pass whose name is @p name.
@@ -1138,19 +1234,19 @@ class VN_GRAPHICS_API RenderEngine {
     sptr<RenderPass> pass(const String& name) const;
 
     /**
-     * @brief Finds the pass @p owner stated under @p name.
+     * @brief Finds the pass @p scope stated under @p name.
      *
      * @details
      * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a borrowed node handle; the node's own accessors remain CONTENT THREAD state.
      * - THE UNAMBIGUOUS LOOKUP. `pass(name)` answers the first row with that name; a plan's identity is
-     *   `(owner, name)` on the scoped form (see applyPlan), so a contributor that reads its own rows back has to say
-     *   whose they are - two views of one engine may each have a "main".
+     *   `(scope, name)` on the scoped form (see applyPlan), so a contributor that reads its own rows back has to say
+     *   whose they are - two views of one engine may each have a "main". An invalid scope answers null.
      *
      * @param name  Pass name.
-     * @param owner The scope that stated it (null: any row, as pass(name)).
+     * @param scope The scope that stated it.
      * @return The node, or an empty handle.
      */
-    sptr<RenderPass> passFor(const String& name, const void* owner) const;
+    sptr<RenderPass> passFor(const String& name, PassScope scope) const;
 
     /** @brief Answers the Plan this engine runs, as a value (the inverse of applyPlan).
      *
@@ -1161,7 +1257,7 @@ class VN_GRAPHICS_API RenderEngine {
      * - THE ONE PRECONDITION IS A NAME. A plan identifies each pass by its name (`Plan`), and an empty name cannot be
      *   expressed - `validatePlan` refuses it, because a plan that cannot be diffed would be applied as "remove
      *   everything, add everything". A pass with no name cannot be expressed at all: name every pass.
-     * - What is NOT here: the measured facts (the last frame's record time) and the owner bookkeeping - those
+     * - What is NOT here: the measured facts (the last frame's record time) and the scope bookkeeping - those
      *   belong to the compile and to whoever registered the pass, not to the declared plan (see FrameTable, which is
      *   the COMPILED frame and a different value).
      *
@@ -1170,17 +1266,17 @@ class VN_GRAPHICS_API RenderEngine {
     Plan plan() const;
 
     /**
-     * @brief Answers the rows one contributor stated, as a value (the scoped inverse of applyPlan(plan, owner)).
+     * @brief Answers the rows one contributor stated, as a value (the scoped inverse of applyPlan(plan, scope, mode)).
      *
      * @details
      * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a value copy.
-     * - A scoped plan speaks only for its own entries, so reading them back is `planFor(owner)` - `plan()` is the
+     * - A scoped plan speaks only for its own entries, so reading them back is `planFor(scope)` - `plan()` is the
      *   whole table and cannot say which entry belongs to whom.
      *
-     * @param owner The scope whose rows are answered (null: same as plan(), the whole session).
+     * @param scope The scope whose rows are answered (an invalid scope answers an empty plan).
      * @return The rows that scope stated, in engine order.
      */
-    Plan planFor(const void* owner) const;
+    Plan planFor(PassScope scope) const;
 
     /** @brief Gets the frame the last compile produced, as a value (see FrameDescription).
      *
@@ -1277,8 +1373,8 @@ class VN_GRAPHICS_API RenderEngine {
      *   builds its tables again. This is the explicit release for a host under memory pressure that still
      *   wants to keep its logical content.
      * - Recognized content: Geometry, ShaderProgram and Texture - and, through the overloads below, the stream
-     *   buffers a geometry reads and materials (Material / MaterialInstance, which keep no per-material GPU state:
-     *   their values are packed into each draw's uniform buffer). The release is scheduled through the backend's
+     *   buffers a geometry reads. Materials keep no per-material GPU state (their values are packed into each draw's
+     *   uniform buffer), so there is no material release overload. The release is scheduled through the backend's
      *   retirement queue (see RenderDevice::releaseContent), not done synchronously.
      * - The objects leave the tables at once and are destroyed only when the device proves no submission names them,
      *   so a release that lands while a frame is being recorded is the covered case (see RenderDevice::releaseContent).
@@ -1294,32 +1390,6 @@ class VN_GRAPHICS_API RenderEngine {
      *         no device is bound, or the backend cannot park the release safely.
      */
     bool releaseContent(rptr<const Object> content);
-
-    /**
-     * @brief Releases the GPU residency of a material asset (recognized no-op: materials keep no GPU table).
-     *
-     *
-     * @details
-     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
-     *   and may report through a borrowed callback.
-     *
-     * @param material The material asset.
-     * @return true when the release was accepted; false when no device is bound.
-     */
-    bool releaseContent(const Material& material);
-
-    /**
-     * @brief Releases the GPU residency of a material instance (recognized no-op: materials keep no GPU table).
-     *
-     *
-     * @details
-     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
-     *   and may report through a borrowed callback.
-     *
-     * @param instance The material instance.
-     * @return true when the release was accepted; false when no device is bound.
-     */
-    bool releaseContent(const MaterialInstance& instance);
 
     /** @brief Releases the GPU residency of the streams a geometry reads from @p buffer (see RenderDevice).
      *
@@ -1576,17 +1646,19 @@ class VN_GRAPHICS_API RenderEngine {
 
     friend class PassRegistry;
 
-    /** @brief Removes every pass whose entry is owned by @p owner, or records the take-back for the next frame head.
+    /** @brief The one apply body; @p scope invalid means the whole-session form (private distinction). */
+    [[nodiscard]] PlanResult applyPlanInternal(const Plan& plan, PassScope scope, PlanScope mode, PlanWait wait);
+
+    /** @brief Removes every pass owned by @p scope, or records the take-back for the next frame head.
      *
      * @details
-     * - Ownership is ONE PASS TABLE with an owner pointer per entry (see PassChain): an entry is removed by its own
-     *   name inside that owner's scope, and taking a whole owner back is one walk.
+     * - Ownership is ONE PASS TABLE with a PassScope value per entry (see PassChain): an entry is removed by its own
+     *   name inside that scope, and taking a whole scope back is one walk.
      *
      * - THE ONE PASS-TABLE CHANGE THAT IS NEVER REFUSED (see `graphics-threading.md` 2.19): its caller is a destructor
      *   (`~PassChain`, `~SceneView`) and cannot retry, so between frames it is applied now and inside one it is
      *   DEFERRED to the next frame head - the first moment the table is nobody's to walk. A deferred take-back removes
-     *   the entries that existed when it was asked for, never an entry a new object at the same address registers
-     *   meanwhile.
+     *   the entries that existed when it was asked for, never an entry registered after the ask.
      * - A frame already built or being answered keeps the plan it compiled: the passes hold their camera, content,
      *   program and target by strong reference, so a dead owner's passes are drawn once more at most - and the next
      *   frame no longer announces them.
@@ -1594,9 +1666,9 @@ class VN_GRAPHICS_API RenderEngine {
      *   `noexcept`: its caller is a destructor (`~PassChain`, `~SceneView`) with no later call to retry, so under
      *   memory exhaustion that destructor terminates - the cost of never dropping a take-back.
      *
-     * @param owner Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
+     * @param scope The contributor scope whose passes are taken back (an invalid scope is a no-op).
      */
-    void removePassesOwnedBy(const void* owner);
+    void removePassesOwnedBy(PassScope scope);
 
     /**
      * @brief Answers why this engine cannot drive a frame NOW, or nullopt when it is ready.

@@ -39,10 +39,11 @@ struct PassNode;
  * @brief One rendering stage: its declaration (a PassDesc, stored once) plus the execution facts a frame resolved.
  *
  * @details
- * - ONE FACT, ONE STORAGE. The pass IS its declaration: every accessor below reads or writes a field of declaration(), and a
- *   descriptor stated through `RenderEngine::applyPlan` is adopted as-is (see declaration()). There is no second
- *   copy of the clear colour, the camera, the inputs or the layer mask to keep in step, so "the value form and the
- *   node form disagree" is not a defect this type can have.
+ * - ONE FACT, ONE STORAGE. The pass IS its declaration, a READ-ONLY view to its holder: declaration-based accessors
+ *   are convenience views over declaration(), the resolved facts (target / draw size / source) answer what the last
+ *   compile resolved, and every write goes through the declaration a plan or bind hands to the engine. There is no
+ *   second copy of the clear colour, the camera, the inputs or the layer mask to keep in step, so "the value form and
+ *   the node form disagree" is not a defect this type can have.
  * - WHAT IS NOT HERE: the facts the FRAME produces - the transient target a compile resolved, the measured record
  *   time - belong to the engine's slot. A pass that declares a transient target still draws into the target the compile
  *   handed it (see renderTarget()).
@@ -90,7 +91,7 @@ class VN_GRAPHICS_API RenderPass final {
     /**
      * @brief Gets the pass name.
      *
-     * @return The name used by diagnostics and the frame plan (empty when never set).
+     * @return The pass' identity in its plan and contributor scope (empty when never set).
      */
     String name() const
     {
@@ -337,22 +338,6 @@ class VN_GRAPHICS_API RenderPass final {
     }
 
     /**
-     * @brief Receives the engine-resolved inputs.
-     *
-     * @details
-     * - Called by the engine once per frame before the pass is described: one entry per declaration, in
-     *   declaration order (see PassDesc::inputs).
-     * - An entry stays empty when nothing produced it this frame (reported once per episode).
-     * - The sources are BORROWED: whatever produced a target and whatever owns a texture keep them alive.
-     * - A FULL-SCREEN pass keeps the first produced input as the source it samples (see sourceTarget); a Scene
-     *   pass draws its declaration's content and ignores this list (its material textures come from the draw's
-     *   material), so the call changes nothing there.
-     *
-     * @param inputs Resolved input sources, in declaration order.
-     */
-    void resolveInputTextures(std::span<const ImageSource> inputs);
-
-    /**
      * @brief Gets the produced source a full-screen pass samples, or null when none resolved.
      *
      * @details
@@ -461,23 +446,6 @@ class VN_GRAPHICS_API RenderPass final {
      */
     bool describe(rptr<Scene> scene, PassDraw& out);
 
-    /**
-     * @brief Executes this pass on its own: describes it, then hands the backend the one-pass frame that says so.
-     *
-     * @details
-     * - SUGAR, NOT AN EXTENSION POINT (deliberately not virtual): there is one way a pass becomes a picture -
-     *   describe() fills a value and a frame IS that value. While this was virtual, an override could draw something
-     *   the engine's compile never saw.
-     * - It builds `singlePassFrame(this, 0, {}, description)` and calls the executor's single entry, the same shape
-     *   the engine hands over for a whole frame, so the two spellings cannot drift.
-     * - The EXECUTOR presents through @p present_to at the frame's tail, so the caller does not present afterwards.
-     *
-     * @param scene      Content scene to draw (a content-agnostic pass ignores it).
-     * @param backend    Device to render with (null does nothing).
-     * @param present_to Target the pass' default framebuffer resolves to, or nullptr for off-screen work.
-     */
-    void execute(rptr<Scene> scene, rptr<RenderBackend> backend, rptr<PresentTarget> present_to = nullptr);
-
   private:
     /**
      * @brief Fills this pass' own facts (target, viewport, clear, state) into @p out.
@@ -511,6 +479,22 @@ class VN_GRAPHICS_API RenderPass final {
     PassDesc desc_;
 
     friend struct detail::PassNode;
+
+    /**
+     * @brief Receives the engine-resolved inputs (engine-only write; see detail::PassNode::resolveInputs).
+     *
+     * @details
+     * - Called by the engine once per frame before the pass is described: one entry per declaration, in
+     *   declaration order (see PassDesc::inputs).
+     * - An entry stays empty when nothing produced it this frame (reported once per episode).
+     * - The sources are BORROWED: whatever produced a target and whatever owns a texture keep them alive.
+     * - A FULL-SCREEN pass keeps the first produced input as the source it samples (see sourceTarget); a Scene
+     *   pass draws its declaration's content and ignores this list (its material textures come from the draw's
+     *   material), so the call changes nothing there.
+     *
+     * @param inputs Resolved input sources, in declaration order.
+     */
+    void resolveInputTextures(std::span<const ImageSource> inputs);
 
     /**
      * @brief Adopts @p desc as this pass' whole declaration (see detail::PassNode).
@@ -598,6 +582,14 @@ struct VN_GRAPHICS_API PassNode {
      * @param target The resolved target, or null to drop the resolution.
      */
     static void resolveTarget(RenderPass& pass, sptr<RenderTarget> target) noexcept;
+
+    /**
+     * @brief States the engine-resolved inputs a frame pass reads.
+     *
+     * @param pass   Pass whose inputs were resolved.
+     * @param inputs Resolved sources, one entry per declaration in declaration order (borrowed for the call).
+     */
+    static void resolveInputs(RenderPass& pass, std::span<const ImageSource> inputs);
 
     /**
      * @brief States the device-pixel surface size a window pass draws into.

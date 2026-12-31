@@ -943,7 +943,7 @@ TEST(ViewNavigationChromeSceneTest, SceneViewOwnsAttachmentAndChainReplacementWi
     vn::graphics::BuiltinPipelineDesc desc;
     desc.camera  = view->camera();
     desc.content = view->scene();
-    auto chain   = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
+    auto chain   = vn::graphics::BuiltinPipeline::build(engine, desc, view->passScope());
     ASSERT_NE(chain, nullptr);
     view->setChain(chain);
     EXPECT_EQ(view->navigationChrome(), nullptr);
@@ -1008,10 +1008,10 @@ TEST(ViewCubePipelineTest, TheBuilderRegistersTheSuppliedCubeAsATerminalHudOverl
     desc.content         = view->scene();
     desc.view_cube.cube  = cube;
     desc.view_cube.order = 25;
-    auto chain           = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
+    auto chain           = vn::graphics::BuiltinPipeline::build(engine, desc, view->passScope());
     ASSERT_NE(chain, nullptr);
     ASSERT_EQ(chain->overlayContent(vn::graphics::BuiltinPipeline::kViewCubeRole), cube.get());
-    const auto pass = chain->pass(vn::graphics::BuiltinPipeline::kViewCubeRole);
+    const auto pass = chain->passByRole(vn::graphics::BuiltinPipeline::kViewCubeRole);
     ASSERT_NE(pass, nullptr);
     EXPECT_EQ(pass->camera(), cube->camera().get());
     EXPECT_EQ(pass->content(), cube->content().get());
@@ -1028,7 +1028,7 @@ TEST(ViewCubePipelineTest, TheBuilderRegistersTheSuppliedCubeAsATerminalHudOverl
     EXPECT_EQ(box.y, 12);
 
     // A rebuilt chain re-registers the SAME cube instance; it does not mint a replacement.
-    auto second = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
+    auto second = vn::graphics::BuiltinPipeline::build(engine, desc, view->passScope());
     ASSERT_NE(second, nullptr);
     EXPECT_EQ(second->overlayContent(vn::graphics::BuiltinPipeline::kViewCubeRole), cube.get());
 }

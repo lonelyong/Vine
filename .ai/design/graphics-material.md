@@ -144,7 +144,7 @@ viewport's backface-culling switch.
 `MaterialDescription` the one published value, `Material` and `MaterialInstance` the two content nodes, and `MaterialBinding`
 the value a holder carries. `MaterialParameterId` plus `MaterialParameterMask` are the override vocabulary, and
 `applyMaterialOverrides` copies exactly the stated items. Materials do not derive `vn::Object` (their runtime type is never
-queried and they have no `Object*` release channel): `RenderDevice::releaseContent` has typed `Material` / `MaterialInstance`
+queried and they have no per-material GPU state to release: there is no material `releaseContent` overload, because
 overloads, and the backend keeps no per-material GPU state because the block is packed into each draw. The split headers are
 `MaterialParameters.hpp` (vocabulary + payload), `MaterialDescription.hpp`, `MaterialBinding.hpp`, `Material.hpp`, and
 `MaterialInstance.hpp`.

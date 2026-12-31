@@ -243,8 +243,12 @@
  *      `isOpaqueOrderIndependent`, `DrawItem.hpp` gains `applyMaterialSides`, and `Node.hpp` gains the root-scoped
  *      change-observer subscription. LAYOUT AND VTABLE MOVED: `DrawPacket` grew a shared payload, `DrawListSource`'s
  *      virtual table grew a slot, and the new values are read by value by a backend, so a 41u module must be rebuilt.
+ * 43u - `RenderDevice::releaseContent` lost the two Material / MaterialInstance overloads: materials keep no
+ *      per-material GPU state, so "release a material" was a no-op returning a success-shaped bool. A module
+ *      compiled against 42u carries two extra virtual slots between the Object and Buffer overloads, and its
+ *      override of those slots is gone; the vtable layout moved for every backend.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 42u
+#define VN_RENDER_BACKEND_ABI_VERSION 43u
 
 VN_GRAPHICS_NS_BEGIN
 

@@ -13,6 +13,7 @@
 #include <vine/Ptr.hpp>
 
 #include <vine/graphics/PassChain.hpp>
+#include <vine/graphics/PassScope.hpp>
 #include <vine/graphics/Plan.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderPass.hpp>
@@ -27,9 +28,8 @@
  *   that configures the pass after registering keeps driving the node that actually runs.
  * - IT IS TEST SUPPORT, not an API: a production contributor states its own plans (see `PassChain` and the demo's
  *   `addDemoPass`), so the helper exists only where a test wants "one pass at one order" without composing one.
- * - THE OWNER DEFAULTS TO THE ENGINE ITSELF (an `Object` identity), so every helper call is one scoped upsert: a
- *   test's second call adds a row instead of replacing the session's whole shape (which is what the whole-session
- *   form does, on purpose).
+ * - THE SCOPE IS ONE TEST TOKEN, so every helper call is one scoped upsert: a test's second call adds a row
+ *   instead of replacing the session's whole shape (which is what the whole-session form does, on purpose).
  */
 namespace vn::test
 {
@@ -42,6 +42,13 @@ inline vn::String nextTestPassName()
     static std::atomic<std::uint64_t> s_next{ 0 };
     const std::string text = "test_pass_" + std::to_string(s_next.fetch_add(1, std::memory_order_relaxed));
     return vn::String(std::u8string(text.begin(), text.end()));
+}
+
+/** @brief One process-wide scope for the test helpers, so a test's rows share the scoped table they read back. */
+inline vn::graphics::PassScope testPassScope()
+{
+    static const vn::graphics::PassScope s_scope = vn::graphics::PassScope::create();
+    return s_scope;
 }
 } // namespace detail
 
@@ -105,7 +112,8 @@ inline vn::sptr<vn::graphics::RenderPass> applyPassForTest(const vn::sptr<vn::gr
         desc.name = detail::nextTestPassName();
     }
     const vn::String name = desc.name; // the plan takes the declaration by value
-    vn::graphics::Plan plan = engine->planFor(engine.get());
+    const vn::graphics::PassScope scope = detail::testPassScope();
+    vn::graphics::Plan plan = engine->planFor(scope);
     // Same name, same row: the restatement REPLACES the declaration the plan already carries (the engine updates the
     // node in place, which is what keeps the backend state keyed by it).
     plan.passes.erase(std::remove_if(plan.passes.begin(),
@@ -113,10 +121,10 @@ inline vn::sptr<vn::graphics::RenderPass> applyPassForTest(const vn::sptr<vn::gr
                                      [&name](const vn::graphics::PassDesc& existing) { return existing.name == name; }),
                       plan.passes.end());
     plan.passes.push_back(std::move(desc));
-    if (!engine->applyPlan(plan, engine.get(), vn::graphics::PlanScope::Merge).applied()) {
+    if (!engine->applyPlan(plan, scope, vn::graphics::PlanScope::Merge).applied()) {
         return nullptr;
     }
-    return engine->passFor(name, engine.get());
+    return engine->passFor(name, scope);
 }
 
 /** @brief States @p desc at @p order and answers the registered node. */
@@ -219,7 +227,7 @@ inline void removePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine
             break;
         }
     }
-    (void)engine->applyPlan(plan, nullptr, vn::graphics::PlanScope::Merge);
+    (void)engine->applyPlan(plan);
 }
 
 /** @brief The handle spelling of removePassForTest. */
@@ -231,7 +239,7 @@ inline void removePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine
 /** @brief Removes every registered pass (the empty whole-session plan). */
 inline void clearPassesForTest(const vn::sptr<vn::graphics::RenderEngine>& engine)
 {
-    (void)engine->applyPlan(vn::graphics::Plan{}, nullptr, vn::graphics::PlanScope::Merge);
+    (void)engine->applyPlan(vn::graphics::Plan{});
 }
 
 } // namespace vn::test

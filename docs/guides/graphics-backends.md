@@ -54,7 +54,7 @@
 * **一帧三相位**：帧首解析 → 录制 → 提交；录制路径不取设备锁，`FrameReport::locking` 是帧首/提交的 acquisition 数，
   稳态为常数、`waits` 为 0（[`graphics-threading.md`](../../.ai/design/graphics-threading.md) C3）。
 * **拒绝一种形状**：引擎/设备/宿主三种来源的 `RenderDiagnostic` 都带 `code` / `subject` / `limit`；
-  `diagnosticCount()` 只数引擎 + 设备，宿主经 `reportEngineProblem` 注入的另算（`DiagnosticOrigin::Host`）。
+  `diagnosticCount()` 只数引擎 + 设备，宿主经 `reportHostProblem` 注入的另算（`DiagnosticOrigin::Host`）。
 * **驻留由内容声明钉住**：几何行声明 stream 的 buffer、材质行与 pass 导入声明贴图；裁剪不丢上传，
   离树过一个 `slots + 1` 的窗口后才离场（[`graphics-content-lifecycle.md`](../../.ai/design/graphics-content-lifecycle.md)）。
   插槽之外没有行可声明的对象（实例流的 `Buffer`）则看**持有关系**：`vk` 在帧尾发现自己是最后持有者就撤下它，

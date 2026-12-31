@@ -129,7 +129,7 @@ class VN_GRAPHICS_API Diagnostics {
      *
      * @details
      * - THE SCOPE IS THE POINT (see DiagnosticOrigin): a report the layer above injected through
-     *   RenderEngine::reportEngineProblem is counted, but not here - "how many problems did the engine find"
+     *   RenderEngine::reportHostProblem is counted, but not here - "how many problems did the engine find"
      *   has to stay decidable, and a host bug is not one of them.
      *
      * @return The total of the Engine and Device origins.

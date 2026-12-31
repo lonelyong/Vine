@@ -102,7 +102,7 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
 
 | # | Feature | Notes |
 |---|---|---|
-| F1 | `releaseContent(...)` | Releases the GPU residency of Geometry / Material (asset or `MaterialInstance`) / ShaderProgram / Texture, and of a single stream's `Buffer<float>` / `Buffer<uint32_t>` (a buffer is named by address; the geometry reading it is untouched). |
+| F1 | `releaseContent(...)` | Releases the GPU residency of Geometry / ShaderProgram / Texture, and of a single stream's `Buffer<float>` / `Buffer<uint32_t>` (a buffer is named by address; the geometry reading it is untouched). |
 | F2 | Release forgets now, parks later | `releaseContent` removes the entry on the spot (residency numbers answer immediately and the next frame uploads again), while its Vulkan objects park behind the device's completion watermark. Nothing waits on the host side. |
 | F3 | Textures end with the texture | A texture entry is ended by `releaseContent(Texture)` or by the frame-end sweep when the texture has ended; the image parks. A material that still names it keeps it alive. |
 | F4 | Rebuild | The next use rebuilds residency; it is not a leak. |

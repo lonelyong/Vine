@@ -1685,7 +1685,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     if (!frame_lease) {
         reportReentry(u8"vk: a warm-up was started from the thread that is already driving a frame (a hook or a sink drove "
                       u8"another engine); it was refused - one driver drives one frame at a time");
-        return PrepareReport{ PrepareReport::Outcome::Refused };
+        return PrepareReport{ PrepareReport::Status::Refused };
     }
 
     // THE SAME GATE AS executeFrame, in its SHARED form: a warm-up records transfers only, so it may overlap another
@@ -1695,12 +1695,12 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     if (!device_body) {
         reportReentry(u8"vk: a warm-up was started from a thread that is already inside a frame of this device (a hook or "
                       u8"a sink drove another engine); it was refused - a thread drives one frame at a time");
-        return PrepareReport{ PrepareReport::Outcome::Refused };
+        return PrepareReport{ PrepareReport::Status::Refused };
     }
 
     if (!(owner_.device != VK_NULL_HANDLE && !owner_.device_lost)) {
         // "There is nothing to prebuild" and "the device is not up" are different answers (see PrepareReport).
-        return PrepareReport{ PrepareReport::Outcome::NotReady, EngineNotReadyReason::NotInitialized };
+        return PrepareReport{ PrepareReport::Status::NotReady, EngineNotReadyReason::NotInitialized };
     }
 
     // WHICH SURFACE THE FRAME NAMES - the same resolution executeFrame makes (see resolvePresenter), minus everything
@@ -1715,7 +1715,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
                                               u8"vk.window.foreign_target",
                                               u8"vk: a frame named a surface target this device did not hand out; nothing was prepared"));
             }
-            return PrepareReport{ PrepareReport::Outcome::Refused };
+            return PrepareReport{ PrepareReport::Status::Refused };
         }
         episodes_[FrameCause::PrepareForeignTarget].rearm(); // the frame named a target this device handed out
     }
@@ -1727,7 +1727,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // `publishes_books == false`: its answer is the PrepareReport below, not the frame books.
     FrameRun      run{ *this, frame, false };
     PrepareReport report;
-    report.outcome = PrepareReport::Outcome::Prepared;
+    report.status = PrepareReport::Status::Prepared;
     // THE ONE THING THIS CALL MAY SUBMIT IS A TRANSFER BATCH OF ITS OWN (see RenderFrameExecutor::prepareFrame and
     // ADR-2026-11-14): the builds that need a command buffer - the 1x1 stand-in and every material texture of a pass -
     // are recorded on one command buffer here, submitted on the device's own fence and waited for before this call

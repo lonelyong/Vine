@@ -8,6 +8,7 @@
 #include <vine/String.hpp>
 #include <vine/Ptr.hpp>
 
+#include "PassScope.hpp"
 #include "Plan.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -43,7 +44,16 @@ struct VN_GRAPHICS_API ContentBindOutcome {
         Refused,       // A frame is being built or answered: nothing changed, retry between frames.
     };
 
-    Status status{ Status::NotRegistered }; ///< Which answer this is.
+    /**
+     * @brief Builds one explicit answer (there is no default-constructed answer).
+     *
+     * @param answer What the bind did.
+     */
+    explicit ContentBindOutcome(Status answer) noexcept
+      : status(answer)
+    {}
+
+    Status status; ///< Which answer this is.
 
     /**
      * @brief Gets whether the declaration changed.
@@ -80,11 +90,11 @@ struct VN_GRAPHICS_API ContentBindOutcome {
  * @brief The engine's pass registry - the ONE table a frame runs from - as a narrow handle.
  *
  * @details
- * - ONE STORAGE, ONE CONTRACT: the engine owns the ordered pass table (order, owner, transient, ticket), and this
+ * - ONE STORAGE, ONE CONTRACT: the engine owns the ordered pass table (order, scope, transient, ticket), and this
  *   handle is a view of it. Content is not in that table: it is a field of the pass' own declaration
- *   (`PassDesc::content`), which is what `bindContent()` writes. There is no second list here - `count()` and
- *   `orderOf()` walk the engine's table.
- * - THE TABLE IS EDITED BY A PLAN, HERE TOO: a pass is registered by applying a `Plan` scoped to its owner (`apply`),
+ *   (`PassDesc::content`), which is what `bindPassContent()` writes. There is no second list here - `passCount()` and
+ *   `passOrder()` walk the engine's table.
+ * - THE TABLE IS EDITED BY A PLAN, HERE TOO: a pass is registered by applying a `Plan` scoped to its contributor (`applyPlan`),
  *   so the one way a table entry appears is the same plan diff a host uses (see RenderEngine::applyPlan). A `PassChain`
  *   builds its plan and hands it over through this handle, which is what lets a recipe depend on the registry instead
  *   of the whole engine.
@@ -92,7 +102,7 @@ struct VN_GRAPHICS_API ContentBindOutcome {
  *   destroyed `isValid()` answers false and every call is a no-op (a lookup answers null) instead of reaching into
  *   freed memory. That is what lets a chain outlive its engine safely.
  * - THREAD [ANY-THREAD LOCKED] (default): lookups are any-thread locked reads over the engine pass table and return
- *   borrowed nodes/values (node state is `CONTENT THREAD`); `apply` / `bindContent` are `INTERVAL ENTRY`s following
+ *   borrowed nodes/values (node state is `CONTENT THREAD`); `applyPlan` / `bindPassContent` are `INTERVAL ENTRY`s following
  *   RenderEngine's phase gate; `clearOwnedBy` is an any-thread locked take-back from a destructor that never refuses
  *   and never waits, deferring while a frame records.
  */
@@ -113,11 +123,11 @@ class VN_GRAPHICS_API PassRegistry {
     bool isValid() const noexcept;
 
     /**
-     * @brief Applies @p plan as @p owner's rows (see RenderEngine::applyPlan(plan, owner)).
+     * @brief Applies @p plan as @p scope's rows (see RenderEngine::applyPlan(plan, scope, mode)).
      *
      * @param plan  The rows this contributor states.
-     * @param owner The contributor the rows belong to.
-     * @param scope What to do with this owner's rows the plan does not name (see PlanScope): a chain states its WHOLE
+     * @param scope The contributor scope the rows belong to.
+     * @param mode  What to do with this scope's rows the plan does not name (see PlanScope): a chain states its WHOLE
      *              row set, so it passes #PlanScope::Replace - a row it no longer states leaves the frame.
      *
      * @details
@@ -127,10 +137,10 @@ class VN_GRAPHICS_API PassRegistry {
      * @return What the call did (see PlanResult); a handle whose engine is gone answers
      *         `Refused` with `PlanRefusal::EngineGone`.
      */
-    [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner, PlanScope scope = PlanScope::Merge);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PassScope scope, PlanScope mode = PlanScope::Merge);
 
     /**
-     * @brief Applies @p plan as @p owner's rows, doing what @p wait states when a frame is being built or answered.
+     * @brief Applies @p plan as @p scope's rows, doing what @p wait states when a frame is being built or answered.
      *
      * @details
      * - THREAD [INTERVAL ENTRY]: same phase-gate entry; PlanWait::Wait waits for the frame in flight, while the interval holder is still refused Busy, and
@@ -139,12 +149,12 @@ class VN_GRAPHICS_API PassRegistry {
      *   instead of being refused by a frame in flight (see PlanWait and RenderEngine::applyPlan).
      *
      * @param plan  The rows this contributor states.
-     * @param owner The contributor the rows belong to.
-     * @param scope What to do with this owner's rows the plan does not name (see PlanScope).
+     * @param scope The contributor scope the rows belong to.
+     * @param mode  What to do with this scope's rows the plan does not name (see PlanScope).
      * @param wait  What the call does when a frame is being built or answered (see PlanWait).
      * @return What the call did (see PlanResult).
      */
-    [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner, PlanScope scope, PlanWait wait);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PassScope scope, PlanScope mode, PlanWait wait);
 
     /**
      * @brief Finds the registered pass whose name is @p name.
@@ -157,13 +167,13 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @return The registered node, or an empty handle when no row carries that name.
      */
-    sptr<RenderPass> find(const String& name) const;
+    sptr<RenderPass> pass(const String& name) const;
 
     /**
-     * @brief Finds the pass @p owner stated under @p name (see RenderEngine::passFor).
+     * @brief Finds the pass @p scope stated under @p name (see RenderEngine::passFor).
      *
      * @param name  Pass name.
-     * @param owner The scope that stated it.
+     * @param scope The scope that stated it.
      *
      * @details
      * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock through the engine and returns a borrowed node handle; the node's own accessors are CONTENT
@@ -171,7 +181,7 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @return The node, or an empty handle.
      */
-    sptr<RenderPass> findFor(const String& name, const void* owner) const;
+    sptr<RenderPass> passFor(const String& name, PassScope scope) const;
 
     /** @brief Gets how many passes are registered.
      *
@@ -181,7 +191,7 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @return The number of rows in the engine's table.
      */
-    std::size_t count() const;
+    std::size_t passCount() const;
 
     /** @brief Gets the order a registered pass runs at.
      *
@@ -192,7 +202,7 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @return The pass' order, or nullopt when it is not registered (which is also its liveness answer).
      */
-    std::optional<int> orderOf(const sptr<RenderPass>& pass) const;
+    std::optional<int> passOrder(const sptr<RenderPass>& pass) const;
 
     /** @brief Rebinds which scene a registered pass renders.
      *
@@ -208,7 +218,7 @@ class VN_GRAPHICS_API PassRegistry {
      * @return Which of the three answers this call got: the declaration changed, no such pass here, or a frame
      *         refused the change.
      */
-    [[nodiscard]] ContentBindOutcome bindContent(const sptr<RenderPass>& pass, sptr<Scene> content);
+    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content);
 
     /** @brief Gets the content scene a registered pass renders.
      *
@@ -233,22 +243,22 @@ class VN_GRAPHICS_API PassRegistry {
 
   public:
     /**
-     * @brief Removes every pass filed under @p owner (the scope's teardown; null is a no-op).
+     * @brief Removes every pass filed under @p scope (the scope's teardown; null is a no-op).
      *
      * @details
      * - THREAD [ANY-THREAD LOCKED]: a take-back from a destructor: never refuses and never waits; takes the phase gate and either removes now or defers to the
-     *   next frame head, removing only the entries the owner had when it asked.
-     * - A contributor's rows leave with the contributor (see RenderEngine::applyPlan(plan, owner)): a view drops its
+     *   next frame head, removing only the entries the scope had when it asked.
+     * - A contributor's rows leave with its scope (see RenderEngine::applyPlan(plan, scope, mode)): a view drops its
      *   chain, a chain that owns its own scope drops itself.
      * - IT NEVER FAILS AND IT NEVER WAITS (see `graphics-threading.md` 2.19): a teardown runs from a destructor, which
      *   can neither retry nor block, so a take-back that meets a frame is accepted and applied at the next frame head -
-     *   removing the rows the owner had when it asked, not the rows of a later object at the same address.
+     *   removing the rows the scope had when it asked, not rows a later registration under the same scope states.
      * - A frame that is already built keeps the passes it compiled; the release runs with the take-back, whenever that
      *   lands (`RenderEngine::shutdown` lands it too, so it never outlives the engine).
      *
-     * @param owner The scope whose rows are removed (an identity).
+     * @param scope The contributor scope whose rows are removed (an invalid scope is a no-op).
      */
-    void clearOwnedBy(const void* owner) noexcept;
+    void clearOwnedBy(PassScope scope) noexcept;
 
   private:
 

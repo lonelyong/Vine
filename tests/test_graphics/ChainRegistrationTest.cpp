@@ -40,9 +40,9 @@ static_assert(!std::is_copy_assignable_v<PassChain>, "a chain owns its rows and 
  *        stated cost rather than a fixed cap. No test can starve the allocator, so the witness is the declaration
  *        itself - re-adding the claim fails to compile.
  */
-static_assert(!noexcept(std::declval<detail::PassTable&>().deferTakeBack(nullptr)),
+static_assert(!noexcept(std::declval<detail::PassTable&>().deferTakeBack(PassScope{})),
               "deferTakeBack records the ask in a growable list: it must not claim noexcept");
-static_assert(!noexcept(std::declval<detail::PassTable&>().removePassesOwnedBy(nullptr, std::declval<detail::PassTable::PendingEffects&>())),
+static_assert(!noexcept(std::declval<detail::PassTable&>().removePassesOwnedBy(PassScope{}, std::declval<detail::PassTable::PendingEffects&>())),
               "removePassesOwnedBy records a take-back: it must not claim noexcept");
 
 namespace
@@ -86,11 +86,11 @@ TEST(ChainRegistrationTest, AChainTakesBackExactlyThePassesItRegistered)
     EXPECT_EQ(engine->passCount(), 0u) << "a declaration registers nothing: the chain commits once (see apply)";
     ASSERT_TRUE(chain->apply().applied());
     EXPECT_EQ(engine->passCount(), 2u) << "the engine holds each pass once, not copied into a second list";
-    const sptr<RenderPass> hud = chain->pass(String(u8"hud"));
+    const sptr<RenderPass> hud = chain->passByRole(String(u8"hud"));
     ASSERT_NE(hud, nullptr);
-    EXPECT_NE(chain->pass(String(u8"second")), nullptr) << "a named pass comes back by its role";
-    EXPECT_NE(chain->pass(String(u8"hud")), chain->pass(String(u8"second")));
-    EXPECT_EQ(chain->pass(String(u8"nothing")), nullptr);
+    EXPECT_NE(chain->passByRole(String(u8"second")), nullptr) << "a named pass comes back by its role";
+    EXPECT_NE(chain->passByRole(String(u8"hud")), chain->passByRole(String(u8"second")));
+    EXPECT_EQ(chain->passByRole(String(u8"nothing")), nullptr);
 
     // A pass the host registered itself is not the chain's business, and both live in the one table.
     EXPECT_NE(vn::test::applyPassForTest(engine, overlayDeclaration(u8"outside")), nullptr);
@@ -116,7 +116,7 @@ TEST(ChainRegistrationTest, AChainOutlivingItsEngineAnswersNothing)
     }
 
     EXPECT_FALSE(survivor->isValid()) << "the engine it registered on is gone";
-    EXPECT_EQ(survivor->pass(String(u8"doomed")), nullptr);
+    EXPECT_EQ(survivor->passByRole(String(u8"doomed")), nullptr);
     EXPECT_TRUE(survivor->addOverlay(String(u8"late"), nullptr, overlayDeclaration(u8"late"))) << "a declaration needs no engine: it is this chain's own row";
     const ChainOutcome gone = survivor->apply();
     EXPECT_FALSE(gone.applied()) << "there is nobody left to register it on";
@@ -127,7 +127,7 @@ TEST(ChainRegistrationTest, AChainOutlivingItsEngineAnswersNothing)
 /*
  * @brief A ROLE names one pass: a second pass under the same role is refused, and re-declaring one NAME replaces it.
  *
- * The role is what pass(role), overlayContent(role) and setPassEnabled(role) answer from, so two rows under one role
+ * The role is what passByRole(role), overlayContent(role) and setPassEnabled(role) answer from, so two rows under one role
  * would make every one of them mean "whichever is first" - a chain that silently shows one of two passes. The name is
  * the plan's identity, so a second DECLARATION of one name is an edit, not a second row.
  */
@@ -144,10 +144,10 @@ TEST(ChainRegistrationTest, ARoleNamesOnePassAndASecondDeclarationUnderItIsRefus
     EXPECT_FALSE(chain->addPass(overlayDeclaration(u8"two"), String(u8"layer"))) << "a role names one pass";
     EXPECT_EQ(engine->diagnosticCount(), reported + 1u) << "and says so once, naming both passes";
 
-    EXPECT_EQ(chain->pass(String(u8"layer")), nullptr) << "a declaration registers nothing before the commit";
+    EXPECT_EQ(chain->passByRole(String(u8"layer")), nullptr) << "a declaration registers nothing before the commit";
     ASSERT_TRUE(chain->apply().applied());
-    ASSERT_NE(chain->pass(String(u8"layer")), nullptr);
-    EXPECT_EQ(chain->pass(String(u8"layer"))->name(), String(u8"one")) << "the refused pass did not take the role";
+    ASSERT_NE(chain->passByRole(String(u8"layer")), nullptr);
+    EXPECT_EQ(chain->passByRole(String(u8"layer"))->name(), String(u8"one")) << "the refused pass did not take the role";
 }
 
 /*
@@ -198,14 +198,14 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
         ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
         chain->setWindowPass(String(u8"hud_pass"));
         ASSERT_TRUE(chain->apply().applied());
-        ASSERT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr);
+        ASSERT_EQ(chain->passByRole(String(u8"hud"))->declaration().program, nullptr);
         breakTheShape(*chain);
 
         EXPECT_FALSE(chain->setShadingMode(ShadingMode::Flat).applied()) << "the commit was refused";
-        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr) << "the picture pass was not re-programmed";
+        EXPECT_EQ(chain->passByRole(String(u8"hud"))->declaration().program, nullptr) << "the picture pass was not re-programmed";
 
         repairTheShape(*chain);
-        EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr) << "a refused mode was published by a later apply()";
+        EXPECT_EQ(chain->passByRole(String(u8"hud"))->declaration().program, nullptr) << "a refused mode was published by a later apply()";
     }
 }
 
@@ -229,7 +229,9 @@ TEST(ChainRegistrationTest, ARefusedResizeLeavesEveryNamedTargetAtItsSize)
     broken.target   = Target::transient(String()); // an invalid row makes the whole restatement fail
     ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, broken, [](int, int, double) { return Viewport{ 0, 0, 64, 64 }; }));
 
-    chain->resize(800, 600, 2.0);
+    const ChainOutcome resized = chain->resize(800, 600, 2.0);
+    EXPECT_TRUE(resized.invalid()) << "the refusal travels as a value, not only as a diagnostic";
+    EXPECT_FALSE(resized.problems.empty());
     EXPECT_EQ(target->width(), 64) << "a refused resize must not resize the named targets";
     EXPECT_EQ(target->height(), 48);
 }
@@ -287,9 +289,9 @@ TEST(ChainRegistrationTest, TheChainFindsItsHudPassesByRoleAndHandsThemAllBack)
     auto chain                  = BuiltinPipeline::build(engine, options);
     ASSERT_NE(chain, nullptr);
 
-    EXPECT_NE(chain->pass(BuiltinPipeline::kGizmoRole), nullptr) << "the gizmo pass is registered under its role";
-    EXPECT_NE(chain->pass(BuiltinPipeline::kStatsRole), nullptr) << "so is the readout";
-    EXPECT_NE(chain->pass(BuiltinPipeline::kGizmoRole), chain->pass(BuiltinPipeline::kStatsRole)) << "the two roles are two passes";
+    EXPECT_NE(chain->passByRole(BuiltinPipeline::kGizmoRole), nullptr) << "the gizmo pass is registered under its role";
+    EXPECT_NE(chain->passByRole(BuiltinPipeline::kStatsRole), nullptr) << "so is the readout";
+    EXPECT_NE(chain->passByRole(BuiltinPipeline::kGizmoRole), chain->passByRole(BuiltinPipeline::kStatsRole)) << "the two roles are two passes";
 
     // The switch reaches the pass the role names, and only that one.
     EXPECT_TRUE(chain->setPassEnabled(BuiltinPipeline::kGizmoRole, false).applied());
@@ -350,7 +352,7 @@ TEST(ChainRegistrationTest, AHostRegistersAThirdOverlayWithoutTouchingTheChain)
                                                            });
     ASSERT_TRUE(declared) << "a host-owned overlay registers through the same entry the recipe uses";
     ASSERT_TRUE(chain->apply().applied()) << "and the same commit: a host layer is one more row of the same plan";
-    const sptr<RenderPass> hud_pass = chain->pass(String(u8"corner"));
+    const sptr<RenderPass> hud_pass = chain->passByRole(String(u8"corner"));
     ASSERT_NE(hud_pass, nullptr);
     EXPECT_EQ(engine->passCount(), recipe_passes + 1) << "one more pass in the SAME table, under its own role";
     EXPECT_EQ(chain->overlayContent(String(u8"corner")), corner.get()) << "the content comes back untyped";
@@ -397,25 +399,26 @@ TEST(ChainRegistrationTest, TheHandlesOutliveTheirEngineAndThenAnswerNothing)
         EXPECT_TRUE(outputs.isValid());
         EXPECT_TRUE(diagnostics.isValid());
         const Plan plan{ { overlayDeclaration(u8"outside") } };
-        EXPECT_TRUE(registry.apply(plan, nullptr).applied()) << "the same table the engine's own methods read";
-        EXPECT_EQ(registry.count(), engine->passCount());
+        const PassScope scope = PassScope::create();
+        EXPECT_TRUE(registry.applyPlan(plan, scope, PlanScope::Replace).applied()) << "the same table the engine's own methods read";
+        EXPECT_EQ(registry.passCount(), engine->passCount());
     }
 
     EXPECT_FALSE(registry.isValid()) << "the engine it read is gone";
     EXPECT_FALSE(outputs.isValid());
     EXPECT_FALSE(diagnostics.isValid());
-    EXPECT_EQ(registry.count(), 0u);
-    const PlanResult late = registry.apply(Plan{ { overlayDeclaration(u8"late") } }, nullptr);
+    EXPECT_EQ(registry.passCount(), 0u);
+    const PlanResult late = registry.applyPlan(Plan{ { overlayDeclaration(u8"late") } }, PassScope::create(), PlanScope::Replace);
     EXPECT_TRUE(late.refused()) << "there is nobody left to register it on: the apply answers a refusal instead of reaching into freed memory";
     EXPECT_EQ(late.refusal, PlanRefusal::EngineGone);
     EXPECT_TRUE(late.problems.empty()) << "the shape is fine; the engine is gone";
     EXPECT_EQ(outputs.resolve(String(u8"nothing")), nullptr);
     EXPECT_EQ(outputs.transientTarget(String(u8"nothing")), nullptr);
-    EXPECT_EQ(outputs.transientCount(), 0u);
-    EXPECT_EQ(diagnostics.count(), 0u);
-    EXPECT_TRUE(diagnostics.isClean());
-    diagnostics.report(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, String(u8"dropped with the engine"));
-    EXPECT_EQ(diagnostics.count(), 0u) << "a report with no route is a no-op, not a crash";
+    EXPECT_EQ(outputs.transientTargetCount(), 0u);
+    EXPECT_EQ(diagnostics.diagnosticCount(), 0u);
+    EXPECT_TRUE(diagnostics.diagnosticsClean());
+    diagnostics.reportEngineProblem(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, String(u8"dropped with the engine"));
+    EXPECT_EQ(diagnostics.diagnosticCount(), 0u) << "a report with no route is a no-op, not a crash";
 }
 
 /*
@@ -435,7 +438,7 @@ TEST(ChainRegistrationTest, ACodedDiagnosticReportedThroughTheHandleKeepsItsCode
     coded.code     = u8"recipe.option.unsupported";
     coded.subject  = u8"my_overlay";
     coded.message  = u8"the recipe could not express a request";
-    diagnostics.report(coded);
+    diagnostics.reportEngineProblem(coded);
 
     ASSERT_EQ(reported.size(), 1u);
     EXPECT_EQ(reported.front().code, String(u8"recipe.option.unsupported"));
@@ -455,13 +458,13 @@ TEST(ChainRegistrationTest, AChainRegistersThroughTheHandleItWasGiven)
 
     ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
     ASSERT_TRUE(chain->apply().applied());
-    EXPECT_EQ(engine->passes(engine).count(), 1u) << "one table: the handle and the engine answer the same number";
-    const sptr<RenderPass> hud = chain->pass(String(u8"hud"));
+    EXPECT_EQ(engine->passes(engine).passCount(), 1u) << "one table: the handle and the engine answer the same number";
+    const sptr<RenderPass> hud = chain->passByRole(String(u8"hud"));
     ASSERT_NE(hud, nullptr);
     EXPECT_EQ(hud->name(), String(u8"hud_pass"));
 
     chain = nullptr;
-    EXPECT_EQ(engine->passes(engine).count(), 0u);
+    EXPECT_EQ(engine->passes(engine).passCount(), 0u);
     EXPECT_TRUE(engine->passes(engine).isValid()) << "the engine is still there; only the chain went";
 }
 
@@ -499,8 +502,8 @@ TEST(ChainRegistrationTest, AHostComposesAChainAndStatesItsPicturePass)
     chain->setPicturePass(picture.name);
     ASSERT_TRUE(chain->apply().applied());
 
-    EXPECT_EQ(chain->presentingPass(), chain->pass(String(u8"present")));
-    EXPECT_EQ(chain->picturePass(), chain->pass(String(BuiltinPipeline::kMainRole)));
+    EXPECT_EQ(chain->presentingPass(), chain->passByRole(String(u8"present")));
+    EXPECT_EQ(chain->picturePass(), chain->passByRole(String(BuiltinPipeline::kMainRole)));
     ASSERT_NE(chain->picturePass(), chain->presentingPass()) << "a baked picture presents through a different pass";
 
     EXPECT_TRUE(chain->setShadingMode(ShadingMode::Unlit).applied());
@@ -543,8 +546,8 @@ TEST(ChainRegistrationTest, RebindContentRenamesEveryPassAndResizeSizesTheNamedT
     EXPECT_TRUE(chain->rebindContent(first, second).applied());
     EXPECT_FALSE(chain->draws(first));
     EXPECT_TRUE(chain->draws(second));
-    EXPECT_EQ(chain->pass(String(u8"a"))->content(), second.get()) << "the presenting-side pass names it";
-    EXPECT_EQ(chain->pass(String(u8"b"))->content(), second.get()) << "and so does the other one";
+    EXPECT_EQ(chain->passByRole(String(u8"a"))->content(), second.get()) << "the presenting-side pass names it";
+    EXPECT_EQ(chain->passByRole(String(u8"b"))->content(), second.get()) << "and so does the other one";
 
     // The target the host registered is the one resize keeps in step, with no field per recipe target.
     auto picture_target = vn::make_shared<RenderTarget>();
@@ -574,8 +577,8 @@ TEST(ChainRegistrationTest, TheRecipeIsAddressedByItsOwnConstants)
     forward.content = content;
     auto chain      = BuiltinPipeline::build(engine, forward);
     ASSERT_NE(chain, nullptr);
-    EXPECT_NE(chain->pass(String(BuiltinPipeline::kMainRole)), nullptr) << "the forward picture has a name a host can ask for";
-    EXPECT_EQ(chain->picturePass(), chain->pass(String(BuiltinPipeline::kMainRole))) << "and it is the picture a mode overrides";
+    EXPECT_NE(chain->passByRole(String(BuiltinPipeline::kMainRole)), nullptr) << "the forward picture has a name a host can ask for";
+    EXPECT_EQ(chain->picturePass(), chain->passByRole(String(BuiltinPipeline::kMainRole))) << "and it is the picture a mode overrides";
     EXPECT_EQ(chain->target(String(BuiltinPipeline::kGBufferTarget)), nullptr) << "a forward picture draws no G-buffer";
 
     chain = nullptr;
@@ -609,7 +612,7 @@ TEST(ChainRegistrationTest, ADuplicateRowInOneRestatementStatesTheLastOneEverywh
     ASSERT_TRUE(chain->addOverlay(String(u8"other"), nullptr, overlayDeclaration(u8"other_pass")));
     chain->setWindowPass(String(u8"hud_pass"));
     ASSERT_TRUE(chain->apply().applied());
-    const sptr<RenderPass> other = chain->pass(String(u8"other"));
+    const sptr<RenderPass> other = chain->passByRole(String(u8"other"));
     ASSERT_NE(other, nullptr);
     ASSERT_TRUE(other->isEnabled());
 
@@ -630,7 +633,7 @@ TEST(ChainRegistrationTest, ADuplicateRowInOneRestatementStatesTheLastOneEverywh
 /*
  * @brief One refused chain commit is ONE message on the engine's route, not two.
  *
- * `PassRegistry::apply` reaches `applyPlan`, whose route reports every refused problem with
+ * `PassRegistry::applyPlan` reaches `applyPlan`, whose route reports every refused problem with
  * `engine.compile.plan_refused`. The chain used to translate the same problems into a second report on the same
  * route, so a host saw two diagnostics for one refused row; `ChainOutcome` already carries the engine's problems.
  */

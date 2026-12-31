@@ -214,12 +214,12 @@ struct VN_GRAPHICS_API FrameDescription {
 /**
  * @brief The frame value for ONE pass a host drives itself: identity, order, resolved inputs, description.
  *
- * The spelling RenderPass::execute() hands a backend (see RenderFrameExecutor::executeFrame), and the reason the SDK
- * needs no second wire: a host that drives one pass is running a frame with one pass in it, so it builds the same
- * value the engine builds for a whole frame and there is nothing left that could reach a backend in another order.
+ * The shape a caller driving one pass through RenderFrameExecutor::executeFrame builds, and the reason the SDK
+ * needs no second wire: a single-pass frame is a frame with one pass in it, so it carries the same value the engine
+ * builds for a whole frame and there is nothing left that could reach a backend in another order.
  *
  * @param pass        The pass (its identity; borrowed like every value in this module).
- * @param order       Where the pass stacks in its target (0 for a host driving one pass).
+ * @param order       Where the pass stacks in its target (0 for a single-pass frame).
  * @param inputs      What its declared inputs resolved to, or empty (nothing resolved them).
  * @param description What the pass issues, or nullopt when it issues nothing at all (see Pass).
  * @return The frame to hand to RenderFrameExecutor::executeFrame.

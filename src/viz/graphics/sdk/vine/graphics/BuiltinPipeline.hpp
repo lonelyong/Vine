@@ -9,6 +9,7 @@
 
 #include "Node.hpp"
 #include "PassChain.hpp"
+#include "PassScope.hpp"
 #include "ShadingMode.hpp"
 #include "ShadingPath.hpp"
 
@@ -381,17 +382,17 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      *   asked for multisampling, a shape above the device's own limits) answers per the same rules as ever: the path
      *   built is `desc.path`, and a refusal answers null after reporting once (see `samples` and the shadow boundary
      *   above).
-     * - A REBUILD IS THE SAME SCOPE RESTATED: a host that replaces a view's chain passes the VIEW as @p owner, so the
+     * - A REBUILD IS THE SAME SCOPE RESTATED: a host that replaces a view's chain passes `view->passScope()`, so the
      *   replacement updates the rows in place (the node, and everything the backend keyed by it, survives) instead of
-     *   colliding with the rows the outgoing chain still owns. Without an owner the chain is its own scope - right
+     *   colliding with the rows the outgoing chain still owns. Without a scope the chain mints and owns its own - right
      *   for a one-off chain, wrong for a rebuild.
      *
      * @param engine Engine the passes are registered on (an empty handle answers null: nothing could be built).
      * @param desc   What to build (see BuiltinPipelineDesc).
-     * @param owner  The scope the rows belong to (null: the chain itself, see above).
+     * @param scope  The contributor scope the rows belong to (invalid: the chain itself, see above).
      * @return The built chain, or null when the request cannot be assembled on @p engine.
      */
-    [[nodiscard]] static sptr<PassChain> build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, const void* owner = nullptr);
+    [[nodiscard]] static sptr<PassChain> build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, PassScope scope = {});
 
     /**
      * @brief Answers whether a picture built on @p path can express @p mode (see PassChain::canExpress).

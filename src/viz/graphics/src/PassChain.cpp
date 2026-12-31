@@ -105,17 +105,17 @@ PassDesc pictureDeclarationWithBackground(PassDesc desc, const Colorf& backgroun
 
 } // namespace
 
-PassChain::PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, const void* scope)
+PassChain::PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, PassScope scope)
   : registry_(std::move(registry))
   , diagnostics_(std::move(diagnostics))
-  , scope_(scope != nullptr ? scope : this)
-  , scope_owned_(scope == nullptr)
+  , scope_(scope.isValid() ? scope : PassScope::create())
+  , scope_owned_(!scope.isValid())
 {}
 
 PassChain::~PassChain()
 {
     // The chain IS its registration scope: every pass it applied is filed in the engine's pass table with this chain
-    // as its owner (see RenderEngine::applyPlan(plan, owner)), so ONE call hands them all back - no second list to
+    // as its scope (see RenderEngine::applyPlan(plan, scope, mode)), so ONE call hands them all back - no second list to
     // keep in step and no move-only token to get wrong. A chain that outlived its engine has no table left to hand
     // anything back to: the handle answers "gone" and the passes died with the engine that owned them. A chain whose
     // rows belong to another scope takes nothing back: the rows leave with that scope.
@@ -137,7 +137,7 @@ bool PassChain::draws(const sptr<const Scene>& scene) const noexcept
     // Every pass of the chain, not just the presenting one: a baked picture draws the scene far below and presents a
     // target (see the declaration).
     return std::any_of(rows_.begin(), rows_.end(), [this, &scene](const StatedPass& row) {
-        const sptr<RenderPass> pass = registry_.findFor(row.declaration.name, scope_);
+        const sptr<RenderPass> pass = registry_.passFor(row.declaration.name, scope_);
         return pass != nullptr && pass->content() == scene.get();
     });
 }
@@ -146,7 +146,7 @@ sptr<RenderPass> PassChain::presentingPass() const
 {
     // Resolved on read, like picturePass(): the node is the engine's, so a cached pointer would be a second answer
     // that every apply() has to keep in step.
-    return window_name_.empty() ? sptr<RenderPass>() : registry_.findFor(window_name_, scope_);
+    return window_name_.empty() ? sptr<RenderPass>() : registry_.passFor(window_name_, scope_);
 }
 
 void PassChain::setPicturePass(const String& name)
@@ -158,7 +158,7 @@ sptr<RenderPass> PassChain::picturePass() const
 {
     // Unset means the presenting pass: a chain that draws straight into the window has one pass for both.
     const String& name = picture_name_.empty() ? window_name_ : picture_name_;
-    return name.empty() ? sptr<RenderPass>() : registry_.findFor(name, scope_);
+    return name.empty() ? sptr<RenderPass>() : registry_.passFor(name, scope_);
 }
 
 ShadingMode PassChain::shadingMode() const noexcept
@@ -180,7 +180,7 @@ std::vector<sptr<RenderPass>> PassChain::cullTargets() const
     // never "already culled".
     for (const StatedPass& row : rows_) {
         if (row.declaration.kind == DrawKind::Scene && row.declaration.stage == PassStage::Geometry) {
-            const sptr<RenderPass> pass = registry_.findFor(row.declaration.name, scope_);
+            const sptr<RenderPass> pass = registry_.passFor(row.declaration.name, scope_);
             if (pass != nullptr) {
                 targets.push_back(pass);
             }
@@ -235,7 +235,7 @@ ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cul
         // NOTHING DRAWS: there is no picture pass to override, and the mode is not the problem - the shape is. Once
         // per episode, because a host that ignored it would be looking at a picture that did not change.
         if (mode_refused_.shouldReport()) {
-            diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning,
+            diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning,
                                 vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                 String(u8"this chain has no picture pass yet, so it has no mode to change: state the pass (or the "
                                        u8"picture pass' name) when the picture is assembled"));
@@ -248,7 +248,7 @@ ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cul
         // for instead - nothing here can make the picture mean it. Reported once per episode, because the alternative
         // is a host that believes it switched something.
         if (mode_refused_.shouldReport()) {
-            diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning,
+            diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning,
                                 vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                 String(u8"this chain's picture pass draws a full-screen triangle, so it has no geometry to shade: "
                                        u8"the shading mode was not changed. State the mode when the picture is assembled (a "
@@ -361,10 +361,10 @@ void PassChain::update(const FrameContext& context)
     }
 }
 
-sptr<RenderPass> PassChain::pass(const String& role) const noexcept
+sptr<RenderPass> PassChain::passByRole(const String& role) const noexcept
 {
     const StatedPass* const row = rowForRole(role);
-    return row != nullptr ? registry_.findFor(row->declaration.name, scope_) : sptr<RenderPass>();
+    return row != nullptr ? registry_.passFor(row->declaration.name, scope_) : sptr<RenderPass>();
 }
 
 rptr<Object> PassChain::overlayContent(const String& role) const noexcept
@@ -393,14 +393,14 @@ ChainOutcome PassChain::setPassEnabled(const String& role, bool on)
 
 bool PassChain::isPassEnabled(const String& role) const noexcept
 {
-    const sptr<RenderPass> pass = this->pass(role);
+    const sptr<RenderPass> pass = this->passByRole(role);
     return pass != nullptr && pass->isEnabled();
 }
 
-void PassChain::resize(int width, int height, double pixel_ratio)
+ChainOutcome PassChain::resize(int width, int height, double pixel_ratio)
 {
     if (width <= 0 || height <= 0) {
-        return;
+        return ChainOutcome{ ChainOutcome::Status::Applied };
     }
     // The ratio is stated once by the host and applied where it belongs (see the declaration): the named targets are
     // the consumer that wants device pixels, and the HUD overlays are laid out on the logical surface they were
@@ -442,13 +442,14 @@ void PassChain::resize(int width, int height, double pixel_ratio)
     // into. A refused resize therefore resizes nothing and states nothing.
     const ChainOutcome outcome = restate(std::span<const PassDesc>(laid_out));
     if (!outcome.applied()) {
-        return;
+        return outcome;
     }
     for (const NamedTarget& named : named_targets_) {
         if (named.target != nullptr) {
             named.target->setSize(device.width, device.height);
         }
     }
+    return outcome;
 }
 
 void PassChain::addTarget(const String& name, sptr<RenderTarget> target)
@@ -559,7 +560,7 @@ void PassChain::reportUnknownRole(const String& role)
     const String message = vn::format(u8"this chain states no pass as '{}', so nothing changed: state it with "
                                       u8"PassChain::addPass / addOverlay (or build with the recipe option that declares it)",
                                       role);
-    diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
+    diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
 }
 
 bool PassChain::addPass(const PassDesc& desc, const String& role)
@@ -567,7 +568,7 @@ bool PassChain::addPass(const PassDesc& desc, const String& role)
     // THE SHAPE IS ONE ROW TABLE (see StatedPass): a host STATES its passes, and `apply()` hands the whole shape over
     // once - a pass that reads a name another pass of the same chain publishes cannot be validated one row at a time.
     // The node comes back after apply(), by name, which is the identity a plan uses; the role is this chain's own
-    // bookkeeping (what pass() asks for), and it names ONE pass: two rows under one role would make pass(role),
+    // bookkeeping (what passByRole() asks for), and it names ONE pass: two rows under one role would make passByRole(role),
     // setPassEnabled(role) and overlayContent(role) answer "whichever is first".
     if (desc.name.empty()) {
         return false; // a plan identifies a pass by its name; an unnamed row is not stateable
@@ -578,7 +579,7 @@ bool PassChain::addPass(const PassDesc& desc, const String& role)
             const String message = vn::format(u8"the role '{}' already names the pass '{}', so the pass '{}' was not "
                                               u8"declared: state one pass per role (a second declaration of the same name "
                                               u8"replaces it)", role, named->declaration.name, desc.name);
-            diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
+            diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
             return false;
         }
     }
@@ -606,7 +607,7 @@ ChainOutcome PassChain::apply()
 ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
 {
     if (!registry_.isValid()) {
-        // The handle's engine is gone: the same answer PassRegistry::apply gives, so a caller has one spelling.
+        // The handle's engine is gone: the same answer PassRegistry::applyPlan gives, so a caller has one spelling.
         return ChainOutcome{ ChainOutcome::Status::Refused, {}, PlanRefusal::EngineGone };
     }
     // EVERY CANDIDATE NAMES ONE OF THIS CHAIN'S ROWS, ASKED BEFORE THE PLAN IS BUILT: a set that is only partly this
@@ -617,7 +618,7 @@ ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
             return ChainOutcome{ ChainOutcome::Status::NotStated };
         }
     }
-    // `PassRegistry::apply` takes the plan as a value, so the shape a caller stated and the shape the engine holds
+    // `PassRegistry::applyPlan` takes the plan as a value, so the shape a caller stated and the shape the engine holds
     // cannot drift - and the rows a live edit proposes are stated in the plan, not in the table, until it is taken.
     Plan plan;
     plan.passes.reserve(rows_.size());
@@ -637,7 +638,7 @@ ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
     // THE CHAIN'S ROWS ARE THE SHAPE IT STATES (`PlanScope::Replace`): a declaration this chain no longer has leaves
     // the frame with it. A MERGE here would keep a pass nobody states any more - which is what a rebuilt chain looked
     // like before `T95` gave the engine the removal half.
-    // ONE DIAGNOSTIC HOME: `PassRegistry::apply` reaches the engine's `applyPlan`, whose one route already reports
+    // ONE DIAGNOSTIC HOME: `PassRegistry::applyPlan` reaches the engine's `applyPlan`, whose one route already reports
     // every refused problem (`engine.compile.plan_refused`) and the Busy episode. The chain reports nothing a second
     // time - its answer carries the engine's problems and refusal unchanged (`ChainOutcome`'s contract) - so one
     // refused shape reads as one message, whichever layer the host called.
@@ -645,7 +646,7 @@ ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
     // resize, restyle, toggle, rebind), so a frame being answered must not refuse them - the wait is the one the next
     // frame takes in FramePump::beginFrame (`graphics-threading.md` R8). A commit asked from INSIDE the frame (a hook
     // or a diagnostic sink) still cannot wait for itself and answers Busy.
-    PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace, PlanWait::Wait);
+    PlanResult result = registry_.applyPlan(plan, scope_, PlanScope::Replace, PlanWait::Wait);
     if (!result.applied()) {
         if (result.refused()) {
             return ChainOutcome{ ChainOutcome::Status::Refused, {}, result.refusal };

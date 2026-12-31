@@ -54,7 +54,7 @@ using vn::sptr;
  * @param scene      Content the offscreen pass draws.
  * @param surface_w  Surface width in device pixels.
  * @param surface_h  Surface height in device pixels.
- * @param owner      Registration scope (see RenderEngine::applyPlan(plan, owner)).
+ * @param scope      Registration scope (see RenderEngine::applyPlan(plan, scope, mode)).
  * @return The plan's answer, so a caller can report a refusal.
  */
 PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
@@ -62,7 +62,7 @@ PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
                                     sptr<Scene>           scene,
                                     int                   surface_w,
                                     int                   surface_h,
-                                    const void*           owner)
+                                    PassScope             scope)
 {
     auto scene_rt = vn::make_shared<RenderTarget>();
     scene_rt->setName(u8"scene_rt");
@@ -90,7 +90,7 @@ PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
     // The wire is the object the two rows share: the compose row samples the target the scene row renders into.
     compose_pass.inputs        = { ImageInput::byTarget(scene_rt) };
 
-    const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge);
+    const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, scope, PlanScope::Merge);
     return applied;
 }
 
@@ -109,7 +109,7 @@ PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
  * @param transparent_scene Translucent content drawn over the lit image.
  * @param width             Target width in device pixels.
  * @param height            Target height in device pixels.
- * @param owner             Registration scope.
+ * @param scope             Registration scope.
  * @return The plan's answer.
  */
 PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
@@ -118,7 +118,7 @@ PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
                             sptr<Scene>           transparent_scene,
                             int                   width,
                             int                   height,
-                            const void*           owner)
+                            PassScope             scope)
 {
     auto gbuffer = defaultGbufferTarget(width, height);
 
@@ -169,7 +169,7 @@ PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
     present_pass.program       = fullscreenCopyProgram();
     present_pass.inputs        = { ImageInput::byTarget(composite) };
 
-    const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge);
+    const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, scope, PlanScope::Merge);
     return applied;
 }
 

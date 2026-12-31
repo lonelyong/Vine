@@ -383,7 +383,7 @@ TEST(VkWindowPresentTest, AWindowFrameIsDrawnAndPresented)
     // would need, and nothing is acquired or presented (see RenderFrameExecutor::prepareFrame, P11). The pass builds
     // against the swapchain that already exists - preparing must not create one.
     const PrepareReport prepared = backend->prepareFrame(windowFrame(), target);
-    EXPECT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.outcome);
+    EXPECT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.status);
     EXPECT_EQ(prepared.passes, 1U);
     EXPECT_EQ(prepared.draw_packets, 1U);
 

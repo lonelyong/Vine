@@ -93,7 +93,7 @@ struct Viewer::Impl {
         diagnostic.category = vn::graphics::DiagnosticCategory::UnsupportedRequest;
         diagnostic.code     = code;
         diagnostic.message  = message;
-        engine->reportEngineProblem(diagnostic);
+        engine->reportDiagnostic(diagnostic);
     }
 
     /**
@@ -163,7 +163,7 @@ struct Viewer::Impl {
         const auto overlay_row = [&chain_to_style, &rows](const char8_t* role_name, const bool show) {
             // An overlay's visibility is its LEAF pass' enabled flag, and a style fact for an overlay this recipe does
             // not declare is remembered rather than reported: it applies again when the overlay comes back (`N12`).
-            const vn::sptr<vn::graphics::RenderPass> pass = chain_to_style.pass(String(role_name));
+            const vn::sptr<vn::graphics::RenderPass> pass = chain_to_style.passByRole(String(role_name));
             if (pass == nullptr || pass->isEnabled() == show) {
                 return; // not declared by this recipe, or already what the style says
             }
@@ -232,7 +232,7 @@ struct Viewer::Impl {
 
         // THE VIEW IS THE SCOPE (`T94` / `T95`): a rebuild states the view's rows again, so the ones that survive are
         // updated in place (node and backend state kept) and the ones the new recipe dropped are removed.
-        vn::sptr<vn::graphics::PassChain> built = vn::graphics::BuiltinPipeline::build(engine, desc, view.get());
+        vn::sptr<vn::graphics::PassChain> built = vn::graphics::BuiltinPipeline::build(engine, desc, view->passScope());
         if (built == nullptr) {
             return false; // the build reports what it refused
         }

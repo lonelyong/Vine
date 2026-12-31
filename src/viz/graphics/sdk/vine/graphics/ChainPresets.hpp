@@ -118,7 +118,7 @@ VN_GRAPHICS_API vn::math::Mat4d spotShadowMatrix(const Light& light, const vn::g
  *   into the @p pip sub-viewport. Both are DECLARATIONS on @p chain - not engine-scope rows and not a commit: the
  *   host commits the chain with PassChain::apply(), and dropping the chain removes the pair with it.
  * - THE PIP ROW IS ASKED FOR BY @p output_name: its chain role is the same name, so the host reads its declaration
- *   from `chain.pass(output_name)` and re-anchors it through PassChain::restate() (the chain's commit verb) once
+ *   from `chain.passByRole(output_name)` and re-anchors it through PassChain::restate() (the chain's commit verb) once
  *   the surface size is known (see PassDesc::viewport).
  * - ALL OR NOTHING AT DECLARATION: the role-bearing PiP row is declared first; if the role already names another
  *   pass, nothing is declared and the recipe answers false. The source row has a non-empty name and no role, so it

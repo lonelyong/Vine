@@ -17,6 +17,7 @@
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/FrameTable.hpp>
 #include <vine/graphics/ImageInput.hpp>
+#include <vine/graphics/PassScope.hpp>
 #include <vine/graphics/Plan.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/ReportOnce.hpp>
@@ -83,11 +84,13 @@ class PassTable {
     struct Entry {
         sptr<RenderPass> pass;
         int              order{ 0 };
-        /// The object that registered this pass and takes it back when it dies (null = registered without an owner,
-        /// e.g. straight on the engine). Opaque on purpose: the engine never calls into it, only compares it.
-        const void* owner{ nullptr };
+        /// The contributor scope that registered this pass and takes it back when it dies (invalid = registered
+        /// without a scope, e.g. a whole-session plan). A value identity: the engine never calls into it, only
+        /// compares it.
+        PassScope owner{};
         /// Monotonic ticket taken when the entry was inserted: a take-back that had to wait removes only the entries
-        /// that were already here when it was asked for, so an address a later object reuses keeps its own entries.
+        /// that were already here when it was asked for, so rows registered later under a reused scope keep their own
+        /// entries.
         std::uint64_t ticket{ 0 };
         /// The transient the compile allocated for this pass, non-null only while its declaration is transient.
         sptr<RenderTarget> transient;
@@ -149,7 +152,7 @@ class PassTable {
     [[nodiscard]] sptr<RenderPass> pass(const String& name) const;
 
     /** @brief Finds the pass @p owner stated under @p name (empty owner: any entry, as pass(name)). */
-    [[nodiscard]] sptr<RenderPass> passFor(const String& name, const void* owner) const;
+    [[nodiscard]] sptr<RenderPass> passFor(const String& name, PassScope owner) const;
 
     /** @brief Gets the order a registered pass runs at, or nullopt when no such pass is registered. */
     std::optional<int> passOrder(const sptr<RenderPass>& pass) const;
@@ -157,8 +160,8 @@ class PassTable {
     /** @brief Answers the Plan this table declares, as a value (the inverse of applyPlan). */
     Plan plan() const;
 
-    /** @brief Answers the passes one contributor stated (the scoped inverse of applyPlan(plan, owner)). */
-    Plan planFor(const void* owner) const;
+    /** @brief Answers the passes one contributor stated (the scoped inverse of applyPlan(plan, scope, mode)). */
+    Plan planFor(PassScope owner) const;
 
     /** @brief Gets what a frame of this engine consists of: the passes it runs, in order, with what each cost.
      *
@@ -190,12 +193,12 @@ class PassTable {
      *   pump knows whether a frame is recording).
      *
      * @param plan    The plan to apply.
-     * @param owner   The contributor the entries belong to (null: the whole session, which may remove).
+     * @param owner   The contributor the entries belong to (invalid: the whole session, which may remove).
      * @param scope   What the scoped apply does with unstated entries of @p owner.
      * @param effects Collects reports and releases the caller runs after releasing the phase gate.
      * @return What the call did (applied, invalid with every problem).
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PassScope owner, PlanScope scope, PendingEffects& effects);
 
     /**
      * @brief Rebinds which scene a registered pass renders (the declaration's one storage).
@@ -214,16 +217,16 @@ class PassTable {
      * @brief Removes every pass whose entry is owned by @p owner (each one as removePass).
      *
      * @details
-     * - Ownership is ONE PASS TABLE with an owner pointer per entry (see PassChain): an entry is removed by its own
+     * - Ownership is ONE PASS TABLE with a PassScope value per entry (see PassChain): an entry is removed by its own
      *   name inside that owner's scope, and taking a whole owner back is one walk.
      * - THE CALLER HOLDS THE INTERVAL: this mutates the table a compile walks, so when it may run is the ENGINE's
      *   decision (`RenderEngine::removePassesOwnedBy`); a take-back that meets a frame is accepted through
      *   `deferTakeBack` instead of being refused (see `graphics-threading.md` 2.19).
      *
-     * @param owner   Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
+     * @param owner   Owner whose passes are taken back (an invalid scope is a no-op: unowned passes belong to whoever added them).
      * @param effects Collects the removed passes' backend releases for the caller to run after releasing the gate.
      */
-    void removePassesOwnedBy(const void* owner, PendingEffects& effects);
+    void removePassesOwnedBy(PassScope owner, PendingEffects& effects);
 
     /**
      * @brief Accepts a take-back the frame interval would not allow now, to be applied at the next frame head.
@@ -232,7 +235,7 @@ class PassTable {
      * - A TAKE-BACK IS NEVER REFUSED (see `graphics-threading.md` 2.19): its caller is a destructor (`~PassChain`,
      *   `~SceneView`) and has no later call to retry with, so a refusal would mean silently dropping the entries - and
      *   the backend release each removal performs with them.
-     * - THE REQUEST NAMES ITS ENTRIES BY THE TICKET OF THIS INSTANT. The owner address alone is not an identity across
+     * - THE REQUEST NAMES ITS ENTRIES BY THE TICKET OF THIS INSTANT. A scope identity is stable across time, and the
      *   time (a host may destroy a view and get the same address back for the next one), so the record keeps the
      *   current ticket and `applyDeferredTakeBacks` removes only the entries registered before it.
      * - Called with the engine's phase gate held - the same gate every registration takes - so the ticket it reads
@@ -242,9 +245,9 @@ class PassTable {
      *   capacity a fixed buffer could state. The caller is a destructor (`~PassChain`, `~SceneView`) and therefore
      *   terminates if memory is exhausted, which is the stated cost of never dropping a take-back.
      *
-     * @param owner The scope whose entries are taken back (null is a no-op, as removePassesOwnedBy).
+     * @param owner The scope whose entries are taken back (an invalid scope is a no-op, as removePassesOwnedBy).
      */
-    void deferTakeBack(const void* owner);
+    void deferTakeBack(PassScope owner);
 
     /**
      * @brief Applies every take-back `deferTakeBack` accepted, then forgets them.
@@ -295,7 +298,7 @@ class PassTable {
 
     /** @brief One take-back that met a recording frame: whose entries, and the ticket that was current when it asked. */
     struct DeferredTakeBack {
-        const void*   owner{ nullptr };
+        PassScope     owner{};
         std::uint64_t ticket{ 0 };
     };
 
@@ -390,23 +393,23 @@ class PassTable {
      *   entry, so it has no surviving neighbour to contradict.
      *
      * @param plan    The plan about to be applied (already valid on its own entries).
-     * @param owner   The contributor whose entries the plan states, or null for the whole session.
+     * @param owner   The contributor whose entries the plan states, or invalid for the whole session.
      * @param scope   What the scoped apply does with unstated entries of @p owner.
      * @param problems Append one `TransientConflict` per contradicting plan pass.
      */
-    void appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const;
+    void appendSurvivingTransientConflicts(const Plan& plan, PassScope owner, PlanScope scope, std::vector<PlanProblem>& problems) const;
 
     /** @brief Applies a plan that has already been validated (update, add, remove, re-order). */
-    void applyValidatedPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects);
+    void applyValidatedPlan(const Plan& plan, PassScope owner, PlanScope scope, PendingEffects& effects);
 
     /** @brief Drops one registered pass and records what the backend retained for it in @p effects. */
     void removePass(const sptr<RenderPass>& pass, PendingEffects& effects);
 
     /** @brief Removes every entry @p owner registered before ticket @p before_ticket (the one walk both take-back forms use). */
-    void removeOwnedPasses(const void* owner, std::uint64_t before_ticket, PendingEffects& effects);
+    void removeOwnedPasses(PassScope owner, std::uint64_t before_ticket, PendingEffects& effects);
 
-    /** @brief Collects the plan rows while the table lock is held (null owner: every row). */
-    Plan collectPlan(const void* owner) const;
+    /** @brief Collects the plan rows while the table lock is held (invalid owner: every row). */
+    Plan collectPlan(PassScope owner) const;
 
     /**
      * @brief Applies one declaration's depth-edge rules against its explicit target and collects a refusal.

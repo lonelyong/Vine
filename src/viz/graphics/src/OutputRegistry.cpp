@@ -40,7 +40,7 @@ rptr<RenderTarget> OutputRegistry::transientTarget(const String& identity) const
     return engine != nullptr ? engine->transientTarget(identity) : nullptr;
 }
 
-std::size_t OutputRegistry::transientCount() const noexcept
+std::size_t OutputRegistry::transientTargetCount() const noexcept
 {
     const sptr<RenderEngine> engine = engine_.lock();
     return engine != nullptr ? engine->transientTargetCount() : 0;

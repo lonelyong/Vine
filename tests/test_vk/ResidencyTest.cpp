@@ -387,7 +387,7 @@ TEST(VkResidencyTest, PrepareBuildsWhatTheFrameNeedsAndSubmitsNothing)
     const FrameDescription              frame    = drawingFrame(target.get(), sceneDraw(content, material));
 
     const PrepareReport prepared = backend->prepareFrame(frame);
-    ASSERT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.outcome);
+    ASSERT_TRUE(prepared.prepared()) << "outcome " << static_cast<int>(prepared.status);
     EXPECT_EQ(prepared.passes, 1U) << "the shape of the frame asked for, not what could be built";
     EXPECT_EQ(prepared.draw_packets, 1U);
     EXPECT_EQ(prepared.uploads, 2U) << "both streams are built by the warm-up";
@@ -1138,12 +1138,8 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
     ASSERT_TRUE(materials->bytes.has_value()) << "nothing survives a frame, so zero is measured rather than unknown";
     EXPECT_EQ(*materials->bytes, 0U);
 
-    // A MATERIAL IS CONTENT WITH NOTHING RESIDENT: accepted, and nothing is claimed as released.
-    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
-    EXPECT_TRUE(backend->releaseContent(*material));
-    EXPECT_EQ(backend->frameReport().retention->released_nodes, 0U);
-
-    // NOT CONTENT IS REFUSED, not silently ignored (a Scene is an Object, not GPU-resident content).
+    // NOT CONTENT IS REFUSED, not silently ignored (a Scene is an Object, not GPU-resident content; materials keep
+    // no per-material GPU state and have no release overload).
     const sptr<vn::graphics::Scene> scene = vn::make_shared<vn::graphics::Scene>();
     EXPECT_FALSE(backend->releaseContent(scene.get()));
     EXPECT_FALSE(backend->releaseContent(nullptr));
@@ -1151,12 +1147,13 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
     backend->shutdown();
 
     // A DEVICE THAT IS NOT UP HAS NOTHING TO RELEASE AND NOTHING TO PREPARE - and says which
-    // (PrepareReport::Outcome::NotReady + EngineNotReadyReason::NotInitialized), not a zero it did not earn.
-    EXPECT_FALSE(backend->releaseContent(*material));
+    // (PrepareReport::Status::NotReady + EngineNotReadyReason::NotInitialized), not a zero it did not earn.
+    const sptr<vn::graphics::Geometry> shut_geometry = vn::make_shared<vn::graphics::Geometry>();
+    EXPECT_FALSE(backend->releaseContent(shut_geometry.get()));
     const FrameDescription frame;
     const PrepareReport    prepared = backend->prepareFrame(frame);
     EXPECT_FALSE(prepared.prepared());
-    EXPECT_EQ(prepared.outcome, PrepareReport::Outcome::NotReady);
+    EXPECT_EQ(prepared.status, PrepareReport::Status::NotReady);
     EXPECT_EQ(prepared.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_FALSE(backend->frameReport().retention->residency.has_value()) << "a shut-down device accounts for nothing";
     EXPECT_FALSE(backend->frameReport().memory.has_value()) << "a shut-down device holds no memory to account for";

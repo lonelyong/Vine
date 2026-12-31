@@ -555,7 +555,7 @@ area invents nothing).
 |---|---|
 | `BuiltinPipelineDesc::background` (`std::optional<BackgroundOptions>`) | Declares the picture's background; unset draws none |
 | `BackgroundOptions::map` / `world_to_map` | The environment, and the rotation from world directions to the frame it is authored in |
-| `PassChain::pass(BuiltinPipeline::kBackgroundRole)` / `setBackgroundMap()` | The pass (its enabled flag IS "drawn"), and the one live switch (map + enable together) |
+| `PassChain::passByRole(BuiltinPipeline::kBackgroundRole)` / `setBackgroundMap()` | The pass (its enabled flag IS "drawn"), and the one live switch (map + enable together) |
 | `skyboxProgram()` / `skyboxRenderState()` | The program and the state a background is drawn with - one pair, never one half |
 | `kFarClipZ` (`ShaderAbi.hpp`) | The clip z that means "behind everything" |
 

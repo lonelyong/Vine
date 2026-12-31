@@ -46,7 +46,8 @@ VN_GRAPHICS_NS_BEGIN
  *   caller writes a pass without adding a type.
  */
 struct VN_GRAPHICS_API PassDesc {
-    /// Diagnostics and the frame-table dump (see RenderEngine::frameTable).
+    /// The pass' identity inside its plan and its contributor scope (see Plan): a plan diffs by this name, finds the
+    /// pass back by it, and shows it in diagnostics / the frame table. It is not only a display label.
     String name;
     /// Where this pass belongs in the frame's order (see passStageOrder). Equal stages keep plan order.
     PassStage stage{ PassStage::Shading };

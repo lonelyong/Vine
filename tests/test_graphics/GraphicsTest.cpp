@@ -79,6 +79,7 @@
 #include "SceneRows.hpp"
 #include "TestGeometryBuilders.hpp"
 #include "PlanTestSupport.hpp"
+#include "RenderPassExecute.hpp"
 
 using namespace vn::graphics;
 using vn::Color;
@@ -5874,9 +5875,11 @@ TEST(RenderEngineTest, AnAttachToADeviceThatIsNotUpIsRefusedOnce)
     auto engine  = vn::make_shared<RenderEngine>();
     engine->setDevice(backend);
 
-    EXPECT_FALSE(engine->initialize()) << "a frame driven through a device that is not up would draw nothing";
+    const EngineLifecycleOutcome first = engine->initialize();
+    EXPECT_TRUE(first.refused()) << "a frame driven through a device that is not up would draw nothing";
+    EXPECT_EQ(first.reason, EngineLifecycleRefusal::DeviceNotUp);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
-    EXPECT_FALSE(engine->initialize()) << "the same condition is one report, not one per call";
+    EXPECT_TRUE(engine->initialize().refused()) << "the same condition is one report, not one per call";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
     const FrameCallOutcome outcome = engine->frame();
     EXPECT_EQ(outcome.status, FrameCallOutcome::Status::NotReady);
@@ -6084,7 +6087,7 @@ TEST(RenderEngineTest, AHostReportIsCountedApartFromTheEnginesOwnFindings)
     ASSERT_TRUE(engine->diagnosticsClean());
 
     // The host's entry: reported (sink and log), marked Host, and LEFT OUT of the engine's number.
-    engine->reportEngineProblem(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the host noticed something");
+    engine->reportHostProblem(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the host noticed something");
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "a host finding was counted as the engine's";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticOrigin::Host), 1u);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 0u) << "the per-category count uses the same scope as the total";
@@ -6097,13 +6100,23 @@ TEST(RenderEngineTest, AHostReportIsCountedApartFromTheEnginesOwnFindings)
     engine_finding.category = DiagnosticCategory::ContentSkipped;
     engine_finding.code     = u8"engine.pass.input_not_produced";
     engine_finding.message  = u8"pass 'GBuffer' declares an input nothing produced";
-    engine->reportEngineProblem(engine_finding);
+    engine->reportDiagnostic(engine_finding);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u);
     EXPECT_FALSE(engine->diagnosticsClean());
 
     // The host's number is an ANSWER, not a remainder: it does not move when the engine reports.
     EXPECT_EQ(engine->diagnosticCount(DiagnosticOrigin::Host), 1u);
+}
+
+TEST(RenderEngineTest, InitializeWithoutADeviceNamesTheMissingPrecondition)
+{
+    auto engine = vn::make_shared<RenderEngine>();
+
+    const EngineLifecycleOutcome outcome = engine->initialize();
+    EXPECT_TRUE(outcome.refused());
+    EXPECT_EQ(outcome.reason, EngineLifecycleRefusal::NoDevice);
+    EXPECT_FALSE(outcome);
 }
 
 TEST(RenderEngineTest, FrameBeforeInitializeIsNoOp)
@@ -6489,7 +6502,7 @@ TEST(SceneViewTest, AViewDrawsThePipelineItAdopted)
     BuiltinPipelineDesc owned_desc;
     owned_desc.camera  = view->camera();
     owned_desc.content = view->scene();
-    auto owned         = BuiltinPipeline::build(engine, owned_desc, view.get());
+    auto owned         = BuiltinPipeline::build(engine, owned_desc, view->passScope());
     ASSERT_NE(owned, nullptr);
     view->setChain(owned);
     ASSERT_EQ(engine->passCount(), 1u);
@@ -6514,11 +6527,11 @@ TEST(SceneViewTest, ReplacingAViewScopedChainWithAnotherScopeTakesTheViewsRowsBa
     desc.camera  = view->camera();
     desc.content = view->scene();
 
-    auto owned = BuiltinPipeline::build(engine, desc, view.get());
+    auto owned = BuiltinPipeline::build(engine, desc, view->passScope());
     ASSERT_NE(owned, nullptr);
     view->setChain(owned);
     ASSERT_EQ(engine->passCount(), 1u);
-    ASSERT_NE(engine->passFor(String(u8"main"), view.get()), nullptr);
+    ASSERT_NE(engine->passFor(String(u8"main"), view->passScope()), nullptr);
 
     auto independent = BuiltinPipeline::build(engine, desc); // its own scope
     ASSERT_NE(independent, nullptr);
@@ -6526,8 +6539,8 @@ TEST(SceneViewTest, ReplacingAViewScopedChainWithAnotherScopeTakesTheViewsRowsBa
 
     view->setChain(independent);
     EXPECT_EQ(engine->passCount(), 1u) << "the view's old scope must not keep drawing beside the chain it adopted";
-    EXPECT_EQ(engine->passFor(String(u8"main"), view.get()), nullptr) << "no row is left under the view's scope";
-    EXPECT_NE(engine->passFor(String(u8"main"), independent.get()), nullptr) << "the adopted chain's row is the one left";
+    EXPECT_EQ(engine->passFor(String(u8"main"), view->passScope()), nullptr) << "no row is left under the view's scope";
+    EXPECT_NE(engine->passFor(String(u8"main"), independent->passScope()), nullptr) << "the adopted chain's row is the one left";
 }
 
 TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnceTheWireIsRight)
@@ -6545,7 +6558,7 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
     BuiltinPipelineDesc desc;
     desc.camera   = view->camera();
     desc.content  = other;
-    auto pipeline = BuiltinPipeline::build(engine, desc, view.get());
+    auto pipeline = BuiltinPipeline::build(engine, desc, view->passScope());
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "building a chain is not a mistake";
 
@@ -6559,7 +6572,7 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
     BuiltinPipelineDesc second_desc;
     second_desc.camera  = view->camera();
     second_desc.content = third;
-    view->setChain(BuiltinPipeline::build(engine, second_desc, view.get()));
+    view->setChain(BuiltinPipeline::build(engine, second_desc, view->passScope()));
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "one episode, one message";
 
     // The view's content catches up with the chain it adopted (setScene rebinds the window pass): the wire is right,
@@ -6571,7 +6584,7 @@ TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnce
     BuiltinPipelineDesc third_desc;
     third_desc.camera  = view->camera();
     third_desc.content = fourth;
-    view->setChain(BuiltinPipeline::build(engine, third_desc, view.get()));
+    view->setChain(BuiltinPipeline::build(engine, third_desc, view->passScope()));
     EXPECT_EQ(engine->diagnosticCount(), 2u) << "a break after a good frame is a new problem";
 }
 
@@ -6751,7 +6764,7 @@ TEST(SceneViewViewportTest, OverlayVisibilityIsASwitchThatNeverRebuilds)
     auto pipeline            = buildFor(*view, engine, with_readout);
     ASSERT_NE(pipeline, nullptr);
 
-    const sptr<RenderPass> readout = pipeline->pass(BuiltinPipeline::kStatsRole);
+    const sptr<RenderPass> readout = pipeline->passByRole(BuiltinPipeline::kStatsRole);
     ASSERT_NE(readout, nullptr);
 
     for (int i = 0; i < 10; ++i) {
@@ -6804,8 +6817,8 @@ TEST(SceneViewViewportTest, AHiddenOverlayIsHiddenOnTheChainItWasStatedOnAndNowh
 
     EXPECT_TRUE(pipeline->setPassEnabled(BuiltinPipeline::kStatsRole, false).applied());
     EXPECT_FALSE(pipeline->isPassEnabled(BuiltinPipeline::kStatsRole));
-    ASSERT_NE(pipeline->pass(BuiltinPipeline::kStatsRole), nullptr);
-    EXPECT_FALSE(pipeline->pass(BuiltinPipeline::kStatsRole)->isEnabled());
+    ASSERT_NE(pipeline->passByRole(BuiltinPipeline::kStatsRole), nullptr);
+    EXPECT_FALSE(pipeline->passByRole(BuiltinPipeline::kStatsRole)->isEnabled());
 
     // 一条新链（同样的选项）是亮着的，而被关掉的那条链原样留着 —— "关过"是它自己的状态。
     auto rebuilt = buildFor(*view, engine, options);
@@ -7209,7 +7222,7 @@ TEST(SceneViewViewportTest, TheAreaSizeDrivesAspectAndLayoutSteps)
 
     // The overlays land inside the AREA (they anchor to the corner of their area, in device pixels).
     ASSERT_NE(vn::obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole)), nullptr);
-    const std::optional<Viewport> readout = pipeline->pass(BuiltinPipeline::kStatsRole)->viewport();
+    const std::optional<Viewport> readout = pipeline->passByRole(BuiltinPipeline::kStatsRole)->viewport();
     ASSERT_TRUE(readout.has_value());
     EXPECT_GT(readout->width, 0);
     EXPECT_LE(readout->x + readout->width, 1280 * 2);
@@ -7328,7 +7341,7 @@ TEST(SceneViewViewportTest, TheOverlayBoxSitsInTheAreaCorner)
 
     // The default gizmo still sits in the bottom-left corner of the surface with its 12 px margin: a full
     // viewport must not move anything.
-    const std::optional<Viewport> box = pipeline->pass(BuiltinPipeline::kGizmoRole)->viewport();
+    const std::optional<Viewport> box = pipeline->passByRole(BuiltinPipeline::kGizmoRole)->viewport();
     ASSERT_TRUE(box.has_value());
     EXPECT_EQ(box->x, 12);
     EXPECT_EQ(box->y, 300 - 12 - kAxisGizmoBoxSize);
@@ -7668,8 +7681,8 @@ TEST(RenderEngineTest, PassContentLivesInThePassDeclaration)
     EXPECT_EQ(unregistered->content(), nullptr) << "a refused bind must not edit the pass either";
 
     // The registry handle is the same call, so it answers the same thing.
-    EXPECT_TRUE(engine->passes(engine).bindContent(passB, sceneC).bound());
-    EXPECT_TRUE(engine->passes(engine).bindContent(unregistered, sceneC).notRegistered());
+    EXPECT_TRUE(engine->passes(engine).bindPassContent(passB, sceneC).bound());
+    EXPECT_TRUE(engine->passes(engine).bindPassContent(unregistered, sceneC).notRegistered());
 }
 
 TEST(RenderPassTest, NamedOutputAndInputSlots)
@@ -7907,8 +7920,8 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
     RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(pass_desc));
 
-    // 线上的一遍：宿主自己驱一条 pass —— 描述 + 只含这一条 pass 的帧值（见 RenderPass::execute）
-    pass.execute(scene.get(), backend.get());
+    // 线上的一遍：宿主自己驱一条 pass —— 描述 + 只含这一条 pass 的帧值（内部单 pass 工具，见 RenderPassExecute.hpp）
+    vn::graphics::detail::executeSinglePass(pass, scene.get(), backend.get());
 
     // 值：同一件事描述成 PassDraw。
     vn::graphics::PassDraw described;
@@ -7981,9 +7994,9 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
     RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(desc));
     const vn::graphics::ImageSource resolved[]{ vn::graphics::ImageSource::producedTarget(source.get()) };
-    pass.resolveInputTextures(resolved);
+    detail::PassNode::resolveInputs(pass, resolved);
 
-    pass.execute(nullptr, backend.get()); // 没有场景：只有灯会读到它
+    vn::graphics::detail::executeSinglePass(pass, nullptr, backend.get()); // 没有场景：只有灯会读到它
 
     vn::graphics::PassDraw described;
     ASSERT_TRUE(pass.describe(nullptr, described)) << "有场景不是它的门禁：解析出源才是";
@@ -8030,7 +8043,7 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
     vn::graphics::detail::PassNode::adopt(no_scene, std::move(no_scene_desc));
     vn::graphics::PassDraw described;
     EXPECT_FALSE(no_scene.describe(nullptr, described));
-    no_scene.execute(nullptr, backend.get());
+    vn::graphics::detail::executeSinglePass(no_scene, nullptr, backend.get());
     EXPECT_TRUE(backend->target_history.empty()) << "一个调用都不许发，连目标都不许";
     EXPECT_EQ(backend->clear_calls, 0);
     EXPECT_EQ(backend->render_calls, 0);
@@ -8043,7 +8056,7 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
     RenderPass no_source;
     vn::graphics::detail::PassNode::adopt(no_source, std::move(no_source_desc));
     EXPECT_FALSE(no_source.describe(nullptr, described));
-    no_source.execute(nullptr, backend.get());
+    vn::graphics::detail::executeSinglePass(no_source, nullptr, backend.get());
     EXPECT_TRUE(backend->target_history.empty());
     EXPECT_EQ(backend->program_draws, 0);
 
@@ -8053,7 +8066,7 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
     no_camera_desc.target = Target::explicitTarget(target);
     RenderPass no_camera;
     vn::graphics::detail::PassNode::adopt(no_camera, std::move(no_camera_desc));
-    no_camera.execute(scene.get(), backend.get());
+    vn::graphics::detail::executeSinglePass(no_camera, scene.get(), backend.get());
     EXPECT_EQ(backend->target_history.size(), 1u) << "它还在这一帧里：目标照发";
     EXPECT_EQ(backend->render_calls, 0) << "没有相机就没有绘制，也不会变成别的东西的绘制";
     vn::graphics::PassDraw camera_less;
@@ -8342,12 +8355,12 @@ TEST(RenderPassTest, ExecuteIsSugarOverDescribeAndHandsOverAOnePassFrame)
     pass_desc.camera = camera;
     vn::graphics::detail::PassNode::adopt(pass, std::move(pass_desc));
 
-    pass.execute(scene.get(), backend.get());
+    vn::graphics::detail::executeSinglePass(pass, scene.get(), backend.get());
     ASSERT_EQ(backend->pass_entries.size(), 1U) << "execute hands over a one-pass frame";
     EXPECT_EQ(backend->pass_entries[0], &pass);
 
     // Nothing to describe is not a frame: a Scene pass with no scene issues nothing at all.
-    pass.execute(nullptr, backend.get());
+    vn::graphics::detail::executeSinglePass(pass, nullptr, backend.get());
     EXPECT_EQ(backend->pass_entries.size(), 1U) << "a pass that issues nothing hands over nothing";
 }
 
@@ -8362,14 +8375,14 @@ TEST(RenderPassTest, ExecuteForwardsSceneLights)
     pass_desc.camera = camera;
     RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(pass_desc));
-    pass.execute(scene.get(), backend.get());
+    vn::graphics::detail::executeSinglePass(pass, scene.get(), backend.get());
     // No lights on the scene -> an empty light set is forwarded.
     EXPECT_GE(backend->light_sets, 1);
     EXPECT_EQ(backend->last_light_count, 0u);
 
     scene->addLight(light);
     const int before = backend->light_sets;
-    pass.execute(scene.get(), backend.get());
+    vn::graphics::detail::executeSinglePass(pass, scene.get(), backend.get());
     EXPECT_GT(backend->light_sets, before);
     EXPECT_EQ(backend->last_light_count, 1u);
     ASSERT_TRUE(backend->last_light.has_value());
@@ -8537,7 +8550,7 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(engine->passCount(), 2u);
 
     // The PiP row is asked for by the slot name it presents.
-    auto screen = chain->pass(u8"SceneColor");
+    auto screen = chain->passByRole(u8"SceneColor");
     ASSERT_NE(screen, nullptr);
 
     // The recipe NAMES the copy program on the pass it just built (the SDK's own recipes do not get
@@ -8579,9 +8592,9 @@ TEST(PassChainTest, TwoOffscreenPreviewsShareAChainWithoutLeakingRows)
                                      Viewport{ 168, 4, 160, 90 }));
     ASSERT_TRUE(chain->apply().applied());
     EXPECT_EQ(engine->passCount(), 4u);
-    EXPECT_NE(chain->pass(u8"First"), nullptr);
-    EXPECT_NE(chain->pass(u8"Second"), nullptr);
-    EXPECT_NE(chain->pass(u8"First"), chain->pass(u8"Second"));
+    EXPECT_NE(chain->passByRole(u8"First"), nullptr);
+    EXPECT_NE(chain->passByRole(u8"Second"), nullptr);
+    EXPECT_NE(chain->passByRole(u8"First"), chain->passByRole(u8"Second"));
 
     chain = nullptr;
     EXPECT_EQ(engine->passCount(), 0u) << "both preview pairs leave with the chain that owns them";
@@ -8608,7 +8621,7 @@ TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
                                      RenderTarget::ColorFormat::RGBA8, RenderTarget::DepthFormat::D24,
                                      Viewport{ 8, 8, 160, 90 }));
     ASSERT_TRUE(chain->apply().applied());
-    auto screen = chain->pass(u8"SceneColor");
+    auto screen = chain->passByRole(u8"SceneColor");
     ASSERT_NE(screen, nullptr);
 
     PassDesc     moved = screen->declaration();
@@ -8918,14 +8931,14 @@ TEST(PassChainTest, APictureThatShowsNoShadowsBuildsNoneAndSaysNothing)
 
     auto shadowed = BuiltinPipeline::build(engine, options);
     ASSERT_NE(shadowed, nullptr);
-    EXPECT_NE(shadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "the default picture honours the light's request";
+    EXPECT_NE(shadowed->passByRole(BuiltinPipeline::kShadowRole), nullptr) << "the default picture honours the light's request";
     ASSERT_EQ(reported.size(), 1u) << "one map per chain: the second caster is the gap it names";
 
     reported.clear();
     options.shadows = false;
     auto unshadowed = BuiltinPipeline::build(engine, options);
     ASSERT_NE(unshadowed, nullptr) << "a picture that shows no shadows is still a picture";
-    EXPECT_EQ(unshadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "no map, so no pass to fill it";
+    EXPECT_EQ(unshadowed->passByRole(BuiltinPipeline::kShadowRole), nullptr) << "no map, so no pass to fill it";
     EXPECT_TRUE(reported.empty()) << "the request the picture itself switched off is not a gap";
     EXPECT_NE(unshadowed->presentingPass(), nullptr) << "the content is still drawn - just without its shadow";
 }
@@ -8969,7 +8982,7 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
 
     ASSERT_NE(picture->picturePass(), nullptr);
     ASSERT_NE(picture->presentingPass(), nullptr);
-    EXPECT_EQ(picture->picturePass(), picture->pass(BuiltinPipeline::kMainRole)) << "the pass that draws is the picture";
+    EXPECT_EQ(picture->picturePass(), picture->passByRole(BuiltinPipeline::kMainRole)) << "the pass that draws is the picture";
     EXPECT_NE(picture->presentingPass(), picture->picturePass()) << "the window cannot be multisampled: a copy shows it";
     EXPECT_EQ(picture->presentingPass()->renderTarget(), nullptr) << "the copy draws into the window";
     EXPECT_EQ(picture->picturePass()->renderTarget(), target) << "the pass that draws into the picture owns it";
@@ -8987,7 +9000,7 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     ASSERT_NE(single_sample, nullptr);
     EXPECT_TRUE(reported.empty());
     EXPECT_EQ(single_sample->target(BuiltinPipeline::kPictureTarget), nullptr);
-    EXPECT_EQ(single_sample->presentingPass(), single_sample->pass(BuiltinPipeline::kMainRole));
+    EXPECT_EQ(single_sample->presentingPass(), single_sample->passByRole(BuiltinPipeline::kMainRole));
 }
 
 TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
@@ -9026,7 +9039,7 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
     EXPECT_EQ(shared->samples(), 4u);
 
     const auto written_by = [&](const char8_t* role) {
-        const sptr<RenderPass> pass = picture->pass(String(role));
+        const sptr<RenderPass> pass = picture->passByRole(String(role));
         EXPECT_NE(pass, nullptr) << "the recipe states no pass for role " << std::string(reinterpret_cast<const char*>(role));
         return pass != nullptr ? pass->renderTarget() : nullptr;
     };
@@ -9195,10 +9208,10 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
 
     // The mode and the two overlay flags are ONE statement - what a ViewStyle states (see Viewer).
     std::vector<PassDesc> rows;
-    PassDesc              gizmo_row = chain->pass(gizmo)->declaration();
+    PassDesc              gizmo_row = chain->passByRole(gizmo)->declaration();
     gizmo_row.enabled               = false;
     rows.push_back(gizmo_row);
-    PassDesc stats_row = chain->pass(stats)->declaration();
+    PassDesc stats_row = chain->passByRole(stats)->declaration();
     stats_row.enabled  = false;
     rows.push_back(stats_row);
 
@@ -9448,7 +9461,7 @@ TEST(PassChainTest, AShadowPassFollowsTheRecipeAndNotTheShadingMode)
 
     auto lit = BuiltinPipeline::build(engine, options);
     ASSERT_NE(lit, nullptr);
-    EXPECT_NE(lit->pass(BuiltinPipeline::kShadowRole), nullptr);
+    EXPECT_NE(lit->passByRole(BuiltinPipeline::kShadowRole), nullptr);
     EXPECT_TRUE(reported.empty());
 
     // THE RECIPE FIELD IS THE ONE THAT DECIDES: switched off, no pass is built and there is no gap to report.
@@ -9456,7 +9469,7 @@ TEST(PassChainTest, AShadowPassFollowsTheRecipeAndNotTheShadingMode)
     options.shadows = false;
     auto unshadowed = BuiltinPipeline::build(engine, options);
     ASSERT_NE(unshadowed, nullptr);
-    EXPECT_EQ(unshadowed->pass(BuiltinPipeline::kShadowRole), nullptr) << "the picture switched its own shadows off";
+    EXPECT_EQ(unshadowed->passByRole(BuiltinPipeline::kShadowRole), nullptr) << "the picture switched its own shadows off";
     EXPECT_TRUE(reported.empty()) << "a request the picture honours is not a gap";
 }
 
@@ -9483,11 +9496,11 @@ TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
 
     auto forward = BuiltinPipeline::build(engine, options);
     ASSERT_NE(forward, nullptr);
-    const sptr<RenderPass> forward_shadow = forward->pass(BuiltinPipeline::kShadowRole);
+    const sptr<RenderPass> forward_shadow = forward->passByRole(BuiltinPipeline::kShadowRole);
     ASSERT_NE(forward_shadow, nullptr);
     const RenderTarget* const map = forward_shadow->renderTarget();
     ASSERT_NE(map, nullptr) << "the shadow pass draws the map the others sample";
-    const sptr<RenderPass> forward_blend = forward->pass(BuiltinPipeline::kTransparentRole);
+    const sptr<RenderPass> forward_blend = forward->passByRole(BuiltinPipeline::kTransparentRole);
     ASSERT_NE(forward_blend, nullptr);
     ASSERT_EQ(forward_blend->declaration().inputs.size(), 1u) << "the blended pass declares the map it shades with";
     EXPECT_EQ(forward_blend->declaration().inputs.front().target(), map) << "the same map, not a second one";
@@ -9498,9 +9511,9 @@ TEST(PassChainTest, ABlendedPassShadesWithTheSameMapAsTheOpaqueContent)
     options.offscreen_height = 64;
     auto deferred            = BuiltinPipeline::build(engine, options);
     ASSERT_NE(deferred, nullptr);
-    const sptr<RenderPass> deferred_shadow = deferred->pass(BuiltinPipeline::kShadowRole);
+    const sptr<RenderPass> deferred_shadow = deferred->passByRole(BuiltinPipeline::kShadowRole);
     ASSERT_NE(deferred_shadow, nullptr);
-    const sptr<RenderPass> deferred_blend = deferred->pass(BuiltinPipeline::kTransparentRole);
+    const sptr<RenderPass> deferred_blend = deferred->passByRole(BuiltinPipeline::kTransparentRole);
     ASSERT_NE(deferred_blend, nullptr);
     ASSERT_EQ(deferred_blend->declaration().inputs.size(), 1u);
     EXPECT_EQ(deferred_blend->declaration().inputs.front().target(), deferred_shadow->renderTarget());
@@ -10603,7 +10616,7 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     ASSERT_NE(pipeline, nullptr);
     EXPECT_EQ(engine->passCount(), 3u) << "main + background + forward transparent: one pass per drawing step";
 
-    const sptr<RenderPass> sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
+    const sptr<RenderPass> sky = pipeline->passByRole(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr) << "a declared background is a pass of the chain";
 
     // A BACKGROUND IS NOT CONTENT: its own scene, so no pass that walks the picture's content (and no query on its
@@ -10685,7 +10698,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     ASSERT_NE(pipeline->target(BuiltinPipeline::kCompositeTarget), nullptr) << "a background that tests depth needs the composite";
     ASSERT_NE(pipeline->target(BuiltinPipeline::kGBufferTarget), nullptr);
 
-    const sptr<RenderPass> sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
+    const sptr<RenderPass> sky = pipeline->passByRole(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr);
     const PassDesc declaration = sky->declaration();
     // The composite owns no depth of its own, so the edge says whose depth the sky tests: the G-buffer's, exactly as the
@@ -10710,7 +10723,7 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     bare.path    = ShadingPath::Deferred;
     auto without = BuiltinPipeline::build(engine, bare);
     ASSERT_NE(without, nullptr);
-    EXPECT_EQ(without->pass(BuiltinPipeline::kBackgroundRole), nullptr);
+    EXPECT_EQ(without->passByRole(BuiltinPipeline::kBackgroundRole), nullptr);
     EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*without, cube));
 }
 
@@ -10731,7 +10744,7 @@ TEST(PassChainTest, ARefusedBackgroundSwitchLeavesTheMaterialUntouched)
     auto pipeline         = BuiltinPipeline::build(engine, opts);
     ASSERT_NE(pipeline, nullptr);
 
-    const sptr<RenderPass> sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
+    const sptr<RenderPass> sky = pipeline->passByRole(BuiltinPipeline::kBackgroundRole);
     ASSERT_NE(sky, nullptr);
     const Scene* const backdrop = sky->content();
     ASSERT_NE(backdrop, nullptr);
@@ -10776,7 +10789,7 @@ TEST(PassChainTest, AHostPassUnderTheBackgroundRoleIsLeftUntouchedBySetBackgroun
     ASSERT_TRUE(chain.addPass(own, String(BuiltinPipeline::kBackgroundRole)));
     ASSERT_TRUE(chain.apply().applied());
 
-    const sptr<RenderPass> pass = chain.pass(String(BuiltinPipeline::kBackgroundRole));
+    const sptr<RenderPass> pass = chain.passByRole(String(BuiltinPipeline::kBackgroundRole));
     ASSERT_NE(pass, nullptr);
     ASSERT_TRUE(pass->isEnabled());
     const auto map = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
@@ -10857,8 +10870,8 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
     // Two handles per overlay, and they answer different questions (see PassChain::overlayContent / pass).
     AxisGizmo* const  gizmo        = vn::obj_cast<AxisGizmo>(pipeline->overlayContent(BuiltinPipeline::kGizmoRole));
     FpsOverlay* const readout      = vn::obj_cast<FpsOverlay>(pipeline->overlayContent(BuiltinPipeline::kStatsRole));
-    const sptr<RenderPass> gizmo_pass = pipeline->pass(BuiltinPipeline::kGizmoRole);
-    const sptr<RenderPass> readout_pass = pipeline->pass(BuiltinPipeline::kStatsRole);
+    const sptr<RenderPass> gizmo_pass = pipeline->passByRole(BuiltinPipeline::kGizmoRole);
+    const sptr<RenderPass> readout_pass = pipeline->passByRole(BuiltinPipeline::kStatsRole);
     ASSERT_NE(gizmo, nullptr);
     ASSERT_NE(readout, nullptr);
     ASSERT_NE(gizmo_pass, nullptr);
@@ -10936,7 +10949,7 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
     hud.attachments   = AttachmentPolicy::drawOver();
     ASSERT_TRUE(chain->addOverlay(String(u8"counted"), overlay.get(), hud));
     ASSERT_TRUE(chain->apply().applied());
-    ASSERT_NE(chain->pass(String(u8"counted")), nullptr);
+    ASSERT_NE(chain->passByRole(String(u8"counted")), nullptr);
 
     chain->update(engine->frameContext());
     EXPECT_EQ(overlay->updates, 1) << "the chain runs its overlays' own per-frame work";
@@ -11201,7 +11214,7 @@ TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
     ASSERT_NE(gizmo, nullptr);
     // The overlay's BOX is stated on the pass that draws it (a declaration, see PassDesc): the content object
     // computes it from the surface size, the pass states it, and this is where a reader sees what the frame does.
-    const sptr<RenderPass> gizmo_pass = pipeline->pass(BuiltinPipeline::kGizmoRole);
+    const sptr<RenderPass> gizmo_pass = pipeline->passByRole(BuiltinPipeline::kGizmoRole);
     ASSERT_NE(gizmo_pass, nullptr);
 
     // ONE call states the surface size the host HAS (logical - the number Qt reports and the number a
@@ -11260,7 +11273,7 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     broken.inputs.push_back(ImageInput::byName(u8"nobody_publishes_this"));
     ASSERT_TRUE(chain->addPass(broken));
     EXPECT_FALSE(chain->apply().applied()) << "the shape is invalid while the reader names a name nobody serves";
-    EXPECT_EQ(chain->pass(u8"overlay"), nullptr) << "nothing was registered, so nothing can be read back yet";
+    EXPECT_EQ(chain->passByRole(u8"overlay"), nullptr) << "nothing was registered, so nothing can be read back yet";
 
     // The surface change is refused too - and it must state nothing.
     chain->resize(800, 600, 1.0);
@@ -11270,7 +11283,7 @@ TEST(PassChainTest, ARefusedSurfaceChangeStatesNothing)
     PassDesc fixed = broken;
     fixed.inputs.clear();
     ASSERT_TRUE(chain->restate(fixed).applied());
-    const sptr<RenderPass> overlay_pass = chain->pass(u8"overlay");
+    const sptr<RenderPass> overlay_pass = chain->passByRole(u8"overlay");
     ASSERT_NE(overlay_pass, nullptr);
     ASSERT_TRUE(overlay_pass->viewport().has_value());
     EXPECT_EQ(overlay_pass->viewport()->width, 100) << "the refused surface change is not published by a later apply()";
@@ -11921,7 +11934,7 @@ TEST(RenderPassTest, ProgramOverrideReplacesEffectiveProgram)
     pass_desc.camera = camera;
     RenderPass pass;
     vn::graphics::detail::PassNode::adopt(pass, std::move(pass_desc));
-    pass.execute(scene.get(), backend.get());
+    vn::graphics::detail::executeSinglePass(pass, scene.get(), backend.get());
     ASSERT_EQ(backend->last_programs.size(), 1u);
     EXPECT_EQ(backend->last_programs[0], nullptr);
 
@@ -11934,7 +11947,7 @@ TEST(RenderPassTest, ProgramOverrideReplacesEffectiveProgram)
     RenderPass overridden;
     vn::graphics::detail::PassNode::adopt(overridden, std::move(override_desc));
     EXPECT_EQ(overridden.program(), override_program.get());
-    overridden.execute(scene.get(), backend.get());
+    vn::graphics::detail::executeSinglePass(overridden, scene.get(), backend.get());
     ASSERT_EQ(backend->last_programs.size(), 1u);
     EXPECT_EQ(backend->last_programs[0], override_program->description());
 }
@@ -14895,7 +14908,7 @@ TEST(ContentLayersTest, ARecipeStampsItsMaskOnEveryContentPassButNotOnTheOverlay
     std::size_t content_passes = 0;
     std::size_t overlay_passes = 0;
     for (const PassRow& pass : engine->frameTable().passes) {
-        if (pass.pass == pipeline->pass(BuiltinPipeline::kGizmoRole).get()) {
+        if (pass.pass == pipeline->passByRole(BuiltinPipeline::kGizmoRole).get()) {
             EXPECT_EQ(pass.layer_mask, kAllLayers) << "an overlay is UI: the content selection must not hide it";
             ++overlay_passes;
             continue;
@@ -16306,7 +16319,7 @@ TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
     const PrepareReport warmed = engine->prepare();
     // The outcome is the BACKEND's answer (a test double keeps nothing compiled, so it says Unsupported); what this case
     // is about is that the call ran and changed nothing a host reads as a frame's cost.
-    EXPECT_NE(warmed.outcome, PrepareReport::Outcome::NotReady) << "the engine is ready, so the rehearsal ran";
+    EXPECT_NE(warmed.status, PrepareReport::Status::NotReady) << "the engine is ready, so the rehearsal ran";
 
     const FrameTable afterwards = engine->frameTable();
     ASSERT_EQ(afterwards.passes.size(), 1u);
@@ -16588,12 +16601,12 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
     request.camera              = view->camera();
     request.content             = view->scene();
     request.gizmo.source_camera = view->camera(); // the overlay whose box the resize re-lays out
-    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view.get());
+    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view->passScope());
     ASSERT_NE(pipeline, nullptr);
     view->setChain(pipeline);
     view->resize(320, 240, 1.0); // the first layout: nothing is in flight, so the box is laid out
 
-    const sptr<RenderPass> gizmo = pipeline->pass(String(BuiltinPipeline::kGizmoRole));
+    const sptr<RenderPass> gizmo = pipeline->passByRole(String(BuiltinPipeline::kGizmoRole));
     ASSERT_NE(gizmo, nullptr);
     const std::optional<Viewport> laid_out = gizmo->declaration().viewport;
     ASSERT_TRUE(laid_out.has_value());
@@ -16647,8 +16660,8 @@ TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
     backend->waitEntered(); // the engine thread is inside a frame from here on
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
-    SceneBindOutcome  outcome;
-    std::atomic<bool> returned{ false };
+    std::optional<SceneBindOutcome> outcome;
+    std::atomic<bool>               returned{ false };
     std::thread       rebinder([&] {
         outcome = view->setScene(replacement);
         returned.store(true);
@@ -16659,7 +16672,8 @@ TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
     backend->release();
     rebinder.join();
     EXPECT_TRUE(returned.load());
-    EXPECT_TRUE(outcome.bound()) << "the scene swap landed between frames";
+    ASSERT_TRUE(outcome.has_value());
+    EXPECT_TRUE(outcome->bound()) << "the scene swap landed between frames";
     EXPECT_EQ(view->scene().get(), replacement.get());
     EXPECT_TRUE(pipeline->draws(replacement));
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a scene swap that waited is nothing to report";
@@ -17262,7 +17276,7 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
  *
  * THE CONTRACT OF A VALUE-DRIVEN FRAME, named. The compile describes every enabled pass once
  * (RenderEngine::buildFrameValue), the run announces what came out, and the backend sees exactly ONE frame per call -
- * `RenderPass::execute` is no longer virtual, so a pass cannot offer a second drawing path the compile would not
+ * Pass execution is no longer a virtual pass method, so a pass cannot offer a second drawing path the compile would not
  * see; a subclass customises describe(). Pinned here
  * because the other half of it - "described once" - is what keeps the content walk memo honest (one walk per view
  * per frame, see PassesSharingSceneAndCameraCollectOncePerCameraPerFrame).
@@ -20236,7 +20250,7 @@ TEST(RenderEngineTest, AFrameAskedFromInsideAFrameIsRefusedInsteadOfWaitingForIt
     EXPECT_TRUE(backend->asked) << "the backend asked from inside the frame";
     EXPECT_EQ(backend->nested_frame.status, FrameCallOutcome::Status::NotReady) << "nothing was driven";
     EXPECT_EQ(backend->nested_frame.reason, EngineNotReadyReason::Reentrant);
-    EXPECT_EQ(backend->nested_prepare.outcome, PrepareReport::Outcome::NotReady);
+    EXPECT_EQ(backend->nested_prepare.status, PrepareReport::Status::NotReady);
     EXPECT_EQ(backend->nested_prepare.reason, EngineNotReadyReason::Reentrant);
     EXPECT_FALSE(backend->nested_wait) << "waitForFrame from the frame thread cannot wait for that frame";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented) << "the interrupted frame still presented";
@@ -20297,7 +20311,7 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     EXPECT_EQ(second.status, FrameCallOutcome::Status::NotReady) << "nothing was driven";
     EXPECT_EQ(second.reason, EngineNotReadyReason::Concurrent);
     const PrepareReport second_prepare = engine->prepare();
-    EXPECT_EQ(second_prepare.outcome, PrepareReport::Outcome::NotReady);
+    EXPECT_EQ(second_prepare.status, PrepareReport::Status::NotReady);
     EXPECT_EQ(second_prepare.reason, EngineNotReadyReason::Concurrent);
     EXPECT_EQ(engine->frameNumber(), 1U) << "a refused call takes no frame number";
     EXPECT_FALSE(engine->waitForFrame(std::chrono::milliseconds(0))) << "waiting is allowed; entering is not";
@@ -20352,9 +20366,9 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
     EXPECT_TRUE(nested_asked) << "the compile reported, so the interval was held while the sink ran";
     EXPECT_EQ(nested_frame.status, FrameCallOutcome::Status::NotReady) << "a frame asked from inside the prepare drove nothing";
     EXPECT_EQ(nested_frame.reason, EngineNotReadyReason::Reentrant);
-    EXPECT_EQ(nested_prepare.outcome, PrepareReport::Outcome::NotReady);
+    EXPECT_EQ(nested_prepare.status, PrepareReport::Status::NotReady);
     EXPECT_EQ(nested_prepare.reason, EngineNotReadyReason::Reentrant) << "and a prepare asked from inside it says the same";
-    EXPECT_NE(outer.outcome, PrepareReport::Outcome::NotReady) << "the outer prepare is the one that ran";
+    EXPECT_NE(outer.status, PrepareReport::Status::NotReady) << "the outer prepare is the one that ran";
     EXPECT_EQ(engine->frameNumber(), 0U) << "a prepare takes no frame number, and the refusals took none either";
     EXPECT_TRUE(engine->frame().ran()) << "the interval was released: the next frame is not refused";
 }
@@ -20404,7 +20418,7 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
     }
 
     const PrepareReport second = engine->prepare();
-    EXPECT_EQ(second.outcome, PrepareReport::Outcome::NotReady) << "nothing was prepared by the second caller";
+    EXPECT_EQ(second.status, PrepareReport::Status::NotReady) << "nothing was prepared by the second caller";
     EXPECT_EQ(second.reason, EngineNotReadyReason::Concurrent) << "and it was told why, at once";
     EXPECT_EQ(engine->frameNumber(), 0U);
 
@@ -20414,7 +20428,7 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
     }
     changed.notify_all();
     driver.join();
-    EXPECT_NE(first.outcome, PrepareReport::Outcome::NotReady) << "the prepare that held the interval still answered";
+    EXPECT_NE(first.status, PrepareReport::Status::NotReady) << "the prepare that held the interval still answered";
     EXPECT_TRUE(engine->frame().ran()) << "and it released it";
 }
 
@@ -20617,7 +20631,7 @@ TEST(RenderEngineTest, AnInitializeFromTheFrameThreadIsRefusedAndLeavesTheEngine
     engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
         if (diagnostic.category == DiagnosticCategory::SubmissionFailed) {
             calls.fetch_add(1);
-            returned.store(engine->initialize()); // the attach asked from inside a frame cannot wait for itself
+            returned.store(engine->initialize().applied()); // the attach asked from inside a frame cannot wait for itself
             return;
         }
         if (diagnostic.code == u8"engine.initialize.refused_from_frame") {
@@ -20657,7 +20671,7 @@ TEST(RenderEngineTest, AnInitializeFromAnotherThreadWaitsForTheFrameInFlight)
     std::atomic<bool> returned{ false };
     std::atomic<bool> ready{ false };
     std::thread       initializer([&] {
-        ready.store(engine->initialize());
+        ready.store(engine->initialize().applied());
         returned.store(true);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -21054,7 +21068,7 @@ TEST(RenderEngineTest, AFrameThreadCallbackIsRefusedAsReentrantWhileAnotherThrea
     std::atomic<int>      shutdown_in_flight{ 0 };
     FrameCallOutcome      nested_frame{};
     PrepareReport         nested_prepare{};
-    FrameThreadingOutcome nested_mode{};
+    std::optional<FrameThreadingOutcome> nested_mode;
     engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
         if (diagnostic.code == u8"engine.threading.refused_from_frame") {
             threading_from_frame.fetch_add(1);
@@ -21089,9 +21103,10 @@ TEST(RenderEngineTest, AFrameThreadCallbackIsRefusedAsReentrantWhileAnotherThrea
     EXPECT_TRUE(engine->waitForFrame(1U, std::chrono::milliseconds(5000)));
     EXPECT_EQ(nested_frame.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(nested_frame.reason, EngineNotReadyReason::Reentrant);
-    EXPECT_EQ(nested_prepare.outcome, PrepareReport::Outcome::NotReady);
+    EXPECT_EQ(nested_prepare.status, PrepareReport::Status::NotReady);
     EXPECT_EQ(nested_prepare.reason, EngineNotReadyReason::Reentrant);
-    EXPECT_EQ(nested_mode.status, FrameThreadingOutcome::Status::RefusedFromFrame);
+    ASSERT_TRUE(nested_mode.has_value());
+    EXPECT_EQ(nested_mode->status, FrameThreadingOutcome::Status::RefusedFromFrame);
     EXPECT_EQ(threading_from_frame.load(), 1) << "the mode change is refused with the from-frame cause, once";
     EXPECT_EQ(threading_in_flight.load(), 0) << "the engine thread is not a second host thread";
     EXPECT_EQ(shutdown_from_frame.load(), 1) << "the teardown is refused with the from-frame cause, once";

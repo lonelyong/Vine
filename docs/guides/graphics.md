@@ -228,8 +228,8 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   `addOffscreenToScreen(chain, ...)`（把离屏 + PiP 两行声明到链上，随链提交/撤下），并暴露延迟所需的公有件（`defaultGbufferTarget()`、
   `defaultGbufferGeometryProgram()`、`defaultDeferredLightProgram()`）。它装配出来的就是**你手写也会写的
   那些对象**，返回值 `PassChain` 句柄持有它们（`presentingPass()`、`target(BuiltinPipeline::kGBufferTarget)`、`resize(w,h)`），
-  **并持有它们的注册**：丢掉句柄 = 那些 pass 从帧里撤下来（链自己就是注册范围：引擎的槽位表把链记为
-  pass 的 owner，链的析构调用 `removePassesOwnedBy(this)`，见 §3.18；引擎的槽位表自己另持引用，
+  **并持有它们的注册**：丢掉句柄 = 那些 pass 从帧里撤下来（链自己就是注册范围：引擎的槽位表把链的
+  `PassScope` 记为这些 pass 的 scope，链的析构按 scope 交还，见 §3.18；引擎的槽位表自己另持引用，
   只持有引用会让被丢掉的 pass 继续每帧执行）。
 - **顺序用阶段说**（`PassStage` + `passStageOrder`）：阴影深度、几何、效果、着色、透明、
   呈现、HUD、预览各占一个档位，效果按"我在谁之前"进入，不去抢别人的魔数。
@@ -237,7 +237,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   在 `RenderFrameExecutor` 那面，**窗口是可选的另一半** → `RenderDevice::createSurfaceTarget(handle)` 交出一个
   `SurfaceTargetResult`（状态 + 借用的 `WindowPresentTarget`：`PresentTarget` + 窗口自己的两个问题：句柄重公告、
   读回句柄；尺寸跟随与 `present()` 在基类 `PresentTarget` 上）。**句柄带 API 标签**（`NativeWindowHandle` = 值 + `NativeApi`），后端只服务自己认得的
-  API（xcb / Xlib / Win32），不猜。**帧只认基类** —— `executeFrame(frame, present_to)` 与 `RenderPass::execute(..., present_to)` 收
+  API（xcb / Xlib / Win32），不猜。**帧只认基类** —— `executeFrame(frame, present_to)` 收
   `PresentTarget*`，所以"呈递端"不必是窗口（编码器 / 网络出口是另一个实现）；只画离屏的设备**继承默认答案**
   （`NoPresentation`，一个呈现端都不实现）；`RenderDevice` 还有能力（`capabilities()`，含 `presentation`）、资源公告与诊断。
   `RenderBackendRegistry` / `RenderBackendFactory` 让插件自注册、宿主按名字创建。
@@ -282,7 +282,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   之后每次改数据都要用 `Geometry::setRevision()` 公告。revision 是渲染侧唯一的重建闸门 ——
   **写 setter 不会推进它**，因为 geometry 分不出"还没读过的新字节"和"上次读过的旧字节"。
 - **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(object)`（或设备上的同名入口）接受
-  `Geometry` / `Material`（asset，或 drawable 覆盖它的 `MaterialInstance`）/ `ShaderProgram` / `Texture`，
+  `Geometry` / `ShaderProgram` / `Texture`（材质没有 per-material GPU 表，所以没有 material 重载），
   释放的是后端手里的 GPU 副本，**不是对象**：
   对象仍然有效、`revision()` 不变，下一次画到它时重新上传/编译。另有两个重载接受几何/实例流所读的
   `Buffer<float>` / `Buffer<uint32_t>`：只放那一条流的 GPU 副本，**读它的 geometry 不动**（行和表都留着），
@@ -504,7 +504,7 @@ compose_pass.program       = fullscreenCopyProgram();            // 画面是**�
 compose_pass.inputs        = { ImageInput::byTarget(scene_rt) };   // 声明的输入：这条线就是这张 target
 
 // 一个计划，两行：一条 pass 读另一条产出的名字，整份校验通过才生效 —— 答案是三态的值。
-const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge);
+const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, scope, PlanScope::Merge);
 return applied;
 ```
 
@@ -512,7 +512,7 @@ return applied;
 
 ```cpp
 compose_pass.viewport = vn::graphics::Viewport{ surface_w - 320 - 8, 8, 320, 180 };
-// 已经提交过就重述计划（同名原地更新）：engine->applyPlan(engine->plan(), owner)
+// 已经提交过就重述计划（同名原地更新）：engine->applyPlan(engine->plan(), scope, PlanScope::Merge)
 ```
 
 这条子视口只决定"画在哪"：画面的**形状**是相机自己的（一台相机 = 一张画面，见 `Camera`），所以给这条 pass
@@ -596,7 +596,7 @@ present_pass.program       = fullscreenCopyProgram();
 present_pass.inputs        = { ImageInput::byTarget(composite) };
 
 // 四条声明一个计划：名字是身份，差分由引擎做（新增 / 同名原地更新 / 消失的移除）。
-const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge);
+const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, scope, PlanScope::Merge);
 return applied;
 ```
 
@@ -1325,16 +1325,17 @@ if (converted.root != nullptr) {
 
 ### 3.18 注册归链自己
 
-`applyPlan` 是**唯一的注册入口**（顺序、owner 与资源都在引擎的槽位表里；内容属于 pass 的声明 `PassDesc::content`），
+`applyPlan` 是**唯一的注册入口**（顺序、scope 与资源都在引擎的槽位表里；内容属于 pass 的声明 `PassDesc::content`），
 而"这些 pass 是我的、我走的时候要撤掉"不需要第二份列表：**作用域就是注册范围** ——
-`applyPlan(plan, owner)` 把 owner 记在它声明的每一行上，`PassRegistry::clearOwnedBy(owner)` 一次交还它声明过的全部 pass。
+`applyPlan(plan, scope, mode)` 把 `PassScope` 记在它声明的每一行上，`PassRegistry::clearOwnedBy(scope)` 一次交还它声明过的全部 pass。
+`PassChain` 自己持有 `passScope()`（默认由链铸造；视图重建时把 `view->passScope()` 交给 `BuiltinPipeline::build`，同名行原地更新）。
 **交还绝不落空**：它由析构函数发起（没有"稍后再试"），所以即使交还那一刻有一帧正在构建或绘制，引擎也只
 会把它**记下来**、在下一帧开头撤掉（连同每个 pass 的后端释放）；析构函数既不用等待、也不会收到"被拒绝"
 （规则见 `.ai/design/graphics-threading.md` 2.19 / C24）。
 
 ```cpp
 {
-    auto chain = BuiltinPipeline::build(engine, options); // 建链 = 把 pass 注册到引擎，链是 owner
+    auto chain = BuiltinPipeline::build(engine, options); // 建链 = 把 pass 注册到引擎，链持有自己的 PassScope
     chain->addOverlay(                                 // 加一层 HUD 也是一次声明（role 是名字）
         vn::String(u8"corner"),                        // role：也是那条 pass 在链里的名字
         corner_readout.get(),                          // 内容（非拥有，见 §3.19）
@@ -1350,16 +1351,16 @@ if (converted.root != nullptr) {
 ```
 
 同一张引擎表面上的另外两件事也有同样的窄句柄：**`engine.outputs()`**（`publish` / `resolve` / `unpublish` /
-transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）。引擎自己的平铺方法
-（`engine->publish(...)`、`engine->diagnosticCount()` …）是这些句柄的**简写**，存储与实现都只有一份；
+transient）与 **`engine.diagnostics()`**（计数 + sink + 以引擎名义报告）。引擎自己的平铺方法
+（`engine->publish(...)`、`engine->diagnosticCount()` …）与句柄**同名同结果**，存储与实现都只有一份；
 链依赖的是句柄，不是整个引擎 —— 所以引擎先死时链只会答 `isValid() == false`，不会碰失效内存。
 
 - **为什么不是句柄列表**：`std::vector<sptr<RenderPass>>` 记着"我注册了什么"会和引擎的表各说一套 ——
-  "注册了却没人记着撤"正是它们能对不上的那类缺陷。owner 写在引擎的槽位上，就只有一份真相。
+  "注册了却没人记着撤"正是它们能对不上的那类缺陷。scope 写在引擎的槽位上，就只有一份真相。
 - **role 是名字，不是字段**：配方（HUD 的两条 overlay pass 就是这么登记的）把一个 pass 登记在一个名字下，
-  读的人按名字问（`pass(role)` / `overlayContent(role)`），于是"再加一层 HUD"是**多登记一条**，
+  读的人按名字问（`passByRole(role)` / `overlayContent(role)`；注意 `RenderEngine::pass(name)` 查的是 plan name），于是"再加一层 HUD"是**多登记一条**，
   而不是给某个类多加一个字段。配方自己的两个 role 是公开常量：
-  `pass(BuiltinPipeline::kGizmoRole)` / `pass(BuiltinPipeline::kStatsRole)`。**一个 role 只对应一条 pass**：
+  `passByRole(BuiltinPipeline::kGizmoRole)` / `passByRole(BuiltinPipeline::kStatsRole)`。**一个 role 只对应一条 pass**：
   同一 role 下再声明另一条会被拒绝并报一次（同一个名字再声明是修改那一行）。
 - **引擎先死也不炸**：链依赖的是注册表与诊断句柄的弱句柄（`wptr`）—— 引擎没了，`isValid()` 回答 false，
   析构时没有表可动（表跟着引擎一起没了），注册调用回答 null。

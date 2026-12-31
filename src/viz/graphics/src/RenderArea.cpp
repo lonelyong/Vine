@@ -47,7 +47,7 @@ void RenderArea::reportSecondPresentation()
     if (const sptr<RenderEngine> engine = engine_.lock(); engine != nullptr && picture_declared_.shouldReport()) {
         // ONE condition, not a per-call event: a host that tries every frame must not be flooded, and the moment
         // it stops trying (or takes the first presentation away) is what arms the next report.
-        engine->reportEngineProblem(detail::engineProblem(u8"engine.area.picture_already_declared",
+        engine->reportDiagnostic(detail::engineProblem(u8"engine.area.picture_already_declared",
                                                           DiagnosticCategory::PassProtocolViolation,
                                                           u8"RenderArea::present: this area already draws a picture, and one area "
                                                           u8"draws one picture - dismiss the presentation that is there first (a second "
@@ -74,7 +74,7 @@ bool RenderArea::present(SceneView& view)
     // loud, once - a host that built two areas on one engine has to hear which one is dead.
     if (!engine->drivesArea(this)) {
         if (not_the_engines_.shouldReport()) {
-            engine->reportEngineProblem(
+            engine->reportDiagnostic(
                 detail::engineProblem(u8"engine.area.foreign",
                                       DiagnosticCategory::UnsupportedRequest,
                                       u8"RenderArea::present: this area is not the one its engine drives (an engine drives one area, "
@@ -88,7 +88,7 @@ bool RenderArea::present(SceneView& view)
     // nothing is drawn" is exactly the silence this area exists to end - so it is refused out loud.
     if (view.engine() != engine) {
         if (view_foreign_.shouldReport()) {
-            engine->reportEngineProblem(detail::engineProblem(u8"engine.present.view_foreign",
+            engine->reportDiagnostic(detail::engineProblem(u8"engine.present.view_foreign",
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view is not bound to the engine of this area, so its window pass "
                                                               u8"is registered on another frame and will never present this area; bind the view to the same "
@@ -117,7 +117,7 @@ bool RenderArea::present(SceneView& view)
         view_ = nullptr;
         view.setSurface(nullptr);
         if (no_chain_.shouldReport()) {
-            engine->reportEngineProblem(detail::engineProblem(u8"engine.present.no_chain",
+            engine->reportDiagnostic(detail::engineProblem(u8"engine.present.no_chain",
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view has no pipeline to draw with, so nothing could declare this "
                                                               u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"));
@@ -161,7 +161,7 @@ bool RenderArea::present(sptr<RenderPass> pass)
     // main pass has already done this; a pass that is not in the frame is refused and reported once.
     if (!engine->passOrder(pass).has_value()) {
         if (unregistered_.shouldReport()) {
-            engine->reportEngineProblem(
+            engine->reportDiagnostic(
                 detail::engineProblem(u8"engine.present.pass_unregistered",
                                       DiagnosticCategory::PassProtocolViolation,
                                       u8"RenderArea::present: this pass is not registered on the engine of this area, so it draws "
@@ -231,10 +231,10 @@ rptr<SceneView> RenderArea::presentedView() const noexcept
     return view_;
 }
 
-void RenderArea::resize(int width, int height, double pixel_ratio)
+ChainOutcome RenderArea::resize(int width, int height, double pixel_ratio)
 {
     if (width <= 0 || height <= 0) {
-        return;
+        return ChainOutcome{ ChainOutcome::Status::Applied };
     }
     width_  = width;
     height_ = height;
@@ -251,8 +251,9 @@ void RenderArea::resize(int width, int height, double pixel_ratio)
     // and it states its own rectangle in device pixels. The view RE-DERIVES its geometry from the numbers recorded
     // here (it reads them - see SceneView::areaWidth), so there is one size and no copy to keep in step.
     if (view_ != nullptr) {
-        view_->applySurfaceGeometry();
+        return view_->applySurfaceGeometry();
     }
+    return ChainOutcome{ ChainOutcome::Status::Applied };
 }
 
 double RenderArea::pixelRatio() const noexcept

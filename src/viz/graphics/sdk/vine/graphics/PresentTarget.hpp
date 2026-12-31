@@ -58,7 +58,7 @@ enum class PresentOutcome : std::uint8_t
  *   contract and nothing else: the frame, the area and the engine never learn which kind they were handed.
  * - WHO DRIVES ONE. The EXECUTOR calls present() once per frame it ran (RenderFrameExecutor::executeFrame): the
  *   frame is whole when that call returns, so a host that drove a frame never presents it itself - not the engine
- *   (RenderEngine::frame()), not a host driving one pass (RenderPass::execute()). A device that presents nothing
+ *   (RenderEngine::frame()), not a caller driving one frame value directly. A device that presents nothing
  *   hands out no presenter at all (RenderDevice::createSurfaceTarget answers "no presentation" - see
  *   Capabilities::presentation), and a frame that names none presents nowhere: a first-class state (an offline bake,
  *   a display-less run), not an empty implementation of the two calls below waiting to be written.
