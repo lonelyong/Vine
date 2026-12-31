@@ -394,8 +394,10 @@
   implements them by the same rule as its own `toTriangleMesh()` (three indices per triangle / a quad along the 1→3 diagonal / a polygon as a triangle fan), so triangle numbering is stable across conversions
   — it is both the tree's primitive id and the picking identity. `Mesh` caches a `Bvh<double>` (`buildBvh(builder)` / `bvh()` / `hasBvh()` /
   `setBvh()` / `clearBvh()` / `sharedBvh()`): one primitive per triangle; `setPositions` / `setIndices` /
-  `MixedMesh::setFaceOffsets` drop the tree, normals/UVs/colours do not. `setBvh()` returns `bool`: it accepts only a built tree with `primCount() == triangleCount()`
-  (the same admission rule as `Geometry::adoptBvh()`). The tree is deliberately double: query rays are `Rayd`, and narrowing to float misses hits far from
+  `MixedMesh::setFaceOffsets` drop the tree, normals/UVs/colours do not. `setBvh()` is a checked cache write: `void`, throws `std::invalid_argument` unless the mesh is valid
+  and the tree is built with `primCount() == triangleCount()`, and leaves the previous cache in place on rejection (the same admission rule as `Geometry::adoptBvh()`,
+  which returns `void` and throws `std::out_of_range` for a bad draw or `std::invalid_argument` for a null/unbuilt/foreign tree or non-triangle stream). `buildBvh()` /
+  `restoreBvh()` / `Geometry::prepareBvh()` keep `bool` because invalid mesh/stream or stale stored shape is a "no tree cached" data result. The tree is deliberately double: query rays are `Rayd`, and narrowing to float misses hits far from
   the origin. The tree is published as `std::shared_ptr<const Bvh>` and is **immutable once published** (a rebuild swaps in a new object; `clearBvh()` only stops publishing),
   so another frame can share the same tree without copying. An unbuilt tree answers no candidates and does **not** degrade to a linear scan.
   See `design/graphics-geometry.md` 2.9 / F32 and `decisions/ADR-2026-11-07-mesh-triangle-tree-cache.md`.
@@ -430,3 +432,12 @@
 - Tests: `Construction.aPrimitiveOutsideTheFiveProducesNoSolid` (the case the ADR promised and the doc cited without
   a `Suite.Case` name, so `check_design_docs` never resolved it), `Solid.visitPrimitiveRefusesATagThatIsNotItsClass`,
   `Solid.theVolumeToleranceIsOneAnswerForTheClassAndTheFamily`, `MeshShapeTest.EveryMeshTypeReportsItsOwnClassAndFamily`.
+
+## 2026-12-31 — BVH adoption is a checked cache write
+
+- `Mesh::setBvh()` and `Geometry::adoptBvh()` return `void`: invalid mesh, unbuilt/foreign tree, out-of-range draw or non-triangle stream throws and leaves the
+  previous cache live. `buildBvh()` / `restoreBvh()` / `Geometry::prepareBvh()` stay `bool` for content/data conditions ("no tree cached").
+- `geometryFromMesh()` guards `mesh.hasBvh()` before adopting; `RayIntersection`'s shared-cache adoption no longer discards a result. Witnesses:
+  `MeshBvhTest.AnAdoptedTreeThatCoversAnotherTriangleCountIsRejected`,
+  `GeometryTest.AdoptingATreeThatDoesNotDescribeTheDrawThrowsAndKeepsTheCache`.
+- Decision: `ADR-2026-12-31-bvh-adoption-is-a-checked-cache-write.md`.

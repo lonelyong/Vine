@@ -64,3 +64,13 @@ Chose **C**.
   `PrimitiveInstancingTest.ABufferEditReachesSceneBoundsAndPickingWithoutAnEditCall`,
   `PickerTest.ABufferEditMovesThePickWithoutANodeEdit`, `GraphicsDerivedCacheTest.*`.
 - Suites: `test_graphics`, `test_vk`, `test_gui`; ABI gate at 46u.
+
+## Amendment 2026-12-31: row-path regression witnesses
+
+The live-row box path is pinned by four more `SceneTest` cases:
+`TheSceneBoxUsesTheConservativeBoxOfAViewDependentPlacement` (a billboard's conservative row box stays independent of the
+last collected camera and still prunes by layer mask), `TheSceneBoxUsesAWorldOnlyLeafsOwnBox` (a non-`Geometry` leaf's
+world-space answer is used as-is, never re-transformed), `TheSceneBoxReadsLiveRowsInsideAnEditBatch` (the box follows an
+edit inside `beginEdit()` while publication and collection keep the batch-start picture) and
+`APositionBufferEditMovesTheSceneBoxWithoutAnEditCall` (a `Buffer::edit()` refreshes the box through the watched buffer
+revision). They live in `tests/test_graphics/GraphicsTest.cpp`.

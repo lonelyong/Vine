@@ -522,6 +522,165 @@ TEST(SceneTest, TheSceneBoxIsUnaffectedByNonLayerEditsButTracksVisibility)
     EXPECT_TRUE(scene.boundingBox().isEmpty());
 }
 
+TEST(SceneTest, TheSceneBoxUsesTheConservativeBoxOfAViewDependentPlacement)
+{
+    // A billboard's orientation is a function of the camera. The scene box answers a camera-independent question, so
+    // it takes the row's conservative world box (every orientation covered) and never the last collected view.
+    Scene scene;
+    auto  root      = setIdentityRoot(scene);
+    auto  billboard = vn::make_shared<AutoTransform>();
+    billboard->setAutoRotateMode(AutoTransform::AutoRotateMode::RotateToScreen);
+    billboard->setPosition(Point3d(10.0, 0.0, 0.0));
+    billboard->setLayers(1u << 2);
+    billboard->addChild(geometryOf(*makeUnitTriangle()));
+    root->addChild(billboard);
+
+    const Aabbd conservative = billboard->boundingBox();
+    ASSERT_TRUE(conservative.isValid());
+    Aabbd box = scene.boundingBox(1u << 2);
+    ASSERT_TRUE(box.isValid());
+    EXPECT_NEAR(box.min().x, conservative.min().x, 1e-9);
+    EXPECT_NEAR(box.max().x, conservative.max().x, 1e-9);
+    EXPECT_NEAR(box.min().y, conservative.min().y, 1e-9);
+    EXPECT_NEAR(box.max().y, conservative.max().y, 1e-9);
+    EXPECT_LT(box.min().x, 10.0) << "the row box covers orientations the static placement does not";
+    EXPECT_TRUE(scene.boundingBox(kDefaultLayer).isEmpty()) << "the declared layer still prunes the whole subtree";
+
+    // Collecting the scene from two different sides resolves the billboard two different ways; the scene box does
+    // not move with the last view.
+    Camera front;
+    front.lookAt(Vec3d(10.5, 0.5, 5), Vec3d(10.5, 0.5, 0), Vec3d(0, 1, 0));
+    front.setPerspective(60.0, 0.1, 1000.0);
+    front.setAspect(kSceneAspect);
+    Camera back;
+    back.lookAt(Vec3d(10.5, 0.5, -5), Vec3d(10.5, 0.5, 0), Vec3d(0, 1, 0));
+    back.setPerspective(60.0, 0.1, 1000.0);
+    back.setAspect(kSceneAspect);
+    const auto from_front = scene.collectDrawItems(&front, 1u << 2);
+    const auto from_back  = scene.collectDrawItems(&back, 1u << 2);
+    ASSERT_EQ(from_front->size(), 1u);
+    ASSERT_EQ(from_back->size(), 1u);
+    const Aabbd after = scene.boundingBox(1u << 2);
+    EXPECT_NEAR(after.min().x, conservative.min().x, 1e-9);
+    EXPECT_NEAR(after.max().x, conservative.max().x, 1e-9);
+    EXPECT_NEAR(after.min().y, conservative.min().y, 1e-9);
+    EXPECT_NEAR(after.max().y, conservative.max().y, 1e-9);
+}
+
+TEST(SceneTest, TheSceneBoxUsesAWorldOnlyLeafsOwnBox)
+{
+    // A leaf outside the engine's Geometry knows its own world-space bound, and that answer is already in world space:
+    // the scene box takes it as-is (never applying the parent's placement a second time).
+    class WorldOnlyLeaf final : public Node {
+      public:
+        explicit WorldOnlyLeaf(const Aabbd& box)
+          : box_(box)
+        {}
+        Aabbd boundingBox() const override
+        {
+            return box_;
+        }
+        void setBox(const Aabbd& box)
+        {
+            box_ = box;
+        }
+
+      private:
+        Aabbd box_;
+    };
+
+    Scene scene;
+    auto  root      = setIdentityRoot(scene);
+    auto  transform = vn::make_shared<MatrixTransform>();
+    transform->setMatrix(vn::math::translate(Vec3d(50.0, 0.0, 0.0)));
+    auto leaf = vn::make_shared<WorldOnlyLeaf>(
+      Aabbd(Point3d(2.0, 3.0, 4.0), Point3d(4.0, 5.0, 6.0)));
+    transform->addChild(leaf);
+    root->addChild(transform);
+
+    Aabbd box = scene.boundingBox();
+    ASSERT_TRUE(box.isValid());
+    EXPECT_NEAR(box.min().x, 2.0, 1e-9) << "a world-space leaf answer is not transformed by its parent";
+    EXPECT_NEAR(box.max().x, 4.0, 1e-9);
+    EXPECT_NEAR(box.min().y, 3.0, 1e-9);
+    EXPECT_NEAR(box.max().z, 6.0, 1e-9);
+
+    leaf->setLayers(1u << 3);
+    EXPECT_TRUE(scene.boundingBox(kDefaultLayer).isEmpty());
+    EXPECT_NEAR(scene.boundingBox(1u << 3).max().x, 4.0, 1e-9);
+
+    leaf->setBox(Aabbd(Point3d(20.0, 0.0, 0.0), Point3d(21.0, 1.0, 1.0)));
+    box = scene.boundingBox(1u << 3);
+    ASSERT_TRUE(box.isValid());
+    EXPECT_NEAR(box.min().x, 20.0, 1e-9) << "the leaf's own answer is read through the live row path";
+    EXPECT_NEAR(box.max().x, 21.0, 1e-9);
+}
+
+TEST(SceneTest, TheSceneBoxReadsLiveRowsInsideAnEditBatch)
+{
+    Scene scene;
+    auto  root      = setIdentityRoot(scene);
+    auto  transform = vn::make_shared<MatrixTransform>();
+    auto  geom      = geometryOf(*makeUnitTriangle());
+    transform->addChild(geom);
+    root->addChild(transform);
+
+    Camera cam;
+    cam.lookAt(Vec3d(0, 0, 5), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
+    cam.setPerspective(60.0, 0.1, 1000.0);
+    cam.setAspect(kSceneAspect);
+    ASSERT_TRUE(scene.publish().posted());
+    ASSERT_NEAR(scene.boundingBox().max().x, 1.0, 1e-9);
+    const SceneSnapshotRef published_before = scene.publishedSnapshot();
+    const auto             commands_before   = scene.collectDrawItems(&cam);
+    ASSERT_EQ(commands_before->size(), 1u);
+    EXPECT_NEAR(commands_before->front().model_matrix.element(0, 3), 0.0, 1e-9);
+
+    scene.beginEdit();
+    transform->setMatrix(vn::math::translate(Vec3d(1.0, 0.0, 0.0)));
+
+    // Geometric queries read the live rows; the publication keeps the picture the batch started from.
+    EXPECT_NEAR(scene.boundingBox().min().x, 1.0, 1e-9);
+    EXPECT_NEAR(scene.boundingBox().max().x, 2.0, 1e-9);
+    EXPECT_EQ(scene.publish().status, ScenePublishStatus::InsideBatch);
+    EXPECT_EQ(scene.publishedSnapshot().revision(), published_before.revision());
+    const auto commands_inside = scene.collectDrawItems(&cam);
+    ASSERT_EQ(commands_inside->size(), 1u);
+    EXPECT_NEAR(commands_inside->front().model_matrix.element(0, 3), 0.0, 1e-9);
+
+    scene.endEdit();
+    ASSERT_TRUE(scene.publish().posted());
+    const auto commands_after = scene.collectDrawItems(&cam);
+    ASSERT_EQ(commands_after->size(), 1u);
+    EXPECT_NEAR(commands_after->front().model_matrix.element(0, 3), 1.0, 1e-9);
+    EXPECT_NEAR(scene.boundingBox().max().x, 2.0, 1e-9);
+}
+
+TEST(SceneTest, APositionBufferEditMovesTheSceneBoxWithoutAnEditCall)
+{
+    auto positions = vn::make_shared<vn::Buffer<float>>(
+      std::vector<float>{ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f });
+    auto geom = vn::make_shared<Geometry>();
+    geom->setPositions(positions);
+
+    Scene scene;
+    auto  root = setIdentityRoot(scene);
+    root->addChild(geom);
+    ASSERT_NEAR(scene.boundingBox().max().x, 1.0, 1e-9);
+
+    {
+        auto edit = positions->edit();
+        edit[0]   = 4.0f;
+        edit[3]   = 5.0f;
+        edit[6]   = 4.0f;
+    }
+    const Aabbd moved = scene.boundingBox();
+    ASSERT_TRUE(moved.isValid());
+    EXPECT_NEAR(moved.min().x, 4.0, 1e-9);
+    EXPECT_NEAR(moved.max().x, 5.0, 1e-9);
+    EXPECT_NEAR(moved.max().y, 1.0, 1e-9);
+}
+
 // ============ DrawItem collection / culling ============
 
 /**

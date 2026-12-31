@@ -361,7 +361,9 @@ invariants between the two halves.
 - **The environment may arrive late.** The map and the pass' enabled flag are one answer (`BuiltinPipeline::setBackgroundMap`),
   so installing a streamed cube map costs one call and re-registers nothing. A chain whose background role is held by
   some other row (a host pass that happens to use the role) has no recipe background: the call leaves that row's map
-  and enabled flag untouched and answers false; only an absent role is reported.
+  and enabled flag untouched and answers `ChainOutcome::NotStated`; an absent role is reported once and answers the same.
+  A plan problem or engine refusal keeps its `Invalid` / `Refused` outcome, so a caller can distinguish "no background"
+  from "fix the plan" or "retry between frames".
 - Boundary: the pair states what a background IS; where it enters the frame, and which depth it tests against, is the
   chain's (stage `Transparent`, one order step earlier than any other pass of it). A host drawing its own background
   uses the pair and states its own placement. `D17` records the rejected alternatives.
@@ -555,7 +557,7 @@ area invents nothing).
 |---|---|
 | `BuiltinPipelineDesc::background` (`std::optional<BackgroundOptions>`) | Declares the picture's background; unset draws none |
 | `BackgroundOptions::map` / `world_to_map` | The environment, and the rotation from world directions to the frame it is authored in |
-| `PassChain::passByRole(BuiltinPipeline::kBackgroundRole)` / `setBackgroundMap()` | The pass (its enabled flag IS "drawn"), and the one live switch (map + enable together) |
+| `PassChain::passByRole(BuiltinPipeline::kBackgroundRole)` / `setBackgroundMap()` | The pass (its enabled flag IS "drawn"), and the one live switch (map + enable together); the switch returns `ChainOutcome` (`NotStated` when this chain has no recipe background) |
 | `skyboxProgram()` / `skyboxRenderState()` | The program and the state a background is drawn with - one pair, never one half |
 | `kFarClipZ` (`ShaderAbi.hpp`) | The clip z that means "behind everything" |
 

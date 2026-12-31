@@ -293,6 +293,10 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     接共享缓冲时对空 / 长度不合法的缓冲抛 `std::invalid_argument`，重复接同一句柄是无操作。缓存写入
     （`computeAabb` / `buildBvh`）和 `setName()` 不动 `revision()`。`BrepShape` 是唯一例外：它的版本是不可变
     body 修订，由生产者通过 `setRevision()` 显式配对报告。
+  - **BVH 采纳是受检的缓存写入**：`Mesh::setBvh()` / `Geometry::adoptBvh()` 返回 `void`，网格无效、树未构建、
+    树与当前三角形流数量不符或 draw 下标越界会抛 `std::invalid_argument` / `std::out_of_range`，且保留原缓存；
+    `buildBvh()` / `restoreBvh()` / `prepareBvh()` 仍返回 `bool`，因为无效网格、非有限顶点、线/空 draw 或损坏的
+    持久化形状是“没有树”的数据状态，调用方回退到线性遍历或重建即可。
 - **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(...)`（或设备上的同名入口）有五个**类型化**重载：
   `Geometry` / `ShaderProgram` / `Texture`，以及几何/实例流所读的 `Buffer<float>` / `Buffer<uint32_t>`；
   都返回 `void`，材质没有 per-material GPU 表，所以没有 material 重载，传错类型在编译期就被拒绝。

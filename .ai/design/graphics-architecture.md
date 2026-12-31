@@ -68,7 +68,9 @@ setters, `Buffer::edit()` / `setRevision()`, `removePass`).
 `PassChain`'s commit verbs (`apply` / `restate` / `rebindContent` / `restyle` / `setShadingMode` / `setPassEnabled`) return the five-state
 `ChainOutcome` (`Applied` / `NotStated` / `CannotExpress` / `Invalid` + problems / `Refused` + `PlanRefusal`), so a chain edit answers the
 same question at the level the host called it; `SceneView::setScene` returns `SceneBindOutcome` (`Bound` / `NotBound` + the chain's
-`ChainOutcome`), because the view commits the scene only after its chain took it.
+`ChainOutcome`), because the view commits the scene only after its chain took it. `BuiltinPipeline::setBackgroundMap()` returns
+`ChainOutcome` too: `NotStated` says this chain has no recipe background (absent role or a foreign row), while `Invalid` / `Refused` carry
+the commit's own answer, so configuration absence cannot be mistaken for a retryable or fixable commit refusal.
 THE SHAPE IS ONE CONVENTION, NOT ONE TYPE (`G6`): a fallible command returns a named value whose closed `Status` / `Outcome` enum
 carries one state per action the caller can take, a positive predicate named after the success (`applied` / `bound` / `ok` /
 `ran`), and the reason as a payload (`problems` / `refusal` / `reason` / `values`); `bool` stays for asks and for the
@@ -367,9 +369,13 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     Boundary: a REGISTRATION is a declaration; `apply()` is the chain's only commit, and `addOverlay` follows the same
     rule (it applied on the spot only to hand back a node, which also meant an overlay could not read a name a later
     pass publishes). One commit is not a cost per edit: `apply()` is the plan diff the engine already computes, and a
-    surface resize lays every overlay out in ONE apply instead of one per overlay. That apply is the same
-    all-or-nothing statement every other live edit is (`restate`), so a refused surface change states NOTHING: the
-    rows keep the rectangles the engine holds, instead of a layout a later, unrelated `apply()` would publish (`G4`).
+    surface resize lays every overlay out in ONE apply instead of one per overlay. Every shape edit - `apply` / `restate` /
+    `restyle` / `rebindContent` / `resize` - goes through the one private-level `commit()`: replacement names are checked
+    against this chain's rows first (`NotStated`), then the engine lease (`Refused` / `EngineGone`), then the plan applies
+    and only a taken shape writes the rows; `resize()` checks the engine lease before invoking host layout callbacks (they
+    mutate host state and cannot be rolled back) and converts the commit answer back to `PlanResult`. A refused surface
+    change therefore states NOTHING: the rows keep the rectangles the engine holds, instead of a layout a later, unrelated
+    `apply()` would publish (`G4`).
     The rows belong to the scope the chain was built in (its own scope by default; a view rebuild passes the view), and
     a view that replaces its adopted chain with one of ANOTHER scope takes its own scope's rows back first - one view
     never keeps two chains' passes in the frame - while a chain of the same scope replaces them in its own commit.
@@ -551,7 +557,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | Interface | Purpose |
 |---|---|
 | `PassChain(registry, diagnostics[, scope])` | The chain's registration scope (invalid scope = a token the chain mints and owns; `passScope()` reads it back) |
-| `addPass(desc[, role])` / `addOverlay(role, content, desc, layout)` / `apply()` | Declare the rows (each answers whether it was taken), then commit them as one plan |
+| `addPass(desc[, role])` / `addOverlay(role, content, desc, layout)` / `apply()` | Declare the rows (each answers whether it was taken), then commit them as one plan through the one `commit()` path every live edit and `resize()` share |
 | `setWindowPass(name)` / `presentingPass()` | What presents the picture to the window (resolved from the name on every read) |
 | `setPicturePass(name)` / `picturePass()` | What turns geometry into the picture - the pass a mode overrides and the pass whose attachment-0 clear is the picture's background (the deferred composite names its lighting pass, not its present copy) |
 | `addTarget(name, target)` / `target(name)` | Named targets, sized by `resize()` |
@@ -566,7 +572,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | `BuiltinPipeline::canExpress(path, mode)` | The description-side ask: whether a picture built on `path` can express `mode` (the same rule `PassChain::canExpress` reads off the built picture pass) |
 | `BuiltinPipeline::canSample(path, samples)` | The same kind of ask for the sample count: the deferred path refuses multisampling, and this is that rule without a build |
 | `BuiltinPipeline::kMainRole` / `kShadowRole` / `kTransparentRole` / `kBackgroundRole` / `kGizmoRole` / `kStatsRole`, `kGBufferTarget` / `kCompositeTarget` / `kPictureTarget` | The recipe's public vocabulary |
-| `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together) |
+| `BuiltinPipeline::setBackgroundMap(chain, map)` | The one background switch (the map and the pass' visibility together); returns `ChainOutcome` (`NotStated` without a recipe background, `Invalid` / `Refused` from the commit) |
 | `addOffscreenToScreen(chain, camera, content, output_name, ...)` | The off-screen + PiP preset: declares its pair on `chain` (the PiP row under role `output_name`), so both rows commit and leave with the chain |
 
 ### 4.4 `SceneView` / `RenderArea`

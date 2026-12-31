@@ -62,11 +62,15 @@ revision is the immutable body revision its producer reports through `setRevisio
 
 2.9 **The triangle tree is a cache, not content**: `Mesh` caches a `Bvh<double>` (`bvh()` / `hasBvh()` / `setBvh()` / `buildBvh()` /
     `clearBvh()`), under the same convention as `aabb_` — it describes the triangles already stored, holds no identity, and is dropped by any setter that changes triangles.
+    Adopting a tree is a checked cache write (`setBvh()` / `Geometry::adoptBvh()`): a null/unbuilt tree, invalid mesh or stream, or count that does not match the
+    triangle set is a host contract violation and throws, leaving the previous cache in place. Building or restoring from content/data (`buildBvh()` / `restoreBvh()` /
+    `Geometry::prepareBvh()`) answers `bool` because an invalid mesh, non-finite corner, line/empty draw or stale stored shape is a data condition whose single
+    caller move is "no tree; use the linear walk or rebuild".
     The tree is `double` while the vertices are `float`: the tree is not geometry data but a guide structure for queries (`G13`), and query rays are `Rayd` in every consumer;
     narrowing a ray to float for box tests would lose the precision a small leaf box needs far from the origin, whereas widening float vertices into a box is exact.
     Satisfies `G1` / `G13` / `G4`, and pays the `G10` cost as one more empty `Bvh` per mesh.
-    The draw frame is another instance of the same rule: each draw derives a keyed tree on demand (F33), and mesh source geometry shares the mesh's own tree directly at
-    `geometryFromMesh()`.
+    The draw frame is another instance of the same rule: each draw derives a keyed tree on demand (F33), adopts a shared cache tree where the stream matches, and mesh
+    source geometry shares the mesh's own tree directly at `geometryFromMesh()`.
 
 2.10 **One triangle stream, one tree, two frames**: the unit a tree belongs to is neither geometry nor mesh but **one triangle stream**.
     - Mesh frame: one stream is the whole mesh (indices stay stable across `toTriangleMesh()`); draw frame: one stream is one `Primitive`'s index segment +
@@ -158,8 +162,8 @@ primitive carries, and these sentences say what it deliberately does not.
 | F29 | Quad mesh | `QuadMesh` is explicitly converted to `TriangleMesh` along a fixed diagonal. | Landed |
 | F30 | Mixed polygon mesh | `MixedMesh` splits faces by offsets, gives indices and offsets together as a whole, and produces a `TriangleMesh` through an explicit conversion. | Landed |
 | F31 | Point cloud | `PointCloud`: `setPositions()` replaces the point set as a whole, `normals()` / `colors()` are optional, `computeAabb()` caches the box; constraint C8, requirement R7, acceptance T10. | Landed |
-| F32 | Triangle tree cache | `Mesh` caches a `Bvh<double>`: `buildBvh()` adds one primitive per triangle (the id is the triangle index, the rule lives in `vn::geom::spatial::buildTriangleBvh()`), and `bvh()` serves ray queries; any setter that changes triangles or face topology drops the tree; `setBvh()` only accepts a tree that is already built and covers this mesh's triangle count. | Landed |
-| F33 | The draw frame's triangle tree | One `Bvh<double>` per draw, derived on demand and invalidated by the stream key: `prepareBvh()` builds or shares one (a built tree is sealed, default leaf capacity 64), `bvh()` is read-only query (`hasBvh()` is its boolean form), `adoptBvh()` accepts an existing tree, `clearBvh()` drops them all; the generic picker prepares a draw's tree lazily on first pick when it reaches the 512-triangle threshold and otherwise walks linearly. Scene picks resolve the same lazy tree through the scene-owned shared `DerivedStreamCache` (validated iso-stream key) instead of rebuilding per placement; large line primitives use the matching lazy segment BVH with a placement-metric tolerance test. | Landed |
+| F32 | Triangle tree cache | `Mesh` caches a `Bvh<double>`: `buildBvh()` adds one primitive per triangle (the id is the triangle index, the rule lives in `vn::geom::spatial::buildTriangleBvh()`) and answers whether a tree was cached, `restoreBvh()` does the same from a stored shape, and `bvh()` serves ray queries; any setter that changes triangles or face topology drops the tree; `setBvh()` returns `void` and throws `std::invalid_argument` unless the mesh is valid, the tree is built and it covers this mesh's triangle count. | Landed |
+| F33 | The draw frame's triangle tree | One `Bvh<double>` per draw, derived on demand and invalidated by the stream key: `prepareBvh()` builds or shares one (a built tree is sealed, default leaf capacity 64) and answers whether the draw holds a usable tree; `bvh()` is read-only query (`hasBvh()` is its boolean form); `adoptBvh()` shares an existing tree and throws on a bad index, null/unbuilt tree, non-triangle draw or count mismatch; `clearBvh()` drops them all. The generic picker prepares a draw's tree lazily on first pick when it reaches the 512-triangle threshold and otherwise walks linearly. Scene picks resolve the same lazy tree through the scene-owned shared `DerivedStreamCache` (validated iso-stream key) instead of rebuilding per placement; large line primitives use the matching lazy segment BVH with a placement-metric tolerance test. | Landed |
 | F34 | Coordinate-frame marker | `makeAxesMarker(style)` builds ONE geometry and ONE primitive holding the style's arrows (a cylinder shaft closed by a cone tip each, from `tessellateSolid()`), told apart by VERTEX COLOUR; a process-wide, bounded prototype cache shares the vertex/index/colour streams between every marker of the same style, so N markers read one upload. | Landed |
 | F35 | Line/segment mesh | `LineMesh` holds paired corners (`segmentCount()` / `segmentAt()`); `setPositions()` + optional pair indices form independent segments, `geometryFromShape()` makes a `Topology::Lines` primitive sharing its buffers, and no triangle tree is created for it. | Landed |
 
@@ -206,16 +210,19 @@ primitive carries, and these sentences say what it deliberately does not.
   `bvh().forEachRay(ray, visit)` yields candidate triangle indices and `bvh().forEachOverlap(box, visit)` yields the triangles whose boxes overlap.
   Registration and numbering are not a loop `Mesh` writes itself but `vn::geom::spatial::buildTriangleBvh()` (`geometry-bvh.md` 2.14 / F9):
   the same rule also builds the draw frame's tree.
-  `setBvh()` accepts a tree the caller built with its own builder, and verifies that it is built and covers this mesh's triangle count (otherwise it refuses, the same admission rule as
-  `Geometry::adoptBvh()`). `hasBvh()` reports whether the tree is built.
+  `setBvh()` accepts a tree the caller built with its own builder only when the mesh is valid, the tree is built and it covers this mesh's triangle count; otherwise it
+  throws `std::invalid_argument` and leaves the previous cache intact (the same admission rule as `Geometry::adoptBvh()`). `hasBvh()` reports whether the tree is built.
+  `buildBvh()` and `restoreBvh()` answer `bool` ("a tree was cached"): an invalid mesh, a non-finite corner or a stale/foreign stored shape is a content or cache-data
+  condition whose caller move is simply "no tree", not a host contract violation.
   A tree is published by shared pointer as soon as it is built (`sharedBvh()`) and is never modified afterwards: a rebuild **publishes a new object**, so old holders keep reading a tree that is still valid,
   and another frame can share the same one at zero cost (see §2.10 and F33).
 - **Constraint** (C9): primitive id == the triangle index of `triangleCount()`; `triangleCount()` / `triangleAt()` are in the same order as
   `toTriangleMesh()`; an invalid mesh builds no tree.
 - **Requirement** (R8): only setters that change triangles or face topology drop the tree (`setPositions()` / `setIndices()` /
   `MixedMesh::setFaceOffsets()`); normals, texture coordinates and colours do not.
-- **Acceptance** (T11): `tests/test_geom_spatial/MeshBvhTest.cpp`, seven items: triangle index, same order as the conversion, tree building and ray pruning,
-  invalidation rules, no tree for an invalid mesh, accepting a foreign tree, foreign/unbuilt trees refused by `setBvh()`.
+- **Acceptance** (T11): `tests/test_geom_spatial/MeshBvhTest.cpp`: triangle index, same order as the conversion, tree building and ray pruning,
+  invalidation rules, no tree for an invalid mesh, accepting a caller-built tree, and foreign/unbuilt tree or invalid-mesh adoption rejected by `setBvh()` while
+  leaving the previous cache untouched.
 - **Caveat** (N15): a candidate is a superset — the leaf box is the three points' bounding box, and the exact intersection is still the caller's `intersectTriangle()` (the same triangle-fan
   restriction as N10).
 
@@ -224,7 +231,8 @@ primitive carries, and these sentences say what it deliberately does not.
 - **Behaviour**: a draw's triangle stream (position segment + index slice + topology) can derive its own tree on demand: `prepareBvh(draw)` builds a tree or
   takes over another one under the same key, `bvh(draw)` returns the tree under the current key read-only (`nullptr` when there is none, `hasBvh(draw)` is its boolean form),
   `adoptBvh(draw, tree)` accepts a tree
-  that is already built (`geometryFromMesh()` adopts the mesh's), and `clearBvh()` drops every slot. Picking takes the tree per draw: with a tree it uses
+  that is already built (`geometryFromMesh()` adopts the mesh's, and scene picking installs a shared-cache tree into the per-object slot) and throws when the
+  draw index, stream or primitive count does not match, and `clearBvh()` drops every slot. Picking takes the tree per draw: with a tree it uses
   `forEachRay` to get candidates and then intersects exactly, without one it runs the original linear loop — both paths share the same triangle-index implementation.
 - **Behaviour**: building goes through `vn::geom::spatial::buildTriangleBvh()` — `TriangleStream` satisfies `TriangleSource` (there is a `static_assert` in `TriangleStream.hpp`
   pinning it), so a draw's tree and a mesh's tree take the same "primitive id == triangle index" rule, and the mesh's tree can be adopted by a draw with no conversion at all (`geometry-bvh.md` F9).
@@ -234,9 +242,11 @@ primitive carries, and these sentences say what it deliberately does not.
   cache (a new key is a new tree, and it can never be `update`/`refit`ed), the latter because a tree stores boxes per **node** — with a leaf capacity of 4 each triangle amortises
   half a node, with 64 a thirty-second, and the price is only a few dozen more triangle tests per click. A caller may pass its own `BvhBuilder` to change the granularity
   (`prepareBvh(draw, builder)`), but sealing is not optional.
-- **Requirement** (R9): a second draw under the same key shares the same immutable tree and does not rebuild; adoption only happens at `geometryFromMesh()`.
+- **Requirement** (R9): a second draw under the same key shares the same immutable tree and does not rebuild; adoption happens at `geometryFromMesh()` and when a
+  scene picker installs a shared `DerivedStreamCache` tree into the draw's per-object slot.
 - **Acceptance** (T12): `GeometryTest.AHandBuiltDrawPreparesItsOwnTree` / `MovingTheStreamDropsThePreparedTree` /
   `TwoDrawsOverOneIndexStreamShareOneTree` / `MeshSourceGeometryAdoptsTheMeshesTree` /
+  `AdoptingATreeThatDoesNotDescribeTheDrawThrowsAndKeepsTheCache` /
   `ATriangulatedQuadMeshAdoptsNothing` / `ThePreparedTreeIsSealedAndKeepsTheEnginesCoarseLeaf` /
   `TheCallerChoosesTheLeafSizeOfItsPickTree`, `RayIntersectionTest.APreparedTreeChangesTheCostAndNotTheAnswer` /
   `APreparedTreeStillReportsEveryHit`.
@@ -280,7 +290,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | `material()` / `setMaterial()` / `program()` / `setProgram()` | Geometry-level defaults |
 | `revision()` / `setRevision()` / `bumpRevision()` | Shape announcement: shape setters bump it themselves; the setters here are the explicit out-of-band report (`setRevision()` refuses lowering) |
 | `vertexCount()` / `localBounds()` / `boundingBox()` / `subtreeBounds()` | Data and boxes |
-| `prepareBvh()` / `bvh()` / `hasBvh()` / `adoptBvh()` / `clearBvh()` / `triangleTestCount()` | The per-draw triangle tree cache and its read-only witness (F33); `prepareBvh(draw, builder)`'s builder chooses the granularity, defaulting to `pickTreeBuilder()` (`kPickTreeLeafSize = 64`), and a built tree is always sealed |
+| `prepareBvh()` / `bvh()` / `hasBvh()` / `adoptBvh()` / `clearBvh()` / `triangleTestCount()` | The per-draw triangle tree cache and its read-only witness (F33); `prepareBvh(draw, builder)`'s builder chooses the granularity, defaulting to `pickTreeBuilder()` (`kPickTreeLeafSize = 64`), and a built tree is always sealed; `adoptBvh(draw, tree)` returns `void` and throws on a bad index/tree/stream |
 | `triangleCount(draw)` | One draw's triangle count; a count only, building and caching nothing, for a consumer's threshold policy |
 | `setInstanceTransforms()` / `setInstanceCount()` / `clear*()` | Instance convenience for default primitive 0 |
 | `geometryFromShape()` / `packAttribute()` / `packIndices()` | The bridge and packing |
@@ -316,8 +326,8 @@ primitive carries, and these sentences say what it deliberately does not.
 | `Mesh::setPositionsBuffer()` / `setNormalsBuffer()` / `setTexcoordsBuffer()` / `setColorsBuffer()` | Adopt a shared published buffer; null/mis-sized throws `std::invalid_argument`, the same handle is a no-op |
 | `Mesh::positions()` / `normals()` / `texcoords()` / `positionsBuffer()` etc. | float views and storage handles; the array alias is in `Array.hpp` |
 | `Mesh::triangleCount()` / `triangleAt()` | Triangle identity: the count and the three vertex indices; each concrete mesh implements it (2.8) |
-| `Mesh::bvh()` / `hasBvh()` / `setBvh()` / `buildBvh()` / `clearBvh()` | The triangle tree cache: build, accept, query, drop (F32) |
-| `Mesh::restoreBvh()` | Restores the tree from a stored shape (`BvhTopology`: nodes + order + height), recomputing the boxes from the current vertices; the `.vbtp` cache goes this way |
+| `Mesh::bvh()` / `hasBvh()` / `setBvh()` / `buildBvh()` / `clearBvh()` | The triangle tree cache: build, accept, query, drop (F32); `setBvh()` returns `void` and throws on an invalid mesh or a tree that is unbuilt/wrong-sized, while `buildBvh()` answers `bool` ("cached") |
+| `Mesh::restoreBvh()` | Restores the tree from a stored shape (`BvhTopology`: nodes + order + height), recomputing the boxes from the current vertices; the `.vbtp` cache goes this way; answers `bool` ("cached") |
 | `Mesh::sharedBvh()` | Hands the published immutable tree to another frame to share (no copy) |
 | `TriangleMesh::isValid()` | Completeness of a sequential or indexed triangle mesh |
 | `QuadMesh::quadCount()` / `toTriangleMesh()` | Quad faces and the explicit triangle-mesh conversion |
@@ -350,7 +360,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | C6 | A Quad face's corner count must be a multiple of 4, and indices must not go out of range. |
 | C7 | Mixed offsets start at 0, are monotonically non-decreasing, end at the corner count, and give every face at least 3 corners. |
 | C8 | Point cloud channel layout: 3 floats per point for positions and normals, 4 floats per point for colours, all in `Buffer<float>`. |
-| C9 | The triangle tree only describes the triangles already stored: primitive id == triangle index, any setter that changes triangles or face topology drops the tree, and an unbuilt tree answers no candidates. |
+| C9 | The triangle tree only describes the triangles already stored: primitive id == triangle index, any setter that changes triangles or face topology drops the tree, and an unbuilt tree answers no candidates. Adopting a tree (`Mesh::setBvh()` / `Geometry::adoptBvh()`) requires a valid mesh/stream and a built tree with the matching count, and throws otherwise; content attempts (`buildBvh()` / `restoreBvh()` / `prepareBvh()`) return `false` and leave no tree. |
 | C10 | The draw frame's tree is cached per draw and invalidated by the key: any mismatch in the position/index buffers, their revisions, the segment, the slice or the topology = no tree. |
 | C11 | Only a triangle-topology draw can have a tree; `prepareBvh()` on a line or point draw returns false and takes no tree. |
 | C12 | A tree the engine builds is sealed, with leaf capacity `kPickTreeLeafSize` (64) unless the caller passes its own builder; sealing itself is not optional. |

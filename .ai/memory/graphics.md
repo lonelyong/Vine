@@ -7003,3 +7003,24 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   replaced by three typed slots).
 - **Docs/ADR**: `ADR-2026-12-31-typed-content-release-has-no-outcome.md`, `graphics-content-lifecycle.md`,
   `graphics-architecture.md` 2.24, `vk-backend.md`, `docs/guides/graphics.md`, `docs/guides/graphics-backends.md`.
+
+## 2026-12-31 — scene-box regressions, BVH adoption, one chain commit and background outcome
+
+- **Scene box regression witnesses**: `SceneTest.TheSceneBoxUsesTheConservativeBoxOfAViewDependentPlacement`,
+  `SceneTest.TheSceneBoxUsesAWorldOnlyLeafsOwnBox`, `SceneTest.TheSceneBoxReadsLiveRowsInsideAnEditBatch`,
+  `SceneTest.APositionBufferEditMovesTheSceneBoxWithoutAnEditCall` pin the live-row path added by
+  `ADR-2026-12-31-scene-box-reads-live-rows.md` (view-independent conservative box, custom leaf escape hatch, batch
+  publication hold, `Buffer::edit()` reach).
+- **BVH adoption**: `Mesh::setBvh()` / `Geometry::adoptBvh()` are `void` + throw (`std::invalid_argument`, plus
+  `std::out_of_range` for the draw index) and keep the previous cache on rejection; `buildBvh()` / `restoreBvh()` /
+  `prepareBvh()` keep `bool` as the data-result "tree cached". `geometryFromMesh()` guards `hasBvh()`,
+  `RayIntersection` adopts without discarding the answer.
+- **One chain commit path**: private `PassChain::commitShape()` is removed; `apply` / `restate` / `restyle` /
+  `rebindContent` / `resize` all pass through `commit()` (replacement names -> engine lease -> apply -> row write), and
+  `resize()` maps the answer back to `PlanResult` (and checks `EngineGone` before invoking host layout callbacks).
+- **Background outcome**: `BuiltinPipeline::setBackgroundMap()` returns `ChainOutcome` (`NotStated` for no recipe
+  background/foreign row, otherwise the commit's `Invalid` / `Refused`). Declaration-time `addPass`/`addOverlay`/
+  `setOverlayUpdater` bools remain as documented table-conflict answers.
+- **Docs/ADR**: `ADR-2026-12-31-bvh-adoption-is-a-checked-cache-write.md`,
+  `ADR-2026-12-31-chain-commit-and-background-switch-answer-by-outcome.md`, amendments in `graphics-geometry.md`,
+  `graphics-scene.md`, `graphics-architecture.md`, `graphics-rendering.md`; no backend ABI change (47u).
