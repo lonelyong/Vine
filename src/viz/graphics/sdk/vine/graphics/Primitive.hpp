@@ -71,8 +71,9 @@ struct VN_GRAPHICS_API Primitive {
     /// The instance stream this draw reads: 16 scalars per instance, column-major. Empty = one plain draw.
     /// A BufferSlice holds the buffer, so copying a Primitive shares the stream rather than copying it.
     BufferSlice<float> instance_transforms{};
-    /// How many instances this draw reads from the slice's start (the `instanceCount` draw parameter);
-    /// nullopt means every instance the slice holds. A draw parameter, not a shape: changing it does not re-upload.
+    /// The instance LIMIT from the slice's start (the `instanceCount` draw parameter); nullopt means every instance
+    /// the slice holds. The authored limit is stored as stated and clamped to the slice's capacity only when read, so
+    /// growing the stream later cannot silently raise the limit. Changing the limit changes the primitive value.
     std::optional<std::size_t> instance_count{};
 
     /** @brief Gets whether this draw has an instance stream.
@@ -145,7 +146,12 @@ struct VN_GRAPHICS_API Primitive {
 
     /** @brief Limits how many instances this draw reads (a prefix of the slice).
      *
-     * @param count Instances to draw; clamped by instanceCount().
+     * @details
+     * - The stated limit is stored as authored and applied to the current stream at read time (instanceCount()
+     *   clamps it). Keeping the raw limit means a later slice growth is bounded by what the caller stated; changing
+     *   the limit is a primitive value change even when the current capacity hides the difference.
+     *
+     * @param count Instance limit; clamped by instanceCount().
      */
     void setInstanceCount(std::size_t count) noexcept
     {
@@ -198,6 +204,18 @@ struct VN_GRAPHICS_API Primitive {
     {
         return indices.size();
     }
+
+    /**
+     * @brief Compares every field of the draw by value (defaulted over all fields).
+     *
+     * @details
+     * - Buffer handles, slices, material binding, program handle, instance stream/limit and topology all take part,
+     *   so a field added to Primitive cannot be left out of Geometry's no-op test.
+     *
+     * @param other Primitive to compare against.
+     * @return true when every field agrees.
+     */
+    bool operator==(const Primitive& other) const noexcept = default;
 };
 
 VN_GRAPHICS_NS_END

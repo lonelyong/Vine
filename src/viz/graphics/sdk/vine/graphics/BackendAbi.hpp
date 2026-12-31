@@ -253,8 +253,12 @@
  *      return `void` / throw on invalid input (`Primitive::setInstanceTransforms` too). LAYOUT AND DECLARATIONS MOVED
  *      for values a backend includes by value through `DrawItem` / `Geometry`: a 43u module reads the moved members
  *      and calls a different `Geometry`/`Primitive` surface, so it must be rebuilt.
+ * 45u - `NodeCacheStats` and the old struct-returning layer-stats accessor are removed; `Node`'s layer-cache witness
+ *      is the scalar `layerUnionRecomputeCount()` (the bounds cache those stats were shaped for is already gone).
+ *      `Node` is in the contract closure through `DrawItem`; a 44u module compiled against the removed type and
+ *      method must be rebuilt.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 44u
+#define VN_RENDER_BACKEND_ABI_VERSION 45u
 
 VN_GRAPHICS_NS_BEGIN
 

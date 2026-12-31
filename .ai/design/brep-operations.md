@@ -215,7 +215,8 @@ flowchart LR
   starts at 0, and the backend shape is owned exclusively by the result (a copy of the result shares the handle, whose
   own reference count does the rest).
 - **Why**: `G6`, `G11` - the same identity rules as a loader-produced solid: the name comes from the source, and the
-  revision is announced by the holder once the change is complete (`graphics-geometry.md` §3.5).
+  revision is the paired body revision the producer reports through `setRevision()`; `BrepShape` is the explicit
+  exception to the automatic shape-setter rule (`graphics-geometry.md` F25 / N13).
 - **Boundary**: no per-primitive caching or deduplication. Building one primitive twice yields two solids, and changing
   one does not affect the other; caching costs invalidation and lifetime, and there is no consumer that builds the same
   primitive twice today (`G8`).

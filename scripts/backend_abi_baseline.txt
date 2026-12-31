@@ -155,3 +155,7 @@
 #      counter and bool returns (invalid edits throw), `Geometry`'s per-object stream keys dropped `geometry_revision`.
 #      Layout and declarations moved for values embedded in the backend contract; a 43u module must be rebuilt.
 44 baedabb31dbd02c3732e41d7c8abab35200456ea693e07211cacd9e65f427649
+# 45 - `NodeCacheStats` and `Node::cacheStats()` removed; the layer-union witness is the scalar
+#      `Node::layerUnionRecomputeCount()`. Node is read through the backend contract closure, so a 44u module compiled
+#      against the removed type/method must be rebuilt.
+45 c5a4608bb463df9b8dcd2c8636945ee65e66c7ffb15488642a3cb311249d474a

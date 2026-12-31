@@ -67,8 +67,12 @@ class MixedMesh : public Mesh {
      */
     void setFaceOffsets(sptr<const Buffer<std::uint32_t>> offsets)
     {
+        if (face_offsets_ == offsets) {
+            return;
+        }
         face_offsets_ = std::move(offsets);
         this->clearBvh();
+        this->bumpRevision();
     }
 
     /**
@@ -78,8 +82,12 @@ class MixedMesh : public Mesh {
      */
     void setFaceOffsets(UInt32Array offsets)
     {
+        if (sameValues(face_offsets_, std::span<const std::uint32_t>(offsets))) {
+            return;
+        }
         face_offsets_ = this->template makeBuffer<std::uint32_t>(std::move(offsets));
         this->clearBvh();
+        this->bumpRevision();
     }
 
     /**

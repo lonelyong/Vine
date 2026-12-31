@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -42,11 +43,15 @@ VN_MODELS_NS_BEGIN
  * - A mesh is built one way only: fill arrays, then set them once
  *   (setPositions(), setNormals(), setTexcoords(), setColors(), setIndices()). There is no incremental append that could
  *   grow one channel and leave the others behind.
- * - Geometry never advances a revision by itself: a holder that changes content reports it once the change is complete
- *   (Shape::bumpRevision() for the shape as a whole, Buffer::edit() for bytes it wrote in place).
+ * - A channel setter announces its own edit: replacing a channel with different content or a different buffer bumps
+ *   `revision()` once, while an array setter that packs to the stored bytes or an adoption of the same buffer is a
+ *   no-op that keeps the current buffer and caches. Bytes written in place are announced on their own buffer
+ *   (`Buffer::edit()`), not on the mesh revision. The name is diagnostics, not content, so setName() does not move it.
  * - The channel handles are `sptr<const Buffer<T>>`: a mesh REPLACES a channel, it never writes through one. A
  *   writer that edits bytes in place owns its own mutable handle and announces with `Buffer::edit()` - which is
  *   also why the buffers it shares with a geometry can change under that geometry.
+ * - Adopting a published buffer is a state call, not a hint: a null or mis-sized buffer is a caller error and throws
+ *   `std::invalid_argument` instead of returning a failure code.
  * - The optional triangle tree is a cache in the same sense as the box: it describes the stored triangles, holds no
  *   identity, and is dropped by every setter that changes them.
  *
@@ -222,8 +227,12 @@ class Mesh : public Shape {
      */
     void setIndices(UInt32Array indices)
     {
+        if (sameValues(indices_, std::span<const std::uint32_t>(indices))) {
+            return;
+        }
         indices_ = makeBuffer<std::uint32_t>(std::move(indices));
         bvh_.reset();
+        bumpRevision();
     }
 
     /**
@@ -233,9 +242,14 @@ class Mesh : public Shape {
      */
     void setPositions(Vec3fArray positions)
     {
-        positions_ = makeBuffer(packVec3(std::move(positions)));
+        std::vector<float> scalars = packVec3(std::move(positions));
+        if (sameValues(positions_, std::span<const float>(scalars))) {
+            return;
+        }
+        positions_ = makeBuffer(std::move(scalars));
         aabb_ = Aabb::empty();
         bvh_.reset();
+        bumpRevision();
     }
 
     /**
@@ -245,7 +259,12 @@ class Mesh : public Shape {
      */
     void setNormals(Vec3fArray normals)
     {
-        normals_ = makeBuffer(packVec3(std::move(normals)));
+        std::vector<float> scalars = packVec3(std::move(normals));
+        if (sameValues(normals_, std::span<const float>(scalars))) {
+            return;
+        }
+        normals_ = makeBuffer(std::move(scalars));
+        bumpRevision();
     }
 
     /**
@@ -255,7 +274,12 @@ class Mesh : public Shape {
      */
     void setTexcoords(Vec2fArray texcoords)
     {
-        texcoords_ = makeBuffer(packVec2(std::move(texcoords)));
+        std::vector<float> scalars = packVec2(std::move(texcoords));
+        if (sameValues(texcoords_, std::span<const float>(scalars))) {
+            return;
+        }
+        texcoords_ = makeBuffer(std::move(scalars));
+        bumpRevision();
     }
 
     /**
@@ -265,7 +289,12 @@ class Mesh : public Shape {
      */
     void setColors(Vec4fArray colors)
     {
-        colors_ = makeBuffer(packVec4(std::move(colors)));
+        std::vector<float> scalars = packVec4(std::move(colors));
+        if (sameValues(colors_, std::span<const float>(scalars))) {
+            return;
+        }
+        colors_ = makeBuffer(std::move(scalars));
+        bumpRevision();
     }
 
     /**
@@ -274,67 +303,80 @@ class Mesh : public Shape {
      * @details
      * - The edit path needs this: a triangle deletion keeps every vertex and replaces only the index stream,
      *   so repacking the positions would turn an index-sized edit into a vertex-sized copy.
-     * - The buffer is validated (three scalars per vertex) before it is adopted; a refused buffer leaves the
-     *   mesh as it was.
+     * - The buffer is validated (non-null, three scalars per vertex) before it is adopted; a refused buffer throws
+     *   and leaves the mesh as it was. Adopting the current handle is a no-op; adopting another handle is a change
+     *   even when its bytes agree, because the handle is what a geometry shares.
      * - The cached box and triangle tree describe the old positions, so a successful adoption clears both.
      *
      * @param positions Packed positions, three scalars per vertex; must not be null.
-     * @return true when the buffer was adopted; false when its scalar count is not a multiple of three.
+     * @throws std::invalid_argument when @p positions is null or its scalar count is not a multiple of three.
      */
-    bool setPositionsBuffer(sptr<const Buffer<float>> positions)
+    void setPositionsBuffer(sptr<const Buffer<float>> positions)
     {
         if (positions == nullptr || positions->size() % kVec3Components != 0u) {
-            return false;
+            throw std::invalid_argument("Mesh::setPositionsBuffer: positions must hold three scalars per vertex");
+        }
+        if (positions_ == positions) {
+            return;
         }
         positions_ = std::move(positions);
         aabb_      = Aabb::empty();
         bvh_.reset();
-        return true;
+        bumpRevision();
     }
 
     /**
      * @brief Adopts a published normal buffer instead of copying its scalars.
      *
      * @param normals Packed normals, three scalars per vertex; an empty buffer clears the channel.
-     * @return true when the buffer was adopted; false when its scalar count is not a multiple of three.
+     * @throws std::invalid_argument when @p normals is null or its scalar count is not a multiple of three.
      */
-    bool setNormalsBuffer(sptr<const Buffer<float>> normals)
+    void setNormalsBuffer(sptr<const Buffer<float>> normals)
     {
         if (normals == nullptr || normals->size() % kVec3Components != 0u) {
-            return false;
+            throw std::invalid_argument("Mesh::setNormalsBuffer: normals must hold three scalars per vertex");
+        }
+        if (normals_ == normals) {
+            return;
         }
         normals_ = std::move(normals);
-        return true;
+        bumpRevision();
     }
 
     /**
      * @brief Adopts a published texture-coordinate buffer instead of copying its scalars.
      *
      * @param texcoords Packed texture coordinates, two scalars per vertex; an empty buffer clears the channel.
-     * @return true when the buffer was adopted; false when its scalar count is not a multiple of two.
+     * @throws std::invalid_argument when @p texcoords is null or its scalar count is not a multiple of two.
      */
-    bool setTexcoordsBuffer(sptr<const Buffer<float>> texcoords)
+    void setTexcoordsBuffer(sptr<const Buffer<float>> texcoords)
     {
         if (texcoords == nullptr || texcoords->size() % kVec2Components != 0u) {
-            return false;
+            throw std::invalid_argument("Mesh::setTexcoordsBuffer: texcoords must hold two scalars per vertex");
+        }
+        if (texcoords_ == texcoords) {
+            return;
         }
         texcoords_ = std::move(texcoords);
-        return true;
+        bumpRevision();
     }
 
     /**
      * @brief Adopts a published colour buffer instead of copying its scalars.
      *
      * @param colors Packed linear RGBA colours, four scalars per vertex; an empty buffer clears the channel.
-     * @return true when the buffer was adopted; false when its scalar count is not a multiple of four.
+     * @throws std::invalid_argument when @p colors is null or its scalar count is not a multiple of four.
      */
-    bool setColorsBuffer(sptr<const Buffer<float>> colors)
+    void setColorsBuffer(sptr<const Buffer<float>> colors)
     {
         if (colors == nullptr || colors->size() % kVec4Components != 0u) {
-            return false;
+            throw std::invalid_argument("Mesh::setColorsBuffer: colors must hold four scalars per vertex");
+        }
+        if (colors_ == colors) {
+            return;
         }
         colors_ = std::move(colors);
-        return true;
+        bumpRevision();
     }
 
     /**
@@ -433,6 +475,9 @@ class Mesh : public Shape {
     /**
      * @brief Stores an axis-aligned bounding box in the cache.
      *
+     * @details
+     * - A cache write, not content: it does not move revision().
+     *
      * @param aabb Box to cache.
      */
     void setAabb(const Aabb& aabb)
@@ -442,6 +487,9 @@ class Mesh : public Shape {
 
     /**
      * @brief Computes and caches the axis-aligned box of all positions.
+     *
+     * @details
+     * - A cache write, not content: it does not move revision().
      *
      * @return Computed box; an empty position set yields the zero box.
      */
@@ -499,10 +547,10 @@ class Mesh : public Shape {
     }
 
     /**
-     * @brief Stores a triangle tree in the cache.
+     * @brief Stores a triangle tree in the cache (a cache write, not content: revision() does not move).
      *
      * @details
-     * - This is how a caller that configures its own builder keeps that choice: build the tree elsewhere and adopt it.
+     * - This is how a caller that configures its own builder keeps that choice: build it elsewhere and adopt it.
      * - The tree has to be built and to cover THIS mesh's triangles (one primitive per triangle, ids in triangle order),
      *   which is the same admission rule a draw applies to an adopted tree: a tree over another triangle set would report
      *   hits on triangles this mesh does not have, so it is refused rather than cached.
@@ -630,6 +678,30 @@ class Mesh : public Shape {
     }
 
   protected:
+    /**
+     * @brief Reports whether @p buffer holds exactly the scalars in @p values.
+     *
+     * @details
+     * - The no-op test channel setters share: equal size and byte-identical elements, so re-stating the stored array
+     *   keeps the buffer identity and its derived caches. The comparison is over the stored representation (float and
+     *   index scalars carry no padding), not a numeric tolerance.
+     *
+     * @param buffer Buffer to compare, or null for an empty buffer.
+     * @param values Scalars a setter was handed.
+     * @return true when both hold the same count and the same bytes.
+     */
+    template <typename T>
+    static bool sameValues(const sptr<const Buffer<T>>& buffer, std::span<const T> values) noexcept
+    {
+        static_assert(std::is_trivially_copyable_v<T>, "sameValues compares stored bytes, so T must be trivially copyable");
+        if (buffer == nullptr) {
+            return values.empty();
+        }
+        const std::span<const T> current = buffer->view();
+        return current.size() == values.size() &&
+               (current.empty() || std::memcmp(current.data(), values.data(), current.size() * sizeof(T)) == 0);
+    }
+
     /**
      * @brief Creates a buffer by adopting its vector storage.
      *

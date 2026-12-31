@@ -17,6 +17,7 @@ VN_MODELS_NS_BEGIN
  *
  * @details
  * - The cylinder stores the full height a description file states; `solid()` halves it for the analytic cylinder.
+ * - A dimension setter bumps `revision()` once when the value changes; re-stating the same value is a no-op.
  */
 class VN_MODELS_API Cylinder final : public Primitive {
     VN_OBJECT_META_DECL;
@@ -60,7 +61,11 @@ class VN_MODELS_API Cylinder final : public Primitive {
      */
     void setRadius(float radius) noexcept
     {
+        if (radius_ == radius) {
+            return;
+        }
         radius_ = radius;
+        bumpRevision();
     }
 
     /**
@@ -69,7 +74,11 @@ class VN_MODELS_API Cylinder final : public Primitive {
      */
     void setHeight(float height) noexcept
     {
+        if (height_ == height) {
+            return;
+        }
         height_ = height;
+        bumpRevision();
     }
 
     /**

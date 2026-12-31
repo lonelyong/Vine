@@ -58,6 +58,20 @@ std::vector<float> packTyped(const std::vector<V>& values)
     return scalars;
 }
 
+/**
+ * @brief Reports whether @p buffer holds exactly the packed scalars of @p values.
+ *
+ * @param buffer Buffer to compare, or null for an empty channel.
+ * @param values Scalars a setter just packed.
+ * @return true when both hold the same count and the same bytes.
+ */
+bool sameScalars(const vn::Buffer<float>& buffer, const std::vector<float>& values) noexcept
+{
+    const std::span<const float> current = buffer.view();
+    return current.size() == values.size() &&
+           (current.empty() || std::memcmp(current.data(), values.data(), current.size() * sizeof(float)) == 0);
+}
+
 } // namespace
 
 PointCloud::PointCloud()
@@ -102,18 +116,33 @@ vn::sptr<const vn::Buffer<float>> PointCloud::colorsBuffer() const
 
 void PointCloud::setPositions(Vec3fArray positions)
 {
-    positions_ = vn::make_shared<vn::Buffer<float>>(packTyped<kVec3Components>(positions));
-    aabb_ = Aabb::empty();
+    std::vector<float> scalars = packTyped<kVec3Components>(positions);
+    if (sameScalars(*positions_, scalars)) {
+        return;
+    }
+    positions_ = vn::make_shared<vn::Buffer<float>>(std::move(scalars));
+    aabb_      = Aabb::empty();
+    bumpRevision();
 }
 
 void PointCloud::setNormals(Vec3fArray normals)
 {
-    normals_ = vn::make_shared<vn::Buffer<float>>(packTyped<kVec3Components>(normals));
+    std::vector<float> scalars = packTyped<kVec3Components>(normals);
+    if (sameScalars(*normals_, scalars)) {
+        return;
+    }
+    normals_ = vn::make_shared<vn::Buffer<float>>(std::move(scalars));
+    bumpRevision();
 }
 
 void PointCloud::setColors(Vec4fArray colors)
 {
-    colors_ = vn::make_shared<vn::Buffer<float>>(packTyped<kVec4Components>(colors));
+    std::vector<float> scalars = packTyped<kVec4Components>(colors);
+    if (sameScalars(*colors_, scalars)) {
+        return;
+    }
+    colors_ = vn::make_shared<vn::Buffer<float>>(std::move(scalars));
+    bumpRevision();
 }
 
 std::size_t PointCloud::pointCount() const

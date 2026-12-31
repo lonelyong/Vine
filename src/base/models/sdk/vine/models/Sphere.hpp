@@ -17,6 +17,7 @@ VN_MODELS_NS_BEGIN
  *
  * @details
  * - The sphere stores its radius; `solid()` builds the analytic sphere for the call (see `Box`).
+ * - The radius setter bumps `revision()` once when the value changes; re-stating the same radius is a no-op.
  */
 class VN_MODELS_API Sphere final : public Primitive {
     VN_OBJECT_META_DECL;
@@ -50,7 +51,11 @@ class VN_MODELS_API Sphere final : public Primitive {
      */
     void setRadius(float radius) noexcept
     {
+        if (radius_ == radius) {
+            return;
+        }
         radius_ = radius;
+        bumpRevision();
     }
 
     /**

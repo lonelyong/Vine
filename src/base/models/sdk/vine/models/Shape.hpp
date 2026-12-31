@@ -78,9 +78,14 @@ enum class ShapeType
  * - A shape states its concrete type once, when it is constructed, and never restates it: `shapeType()` is the
  *   class's own name in `ShapeType` and `shapeFamily()` is the branch of the tree it sits in.
  * - Every shape carries a name: a loader fills it from the source model, so a shape that came out of a file can be
- *   told apart from its siblings. The name is free-form and may be empty.
- * - The revision belongs to the holder: nothing here advances it, because a setter does not know where an edit
- *   begins and ends.
+ *   told apart from its siblings. The name is free-form and may be empty; a name is diagnostics, not content, so
+ *   setName() does not move the revision.
+ * - The revision belongs to the shape's editable value: every accepted value setter bumps it once when the stored
+ *   value changes, and a setter that states the same value is a no-op. `BrepShape` is the one exception: it holds an
+ *   immutable backend revision whose number is propagated from the owning body, so its setShape() reports nothing and
+ *   the producer states the revision with setRevision() (see `brep::Body`).
+ * - `setRevision()` / `bumpRevision()` remain the escape hatch for an out-of-band report (for example a value built
+ *   from an external source version); they are not the ordinary edit path.
  */
 class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
     VN_OBJECT_META_DECL;
@@ -115,6 +120,9 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
 
     /**
      * @brief Sets the shape name.
+     *
+     * @note
+     * - A name is diagnostics, not content: this does not move revision().
      *
      * @param name The new name; may be empty.
      */
@@ -176,9 +184,13 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
      * @brief Returns the content revision of this shape.
      *
      * @details
-     * - Nothing in the geometry module advances it: a setter replaces storage and an append edits it, and neither knows
-     *   where an edit begins and ends. The holder reports the change once the change is complete.
-     * - It is the counterpart of Buffer::revision() (one byte stream) and Geometry::revision() (one draw's layout).
+     * - Accepted value setters bump it themselves once per real change; a no-op assignment leaves it alone. A name is
+     *   diagnostics, not content, so setName() never moves it. Bytes a shape shares live in their buffers and are
+     *   announced on `Buffer::revision()` instead.
+     * - It is the counterpart of Buffer::revision() (one byte stream) and Geometry::revision() (one draw's layout):
+     *   the shape's own value, reported by whoever changes it.
+     * - `BrepShape` is the exception: its revision identifies an immutable backend body revision and is reported by the
+     *   producer through setRevision(), never by setShape().
      *
      * @return Monotonic counter (starts at 0).
      */
@@ -206,7 +218,7 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
     }
 
     /**
-     * @brief Advances the content revision by one.
+     * @brief Advances the content revision by one (the explicit out-of-band report).
      */
     void bumpRevision() noexcept
     {
@@ -220,7 +232,7 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
     /// Concrete shape type; written once, by the constructor.
     ShapeType shape_type_;
 
-    /// Content revision; advanced only through setRevision() or bumpRevision().
+    /// Content revision; advanced by an accepted value setter, setRevision() or bumpRevision().
     std::uint64_t revision_ = 0;
 };
 

@@ -37,6 +37,9 @@ struct VN_GRAPHICS_API ShaderStage {
     ShaderStageType type = ShaderStageType::Vertex; // Stage kind.
     String          source;                         // GLSL source for the stage.
     String          entryPoint = u8"main";          // Entry function name.
+
+    /** @brief Compares the stage kind, source and entry point by value. */
+    bool operator==(const ShaderStage& other) const = default;
 };
 
 /**
@@ -174,47 +177,45 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      */
     void setName(const String& name);
 
-    /** @brief Appends a shader stage.
-     *
-     * Bumps the content revision.
+    /** @brief Appends a shader stage, bumping the content revision once.
      *
      * @param stage Stage to add (its source is kept by value).
      */
     void addStage(const ShaderStage& stage);
 
-    /** @brief Removes every stage.
-     *
-     * Bumps the content revision.
-     */
+    /** @brief Removes every stage; clearing an empty list is a no-op and bumps nothing. */
     void clearStages();
 
-    /** @brief Replaces all stages at once (bumps the content revision).
+    /** @brief Replaces all stages at once (bumps the content revision only when the list changes).
      *
      * @details
      * - The edit-path entry point for hot-reloading an authored shader: the backend keys its cached compiled
      *   ShaderSet / pipeline variants by this revision.
+     * - Replacing the list with an equal list is a no-op, so a watcher that re-reads an unchanged shader file does
+     *   not invalidate compiled pipelines.
      *
      * @param stages New stage list.
      */
     void replaceStages(const std::vector<ShaderStage>& stages);
 
-    /** @brief Replaces the stage at @p index (bumps the content revision).
+    /** @brief Replaces the stage at @p index (bumps the content revision when the stage changes).
      *
      * @details
-     * - Lets an editor patch a single stage's source without rebuilding the stage list.
+     * - Lets an editor patch a single stage's source without rebuilding the stage list. An out-of-range index is a
+     *   caller error and throws rather than returning false; re-stating the same stage is a no-op.
      *
-     * @param index Index of the stage to replace.
+     * @param index Index of the stage to replace; must be below stageCount().
      * @param stage Replacement stage.
-     * @return true when @p index is in range and the stage was replaced.
+     * @throws std::out_of_range when @p index is at or past stageCount().
      */
-    bool setStage(std::size_t index, const ShaderStage& stage);
+    void setStage(std::size_t index, const ShaderStage& stage);
 
     /** @brief Gets the program's content revision.
      *
      * @details
-     * - Bumped by every stage mutation (addStage / clearStages / replaceStages / setStage). Backends use it
-     *   to detect that a retained program object's content changed, so compiled shader sets / pipeline
-     *   variants built from the old content are rebuilt.
+     * - Bumped once by every accepted stage change (addStage / clearStages / replaceStages / setStage); a no-op
+     *   assignment leaves it alone. Backends use it to detect that a retained program object's content changed, so
+     *   compiled shader sets / pipeline variants built from the old content are rebuilt.
      *
      * @return Monotonic content revision (starts at 0).
      */

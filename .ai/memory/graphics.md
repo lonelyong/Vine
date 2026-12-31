@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 42u; appfw plugin ABI is 51u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 45u; appfw plugin ABI is 51u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -184,7 +184,7 @@
 - A channel = `BufferSlice<float>` + components. `setPositions` / `setNormals` / `setTexcoords2` / `setTexcoords3` share a buffer; an arena uses slices.
 - Instance stream: 16 floats per instance (column-major mat4); `instance_count` is a draw parameter and is not re-uploaded; `instanceCapacity()` is the slice's capacity; `VN_INSTANCED` decides binding 4 and the vertex layout.
 - Per-primitive mutators share the private `Geometry::updatePrimitive` (range check, copy, `setPrimitive`); out-of-range indexes throw `std::out_of_range` and malformed instance slices throw `std::invalid_argument`. There is no ignored-edit counter; re-stating an unchanged slice is a true no-op.
-- revision: **shape belongs to geometry** (`Geometry::revision()`: the shape setters bump it themselves once per accepted change; `setRevision()` / `bumpRevision()` are the explicit out-of-band report, with a backwards `setRevision` throwing `std::invalid_argument`), **bytes belong to the buffer** (`Buffer::Edit`; `Buffer::setRevision()` only for external writes and it also refuses backwards reports; `Shape::setRevision()` matches). Geometry-level `setMaterial` / `setProgram` defaults and Node properties move only `contentEpoch()`. The upload cache keys on the buffer revision only; the geometry revision only drives fact-row rebuilds; `ContentRef{id, revision}` keys `GeometryDescription`.
+- revision: **shape belongs to geometry** (`Geometry::revision()`: the shape setters bump it themselves once per accepted change; `setRevision()` / `bumpRevision()` are the explicit out-of-band report, with a backwards `setRevision` throwing `std::invalid_argument`), **bytes belong to the buffer** (`Buffer::Edit`; `Buffer::setRevision()` only for external writes and it also refuses backwards reports), and **model shapes follow the same rule** (`models::Shape`: primitive dimensions, `Mesh`/`PointCloud` arrays and `MixedMesh` offsets bump once when the value changes, equal arrays keep the buffer; `BrepShape` is the producer-reported immutable-body exception; cache writes and `setName()` never move it). Geometry-level `setMaterial` / `setProgram` defaults and Node properties move only `contentEpoch()`. The upload cache keys on the buffer revision only; the geometry revision only drives fact-row rebuilds; `ContentRef{id, revision}` keys `GeometryDescription`.
 - Identity: `vn::graphics::Handle` (gen24/domain8/index32) + `ContentRef{id, revision}`, public header `sdk/vine/graphics/ContentId.hpp`. `Node::id()` / `MaterialBase::id()` are allocated at construction and released at destruction; `Row::identity`, `RenderWorld::RowId`, delta, `RenderCommand::node`, `CompiledCommand::geometry`, `GeometryFacts::geometry` and the material table all key on it. **A table builds rows by `(id, revision)`**, and a row of an old revision keeps answering inside the parking window. An address is no longer an identity (`ADR-2026-11-11-content-identity-is-a-handle`); `Buffer`/stream upload still is an address + `ADR-2026-11-09`'s “holding is identity” (content objects, plans and compiled halves have all moved to `ContentRef`).
 - Picking tree: `Geometry::prepareBvh(draw, builder)` defaults to `pickTreeBuilder()` (`kPickTreeLeafSize = 64`), and the built tree is **sealed** (`Bvh::seal()`) — a 14M-triangle tree with a self-chosen leaf capacity of 4 went from 1.36 GB down to 88 MB. A sealed tree's query callback gets the leaf box as its second argument, which picking never uses anyway.
 - Collection: `Scene::collectRenderCommands` emits one command per primitive, snapshotting world / state / material / program / instance; sorted by `drawOrder`, opaque front-to-back and transparent back-to-front.
@@ -6936,3 +6936,33 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Docs/ADR**: `ADR-2026-12-31-graphics-live-rows-and-explicit-edit-contracts.md` (and amendments on the two prior
   2026-12-31 ADRs), `graphics-scene.md`, `graphics-geometry.md`, `graphics-content-lifecycle.md`,
   `graphics-architecture.md`, `vk-backend.md`, `docs/guides/graphics.md`, backlog T106 removed.
+
+## 2026-12-31 — model shape revisions, defaulted value equality and host boundary validation
+
+- **Model shape revisions**: `Box` / `Cone` / `Cylinder` / `Sphere` / `Ellipsoid` compare dimensions before writing;
+  `Mesh` / `PointCloud` array setters compare packed bytes (equal array keeps the buffer handle and caches, changed
+  positions clears `aabb`, changed positions/indices/topology clears `bvh`); `MixedMesh::setFaceOffsets()` follows both
+  overloads. `Mesh::set*Buffer()` is now `void` + `std::invalid_argument` on null/mis-sized input; adopting the same
+  handle is a no-op, a different handle is a change even with equal bytes. Cache writes (`setAabb` / `computeAabb` /
+  `setBvh` / `buildBvh` / `restoreBvh` / `clearBvh`) and `setName()` never bump revision. `BrepShape` remains the
+  explicit producer-reported exception. Witnesses: `MeshShapeTest.ChannelSettersAnnounceTheirOwnRevision`,
+  `MeshShapeTest.BufferAdoptionIsValidatedAndAnnouncesItself`,
+  `MeshShapeTest.MixedMeshOffsetsAnnounceTheirOwnRevision`,
+  `MeshShapeTest.PrimitiveAndPointCloudSettersAnnounceTheirOwnRevision`,
+  `PointCloudTest.ChannelSettersAnnounceTheirOwnRevision`,
+  `MeshBvhTest.ASetterThatMovesGeometryDropsTheTreeAndASetterThatDoesNotKeepsIt`,
+  `PkgIOTest.EditedMeshIsRefusedWhenThePackageIsFinallyWritten` (manual bump removed).
+- **Defaulted equality and validation**: `BufferSlice`, `AttributeChannel`, `GeometryChannel`, `Primitive` and
+  `ShaderStage` compare with defaulted `operator==`; `sameChannel()` / `samePrimitive()` are deleted.
+  `AttributeChannel::kMaxComponents = 4` and `Geometry::addBuffer()` throws `std::invalid_argument` above it.
+  `ShaderProgram::setStage()` returns `void`, throws `std::out_of_range`, and `addStage` / `setStage` / `clearStages`
+  / `replaceStages` bump only on real changes (`ShaderProgramTest.StageEditsAnnounceOnlyRealChanges`).
+  `Primitive::instance_count` is documented as the authored limit clamped at read time.
+- **Naming / witness**: `NodeCacheStats` and `Node::cacheStats()` are deleted in favor of the scalar
+  `Node::layerUnionRecomputeCount()` (`SceneTest.TheLayerUnionCounterReadingItDisturbsNothing`); the Node layout size
+  is unchanged (one `uint32_t`), but the declaration change in the backend contract closure moves
+  `VN_RENDER_BACKEND_ABI_VERSION` to 45u (baseline hash `c5a4608b...`).
+- **Docs/ADR**: `ADR-2026-12-31-models-shape-setters-announce-their-revision.md`,
+  `ADR-2026-12-31-value-equality-and-host-boundary-validation.md`, amendments on the two prior 2026-12-31 ADRs,
+  `graphics-geometry.md`, `graphics-scene.md`, `graphics-rendering.md`, `geometry-parametric.md`,
+  `meshstudio-editing.md`, `brep-operations.md`, `docs/guides/graphics.md`; backlog T122 removed.

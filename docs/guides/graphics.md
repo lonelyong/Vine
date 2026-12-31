@@ -121,7 +121,7 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - **槽的契约会自己报一次**：cube map 只允许进 base colour 槽（其余四个用 UV 参数化表面），颜色槽要 sRGB 格式、
   数据槽要线性格式。不符时画面照画（在一次材质修改后报一次 `DiagnosticCategory::MaterialSlot`），不会因为一个
   gamma 错就丢 drawable。
-- `ShaderProgram` —— 一个或多个 stage，带 `revision()`，所以"同一个对象、改了源码"能被发现。
+- `ShaderProgram` —— 一个或多个 stage，带 `revision()`，所以"同一个对象、改了源码"能被发现；`addStage` 总会推进，`setStage` / `clearStages` / `replaceStages` 只在列表真变化时推进，`setStage` 越界抛 `std::out_of_range`。
   **stage 列表是程序的自由**（`clearStages()` 后再 `addStage()` 是合法编辑状态，只有片段阶段的文件也是合法值）；
   **"一次绘制需要哪些 stage"属于那次绘制**：内容绘制的管线同时声明顶点与片段两个 stage（所以两者都得有模块），
   全屏绘制自己带引擎的顶点阶段（所以片段-only 程序对它是完整的）。缺阶段时报**程序自己的**成因：
@@ -288,6 +288,11 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     渲染侧按 geometry revision 重建描述 / 事实行，按 buffer revision 重传字节与刷新场景盒/拾取。
   - `Geometry::setRevision()` / `bumpRevision()` 只作为“外部报告”的逃生口（例如版本号由外部模型决定）；
     `setRevision()`（含 `Buffer` / `Shape`）不接受回退，回退抛 `std::invalid_argument`，重报当前值是无操作。
+  - **模型侧形状**（`Box` / `Cone` / `Cylinder` / `Sphere` / `Ellipsoid`、`Mesh`、`PointCloud`）也由值 setter
+    自己推进 `revision()`：重复赋相同数组 / 数值不推进、保留原 buffer 和缓存；`Mesh::setPositionsBuffer()` 等
+    接共享缓冲时对空 / 长度不合法的缓冲抛 `std::invalid_argument`，重复接同一句柄是无操作。缓存写入
+    （`computeAabb` / `buildBvh`）和 `setName()` 不动 `revision()`。`BrepShape` 是唯一例外：它的版本是不可变
+    body 修订，由生产者通过 `setRevision()` 显式配对报告。
 - **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(object)`（或设备上的同名入口）接受
   `Geometry` / `ShaderProgram` / `Texture`（材质没有 per-material GPU 表，所以没有 material 重载），
   释放的是后端手里的 GPU 副本，**不是对象**：

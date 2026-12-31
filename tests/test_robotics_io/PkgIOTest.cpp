@@ -1020,15 +1020,14 @@ TEST(PkgIOTest, EditedMeshIsRefusedWhenThePackageIsFinallyWritten)
         WorkcellIO         io;
         io.savePkg(*cell, vfs); // the source is handed over here, and pulled at write time
 
-        // The mesh's edit contract: an edit replaces a stored array, and the holder reports it once the edit is done.
-        // The package source holds the old buffers, so this revision is what tells it the mesh changed underneath.
+        // The mesh's edit contract: the position setter announces the changed channel itself (no separate holder
+        // bump). The package source holds the old buffers, so this revision is what tells it the mesh changed underneath.
         mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f),
                              vn::math::Vec3f(1.0f, 0.0f, 0.0f),
                              vn::math::Vec3f(0.0f, 1.0f, 0.0f),
                              vn::math::Vec3f(2.0f, 2.0f, 2.0f),
                              vn::math::Vec3f(3.0f, 2.0f, 2.0f),
                              vn::math::Vec3f(2.0f, 3.0f, 2.0f) });
-        mesh->bumpRevision();
 
         return !vfs.toBytes().ok();
     };

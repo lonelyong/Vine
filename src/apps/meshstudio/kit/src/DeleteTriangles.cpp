@@ -114,16 +114,16 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
     }
 
     auto result = vn::make_shared<vn::models::TriangleMesh>();
-    (void)result->setPositionsBuffer(mesh.positionsBuffer());
+    result->setPositionsBuffer(mesh.positionsBuffer());
     const auto positions = mesh.positions();
     if (mesh.normals().size() == positions.size()) {
-        (void)result->setNormalsBuffer(mesh.normalsBuffer());
+        result->setNormalsBuffer(mesh.normalsBuffer());
     }
     if (mesh.texcoords().size() == positions.size()) {
-        (void)result->setTexcoordsBuffer(mesh.texcoordsBuffer());
+        result->setTexcoordsBuffer(mesh.texcoordsBuffer());
     }
     if (mesh.colors().size() == positions.size()) {
-        (void)result->setColorsBuffer(mesh.colorsBuffer());
+        result->setColorsBuffer(mesh.colorsBuffer());
     }
     result->setIndices(std::move(indices));
     result->setName(mesh.name());

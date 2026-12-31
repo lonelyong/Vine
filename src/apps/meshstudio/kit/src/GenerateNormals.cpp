@@ -572,10 +572,10 @@ inline vn::sptr<vn::models::Mesh> meshWithNormals(const vn::models::Mesh& source
 {
     const auto fill = [&](vn::models::Mesh& mesh) {
         mesh.setName(source.name());
-        (void)mesh.setPositionsBuffer(source.positionsBuffer());
+        mesh.setPositionsBuffer(source.positionsBuffer());
         mesh.setNormals(std::move(normals));
-        (void)mesh.setTexcoordsBuffer(source.texcoordsBuffer());
-        (void)mesh.setColorsBuffer(source.colorsBuffer());
+        mesh.setTexcoordsBuffer(source.texcoordsBuffer());
+        mesh.setColorsBuffer(source.colorsBuffer());
     };
 
     if (dynamic_cast<const vn::models::TriangleMesh*>(&source) != nullptr) {

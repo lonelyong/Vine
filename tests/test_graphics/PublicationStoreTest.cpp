@@ -35,7 +35,6 @@ sptr<Geometry> triangleAt(double x)
     mesh->setPositions({ Vec3f(static_cast<float>(x), 0.0F, 0.0F),
                          Vec3f(static_cast<float>(x) + 0.5F, 0.0F, 0.0F),
                          Vec3f(static_cast<float>(x), 0.5F, 0.0F) });
-    mesh->bumpRevision();
     return vn::graphics::geometryFromShape(*mesh);
 }
 

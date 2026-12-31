@@ -19,7 +19,7 @@ VN_MODELS_NS_BEGIN
  * - `width()` / `height()` / `depth()` are the full extents, the way a description file states them; `solid()` halves
  *   them for the analytic box it returns, and nothing stores the halves.
  * - The box stores its own extents, so a setter is visible to `bounds()` on the next call and no cache can go stale.
- * - A setter does not advance the revision: the holder reports the edit once it is complete (`Shape::bumpRevision`).
+ * - A dimension setter bumps `revision()` once when the value changes; re-stating the same extent is a no-op.
  *
  * @warning
  * - A dimension at or below 0 is accepted here and reported by `isValid()`, so a partially built shape never throws.
@@ -76,7 +76,11 @@ class VN_MODELS_API Box final : public Primitive {
      */
     void setWidth(float width) noexcept
     {
+        if (width_ == width) {
+            return;
+        }
         width_ = width;
+        bumpRevision();
     }
 
     /**
@@ -85,7 +89,11 @@ class VN_MODELS_API Box final : public Primitive {
      */
     void setHeight(float height) noexcept
     {
+        if (height_ == height) {
+            return;
+        }
         height_ = height;
+        bumpRevision();
     }
 
     /**
@@ -94,7 +102,11 @@ class VN_MODELS_API Box final : public Primitive {
      */
     void setDepth(float depth) noexcept
     {
+        if (depth_ == depth) {
+            return;
+        }
         depth_ = depth;
+        bumpRevision();
     }
 
     /**

@@ -184,7 +184,7 @@ std::uint32_t Node::subtreeLayerUnion(std::uint32_t inherited_layers) const
         return cached_subtree_layers_;
     }
 
-    ++cache_stats_.layer_union_recomputes;
+    ++layer_union_recomputes_;
     const std::uint32_t layers       = layers_.value_or(inherited_layers);
     std::uint32_t       union_layers = layers;
     if (const auto* group = obj_cast<Group>(this)) {
@@ -199,9 +199,9 @@ std::uint32_t Node::subtreeLayerUnion(std::uint32_t inherited_layers) const
     return union_layers;
 }
 
-NodeCacheStats Node::cacheStats() const noexcept
+std::uint32_t Node::layerUnionRecomputeCount() const noexcept
 {
-    return cache_stats_;
+    return layer_union_recomputes_;
 }
 
 Node::Node()

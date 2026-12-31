@@ -247,12 +247,14 @@ TEST(MeshBvhTest, ASetterThatMovesGeometryDropsTheTreeAndASetterThatDoesNotKeeps
     EXPECT_FALSE(mesh->hasBvh()) << "new indices re-name the corners the leaves were built from";
 
     auto mixed = vn::make_shared<MixedMesh>();
-    mixed->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
-    mixed->setFaceOffsets({ 0u, 3u });
+    mixed->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0), Vec3f(1, 1, 0), Vec3f(2, 0, 0), Vec3f(2, 1, 0) });
+    mixed->setFaceOffsets({ 0u, 6u });
     ASSERT_TRUE(mixed->isValid());
     ASSERT_TRUE(mixed->buildBvh());
     EXPECT_TRUE(mixed->hasBvh());
-    mixed->setFaceOffsets({ 0u, 3u });
+    mixed->setFaceOffsets({ 0u, 6u });
+    EXPECT_TRUE(mixed->hasBvh()) << "re-stating the same boundaries states the same triangles";
+    mixed->setFaceOffsets({ 0u, 3u, 6u });
     EXPECT_FALSE(mixed->hasBvh()) << "the face boundaries are what turn corners into triangles";
 }
 

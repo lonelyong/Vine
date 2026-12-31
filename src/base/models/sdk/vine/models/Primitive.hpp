@@ -23,6 +23,8 @@ VN_MODELS_NS_BEGIN
  * - The canonical local space belongs to the subclass: box, sphere and ellipsoid are centred on the origin, and cylinder
  *   and cone span `[-height / 2, +height / 2]` on +Z with the cone's base at the lower end. Placement belongs to the node
  *   transform that holds the shape, never here.
+ * - Every dimension setter compares before writing: a changed dimension bumps revision() once, and re-stating the same
+ *   value changes nothing.
  *
  * @warning
  * - A dimension at or below 0 makes a shape unusable: `isValid()` reports it and the queries answer nothing.

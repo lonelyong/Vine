@@ -21,6 +21,9 @@ VN_MODELS_NS_BEGIN
  *   lives.
  * - `hasVolume()` answers false: whether the backend shape is closed is not queried here, so a solid reports itself
  *   as a surface rather than as a volume.
+ * - The revision is the owning immutable body revision, not a value counter: `setShape()` installs a backend handle and
+ *   never moves it. The producer that builds a new revision reports it through `Shape::setRevision()` beside
+ *   `setShape()` (the exception to the automatic shape-setter rule, see Shape).
  */
 class VN_MODELS_API BrepShape : public Shape {
     VN_OBJECT_META_DECL;
@@ -39,6 +42,10 @@ class VN_MODELS_API BrepShape : public Shape {
 
     /**
      * @brief Takes ownership of a shape.
+     *
+     * @details
+     * - A storage edit only: it does not move revision(). The owner states the paired body revision with setRevision()
+     *   when it constructs a new revision.
      *
      * @param shape The shape to hold; null clears it.
      */

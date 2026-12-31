@@ -130,14 +130,14 @@ Press the two into one type and the modelling object drags the algorithms in; sp
 - **C3**: a non-positive dimension is illegal; an illegal shape constructs no solid, but its `bounds()` is still a well-formed box.
 - **N1**: the volume tolerance has one home, `Shape::kVolumeEpsilon` (the float epsilon, because every dimension a shape stores is float). Every declaration restates that constant as its default because C++ neither inherits a default argument nor resolves one by anything but the static type of the call; restating the constant, never a second number, is what keeps `box.hasVolume()` and `Shape& s = box; s.hasVolume()` in agreement (T6).
 - **N2**: the five subclasses are `final`, so no in-tree type reports a tag other than its own; a subclass of `Primitive` outside the five still answers `false` from `visitPrimitive()`, and one that reports a tag it is not is refused by the cast check instead of cast (T1, T5).
-- **N3**: a subclass stores no solid and caches no `solid()`: each call constructs a value from the current dimensions, so a changed dimension takes effect on the next query with no invalidation point; conversely, a caller may not keep a reference to the value `solid()` returned.
+- **N3**: a subclass stores no solid and caches no `solid()`: each call constructs a value from the current dimensions, so a changed dimension takes effect on the next query with no invalidation point; conversely, a caller may not keep a reference to the value `solid()` returned. A changed dimension bumps `Shape::revision()` once, and re-stating the same value is a no-op.
 - **R1**: `isValid()` / `hasVolume()` / `bounds()` allocate nothing and throw nothing.
 - **R2**: `brep` may include `geometry`, and `geometry` does not include `brep` (`G2`).
 
 ## 6. Caveats and Traps
 
 - **P1**: `bounds()` is a box in **local** space; a world box multiplies by the node transform (`graphics-geometry.md` F15/F21).
-- **P2**: `setWidth()` and friends do not validate: set the edge length to 0 and the shape is still there, reported only by `isValid()`.
+- **P2**: `setWidth()` and friends do not validate: set the edge length to 0 and the shape is still there, reported only by `isValid()`; the setter still announces the new value through `revision()`.
 
 ## 7. Rejected Options
 

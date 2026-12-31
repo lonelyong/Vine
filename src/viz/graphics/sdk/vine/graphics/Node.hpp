@@ -41,22 +41,6 @@ inline constexpr std::uint32_t kAllLayers = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kDefaultLayer = 1u << 0;
 
 /**
- * @brief What a node's layer cache had to recompute since construction (see Node::cacheStats).
- *
- * @details
- * - OBSERVABILITY, NOT STATE: nothing in the engine reads this value and no decision depends on it, so a copy
- *   answers a question about the node as well as the node itself would.
- * - The counter covers `subtreeLayerUnion`, which is keyed by the process-wide layer epoch. A steady walk adds
- *   nothing to it; a count that keeps rising while nothing announced a change means the epoch is too eager.
- * - 32 bits is deliberate: a counter that wraps after four billion rebuilds has already answered the question,
- *   and keeping it small keeps it out of the node's layout argument.
- */
-struct NodeCacheStats
-{
-    std::uint32_t layer_union_recomputes{ 0 }; ///< How many times the subtree layer union was rebuilt.
-};
-
-/**
  * @brief Base class of every scene-graph node.
  *
  * @details
@@ -361,17 +345,21 @@ class VN_GRAPHICS_API Node : public Object {
      */
     std::uint32_t subtreeLayerUnion(std::uint32_t inherited_layers) const;
 
-    /** @brief Gets the layer-cache recomputation counter of this node.
+    /** @brief Gets how many times this node's subtree layer union has been rebuilt since construction.
      *
      * @details
-     * - The witness of `subtreeLayerUnion`, the way Geometry::localBoundsComputationCount() witnesses its
-     *   data box: a steady scene recomputes nothing after the first collect, and a count that keeps rising
-     *   while nothing announces a change means the layer epoch is too eager.
-     * - Reading it does not disturb the cache: the counter only moves when the union is rebuilt.
+     * - OBSERVABILITY, NOT STATE: nothing in the engine reads this number and no decision depends on it - the same
+     *   witness role Geometry::localBoundsComputationCount() holds for the geometry's data box. A steady scene
+     *   recomputes nothing after the first collect; a count that keeps rising while nothing announced a change
+     *   means the layer epoch is too eager.
+     * - `subtreeLayerUnion` is keyed by the process-wide layer epoch, so the count moves only when the union is
+     *   rebuilt. Reading it does not disturb the cache.
+     * - 32 bits is deliberate: a counter that wraps after four billion rebuilds has already answered the question,
+     *   and keeping it small keeps it out of the node's layout argument.
      *
-     * @return The counter since construction, by value.
+     * @return Number of rebuilds since construction.
      */
-    NodeCacheStats cacheStats() const noexcept;
+    std::uint32_t layerUnionRecomputeCount() const noexcept;
 
   private:
     NodeId id_;
@@ -396,8 +384,8 @@ class VN_GRAPHICS_API Node : public Object {
     mutable std::uint64_t cached_layer_epoch_{ 0 };     // layerEpoch() when the union was computed.
     mutable bool          cached_layer_known_{ false }; // False until the first recompute.
 
-    // The layer cache's recompute counter (see cacheStats): observability only, never read by a walk.
-    mutable NodeCacheStats cache_stats_;
+    // The layer cache's recompute counter (see layerUnionRecomputeCount): observability only, never read by a walk.
+    mutable std::uint32_t layer_union_recomputes_{ 0 };
 
     // The root-scoped change observers: lazily allocated on a node that is observed as a tree root. The list holds
     // borrowed observer pointers; the observer's owner detaches it in its destructor (see ContentChange.hpp). The

@@ -52,7 +52,6 @@ inline vn::sptr<vn::models::TriangleMesh> makeBoxMesh()
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(positions);
     mesh->setIndices(indices);
-    mesh->bumpRevision();
     (void)mesh->computeAabb();
     return mesh;
 }
@@ -100,7 +99,6 @@ inline vn::sptr<vn::models::TriangleMesh> makeGridMesh(std::size_t segments)
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions(std::move(positions));
     mesh->setIndices(std::move(indices));
-    mesh->bumpRevision();
     (void)mesh->computeAabb();
     return mesh;
 }

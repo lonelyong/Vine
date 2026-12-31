@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+
 #include <vine/models/PointCloud.hpp>
 
 TEST(PointCloudTest, anEmptyCloudIsNotUsable)
@@ -82,4 +84,25 @@ TEST(PointCloudTest, anEmptyCloudComputesTheZeroBox)
     const auto box = cloud.computeAabb();
 
     EXPECT_TRUE(box.isZero());
+}
+
+TEST(PointCloudTest, ChannelSettersAnnounceTheirOwnRevision)
+{
+    vn::models::PointCloud cloud;
+    EXPECT_EQ(cloud.revision(), 0u);
+    cloud.setPositions({ { 0.0f, 0.0f, 0.0f } });
+    EXPECT_EQ(cloud.revision(), 1u);
+    cloud.setPositions({ { 0.0f, 0.0f, 0.0f } });
+    EXPECT_EQ(cloud.revision(), 1u) << "re-stating the same points is a no-op";
+    cloud.setNormals({ { 0.0f, 0.0f, 1.0f } });
+    EXPECT_EQ(cloud.revision(), 2u);
+    cloud.setColors({ { 1.0f, 0.0f, 0.0f, 1.0f } });
+    EXPECT_EQ(cloud.revision(), 3u);
+    (void)cloud.computeAabb();
+    EXPECT_EQ(cloud.revision(), 3u) << "a cache write is not content";
+    cloud.bumpRevision();
+    EXPECT_EQ(cloud.revision(), 4u);
+    cloud.setRevision(9u);
+    EXPECT_EQ(cloud.revision(), 9u);
+    EXPECT_THROW(cloud.setRevision(8u), std::invalid_argument);
 }

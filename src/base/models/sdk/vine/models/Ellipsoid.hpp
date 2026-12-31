@@ -17,6 +17,7 @@ VN_MODELS_NS_BEGIN
  *
  * @details
  * - The ellipsoid stores semi-axes, which is what its analytic kind states too, so `solid()` passes them through.
+ * - A semi-axis setter bumps `revision()` once when the value changes; re-stating the same value is a no-op.
  */
 class VN_MODELS_API Ellipsoid final : public Primitive {
     VN_OBJECT_META_DECL;
@@ -70,7 +71,11 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      */
     void setRadiusX(float radius) noexcept
     {
+        if (radius_x_ == radius) {
+            return;
+        }
         radius_x_ = radius;
+        bumpRevision();
     }
 
     /**
@@ -79,7 +84,11 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      */
     void setRadiusY(float radius) noexcept
     {
+        if (radius_y_ == radius) {
+            return;
+        }
         radius_y_ = radius;
+        bumpRevision();
     }
 
     /**
@@ -88,7 +97,11 @@ class VN_MODELS_API Ellipsoid final : public Primitive {
      */
     void setRadiusZ(float radius) noexcept
     {
+        if (radius_z_ == radius) {
+            return;
+        }
         radius_z_ = radius;
+        bumpRevision();
     }
 
     /**

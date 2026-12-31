@@ -29,8 +29,9 @@ VN_MODELS_NS_BEGIN
  *   them.
  * - The cloud is filled one way only: `setPositions()` replaces the whole array, so no incremental append can leave
  *   the cached box describing older points.
- * - Geometry never advances a revision by itself: a holder that changes the content reports it once the change is
- *   complete (`Shape::bumpRevision()`).
+ * - Every channel setter bumps `revision()` once when the packed bytes change; re-stating the same array keeps the
+ *   buffer and is a no-op. Cache writes (`setAabb`, `computeAabb`) never move the revision, and a name is
+ *   diagnostics rather than content.
  *
  * @warning
  * - The span returned by `positions()` borrows the storage: `setPositions()` invalidates it.

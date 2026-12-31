@@ -105,3 +105,11 @@ Following the outcome rule ("a caller that cannot act on a reason does not recei
 `Invalid` + problems / `Refused` + refusal) instead of the five-state `ChainOutcome`: a layout commit cannot answer
 `NotStated` or `CannotExpress`, so those two states were unreachable surface. Chain edit verbs that can express a
 style or name a missing row keep `ChainOutcome`.
+
+## Amendment 2026-12-31: model shape revisions and layer counter name
+
+Backlog T122 is closed: `models::Shape` value setters now bump their own revision (with `BrepShape` documented as the
+producer-reported exception), and `Mesh::set*Buffer()` throws on a contract violation instead of returning `bool`
+(`ADR-2026-12-31-models-shape-setters-announce-their-revision.md`). `NodeCacheStats` / `Node::cacheStats()` are
+replaced by `Node::layerUnionRecomputeCount()` (`ADR-2026-12-31-value-equality-and-host-boundary-validation.md`), moving
+`VN_RENDER_BACKEND_ABI_VERSION` to 45u because `Node` is in the backend contract closure.

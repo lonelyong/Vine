@@ -181,7 +181,6 @@ sptr<vn::models::TriangleMesh> makeUnitTriangle()
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
-    mesh->bumpRevision();
     return mesh;
 }
 
@@ -492,13 +491,13 @@ TEST(SceneTest, TheSubtreeLayerUnionPrunesAWholeExcludedSubtree)
     root->addChild(far_group);
 
     ASSERT_TRUE(scene.boundingBox().isValid()) << "the warm-up walk builds the cache";
-    const std::uint32_t group_recomputes = far_group->cacheStats().layer_union_recomputes;
+    const std::uint32_t group_recomputes = far_group->layerUnionRecomputeCount();
     ASSERT_GT(group_recomputes, 0U) << "the far group took part in the warm-up walk";
 
     const Aabbd ordinary = scene.boundingBox(kDefaultLayer);
     ASSERT_TRUE(ordinary.isValid());
     EXPECT_NEAR(ordinary.max().x, 1.0, 1e-9) << "only the near triangle is measured";
-    EXPECT_EQ(far_group->cacheStats().layer_union_recomputes, group_recomputes)
+    EXPECT_EQ(far_group->layerUnionRecomputeCount(), group_recomputes)
         << "the cached union proved the whole far subtree is out, before visiting its children";
 }
 
@@ -511,30 +510,30 @@ TEST(SceneTest, TheSubtreeLayerCacheInvalidatesOnDeclarationsAndStructure)
     root->addChild(group);
 
     ASSERT_TRUE(scene.boundingBox().isValid());
-    const std::uint32_t warm      = group->cacheStats().layer_union_recomputes;
-    const std::uint32_t root_warm = root->cacheStats().layer_union_recomputes;
+    const std::uint32_t warm      = group->layerUnionRecomputeCount();
+    const std::uint32_t root_warm = root->layerUnionRecomputeCount();
     ASSERT_GT(warm, 0U);
 
     // A declaration changes not only this node's resolved layer: the child below inherits the new one.
     group->setLayers(1u << 3);
     ASSERT_TRUE(scene.boundingBox(1u << 3).isValid());
-    EXPECT_GT(group->cacheStats().layer_union_recomputes, warm) << "the cached union was rebuilt for the declaration and its inherited descendants";
-    EXPECT_GT(root->cacheStats().layer_union_recomputes, root_warm) << "the ancestor's union also has to see the descendant's new resolved layer";
-    const std::uint32_t rebuilt = group->cacheStats().layer_union_recomputes;
+    EXPECT_GT(group->layerUnionRecomputeCount(), warm) << "the cached union was rebuilt for the declaration and its inherited descendants";
+    EXPECT_GT(root->layerUnionRecomputeCount(), root_warm) << "the ancestor's union also has to see the descendant's new resolved layer";
+    const std::uint32_t rebuilt = group->layerUnionRecomputeCount();
 
     (void)scene.boundingBox(1u << 3);
-    EXPECT_EQ(group->cacheStats().layer_union_recomputes, rebuilt) << "the next walk reuses the rebuilt cache";
+    EXPECT_EQ(group->layerUnionRecomputeCount(), rebuilt) << "the next walk reuses the rebuilt cache";
 
     // Clearing the declaration changes the inherited base again.
     group->clearLayers();
     EXPECT_TRUE(scene.boundingBox(kDefaultLayer).isValid());
-    EXPECT_GT(group->cacheStats().layer_union_recomputes, rebuilt) << "clearLayers went back to the inherited layer, so the union is stale";
+    EXPECT_GT(group->layerUnionRecomputeCount(), rebuilt) << "clearLayers went back to the inherited layer, so the union is stale";
 
     // A structure change is also a layer change: the new child's inherited layer joins the union.
-    const std::uint32_t cleared = group->cacheStats().layer_union_recomputes;
+    const std::uint32_t cleared = group->layerUnionRecomputeCount();
     group->addChild(geometryOf(*makeUnitTriangle()));
     (void)scene.boundingBox(kDefaultLayer);
-    EXPECT_GT(group->cacheStats().layer_union_recomputes, cleared) << "a child added below the declaration can change the union";
+    EXPECT_GT(group->layerUnionRecomputeCount(), cleared) << "a child added below the declaration can change the union";
 }
 
 TEST(SceneTest, TheSubtreeLayerCacheIgnoresNonLayerMutations)
@@ -546,19 +545,19 @@ TEST(SceneTest, TheSubtreeLayerCacheIgnoresNonLayerMutations)
     root->addChild(group);
 
     ASSERT_TRUE(scene.boundingBox().isValid());
-    const std::uint32_t warm = group->cacheStats().layer_union_recomputes;
+    const std::uint32_t warm = group->layerUnionRecomputeCount();
     ASSERT_GT(warm, 0U);
 
     // Opacity and transforms change the picture, not the resolved layers: the union cache must survive.
     group->setOpacity(0.5F);
     (void)scene.boundingBox();
-    EXPECT_EQ(group->cacheStats().layer_union_recomputes, warm) << "a non-layer edit must not throw the subtree union away";
+    EXPECT_EQ(group->layerUnionRecomputeCount(), warm) << "a non-layer edit must not throw the subtree union away";
 }
 
 /**
- * @brief Node::cacheStats() is a snapshot of two counters: reading it is not a walk, and a held copy does not follow.
+ * @brief Reading the layer-union witness is not a walk: only rebuilding the union moves the count.
  */
-TEST(SceneTest, TheCacheStatsAreASnapshotAndReadingThemDisturbsNothing)
+TEST(SceneTest, TheLayerUnionCounterReadingItDisturbsNothing)
 {
     Scene scene;
     auto  root  = setIdentityRoot(scene);
@@ -567,19 +566,16 @@ TEST(SceneTest, TheCacheStatsAreASnapshotAndReadingThemDisturbsNothing)
     root->addChild(group);
 
     ASSERT_TRUE(scene.boundingBox().isValid());
-    const NodeCacheStats snapshot = group->cacheStats();
-    ASSERT_GT(snapshot.layer_union_recomputes, 0u) << "the walk that measured the scene built the union";
+    const std::uint32_t after_walk = group->layerUnionRecomputeCount();
+    ASSERT_GT(after_walk, 0u) << "the walk that measured the scene built the union";
 
-    // Asking for the counters is not an operation on the caches.
-    const NodeCacheStats again = group->cacheStats();
-    EXPECT_EQ(again.layer_union_recomputes, snapshot.layer_union_recomputes);
+    // Asking for the witness is not an operation on the cache.
+    EXPECT_EQ(group->layerUnionRecomputeCount(), after_walk);
 
-    // A copy taken before the rebuild does not follow the rebuild; a fresh read does.
+    // A declaration change rebuilds the union, and the same witness sees it.
     group->setLayers(1u << 5);
     ASSERT_TRUE(scene.boundingBox(1u << 5).isValid());
-    EXPECT_GT(group->cacheStats().layer_union_recomputes, snapshot.layer_union_recomputes)
-        << "the rebuilt union is visible through a fresh read";
-    EXPECT_EQ(snapshot.layer_union_recomputes, again.layer_union_recomputes) << "a copied record is a snapshot";
+    EXPECT_GT(group->layerUnionRecomputeCount(), after_walk) << "the rebuilt union is visible through the witness";
 }
 
 // ============ DrawItem collection / culling ============
@@ -4588,6 +4584,38 @@ TEST(ShaderProgramTest, AggregatesStages)
     const auto& all = program.stages();
     ASSERT_EQ(all.size(), 2u);
     EXPECT_EQ(all[0].source, vs.source);
+}
+
+TEST(ShaderProgramTest, StageEditsAnnounceOnlyRealChanges)
+{
+    ShaderProgram program;
+    const ShaderStage vs{ ShaderStageType::Vertex, u8"#version 450\nvoid main() { gl_Position = vec4(0.0); }\n", u8"main" };
+    const ShaderStage fs{ ShaderStageType::Fragment, u8"#version 450\nvoid main() {}\n", u8"main" };
+
+    EXPECT_EQ(program.revision(), 0u);
+    program.clearStages();
+    EXPECT_EQ(program.revision(), 0u) << "clearing an empty stage list changes nothing";
+
+    program.addStage(vs);
+    EXPECT_EQ(program.revision(), 1u);
+    program.setStage(0u, vs);
+    EXPECT_EQ(program.revision(), 1u) << "re-stating the same stage is a no-op";
+    program.setStage(0u, fs);
+    EXPECT_EQ(program.revision(), 2u) << "a changed stage is one content edit";
+    EXPECT_THROW(program.setStage(2u, vs), std::out_of_range);
+
+    program.replaceStages({ fs });
+    EXPECT_EQ(program.revision(), 2u) << "an equal stage list is a no-op";
+    program.replaceStages({ vs, fs });
+    EXPECT_EQ(program.revision(), 3u);
+    program.replaceStages({ vs, fs });
+    EXPECT_EQ(program.revision(), 3u);
+
+    program.clearStages();
+    EXPECT_EQ(program.revision(), 4u);
+    program.clearStages();
+    EXPECT_EQ(program.revision(), 4u);
+    EXPECT_TRUE(program.stages().empty());
 }
 
 TEST(GeometryTest, BumpRevisionMovesForwardFromWhereverItIs)
@@ -13423,6 +13451,13 @@ TEST(GeometryTest, OpenAttributeChannelList)
     geom.removeBuffer(4);
     EXPECT_FALSE(geom.hasBuffer(4));
     EXPECT_EQ(geom.bufferLocations(), (std::vector<std::uint32_t>{ 2 }));
+    EXPECT_EQ(geom.revision(), base + 3u);
+
+    // A stride above four scalars has no vertex format: the host boundary refuses it instead of handing the backend
+    // an undefined format.
+    const AttributeChannel too_wide = AttributeChannel::packed({ 1.0f, 2.0f, 3.0f, 4.0f, 5.0f }, AttributeChannel::kMaxComponents + 1u);
+    EXPECT_THROW(geom.addBuffer(5, too_wide), std::invalid_argument);
+    EXPECT_FALSE(geom.hasBuffer(5));
     EXPECT_EQ(geom.revision(), base + 3u);
 }
 

@@ -179,26 +179,20 @@ sptr<Geometry> geometryFromShapeMesh(const vn::models::Mesh& mesh)
     return {};
 }
 
-/**
- * @brief Whether two attribute channels name the same slice of the same buffer.
- */
-bool sameChannel(const AttributeChannel& left, const AttributeChannel& right) noexcept
-{
-    return left.values.get() == right.values.get() && left.components == right.components && left.offset == right.offset &&
-           left.scalarCount == right.scalarCount;
-}
-
 } // namespace
 
 void Geometry::addBuffer(std::uint32_t location, const AttributeChannel& buffer)
 {
+    if (buffer.components > AttributeChannel::kMaxComponents) {
+        throw std::invalid_argument("Geometry::addBuffer: attribute channel components must be at most 4");
+    }
     if (buffer.empty()) {
         removeBuffer(location);
         return;
     }
     bool       changed  = false;
     const auto existing = attributes_.find(location);
-    if (existing == attributes_.end() || !sameChannel(existing->second, buffer)) {
+    if (existing == attributes_.end() || !(existing->second == buffer)) {
         attributes_[location] = buffer;
         changed               = true;
     }
@@ -339,22 +333,6 @@ std::size_t Geometry::colorCount() const
     return colors != nullptr ? colors->vertexCount() : 0u;
 }
 
-namespace
-{
-
-/**
- * @brief Whether two primitives describe the same draw (an assignment that changes nothing).
- */
-bool samePrimitive(const Primitive& a, const Primitive& b) noexcept
-{
-    return a.topology == b.topology && a.indices.values.get() == b.indices.values.get() && a.indices.first == b.indices.first &&
-           a.indices.count == b.indices.count && a.material == b.material && a.program.get() == b.program.get() &&
-           a.instance_transforms.values.get() == b.instance_transforms.values.get() && a.instance_transforms.first == b.instance_transforms.first &&
-           a.instance_transforms.count == b.instance_transforms.count && a.instance_count == b.instance_count;
-}
-
-} // namespace
-
 void Geometry::addPrimitive(Primitive primitive)
 {
     primitives_.push_back(std::move(primitive));
@@ -370,7 +348,7 @@ void Geometry::setPrimitive(std::size_t index, Primitive primitive)
     if (index >= primitives_.size()) {
         throw std::out_of_range("Geometry::setPrimitive: primitive index out of range");
     }
-    if (samePrimitive(primitives_[index], primitive)) {
+    if (primitives_[index] == primitive) {
         return; // an assignment that changes nothing must not cost the frame's collection
     }
     primitives_[index] = std::move(primitive);
@@ -420,7 +398,7 @@ void Geometry::setInstanceTransforms(std::size_t index, BufferSlice<float> trans
     }
     Primitive updated = primitives_[index];
     updated.setInstanceTransforms(std::move(transforms));
-    if (samePrimitive(primitives_[index], updated)) {
+    if (primitives_[index] == updated) {
         return;
     }
     primitives_[index] = std::move(updated);

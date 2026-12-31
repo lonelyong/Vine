@@ -206,7 +206,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | `layers()` / `setLayers()` / `clearLayers()` | L1 content mask |
 | `drawOrder()` / `setDrawOrder()` / `clearDrawOrder()` | Order within a pass |
 | `parent()` / `worldMatrix()` / `boundingBox()` | Parent-chain queries |
-| `cacheStats()` | Read-only witness of the layer cache (`layer_union_recomputes`), returned by value; an observation port, it takes part in no decision |
+| `layerUnionRecomputeCount()` | Read-only witness of the layer cache (how many times `subtreeLayerUnion()` rebuilt); reading it is not a walk and it takes part in no decision |
 | `contentEpoch()` | The subtree content announcement clock; the invalidation key of `Scene`'s memo, and the invalidation key a host-built subtree cache should use (a contract, not an observation port) |
 | `Group::addChild()` / `removeChild()` / `children()` | Structure |
 

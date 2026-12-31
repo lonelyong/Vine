@@ -65,15 +65,15 @@ OperationResult flipNormals(vn::models::Model& model, vn::progress::ProgressRang
         auto normals = detail::negatedNormals(*mesh);
         const auto fillChannels = [&](vn::models::Mesh& out) {
             out.setName(mesh->name());
-            (void)out.setPositionsBuffer(mesh->positionsBuffer());
+            out.setPositionsBuffer(mesh->positionsBuffer());
             if (!normals.empty()) {
                 out.setNormals(std::move(normals));
             }
             if (has_uv) {
-                (void)out.setTexcoordsBuffer(mesh->texcoordsBuffer());
+                out.setTexcoordsBuffer(mesh->texcoordsBuffer());
             }
             if (has_color) {
-                (void)out.setColorsBuffer(mesh->colorsBuffer());
+                out.setColorsBuffer(mesh->colorsBuffer());
             }
             out.setIndices(std::move(topology.corners));
         };

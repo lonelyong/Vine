@@ -75,7 +75,6 @@ sptr<Geometry> triangleGeometry()
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
-    mesh->bumpRevision();
     return vn::graphics::geometryFromShape(*mesh);
 }
 

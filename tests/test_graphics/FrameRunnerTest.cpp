@@ -87,7 +87,6 @@ sptr<Group> twoLeafAssembly()
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
     mesh->setPositions({ Vec3f(0.0F, 0.0F, 0.0F), Vec3f(0.5F, 0.0F, 0.0F), Vec3f(0.0F, 0.5F, 0.0F) });
-    mesh->bumpRevision();
 
     auto root = vn::make_shared<Group>();
     auto arm  = vn::make_shared<MatrixTransform>();
@@ -96,7 +95,6 @@ sptr<Group> twoLeafAssembly()
     root->addChild(arm);
     auto other = vn::make_shared<vn::models::TriangleMesh>();
     other->setPositions({ Vec3f(-0.6F, 0.0F, 0.0F), Vec3f(-0.1F, 0.0F, 0.0F), Vec3f(-0.6F, 0.5F, 0.0F) });
-    other->bumpRevision();
     root->addChild(vn::graphics::geometryFromShape(*other));
     return root;
 }

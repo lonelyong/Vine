@@ -7,7 +7,13 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
+#include <vine/models/Box.hpp>
+#include <vine/models/Cone.hpp>
+#include <vine/models/Cylinder.hpp>
+#include <vine/models/Ellipsoid.hpp>
+#include <vine/models/PointCloud.hpp>
 #include <vine/models/Primitive.hpp>
+#include <vine/models/Sphere.hpp>
 #include <vine/models/LineMesh.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -224,23 +230,144 @@ TEST(MeshShapeTest, TheCachedBoxFollowsTheVertices)
     EXPECT_FLOAT_EQ(mesh->computeAabb().max().x, 4.0f);
 }
 
-TEST(MeshShapeTest, TheRevisionIsReportedByTheHolderNotByASetter)
+TEST(MeshShapeTest, ChannelSettersAnnounceTheirOwnRevision)
 {
     auto mesh = vn::make_shared<TriangleMesh>();
+    const vn::models::Vec3fArray triangle{ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) };
     EXPECT_EQ(mesh->revision(), 0u);
 
-    mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
-    mesh->setIndices({ 0u, 1u, 2u });
-    EXPECT_EQ(mesh->revision(), 0u) << "geometry never advances the revision itself";
+    mesh->setPositions(triangle);
+    EXPECT_EQ(mesh->revision(), 1u) << "installing a channel announces itself";
     EXPECT_EQ(mesh->positionsBuffer()->revision(), 0u) << "a replaced buffer is a new buffer, not an edited one";
 
-    mesh->bumpRevision();
-    EXPECT_EQ(mesh->revision(), 1u) << "the holder reports the change once it is complete";
+    const auto positions = mesh->positionsBuffer();
+    mesh->setPositions(triangle);
+    EXPECT_EQ(mesh->revision(), 1u) << "re-stating the same array is a no-op";
+    EXPECT_EQ(mesh->positionsBuffer().get(), positions.get()) << "the no-op keeps the buffer a geometry shares";
 
-    mesh->setRevision(7u);
+    mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(2, 0, 0), Vec3f(0, 1, 0) });
+    EXPECT_EQ(mesh->revision(), 2u);
+    mesh->setIndices({ 0u, 1u, 2u });
+    EXPECT_EQ(mesh->revision(), 3u);
+    mesh->setIndices({ 0u, 1u, 2u });
+    EXPECT_EQ(mesh->revision(), 3u);
+    mesh->setNormals({ Vec3f(0, 0, 1), Vec3f(0, 0, 1), Vec3f(0, 0, 1) });
+    EXPECT_EQ(mesh->revision(), 4u);
+    mesh->setNormals({ Vec3f(0, 0, 1), Vec3f(0, 0, 1), Vec3f(0, 0, 1) });
+    EXPECT_EQ(mesh->revision(), 4u);
+    mesh->setTexcoords({ Vec2f(0, 0), Vec2f(1, 0), Vec2f(0, 1) });
+    EXPECT_EQ(mesh->revision(), 5u);
+    mesh->setColors({ Vec4f(1, 0, 0, 1), Vec4f(0, 1, 0, 1), Vec4f(0, 0, 1, 1) });
+    EXPECT_EQ(mesh->revision(), 6u);
+
+    // Cache writes are not content changes.
+    (void)mesh->computeAabb();
+    EXPECT_EQ(mesh->revision(), 6u) << "computing the cached box is not an edit";
+    ASSERT_TRUE(mesh->buildBvh());
+    EXPECT_EQ(mesh->revision(), 6u) << "building the cached tree is not an edit";
+
+    // The name is diagnostics, not content.
+    mesh->setName(u8"renamed");
+    EXPECT_EQ(mesh->revision(), 6u);
+
+    // Explicit reports remain the escape hatch and stay monotonic.
+    mesh->bumpRevision();
     EXPECT_EQ(mesh->revision(), 7u);
-    EXPECT_THROW(mesh->setRevision(6u), std::invalid_argument);
-    EXPECT_EQ(mesh->revision(), 7u);
+    mesh->setRevision(11u);
+    EXPECT_EQ(mesh->revision(), 11u);
+    EXPECT_THROW(mesh->setRevision(10u), std::invalid_argument);
+    EXPECT_EQ(mesh->revision(), 11u);
+    mesh->setColors({ Vec4f(1, 0, 0, 1) });
+    EXPECT_EQ(mesh->revision(), 12u) << "a setter bumps from whatever an explicit report left";
+}
+
+TEST(MeshShapeTest, BufferAdoptionIsValidatedAndAnnouncesItself)
+{
+    auto mesh = vn::make_shared<TriangleMesh>();
+    EXPECT_THROW(mesh->setPositionsBuffer(nullptr), std::invalid_argument);
+    EXPECT_THROW(mesh->setPositionsBuffer(vn::make_shared<vn::Buffer<float>>(std::vector<float>(4u, 0.0f))), std::invalid_argument);
+    EXPECT_THROW(mesh->setNormalsBuffer(nullptr), std::invalid_argument);
+    EXPECT_THROW(mesh->setTexcoordsBuffer(vn::make_shared<vn::Buffer<float>>(std::vector<float>(3u, 0.0f))), std::invalid_argument);
+    EXPECT_THROW(mesh->setColorsBuffer(vn::make_shared<vn::Buffer<float>>(std::vector<float>(3u, 0.0f))), std::invalid_argument);
+
+    const auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f });
+    mesh->setPositionsBuffer(positions);
+    EXPECT_EQ(mesh->revision(), 1u);
+    EXPECT_EQ(mesh->positionsBuffer().get(), positions.get());
+    mesh->setPositionsBuffer(positions);
+    EXPECT_EQ(mesh->revision(), 1u) << "adopting the same buffer again is a no-op";
+
+    // A different handle is a new channel value even if its bytes agree: that handle is what a geometry shares.
+    const auto same_content = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f });
+    (void)mesh->computeAabb();
+    mesh->setPositionsBuffer(same_content);
+    EXPECT_EQ(mesh->revision(), 2u);
+    EXPECT_EQ(mesh->positionsBuffer().get(), same_content.get());
+    EXPECT_FALSE(mesh->aabb().isValid()) << "a new positions handle clears the derived box";
+}
+
+TEST(MeshShapeTest, MixedMeshOffsetsAnnounceTheirOwnRevision)
+{
+    auto mesh = vn::make_shared<MixedMesh>();
+    mesh->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0), Vec3f(0, 1, 0), Vec3f(-1, 0, 0) });
+    mesh->setFaceOffsets({ 0u, 5u });
+    const std::uint64_t after_offsets = mesh->revision();
+    mesh->setFaceOffsets({ 0u, 5u });
+    EXPECT_EQ(mesh->revision(), after_offsets) << "an equal offset array is a no-op";
+
+    const auto shared = vn::make_shared<vn::Buffer<std::uint32_t>>(vn::models::UInt32Array{ 0u, 5u });
+    mesh->setFaceOffsets(shared);
+    EXPECT_EQ(mesh->revision(), after_offsets + 1u) << "a new handle is a topology change";
+    mesh->setFaceOffsets(shared);
+    EXPECT_EQ(mesh->revision(), after_offsets + 1u) << "adopting the same handle is a no-op";
+}
+
+TEST(MeshShapeTest, PrimitiveAndPointCloudSettersAnnounceTheirOwnRevision)
+{
+    vn::models::Box box;
+    EXPECT_EQ(box.revision(), 0u);
+    box.setWidth(2.0f);
+    EXPECT_EQ(box.revision(), 1u);
+    box.setWidth(2.0f);
+    EXPECT_EQ(box.revision(), 1u) << "re-stating the same extent is a no-op";
+    box.setHeight(3.0f);
+    box.setDepth(4.0f);
+    EXPECT_EQ(box.revision(), 3u);
+    box.setName(u8"box");
+    EXPECT_EQ(box.revision(), 3u) << "a name is diagnostics, not content";
+
+    vn::models::Cone cone;
+    cone.setRadius(2.0f);
+    cone.setHeight(3.0f);
+    EXPECT_EQ(cone.revision(), 2u);
+    vn::models::Cylinder cylinder;
+    cylinder.setRadius(2.0f);
+    cylinder.setHeight(3.0f);
+    EXPECT_EQ(cylinder.revision(), 2u);
+    vn::models::Sphere sphere;
+    sphere.setRadius(2.0f);
+    EXPECT_EQ(sphere.revision(), 1u);
+    vn::models::Ellipsoid ellipsoid;
+    ellipsoid.setRadiusX(2.0f);
+    ellipsoid.setRadiusY(3.0f);
+    ellipsoid.setRadiusZ(4.0f);
+    EXPECT_EQ(ellipsoid.revision(), 3u);
+
+    vn::models::PointCloud cloud;
+    cloud.setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0) });
+    EXPECT_EQ(cloud.revision(), 1u);
+    const auto positions = cloud.positionsBuffer();
+    cloud.setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0) });
+    EXPECT_EQ(cloud.revision(), 1u) << "re-stating the same points is a no-op";
+    EXPECT_EQ(cloud.positionsBuffer().get(), positions.get());
+    (void)cloud.computeAabb();
+    EXPECT_EQ(cloud.revision(), 1u) << "computing the cached box is not an edit";
+    cloud.setNormals({ Vec3f(0, 0, 1), Vec3f(0, 0, 1) });
+    EXPECT_EQ(cloud.revision(), 2u);
+    cloud.setColors({ Vec4f(1, 1, 1, 1), Vec4f(1, 1, 1, 1) });
+    EXPECT_EQ(cloud.revision(), 3u);
+    cloud.setName(u8"points");
+    EXPECT_EQ(cloud.revision(), 3u);
 }
 
 TEST(MeshShapeTest, EveryMeshTypeReportsItsOwnClassAndFamily)

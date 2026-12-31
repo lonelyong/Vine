@@ -1,5 +1,7 @@
 ﻿#include <vine/graphics/ShaderProgram.hpp>
 
+#include <stdexcept>
+
 #include "ContentChange.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -93,6 +95,9 @@ void ShaderProgram::addStage(const ShaderStage& stage)
 
 void ShaderProgram::clearStages()
 {
+    if (stages_.empty()) {
+        return;
+    }
     stages_.clear();
     ++revision_;
     detail::announceContentValueChange();
@@ -100,20 +105,25 @@ void ShaderProgram::clearStages()
 
 void ShaderProgram::replaceStages(const std::vector<ShaderStage>& stages)
 {
+    if (stages_ == stages) {
+        return;
+    }
     stages_ = stages;
     ++revision_;
     detail::announceContentValueChange();
 }
 
-bool ShaderProgram::setStage(std::size_t index, const ShaderStage& stage)
+void ShaderProgram::setStage(std::size_t index, const ShaderStage& stage)
 {
     if (index >= stages_.size()) {
-        return false;
+        throw std::out_of_range("ShaderProgram::setStage: stage index out of range");
+    }
+    if (stages_[index] == stage) {
+        return;
     }
     stages_[index] = stage;
     ++revision_;
     detail::announceContentValueChange();
-    return true;
 }
 
 std::uint64_t ShaderProgram::revision() const

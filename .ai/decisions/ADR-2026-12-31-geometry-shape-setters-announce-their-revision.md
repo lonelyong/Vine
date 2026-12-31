@@ -118,3 +118,12 @@ The shape-setter auto-bump decision stands. Two implementation details recorded 
 true no-op (bytes are announced only on the buffer, and scene queries read live rows refreshed from the watches), and
 T106 is closed by making `setRevision()` refuse a lower value with `std::invalid_argument` on `Geometry`, `Buffer` and
 `Shape`. Per-primitive edit failures now throw instead of incrementing a side counter.
+
+## Amendment 2026-12-31: model shapes follow the same rule
+
+`models::Shape` value setters now announce their own revision too (`Box` / `Cone` / `Cylinder` / `Sphere` /
+`Ellipsoid`, `Mesh`, `PointCloud`, `MixedMesh::setFaceOffsets()`), with `BrepShape` kept as the explicit exception whose
+paired body revision is reported by its producer. `Mesh::set*Buffer()` became `void` + `std::invalid_argument`, and
+value comparisons are defaulted on the descriptor types. See
+`ADR-2026-12-31-models-shape-setters-announce-their-revision.md` and
+`ADR-2026-12-31-value-equality-and-host-boundary-validation.md`.

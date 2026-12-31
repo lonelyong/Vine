@@ -87,6 +87,9 @@ inline vn::geom::spatial::BvhBuilder pickTreeBuilder()
  *   trailing w.
  */
 struct VN_GRAPHICS_API AttributeChannel {
+    /// Largest component count a vertex attribute can state (a float vec4 is four scalars).
+    static constexpr std::uint32_t kMaxComponents = 4u;
+
     /// The scalars, or null when the channel holds nothing. Not snapshotted: every accessor reads through it.
     sptr<const vn::Buffer<float>> values;
     /// Scalar components per vertex (1..4).
@@ -104,7 +107,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      *   its layout did not match a shared buffer's. The values are moved in, so nothing is copied.
      *
      * @param values Packed per-vertex scalars.
-     * @param components Scalar components per vertex.
+     * @param components Scalar components per vertex (1..kMaxComponents; 0 makes the channel empty).
      * @return The channel, owning that storage.
      */
     static AttributeChannel packed(std::vector<float> values, std::uint32_t components)
@@ -123,7 +126,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      *   hands its attribute buffer straight over, so no second allocation exists and nothing is converted.
      *
      * @param values       Buffer to read, or null for an empty channel.
-     * @param components   Scalar components per vertex.
+     * @param components   Scalar components per vertex (1..kMaxComponents; 0 makes the channel empty).
      * @param offset       First scalar to read (0 = the buffer's start). Use slice() to state this in
      *                     VERTICES instead, which is what an arena's segment usually is.
      * @param scalar_count Scalars to read, or 0 for the rest of @p values from @p offset.
@@ -152,7 +155,7 @@ struct VN_GRAPHICS_API AttributeChannel {
      *   attached through the general door - geometry->addBuffer(location, AttributeChannel::slice(...)).
      *
      * @param values       Buffer to read (the arena), or null for an empty channel.
-     * @param components   Scalar components per vertex.
+     * @param components   Scalar components per vertex (1..kMaxComponents; 0 makes the channel empty).
      * @param first_vertex First vertex of this channel's segment.
      * @param vertex_count Vertices in the segment (0 for the rest of the buffer from @p first_vertex).
      * @return The channel, reading that segment.
@@ -308,6 +311,19 @@ struct VN_GRAPHICS_API AttributeChannel {
         const std::span<const float> data = scalars();
         return { reinterpret_cast<const vn::math::Vec3f*>(data.data()), data.size() / kVec3Scalars };
     }
+
+    /**
+     * @brief Compares every channel field (buffer handle, components, offset, scalar count).
+     *
+     * @details
+     * - Value equality, not byte equality: two channels naming the same buffer and slice are equal even if the
+     *   buffer's bytes were edited in place. The buffer's revision carries bytes. Defaulted so a new field cannot
+     *   be left out of the comparison.
+     *
+     * @param other Channel to compare against.
+     * @return true when all fields agree.
+     */
+    bool operator==(const AttributeChannel& other) const noexcept = default;
 };
 
 /**
@@ -322,6 +338,9 @@ struct VN_GRAPHICS_API GeometryChannel {
     std::uint32_t location{ 0 };
     /// The segment (buffer, offset, count) and its components per vertex.
     AttributeChannel channel{};
+
+    /** @brief Compares the location and the channel by value (defaulted over both fields). */
+    bool operator==(const GeometryChannel& other) const noexcept = default;
 };
 
 /**
@@ -448,9 +467,12 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   from the old data and a backend re-describes it. Re-stating the channel already at @p location is a no-op;
      *   the exception is a POSITION channel on a geometry with no primitives, which also installs the default draw
      *   (see the constructor).
+     * - The host boundary validates the stride: a component count above AttributeChannel::kMaxComponents (4) has no
+     *   vertex format and throws here instead of reaching a backend as an undefined format.
      *
      * @param location Shader attribute location (0 = positions).
      * @param buffer   Packed per-vertex data; an empty channel clears the location.
+     * @throws std::invalid_argument when @p buffer.components exceeds AttributeChannel::kMaxComponents.
      */
     void addBuffer(std::uint32_t location, const AttributeChannel& buffer);
 
@@ -738,8 +760,12 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - The count is a draw parameter (nothing is uploaded), but it is part of the primitive the shape description
      *   carries: an accepted change bumps revision() itself, and re-stating the current count is a no-op.
      *
+     * - The stored value is the authored instance LIMIT; it is clamped to the stream's capacity only when read, so
+     *   a later stream growth cannot raise the limit. Changing the limit is a primitive value change even when the
+     *   current capacity hides the difference.
+     *
      * @param index Primitive to edit; must be below primitiveCount().
-     * @param count Instances to draw (clamped to the stream's capacity at read time).
+     * @param count Instance limit; clamped to the stream's capacity at read time.
      * @throws std::out_of_range when @p index is at or past primitiveCount().
      */
     void setInstanceCount(std::size_t index, std::size_t count);

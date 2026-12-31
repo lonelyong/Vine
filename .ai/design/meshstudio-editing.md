@@ -258,7 +258,7 @@ the names below are the surface this design fixed and the implementation landed.
 | --- | --- | --- |
 | `Model` | node tree plus entry list; setters replace the arrays | `Model.hpp` |
 | `Model::Entry` | a mesh and its material | a material may be null |
-| `Mesh` | channels plus optional indices; getters borrow, setters replace | `Mesh.hpp` |
+| `Mesh` | channels plus optional indices; getters borrow, setters replace and announce the shape revision | `Mesh.hpp` |
 | `Mesh::triangleAt` / `triangleCount` | the element ordinal and its corners for every face layout | the element id this design uses |
 | `RayIntersectionResult` | hit geometry, `triangleIndex`, `primitiveIndex` | the pick input |
 | `SceneBuild` | built scene tree plus `nodes` (model node to scene node) | grows `leaf_entries` |
@@ -284,10 +284,11 @@ struct LeafEntry { std::uint32_t node; std::uint32_t entry; };
 // SceneBuild::leaf_entries: one row per geometry leaf, in creation order.
 
 // vn::models  (Mesh.hpp)  - adopt a published channel, mirroring positionsBuffer() etc.
-bool setPositionsBuffer(sptr<const Buffer<float>> values);
-bool setNormalsBuffer(sptr<const Buffer<float>> values);
-bool setTexcoordsBuffer(sptr<const Buffer<float>> values);
-bool setColorsBuffer(sptr<const Buffer<float>> values);
+// A null or mis-sized buffer throws std::invalid_argument; adopting the same handle is a no-op.
+void setPositionsBuffer(sptr<const Buffer<float>> values);
+void setNormalsBuffer(sptr<const Buffer<float>> values);
+void setTexcoordsBuffer(sptr<const Buffer<float>> values);
+void setColorsBuffer(sptr<const Buffer<float>> values);
 
 // meshstudio::MeshRenderView
 using TriangleSelection = std::vector<TriangleRef>;
