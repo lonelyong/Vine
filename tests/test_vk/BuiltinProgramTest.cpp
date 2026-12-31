@@ -402,7 +402,7 @@ TEST(VkBuiltinProgramTest, EveryInstanceIsDrawnWhereItsMatrixPlacesIt)
     // row, and the next frame pays for it by uploading it again - with the same picture.
     const std::uint32_t before = streamsLive(backend->frameReport());
     ASSERT_GE(before, 3U) << "positions, indices and the instance stream are three live streams";
-    EXPECT_TRUE(backend->releaseContent(*instances));
+    backend->releaseContent(*instances);
     EXPECT_EQ(streamsLive(backend->frameReport()), before - 1U) << "the released instance stream stayed resident";
 
     backend->executeFrame(frameWith(target.get(), std::make_shared<const std::vector<DrawItem>>(std::vector<DrawItem>{ command })));

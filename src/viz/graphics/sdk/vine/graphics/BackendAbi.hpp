@@ -262,8 +262,11 @@
  *      `LocalBoundsCache` / `TriangleIndexKey` now embed the shared `detail::ChannelStreamIdentity` /
  *      `detail::DrawStreamIdentity` values (raw slice fields; `DrawStreamIdentity` is wider than the old key). Both
  *      are in the contract closure through `DrawItem` / `Geometry`; a 45u module must be rebuilt.
+ * 47u - `RenderDevice::releaseContent` is typed and returns `void`: the Object-pointer overload is replaced by
+ *      `Geometry` / `ShaderProgram` / `Texture` reference overloads (plus the two existing `Buffer` references). The
+ *      vtable slot layout moves: one Object slot becomes three typed slots, and a 46u backend must be rebuilt.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 46u
+#define VN_RENDER_BACKEND_ABI_VERSION 47u
 
 VN_GRAPHICS_NS_BEGIN
 

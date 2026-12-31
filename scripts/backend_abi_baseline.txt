@@ -163,3 +163,6 @@
 #      `Geometry`'s private keys embed the shared stream identity values. Layout/declarations in the backend closure
 #      moved, so a 45u module must be rebuilt.
 46 7eb2d857dca99eb73655238f294d7fc56aa85c178869d0f73156b0fb6b70e772
+# 47 - `RenderDevice::releaseContent` replaced the `Object*` virtual with typed Geometry / ShaderProgram / Texture
+#      reference overloads (all returning void); the vtable layout moved, so a 46u backend must be rebuilt.
+47 ac40e8e68a111196b2fae47c0ff3c9ae052571e5ecb1fdf9e74f1e2e9ab26c8c

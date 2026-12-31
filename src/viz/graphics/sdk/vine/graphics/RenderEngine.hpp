@@ -51,10 +51,13 @@ class FrameRunner;                   // The thread a frame's engine half runs on
 } // namespace detail
 
 class FrameUpdate;
+class Geometry;
 class Light;
 class Material;
 class MaterialInstance;
 class Scene;
+class ShaderProgram;
+class Texture;
 class RenderPass;
 class ImageRef;
 class RenderTarget;
@@ -1364,32 +1367,42 @@ class VN_GRAPHICS_API RenderEngine {
      */
     sptr<const ShaderProgram> defaultContentProgram() const;
 
-    /** @brief Releases the device's GPU residency of a content object the host still owns.
+    /** @brief Releases the device's GPU residency of @p geometry (see RenderDevice::releaseContent).
      *
      * @details
-     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
-     *   and may report through a borrowed callback.
-     * - The object remains valid and keeps its revision; the next frame that names it uploads, compiles or
-     *   builds its tables again. This is the explicit release for a host under memory pressure that still
-     *   wants to keep its logical content.
-     * - Recognized content: Geometry, ShaderProgram and Texture - and, through the overloads below, the stream
-     *   buffers a geometry reads. Materials keep no per-material GPU state (their values are packed into each draw's
+     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's
+     *   release verb, which locks/parks internally and may report through a borrowed callback.
+     * - The object remains valid and keeps its revision; the next frame that names it uploads, compiles or builds its
+     *   tables again. This is the explicit release for a host under memory pressure that still wants to keep its
+     *   logical content.
+     * - Recognized content is typed: Geometry, ShaderProgram and Texture each have an overload below, plus the two
+     *   stream-buffer overloads. Materials keep no per-material GPU state (their values are packed into each draw's
      *   uniform buffer), so there is no material release overload. The release is scheduled through the backend's
-     *   retirement queue (see RenderDevice::releaseContent), not done synchronously.
-     * - The objects leave the tables at once and are destroyed only when the device proves no submission names them,
-     *   so a release that lands while a frame is being recorded is the covered case (see RenderDevice::releaseContent).
-     *   It is not a between-frames verb.
+     *   retirement queue, not done synchronously.
      * - It names the value the object has CACHED (`Geometry::cachedDescription()` / `ShaderProgram::cachedDescription()`)
      *   and never builds one, so it allocates nothing and writes no cache: a revision nobody has described has nothing
      *   resident, and a superseded revision ends at the frame end that finds its value ended.
+     * - An engine with no device bound has no GPU residency, so the call is a no-op.
      * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the backend may report through this engine's route
      *   while it releases; the host's sink runs borrowed and must keep the engine alive.
      *
-     * @param content Content object to evict; null is refused.
-     * @return true when the object was recognized and the release was accepted; false when it is not content,
-     *         no device is bound, or the backend cannot park the release safely.
+     * @param geometry Geometry to release.
      */
-    bool releaseContent(rptr<const Object> content);
+    void releaseContent(const Geometry& geometry);
+
+    /**
+     * @brief Releases the device's GPU residency of @p program (see the Geometry overload).
+     *
+     * @param program Program to release.
+     */
+    void releaseContent(const ShaderProgram& program);
+
+    /**
+     * @brief Releases the device's GPU residency of @p texture (see the Geometry overload).
+     *
+     * @param texture Texture to release.
+     */
+    void releaseContent(const Texture& texture);
 
     /** @brief Releases the GPU residency of the streams a geometry reads from @p buffer (see RenderDevice).
      *
@@ -1397,24 +1410,18 @@ class VN_GRAPHICS_API RenderEngine {
      * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
      *   and may report through a borrowed callback.
      * - The geometry that reads the buffer is NOT touched: only the GPU copy goes, and the next frame that draws
-     *   it uploads the stream again. To drop every stream of a geometry, release the Geometry.
+     *   it uploads the stream again. To drop every stream of a geometry, release the Geometry. An engine with no
+     *   device bound is a no-op.
      *
      * @param buffer Vertex or instance stream buffer.
-     * @return true when the buffer was recognized and the release was accepted.
      */
-    bool releaseContent(const vn::Buffer<float>& buffer);
+    void releaseContent(const vn::Buffer<float>& buffer);
 
-    /** @brief Releases the GPU residency of the index stream read from @p buffer (see RenderDevice).
-     *
-     *
-     * @details
-     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
-     *   and may report through a borrowed callback.
+    /** @brief Releases the GPU residency of the index stream read from @p buffer (see the float overload).
      *
      * @param buffer Index buffer.
-     * @return true when the buffer was recognized and the release was accepted.
      */
-    bool releaseContent(const vn::Buffer<std::uint32_t>& buffer);
+    void releaseContent(const vn::Buffer<std::uint32_t>& buffer);
 
     /** @brief Gets the number of registered passes.
      *

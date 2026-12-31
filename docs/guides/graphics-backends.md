@@ -44,7 +44,7 @@
 | `RenderDevice::capabilities()` | `render_targets`、`presentation`（创建意图）、`Features` / `Limits`；缺席不是零 |
 | `RenderDevice::createFrameDriver()` / `releaseFrameDriver()` | 一个设备服务多个窗口/引擎；每个驱动者有自己的帧机器与暂存 |
 | `createSurfaceTarget` / `setRenderTarget` / `releaseRenderTarget` / `releasePass` | 目标由设备持有；窗口目标一格一次（第二次答 `WindowOccupied`）；释放后下一帧重建 |
-| `releaseContent(Object)` / `releaseContent(Buffer)` | 放掉 GPU 驻留，对象仍有效；释放本身不增加 `deviceWaits()`。宿主丢掉 `Buffer` 的最后一个引用与 announce 等效：`vk` 在下一帧尾撤下那条实例流（[`vk-backend.md`](../../.ai/design/vk-backend.md) 2.5） |
+| `releaseContent(Geometry / ShaderProgram / Texture)` / `releaseContent(Buffer)` | 类型化重载，返回 `void`：放掉 GPU 驻留，对象仍有效；释放本身不增加 `deviceWaits()`；设备未初始化或引擎无设备时是无操作。宿主丢掉 `Buffer` 的最后一个引用与 announce 等效：`vk` 在下一帧尾撤下那条实例流（[`vk-backend.md`](../../.ai/design/vk-backend.md) 2.5） |
 | `readColorImage` / `readDepthImage` | 先分类再工作：`Unsupported`（永远不行）与 `NotReady`（还没画）是不同答案；读回按每次一次计数等待设备 |
 | `frameReport()` | 本帧成本（passes/draws、uploads、locking、retention、frames）+ 报告一次性的诊断 episode |
 | `PresentTarget::present()` | **机制**：帧尾由执行器调用，宿主不直接调 |

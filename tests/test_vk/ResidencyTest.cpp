@@ -443,7 +443,7 @@ TEST(VkResidencyTest, ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItA
     ASSERT_TRUE(before.has_value());
     ASSERT_EQ(before->live, 2U);
 
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
 
     // RESIDENCY DROPS IMMEDIATELY: this device's queue is idle between frames, so a release is a destruction. The
     // shape's channels and primitives ARE the buffers it reads, so the announcement names those bytes and the shared
@@ -496,7 +496,7 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
     const vn::backend_vk::RetirementNumbers before = device->retirementNumbers();
     ASSERT_EQ(before.pending, 0U) << "nothing was released yet, so nothing is parked";
 
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
 
     // THE CACHE FORGOT IT, AND THE OBJECTS ARE PARKED RATHER THAN DESTROYED. ONE ACT PER UPLOADED BUFFER: an upload is
     // the unit of residency now, so the queue holds two entries (the vertex and index streams) instead of one entry
@@ -520,7 +520,7 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
 
     // AND A TEARDOWN FLUSHES WHAT IS STILL PARKED: a release followed by shutdown must leave nothing behind, or every
     // parked object would leak with the session that outlived the queue's turn.
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     EXPECT_EQ(device->retirementNumbers().pending, 2U);
     backend->shutdown();
     EXPECT_EQ(device->retirementNumbers().pending, 0U) << "shutdown left releases parked (a leak)";
@@ -548,7 +548,7 @@ TEST(VkResidencyTest, ReleasingAProgramLowersTheCompiledHalvesAndKeepsTheStreams
     ASSERT_GT(pipelines, 0U);
     const std::uint64_t pipelines_created = device->contentPipelines();
 
-    ASSERT_TRUE(backend->releaseContent(content.program.get()));
+    backend->releaseContent(*content.program);
 
     const std::optional<ResidencyRow> programs_after = rowOf(backend->frameReport(), ResidencyKind::Programs);
     ASSERT_TRUE(programs_after.has_value());
@@ -620,7 +620,7 @@ TEST(VkResidencyTest, ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPi
     ASSERT_EQ(before->live, 2U) << "two variants of one program compile two pipelines";
 
     const std::uint64_t pipelines_created = device->contentPipelines();
-    ASSERT_TRUE(backend->releaseContent(content.program.get()));
+    backend->releaseContent(*content.program);
     const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Programs);
     ASSERT_TRUE(after.has_value());
     EXPECT_EQ(after->live, 0U) << "one program release must drop every variant row and pipeline of the identity";
@@ -667,7 +667,7 @@ TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
     ASSERT_EQ(textures_before->live, 1U);
     ASSERT_GT(textures_before->bytes.value_or(0U), 0U);
 
-    ASSERT_TRUE(backend->releaseContent(texture.get()));
+    backend->releaseContent(*texture);
 
     const std::optional<ResidencyRow> textures_after = rowOf(backend->frameReport(), ResidencyKind::Textures);
     ASSERT_TRUE(textures_after.has_value());
@@ -986,7 +986,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
     }
 
     // RELEASING THE TEXTURE IS THE RETRY DOOR: the slot then uploads, records its two barriers and samples blue.
-    ASSERT_TRUE(backend->releaseContent(texture.get()));
+    backend->releaseContent(*texture);
     const auto filled_before = recorded();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, textured))), PresentOutcome::Skipped);
     const auto filled = recorded();
@@ -1067,7 +1067,7 @@ TEST(VkResidencyTest, ReleasingOneBufferLowersOnlyTheStreamsThatReadIt)
     ASSERT_EQ(before->live, 2U);
 
     // THE VERTEX BUFFER ONLY: the index stream reads a different buffer and must stay.
-    ASSERT_TRUE(backend->releaseContent(*content.positions));
+    backend->releaseContent(*content.positions);
 
     const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
@@ -1137,18 +1137,12 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
     ASSERT_TRUE(materials->bytes.has_value()) << "nothing survives a frame, so zero is measured rather than unknown";
     EXPECT_EQ(*materials->bytes, 0U);
 
-    // NOT CONTENT IS REFUSED, not silently ignored (a Scene is an Object, not GPU-resident content; materials keep
-    // no per-material GPU state and have no release overload).
-    const sptr<vn::graphics::Scene> scene = vn::make_shared<vn::graphics::Scene>();
-    EXPECT_FALSE(backend->releaseContent(scene.get()));
-    EXPECT_FALSE(backend->releaseContent(nullptr));
-
     backend->shutdown();
 
-    // A DEVICE THAT IS NOT UP HAS NOTHING TO RELEASE AND NOTHING TO PREPARE - and says which
-    // (PrepareReport::Status::NotReady + EngineNotReadyReason::NotInitialized), not a zero it did not earn.
+    // A DEVICE THAT IS NOT UP HAS NO RESIDENCY TO RELEASE, so the typed release is accepted as a no-op; preparation
+    // still says which state it is in (PrepareReport::Status::NotReady + EngineNotReadyReason::NotInitialized).
     const sptr<vn::graphics::Geometry> shut_geometry = vn::make_shared<vn::graphics::Geometry>();
-    EXPECT_FALSE(backend->releaseContent(shut_geometry.get()));
+    backend->releaseContent(*shut_geometry);
     const FrameDescription frame;
     const PrepareReport    prepared = backend->prepareFrame(frame);
     EXPECT_FALSE(prepared.prepared());
@@ -1315,7 +1309,7 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
     // NOTHING IS RESIDENT AND NOTHING HAS BEEN DESCRIBED: the answer is "accepted, nothing was resident" - and the read
     // itself must not leave a description behind, which is the whole point of the cached-value face.
     ASSERT_EQ(content.geometry->cachedDescription(), nullptr) << "a geometry nobody drew has no cached description";
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the release built a description";
     EXPECT_EQ(backend->frameReport().retention->released_nodes, 0U) << "nothing was resident, so nothing was released";
 
@@ -1324,7 +1318,7 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
     const vn::sptr<const vn::graphics::GeometryDescription> published = content.geometry->cachedDescription();
     ASSERT_NE(published, nullptr) << "a drawn geometry has published its shape";
 
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     EXPECT_EQ(content.geometry->cachedDescription(), published) << "a release replaced the value the cache held";
     const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
@@ -1334,7 +1328,7 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
     // so the release finds no value to name - and it must not describe one to find out.
     content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
     EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the revision moved past the cached value";
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the release described the revision the object moved to";
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
@@ -1367,7 +1361,7 @@ TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameE
     content.positions = nullptr;
 
     const std::uint64_t released_before = backend->frameReport().retention->released_nodes;
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     const FrameReport edited = backend->frameReport();
     EXPECT_EQ(rowOf(edited, ResidencyKind::Geometry)->live, 2U)
         << "the superseded entry left the release, which can only name a value the object described";
@@ -1383,7 +1377,7 @@ TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameE
     EXPECT_EQ(rowOf(swept, ResidencyKind::Geometry)->live, 2U) << "the superseded entry's streams stayed resident";
 
     // AND THE NEW SHAPE IS THE ONE A RELEASE CAN NOW NAME.
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     EXPECT_EQ(rowOf(backend->frameReport(), ResidencyKind::Geometry)->live, 0U);
 
     const ColorReadback read = backend->readColorImage(target, 0);
@@ -1429,7 +1423,7 @@ TEST(VkResidencyTest, ReleasingAGeometryLeavesTheInstanceStreamToItsBuffer)
         << "the vertex channel, the index stream and the instance stream are three uploads";
 
     // THE SHAPE'S TWO UPLOADS LEAVE, THE COMMAND'S ONE STAYS.
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     const FrameReport released = backend->frameReport();
     const std::optional<ResidencyRow> after = rowOf(released, ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
@@ -1554,7 +1548,7 @@ TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclar
         << "the vertex channel, the index stream and the primitive's instance stream are three uploads";
 
     // THE RELEASE NAMES ALL THREE: an instance slice the SHAPE declares leaves with the shape.
-    ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
+    backend->releaseContent(*content.geometry);
     const FrameReport released = backend->frameReport();
     const std::optional<ResidencyRow> after = rowOf(released, ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());

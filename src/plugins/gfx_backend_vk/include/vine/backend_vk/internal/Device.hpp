@@ -236,13 +236,13 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     [[nodiscard]] vn::graphics::SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override;
 
     /**
-     * @brief Releases this device's GPU residency of a content object the host still owns.
+     * @brief Releases this device's GPU residency of @p geometry.
      *
      * @details
      * - WHAT IT DROPS. A `Geometry` loses its uploaded streams, a `ShaderProgram` loses its compiled modules AND the
-     *   pipelines built from them, a `Texture` loses its uploaded image; a `Material` (asset or instance) is
-     *   recognized and accepted although nothing is retained for it - this backend packs a material's values into
-     *   each draw's uniform buffer, so there is no per-material GPU state to let go.
+     *   pipelines built from them, a `Texture` loses its uploaded image; a `Material` (asset or instance) keeps no
+     *   per-material GPU state - this backend packs a material's values into each draw's uniform buffer - and has no
+     *   release overload.
      * - WHAT IT KEEPS. Everything keyed by something else: a geometry release leaves the pipelines (they are keyed
      *   by the program, the target shape and the vertex layout), and the next frame that draws the content uploads
      *   or compiles it again - which is what the release costs. The object itself stays valid and keeps its
@@ -254,12 +254,17 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * - NOT the window half or a target: a window target's swapchain belongs to the device's lifetime, `releasePass`
      *   is a no-op (this device keeps no per-pass objects), and `releaseRenderTarget` frees a target's attachments
      *   (see its own note).
+     * - A device that is not initialized has no residency and accepts every typed release as a no-op.
      *
-     * @param content Content object to evict; null is refused.
-     * @return true when @p content was recognized (a texture with no uploaded image is already released), false when
-     *         it is not content or the device is not up.
+     * @param geometry Geometry whose cached revision's residency is released.
      */
-    bool releaseContent(vn::rptr<const vn::Object> content) override;
+    void releaseContent(const vn::graphics::Geometry& geometry) override;
+
+    /** @brief Releases the compiled modules and pipelines of @p program's cached revision. */
+    void releaseContent(const vn::graphics::ShaderProgram& program) override;
+
+    /** @brief Releases the uploaded image of @p texture. */
+    void releaseContent(const vn::graphics::Texture& texture) override;
 
     /**
      * @brief Releases the streams uploaded from @p buffer (its identity, not its bytes).
@@ -267,15 +272,15 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @details
      * - PER STREAM: a geometry that reads three buffers keeps the two nobody released, and the next frame that
      *   uploads the released one leaves the others alone. The geometry's entry - and every pipeline - stays.
-     * - A buffer no stream was uploaded from is already released (true).
+     * - A buffer no stream was uploaded from is already released, and a device that is not initialized has no
+     *   residency: both are no-ops.
      *
      * @param buffer Stream buffer (a geometry's vertex channel or its instance transforms).
-     * @return true when the buffer was recognized (or had nothing resident), false when the device is not up.
      */
-    bool releaseContent(const vn::Buffer<float>& buffer) override;
+    void releaseContent(const vn::Buffer<float>& buffer) override;
 
     /** @brief Releases the index streams uploaded from @p buffer (see the float overload). */
-    bool releaseContent(const vn::Buffer<std::uint32_t>& buffer) override;
+    void releaseContent(const vn::Buffer<std::uint32_t>& buffer) override;
 
     /**
      * @brief Reads back a colour attachment of an off-screen target this device drew into.
@@ -638,7 +643,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @param buffer The buffer's address.
      * @return true when the device is up; false when it is not.
      */
-    bool releaseStreams(const void* buffer);
+    void releaseStreams(const void* buffer);
 
     /**
      * @brief Copies one image of a built target into @p staging, leaving the image in the layout it was found in.

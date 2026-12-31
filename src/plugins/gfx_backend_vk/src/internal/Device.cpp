@@ -304,75 +304,69 @@ PresentOutcome Device::executeFrame(const FrameDescription& frame, PresentTarget
     return impl->session->executeFrame(frame, present_to);
 }
 
-bool Device::releaseContent(vn::rptr<const vn::Object> content)
+void Device::releaseContent(const vn::graphics::Geometry& geometry)
 {
-    // NO BODY GATE (R6, S6c-2b): a release does not wait for the frames in flight. What makes it safe is the cache
-    // lock (a frame head resolves under it, so the tables are never read mid-erase) plus the park (a frame that
-    // already resolved these objects keeps them alive until the watermark). It waits at most for ONE cache
-    // operation, never for a whole frame.
-    if (content == nullptr || !initialized()) {
-        return false;
+    if (!initialized()) {
+        return;
     }
-
-    // ONE TYPE DISPATCH: the SDK names the entry with Object because the four content types have no common narrower
-    // base (see graphics-content-lifecycle.md). No two of them are related, and a Texture2D / CubeMap answers through
-    // Texture.
-    if (const auto* geometry = vn::obj_cast<const vn::graphics::Geometry>(content)) {
-        // THE CACHED VALUE, NEVER A BUILD (`F5`): the entry a release can name is the one this object already left, and
-        // `description()` would BUILD the shape the object moved on to - an allocation, a value nobody asked to keep, and
-        // a cache slot replaced under the reader's feet. A revision nobody has described has nothing resident, so null is
-        // the truthful answer here; a SUPERSEDED revision stays until the value that keys it ends, which is the frame-end
-        // sweep's (see sweepUnheldGeometries).
-        const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->cachedDescription();
-        const std::size_t                                       dropped     = description != nullptr ? impl->caches.releaseGeometry(description) : 0U;
-        if (dropped > 0U) {
-            ++impl->released_nodes;
-        }
-        return true;
+    // THE CACHED VALUE, NEVER A BUILD (`F5`): the entry a release can name is the one this object already left, and
+    // `description()` would BUILD the shape the object moved on to - an allocation, a value nobody asked to keep, and
+    // a cache slot replaced under the reader's feet. A revision nobody has described has nothing resident, so null is
+    // the truthful answer here; a SUPERSEDED revision stays until the value that keys it ends, which is the frame-end
+    // sweep's (see sweepUnheldGeometries).
+    const vn::sptr<const vn::graphics::GeometryDescription> description = geometry.cachedDescription();
+    const std::size_t                                       dropped     = description != nullptr ? impl->caches.releaseGeometry(description) : 0U;
+    if (dropped > 0U) {
+        ++impl->released_nodes;
     }
-    if (const auto* program = vn::obj_cast<const vn::graphics::ShaderProgram>(content)) {
-        // THE SAME READ (`F5`): the compiled halves of the revision nobody can name any more end at the frame end that
-        // finds the text ended, not here.
-        const vn::sptr<const vn::graphics::ShaderProgramDescription> description = program->cachedDescription();
-        const std::size_t                                            dropped     = description != nullptr ? impl->caches.releaseProgram(description) : 0U;
-        if (dropped > 0U) {
-            ++impl->released_nodes;
-        }
-        return true;
-    }
-    if (const auto* texture = vn::obj_cast<const vn::graphics::Texture>(content)) {
-        if (impl->caches.releaseTexture(*texture) > 0U) {
-            ++impl->released_nodes;
-        }
-        return true;
-    }
-    return false;
 }
 
-bool Device::releaseStreams(const void* const buffer)
+void Device::releaseContent(const vn::graphics::ShaderProgram& program)
+{
+    if (!initialized()) {
+        return;
+    }
+    // THE SAME READ (`F5`): the compiled halves of the revision nobody can name any more end at the frame end that
+    // finds the text ended, not here.
+    const vn::sptr<const vn::graphics::ShaderProgramDescription> description = program.cachedDescription();
+    const std::size_t                                            dropped     = description != nullptr ? impl->caches.releaseProgram(description) : 0U;
+    if (dropped > 0U) {
+        ++impl->released_nodes;
+    }
+}
+
+void Device::releaseContent(const vn::graphics::Texture& texture)
+{
+    if (!initialized()) {
+        return;
+    }
+    if (impl->caches.releaseTexture(texture) > 0U) {
+        ++impl->released_nodes;
+    }
+}
+
+void Device::releaseStreams(const void* const buffer)
 {
     // NO BODY GATE (R6, S6c-2b): a release does not wait for the frames in flight. What makes it safe is the cache
     // lock (a frame head resolves under it, so the tables are never read mid-erase) plus the park (a frame that
     // already resolved these objects keeps them alive until the watermark). It waits at most for ONE cache
     // operation, never for a whole frame.
     if (!initialized()) {
-        return false;
+        return;
     }
-    const std::size_t dropped = impl->caches.releaseStreams(buffer);
-    if (dropped > 0U) {
+    if (impl->caches.releaseStreams(buffer) > 0U) {
         ++impl->released_nodes;
     }
-    return true;
 }
 
-bool Device::releaseContent(const vn::Buffer<float>& buffer)
+void Device::releaseContent(const vn::Buffer<float>& buffer)
 {
-    return releaseStreams(&buffer);
+    releaseStreams(&buffer);
 }
 
-bool Device::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
+void Device::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
 {
-    return releaseStreams(&buffer);
+    releaseStreams(&buffer);
 }
 
 vn::graphics::PrepareReport Device::prepareFrame(const FrameDescription& frame, PresentTarget* present_to)

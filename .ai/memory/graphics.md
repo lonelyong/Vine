@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 46u; appfw plugin ABI is 51u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 47u; appfw plugin ABI is 51u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -6988,3 +6988,18 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Docs/ADR**: `ADR-2026-12-31-scene-box-reads-live-rows.md`,
   `ADR-2026-12-31-stream-identity-is-one-value.md`, amendments on the 45u ADR and the live-rows ADR,
   `graphics-scene.md`, `graphics-geometry.md`, `graphics-rendering.md`; `.ai/backlog/graphics.md` unchanged.
+
+## 2026-12-31 — typed content release without an outcome
+
+- `RenderDevice::releaseContent` / `RenderEngine::releaseContent` now have five typed `void` overloads
+  (`const Geometry&`, `const ShaderProgram&`, `const Texture&`, `const Buffer<float>&`,
+  `const Buffer<std::uint32_t>&`); the `rptr<const Object> -> bool` overload is gone. Null/non-content no longer
+  compile, a device not initialized or an engine with no device accepts release as a no-op, and the vk `Device`
+  overrides the three content kinds directly without `obj_cast` dispatch. `Device::releaseStreams` and the buffer
+  overloads return `void`.
+- Tests updated: `HeadlessBackendTest.TheEngineForwardsAContentReleaseToItsDevice` covers all three typed overloads and
+  the no-device no-op; vk release assertions became plain calls; the Scene/null refusal case is deleted (`ResidencyTest`).
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` is 47u (`BackendAbi.hpp`), baseline `47 ac40e8e6...` (one Object vtable slot
+  replaced by three typed slots).
+- **Docs/ADR**: `ADR-2026-12-31-typed-content-release-has-no-outcome.md`, `graphics-content-lifecycle.md`,
+  `graphics-architecture.md` 2.24, `vk-backend.md`, `docs/guides/graphics.md`, `docs/guides/graphics-backends.md`.

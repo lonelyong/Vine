@@ -1,4 +1,8 @@
 #include <vine/graphics/Camera.hpp>
+#include <vine/imaging/PixelFormat.hpp>
+#include <vine/graphics/Texture.hpp>
+#include <vine/graphics/ShaderProgram.hpp>
+#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/PresentTarget.hpp>
@@ -122,15 +126,23 @@ class HeadlessBackend : public RenderBackend {
     /**
      * @brief A content release is a device announcement: this double records it like the real backend dispatches it.
      */
-    bool releaseContent(rptr<const vn::Object> content) override
+    void releaseContent(const Geometry& content) override
     {
-        if (content == nullptr) {
-            return false;
-        }
-        ++released;
-        last_released = content;
-        return true;
+        recordRelease(content);
     }
+
+    void releaseContent(const ShaderProgram& content) override
+    {
+        recordRelease(content);
+    }
+
+    void releaseContent(const Texture& content) override
+    {
+        recordRelease(content);
+    }
+
+    void releaseContent(const vn::Buffer<float>&) override {}
+    void releaseContent(const vn::Buffer<std::uint32_t>&) override {}
 
     /**
      * @brief Answers the capability the frame path is driven by: this double honours every target it is handed.
@@ -158,6 +170,13 @@ class HeadlessBackend : public RenderBackend {
     /// What releaseContent() was asked to drop (see RenderDevice::releaseContent).
     std::size_t            released      = 0;
     rptr<const vn::Object> last_released = nullptr;
+
+  private:
+    void recordRelease(const vn::Object& content)
+    {
+        ++released;
+        last_released = &content;
+    }
 };
 
 /**
@@ -800,12 +819,24 @@ TEST(HeadlessBackendTest, TheEngineForwardsAContentReleaseToItsDevice)
     engine->setDevice(device);
 
     const auto program = vn::make_shared<ShaderProgram>();
-    EXPECT_TRUE(engine->releaseContent(program.get()));
+    engine->releaseContent(*program);
     EXPECT_EQ(device->released, 1U) << "the engine's entry is the device's entry, not a second cache";
     EXPECT_EQ(device->last_released, program.get());
 
-    EXPECT_FALSE(engine->releaseContent(nullptr));
-    EXPECT_EQ(device->released, 1U) << "null never becomes a release announcement";
+    const auto geometry = vn::make_shared<Geometry>();
+    engine->releaseContent(*geometry);
+    EXPECT_EQ(device->released, 2U) << "the typed geometry overload forwards its own kind";
+    EXPECT_EQ(device->last_released, geometry.get());
+
+    const auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
+    engine->releaseContent(*texture);
+    EXPECT_EQ(device->released, 3U) << "the typed texture overload forwards its own kind";
+    EXPECT_EQ(device->last_released, texture.get());
+
+    // No device means no GPU residency to release: the engine accepts the call as a no-op.
+    auto detached = vn::make_shared<RenderEngine>();
+    detached->releaseContent(*program);
+    EXPECT_EQ(device->released, 3U);
 }
 
 TEST(HeadlessBackendTest, TheDeviceIsAskedForItsOwnTargetOnlyWhenTheAreaHoldsNone)

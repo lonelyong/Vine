@@ -449,7 +449,7 @@ TEST(VkResidenceWireTest, ARefusedBuildIsWithdrawnInsteadOfPublished)
 
     // THE HOST LETS GO AND THE POOL RECOVERS: the release forgets the failed entry, and the next frame builds it.
     device->setMemoryBlockCreator({});
-    ASSERT_TRUE(backend->releaseContent(big_geometry.get()));
+    backend->releaseContent(*big_geometry);
     EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Absent);
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(big_geometry, program)), nullptr);
     EXPECT_EQ(device->residency().numbers().published, 2U) << "the rebuilt key was not published beside the warm-up's";
@@ -480,7 +480,7 @@ TEST(VkResidenceWireTest, AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAg
     ASSERT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Resident);
     ASSERT_EQ(device->residency().numbers().published, 1U);
 
-    ASSERT_TRUE(backend->releaseContent(geometry.get()));
+    backend->releaseContent(*geometry);
     EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Absent)
         << "the released key stayed in the table";
     EXPECT_EQ(device->residency().numbers().resident, 0U);

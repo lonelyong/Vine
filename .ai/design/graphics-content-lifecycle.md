@@ -102,7 +102,7 @@ The cost: the backend must keep a batch's staging alive until that batch's submi
 
 | # | Feature | Notes |
 |---|---|---|
-| F1 | `releaseContent(...)` | Releases the GPU residency of Geometry / ShaderProgram / Texture, and of a single stream's `Buffer<float>` / `Buffer<uint32_t>` (a buffer is named by address; the geometry reading it is untouched). |
+| F1 | `releaseContent(...)` | Typed overloads release the GPU residency of Geometry / ShaderProgram / Texture, and of a single stream's `Buffer<float>` / `Buffer<uint32_t>` (a buffer is named by address; the geometry reading it is untouched). They return `void`: a null/non-content object is a compile-time type error, and a shutdown device or an engine with no device has nothing resident (no-op). |
 | F2 | Release forgets now, parks later | `releaseContent` removes the entry on the spot (residency numbers answer immediately and the next frame uploads again), while its Vulkan objects park behind the device's completion watermark. Nothing waits on the host side. |
 | F3 | Textures end with the texture | A texture entry is ended by `releaseContent(Texture)` or by the frame-end sweep when the texture has ended; the image parks. A material that still names it keeps it alive. |
 | F4 | Rebuild | The next use rebuilds residency; it is not a leak. |
@@ -160,8 +160,9 @@ entry ends at the frame end where the texture has ended (`ContentImages::sweepUn
 
 | Interface | Purpose |
 |---|---|
-| `RenderDevice::releaseContent(rptr<const Object>)` | Releases GPU residency of the value the object has **cached** (never one built to find a key); any thread, including during a frame (2.4) |
-| `RenderEngine::releaseContent(...)` | The engine forwards it - the same contract, stated once at each layer |
+| `RenderDevice::releaseContent(const Geometry&)` / `(const ShaderProgram&)` / `(const Texture&)` | Typed, `void`; releases GPU residency of the value the object has **cached** (never one built to find a key); any thread, including during a frame (2.4); no-op when not initialized |
+| `RenderDevice::releaseContent(const Buffer<float>&)` / `(const Buffer<uint32_t>&)` | Typed, `void`; releases one stream's residency by buffer address; no-op when not initialized |
+| `RenderEngine::releaseContent(...)` | The engine forwards the same five typed overloads - the same contract, stated once at each layer; no device bound is a no-op |
 
 Upload staging **has no entry point**: it reclaims itself at the frame boundary (F16–F19). The observation is the per-frame `FrameReport::uploads` (`FrameUploads`); the device-level numbers are `contentCacheCounters()` (streams / images) and `retirementNumbers()` (what the park queue holds), and none of them reports staging occupancy (F21).
 
@@ -184,14 +185,14 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 |---|---|
 | C1 | Content objects belong to the host, GPU residency to the backend; release goes through an explicit entry point. |
 | C2 | The cache has no capacity cap; the host takes as much as it uses. |
-| C3 | No entry is ended by pressure: only `releaseContent` or the frame-end sweep ends one; a refusal reports and answers nothing. |
+| C3 | No entry is ended by pressure: only `releaseContent` or the frame-end sweep ends one; a release has no failure outcome (null/non-content is unrepresentable, uninitialized/no-device is a no-op). |
 | C4 | Upload staging is neither residency nor a cache: reclaiming it changes no host object and no revision, and the next upload allocates for itself. |
 
 ### 5.2 Requirements (R#)
 
 | # | Requirement |
 |---|---|
-| R1 | `releaseContent()` releases GPU residency; it does not decide lifetime for the host. |
+| R1 | `releaseContent()` releases GPU residency through typed overloads; it does not decide lifetime for the host and returns no outcome. |
 | R2 | Never idle the device; `releaseContent` forgets the entry and parks its objects (F2). Staging reclamation adds no new wait: the driver's fence the frame already waits for is its evidence (F17) — a completed batch frees its staging at once, an abandoned one parks it, and neither idles the device. |
 | R3 | No global budget / trim / shrink is introduced. |
 | R4 | Staging reclamation needs no host participation: it is not a policy but "give it back once used" (F18). There is no call site on the host side any more, and no switch. |

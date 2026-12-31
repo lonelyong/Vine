@@ -539,7 +539,8 @@ TEST(VkMultiSessionTest, AHostVerbWaitsForTheOtherDriversFrameInsteadOfRacingIt)
         const ColorReadback read = backend->readColorImage(own_target, 0);
         EXPECT_TRUE(read.ok()) << "a readback raced the frame in flight (it should have waited)";
         EXPECT_EQ(read.values.size(), static_cast<std::size_t>(kTargetSize) * kTargetSize * 4U);
-        releases += device->releaseContent(geometry.get()) ? 1 : 0;
+        device->releaseContent(*geometry);
+        ++releases;
         std::this_thread::yield();
     }
     driver.join();
@@ -744,8 +745,8 @@ TEST(VkMultiSessionTest, AReleaseDoesNotWaitForTheFrameInFlightAndDoesNotDestroy
     std::promise<void> released;
     std::future<void>  released_future = released.get_future();
     std::thread        releaser([&]() {
-        (void)backend->releaseContent(program.get());
-        (void)backend->releaseContent(geometry.get());
+        backend->releaseContent(*program);
+        backend->releaseContent(*geometry);
         backend->releaseRenderTarget(spare_target.get());
         released.set_value();
     });
@@ -1421,7 +1422,7 @@ TEST(VkMultiSessionTest, AFrameKeepsTheContentItResolvedUntilTheFrameEnds)
 
     // THE RELEASE AND THREE COMPLETED FRAMES WHILE THE OTHER BODY IS STILL RECORDING: three submissions are more than the
     // park's window (`slots + 1`), so every parked act's turn comes while the recorder still holds what it resolved.
-    EXPECT_TRUE(device->releaseContent(geometry.get())) << "the geometry was not resident to begin with";
+    device->releaseContent(*geometry);
     for (int frame = 0; frame < 3; ++frame) {
         ASSERT_EQ(backend->executeFrame(drawingFrame(other.get(), programDraw(makeTriangle(), program)), nullptr), PresentOutcome::Skipped);
     }
@@ -1577,8 +1578,8 @@ TEST(VkMultiSessionTest, AReleaseRacingAFramesContentNeverLeavesACommandBufferNa
 
     std::size_t releases = 0;
     while (frames.load(std::memory_order_acquire) < 20U && releases < 200000U) {
-        backend->releaseContent(geometry.get());
-        backend->releaseContent(program.get());
+        backend->releaseContent(*geometry);
+        backend->releaseContent(*program);
         ++releases;
     }
     stop.store(true, std::memory_order_release);

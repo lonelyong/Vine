@@ -633,7 +633,7 @@ TEST(VkResidencyTest, AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem)
     EXPECT_EQ(resident->bytes.value_or(0U), kGeometryCount * (36U + 12U));
 
     // RELEASING ONE GEOMETRY DROPS ITS TWO UPLOADS: the incremental live totals must follow the table exactly.
-    ASSERT_TRUE(backend->releaseContent(geometries.back().get()));
+    backend->releaseContent(*geometries.back());
     const std::optional<ResidencyRow> after_release = rowOf(backend->frameReport(), ResidencyKind::Geometry);
     ASSERT_TRUE(after_release.has_value());
     EXPECT_EQ(after_release->live, (kGeometryCount - 1U) * 2U);

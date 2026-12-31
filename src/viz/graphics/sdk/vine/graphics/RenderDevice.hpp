@@ -28,6 +28,8 @@ class RenderFrameExecutor;
 class RenderTarget;
 class Material;
 class MaterialInstance;
+class Geometry;
+class Texture;
 
 /**
  * @brief Why a surface target was or was not handed out (see RenderDevice::createSurfaceTarget).
@@ -456,37 +458,53 @@ class VN_GRAPHICS_API RenderDevice {
         (void)target;
     }
 
-    /** @brief Releases the device's GPU residency of a content object the host still owns.
+    /** @brief Releases the device's GPU residency of @p geometry (see the class note below).
      *
      * @details
      * - THREAD [ANY-THREAD LOCKED]: the tables a release names are locked and the release is parked without waiting for frames; callable while another thread
      *   records, and reports run through borrowed routes.
-     * - Recognized content: Geometry, ShaderProgram and Texture - and, through the overloads below, the stream
-     *   buffers a geometry reads. Materials are not Objects and keep no per-material GPU state: their values are
-     *   packed into each draw's uniform buffer, so there is nothing to release per material. Any other Object is not
-     *   content and is refused, not silently ignored.
-     * - The object stays valid and keeps its revision; the next frame that names it uploads, compiles or
-     *   builds its tables again. This releases a COPY, not the host's object.
+     * - RECOGNIZED CONTENT IS TYPED: Geometry, ShaderProgram and Texture each have an overload below. A non-content
+     *   Object has no overload, so passing one is a compile-time error instead of a runtime `false`.
+     * - The object stays valid and keeps its revision; the next frame that names it uploads, compiles or builds its
+     *   tables again. This releases a COPY, not the host's object.
      * - The release is SCHEDULED, not synchronous: rows and compiled objects are parked through the session's
-     *   retirement queue, so a command buffer that already names them is past before they leave. Textures leave
-     *   the image cache immediately; retained descriptor sets keep their own shares.
+     *   retirement queue, so a command buffer that already names them is past before they leave. Textures leave the
+     *   image cache immediately; retained descriptor sets keep their own shares.
+     * - Idempotent and total for a live content value: a revision nobody has described has nothing resident, and a
+     *   device that is not initialized has no residency at all - both are accepted as no-ops. The call cannot fail
+     *   for a non-contract reason, so it returns `void`.
      * - A release that lands while another thread records is the case this shape exists for (see the THREAD bullet
      *   above); it is not a between-frames verb - the same sentence `RenderEngine::releaseContent` states, because
      *   the two layers are one contract.
      * - WHAT IT NAMES IS THE VALUE THE OBJECT HAS CACHED, never one built to find out (graphics-content-lifecycle.md
      *   2.4): a revision nobody has described has nothing resident, and a SUPERSEDED revision ends at the frame end that
-     *   finds its value ended. The default returns false (a device that keeps no content residency has nothing to
-     *   release).
+     *   finds its value ended.
      *
-     * @param content Content object to evict; null is refused.
-     * @return true when @p content was recognized and the release was accepted (scheduled, or nothing was
-     *         resident); false when it is not content, the device is not up, or the release cannot be parked
-     *         safely (the session has not learned its in-flight count).
+     * @param geometry Geometry whose cached revision's residency is released.
      */
-    virtual bool releaseContent(rptr<const Object> content)
+    virtual void releaseContent(const Geometry& geometry)
     {
-        (void)content;
-        return false;
+        (void)geometry;
+    }
+
+    /**
+     * @brief Releases the device's GPU residency of @p program (see the Geometry overload for the contract).
+     *
+     * @param program Program whose cached revision's modules and pipelines are released.
+     */
+    virtual void releaseContent(const ShaderProgram& program)
+    {
+        (void)program;
+    }
+
+    /**
+     * @brief Releases the device's GPU residency of @p texture (see the Geometry overload for the contract).
+     *
+     * @param texture Texture whose uploaded image is released.
+     */
+    virtual void releaseContent(const Texture& texture)
+    {
+        (void)texture;
     }
 
     /** @brief Releases the GPU residency of a vertex-or-instance stream read from @p buffer.
@@ -497,41 +515,35 @@ class VN_GRAPHICS_API RenderDevice {
      * - WHY A BUFFER IS ITS OWN ENTRY AND NOT AN `Object`: a `Buffer` is content DATA, not a scene object (see
      *   graphics-content-lifecycle.md 2.6) - it has no identity a plan names, and the residency is keyed by its
      *   ADDRESS plus its revision. An overload names exactly the thing that is released without pretending a buffer
-     *   is a node, and without widening the Object entry into an unchecked pointer.
+     *   is a node, and without widening the content entry into an unchecked pointer.
      * - WHY BY REFERENCE: a buffer that does not exist has no residency to release, so "absent" is not a case this
-     *   verb takes - which also keeps `releaseContent(nullptr)` meaning the Object entry (a literal null is never
-     *   ambiguous against a reference parameter).
+     *   verb takes.
      * - The geometry that reads it is NOT affected: its rows and tables stay (it is still live content), and the next
      *   frame that draws it uploads the stream again - which is what this release costs. To drop the residency of
      *   every stream a geometry reads, release the Geometry.
-     * - A buffer no stream was uploaded from is already released (true).
-     * - The release names bytes by their address, so the thread that announced them is irrelevant (see the object
+     * - A buffer no stream was uploaded from is already released; a device that is not initialized has no residency
+     *   and accepts the call as a no-op.
+     * - The release names bytes by their address, so the thread that announced them is irrelevant (see the Geometry
      *   overload's THREAD bullet).
      *
      * @param buffer Stream buffer (a geometry's vertex channel or its instance transforms).
-     * @return true when the buffer was recognized and the release was accepted (scheduled, or nothing was
-     *         resident); false when the device is not up or the release cannot be parked safely.
      */
-    virtual bool releaseContent(const vn::Buffer<float>& buffer)
+    virtual void releaseContent(const vn::Buffer<float>& buffer)
     {
         (void)buffer;
-        return false;
     }
 
     /** @brief Releases the GPU residency of the index stream read from @p buffer (see the float overload above).
-     *
-     * @param buffer Index buffer (a geometry's primitive indices).
      *
      * @details
      * - THREAD [ANY-THREAD LOCKED]: the bytes are named by address and the release is locked/parked without waiting for frames; callable while another thread
      *   records.
      *
-     * @return true when the buffer was recognized and the release was accepted (see the float overload).
+     * @param buffer Index buffer (a geometry's primitive indices).
      */
-    virtual bool releaseContent(const vn::Buffer<std::uint32_t>& buffer)
+    virtual void releaseContent(const vn::Buffer<std::uint32_t>& buffer)
     {
         (void)buffer;
-        return false;
     }
 
     /** @brief Reads back one colour image of an off-screen target, blocking until the copy has completed.

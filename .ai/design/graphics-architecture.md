@@ -446,8 +446,9 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 2.24 **`vn::Object` is the metatype base, so only a type whose runtime type is queried (or that travels as `Object*`) derives it**
     (`G1` / `G8` / `G12`): the type-descriptor chain (`getType()` / `desc()` / `isKindOf()` / `obj_cast<T>`) and the generic
-    `Object*` channels (`PassChain::addOverlay`, `RenderDevice::releaseContent`, `DocumentManager::open`, `EventBus`) are
-    the whole service `Object` adds; ownership is the `sptr` control block's and needs no base (`base-shared-ownership.md`).
+    `Object*` channels (`PassChain::addOverlay`, `DocumentManager::open`, `EventBus`) are the whole service `Object` adds;
+    ownership is the `sptr` control block's and needs no base (`base-shared-ownership.md`). `RenderDevice::releaseContent`
+    is no longer an `Object*` channel: it takes typed `Geometry` / `ShaderProgram` / `Texture` references.
     In the graphics SDK the `Object` family is therefore exactly the types whose runtime type is queried - the `Node`
     family (`Group`, `StateNode`, `Geometry`, `AutoTransform`), `Texture`, `ShaderProgram`, the overlays
     `AxisGizmo` / `FpsOverlay`, and `Scene` (subclassed by `detail::Backdrop` and reached by `dynamic_cast`) - while the
@@ -523,7 +524,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | `applyPlan()` / `applyPlan(plan, scope, mode)` / `plan()` / `planFor(scope)` | The host's whole-session plan and a contributor's `PassScope`-scoped plan (`PlanResult` three states; the `addPass` family is deleted) |
 | `publish()` / `resolve()` / `unpublish()` | Named outputs (equivalent to `outputs()`, same verb vocabulary) |
 | `transientTarget()` | Transient target |
-| `releaseContent()` | Release content's GPU residency |
+| `releaseContent(const Geometry& / ShaderProgram& / Texture& / Buffer<...>&)` | Release content's GPU residency (typed, `void`) |
 | `frameTable()` / `frameDescription()` | This frame's compiled products |
 | `areaWidth()` / `areaHeight()` / `capabilities()` / `frameReport()` | Queries |
 

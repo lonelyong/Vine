@@ -1083,22 +1083,39 @@ PlanResult RenderEngine::applyPlanInternal(const Plan& plan, PassScope scope, Pl
     return result;
 }
 
-bool RenderEngine::releaseContent(rptr<const Object> content)
+void RenderEngine::releaseContent(const Geometry& geometry)
 {
-    rptr<RenderBackend> target = device();
-    return target != nullptr && target->releaseContent(content);
+    if (rptr<RenderBackend> target = device(); target != nullptr) {
+        target->releaseContent(geometry);
+    }
 }
 
-bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
+void RenderEngine::releaseContent(const ShaderProgram& program)
 {
-    rptr<RenderBackend> target = device();
-    return target != nullptr && target->releaseContent(buffer);
+    if (rptr<RenderBackend> target = device(); target != nullptr) {
+        target->releaseContent(program);
+    }
 }
 
-bool RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
+void RenderEngine::releaseContent(const Texture& texture)
 {
-    rptr<RenderBackend> target = device();
-    return target != nullptr && target->releaseContent(buffer);
+    if (rptr<RenderBackend> target = device(); target != nullptr) {
+        target->releaseContent(texture);
+    }
+}
+
+void RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
+{
+    if (rptr<RenderBackend> target = device(); target != nullptr) {
+        target->releaseContent(buffer);
+    }
+}
+
+void RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
+{
+    if (rptr<RenderBackend> target = device(); target != nullptr) {
+        target->releaseContent(buffer);
+    }
 }
 
 std::size_t RenderEngine::passCount() const

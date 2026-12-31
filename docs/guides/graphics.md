@@ -293,14 +293,14 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     接共享缓冲时对空 / 长度不合法的缓冲抛 `std::invalid_argument`，重复接同一句柄是无操作。缓存写入
     （`computeAabb` / `buildBvh`）和 `setName()` 不动 `revision()`。`BrepShape` 是唯一例外：它的版本是不可变
     body 修订，由生产者通过 `setRevision()` 显式配对报告。
-- **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(object)`（或设备上的同名入口）接受
-  `Geometry` / `ShaderProgram` / `Texture`（材质没有 per-material GPU 表，所以没有 material 重载），
-  释放的是后端手里的 GPU 副本，**不是对象**：
-  对象仍然有效、`revision()` 不变，下一次画到它时重新上传/编译。另有两个重载接受几何/实例流所读的
-  `Buffer<float>` / `Buffer<uint32_t>`：只放那一条流的 GPU 副本，**读它的 geometry 不动**（行和表都留着），
-  下一次画到它就重传——想把一个 geometry 的全部流都放掉，放这个 geometry。
+- **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(...)`（或设备上的同名入口）有五个**类型化**重载：
+  `Geometry` / `ShaderProgram` / `Texture`，以及几何/实例流所读的 `Buffer<float>` / `Buffer<uint32_t>`；
+  都返回 `void`，材质没有 per-material GPU 表，所以没有 material 重载，传错类型在编译期就被拒绝。
+  释放的是后端手里的 GPU 副本，**不是对象**：对象仍然有效、`revision()` 不变，下一次画到它时重新上传/编译；
+  释放 buffer 只放那一条流的 GPU 副本，**读它的 geometry 不动**（行和表都留着），想把一个 geometry 的全部流
+  都放掉，放这个 geometry。设备未初始化、或引擎还没有绑定设备时没有可放的驻留，调用是无操作。
   释放是**排队的**（行与编译产物走 in-flight 窗口，纹理立即出图像缓存），不会 `deviceWaitIdle`；宿主仍在画的热内容不建议释放，
-  纹理释放后马上复用会短暂出现新旧两份。停车窗口还没学到时返回 `false`，不会提前释放。
+  纹理释放后马上复用会短暂出现新旧两份。
 
 ### 2.7 顶点数据：整块缓冲，或者缓冲里的一段（arena）
 
