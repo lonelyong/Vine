@@ -123,15 +123,17 @@ class VN_GRAPHICS_API InputRouter {
      *   moment exists in which two tools believe they are active. The button that armed the old gesture stays DOWN and
      *   owned by nobody, so the swap does not turn a held pointer into a hover.
      * - Activating the pair that is already active is a no-op, so an owner may call it on every rebuild.
-     * - A tool needs the live context it reads (`N7`); a null @p tool deactivates whatever is active.
+     * - A null @p tool deactivates whatever is active (the same request as deactivateTool(), since a null tool cannot
+     *   be made active). A non-null tool needs the live context it reads (`N7`); passing no context is a caller
+     *   contract violation, not a runtime refusal.
      *
-     * @param tool    Tool to activate (borrowed; it outlives the activation - see `N2`).
-     * @param context Live queries answered by the view that owns @p tool (borrowed; valid for the activation).
-     * @return true when this router now holds the requested activation (the no-op case included); false when the
-     *         request was not taken - @p tool is null (nothing is active afterwards), or @p context is null (a tool that
-     *         could answer nothing is not activated, and an earlier activation is left alone).
+     * @param tool    Tool to activate (borrowed; it outlives the activation - see `N2`), or null to deactivate.
+     * @param context Live queries answered by the view that owns @p tool (borrowed; valid for the activation); required
+     *                when @p tool is non-null.
+     * @throws std::invalid_argument when @p tool is non-null and @p context is null; any earlier activation is left
+     *         alone.
      */
-    bool activateTool(rptr<Tool> tool, rptr<ToolContext> context);
+    void activateTool(rptr<Tool> tool, rptr<ToolContext> context);
 
     /**
      * @brief Deactivates the active tool, cancelling a running gesture first (`Tool::CancelReason::Deactivated`).

@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 
 #include <vine/graphics/CameraManipulator.hpp>
 #include <vine/graphics/ViewInputRegion.hpp>
@@ -110,18 +111,19 @@ void InputRouter::endToolGesture(Tool::CancelReason reason)
     }
 }
 
-bool InputRouter::activateTool(rptr<Tool> tool, rptr<ToolContext> context)
+void InputRouter::activateTool(rptr<Tool> tool, rptr<ToolContext> context)
 {
     if (tool == nullptr) {
         deactivateTool(); // "no tool" is one request, however a host spells it
-        return false;
+        return;
     }
     if (context == nullptr) {
-        // A tool that could answer nothing is not an activation (`N7`); the answer says the router did not take it.
-        return false;
+        // A tool that could answer nothing is not an activation (`N7`), and this is a caller contract violation: say so
+        // instead of encoding it in a bool the caller has to interpret. Any earlier activation is left alone.
+        throw std::invalid_argument("InputRouter::activateTool: a live ToolContext is required for a non-null tool");
     }
     if (tool_ == tool && context_ == context) {
-        return true; // already this activation: reporting a deactivation and an activation would be two answers
+        return; // already this activation: reporting a deactivation and an activation would be two answers
     }
 
     // ONE ACTIVATION AT A TIME (`C1` `C5`): end the gesture on the old tool, deactivate it, and only then activate
@@ -135,7 +137,6 @@ bool InputRouter::activateTool(rptr<Tool> tool, rptr<ToolContext> context)
     tool_    = tool;
     context_ = context;
     tool_->onActivate(*context_);
-    return true;
 }
 
 void InputRouter::deactivateTool()

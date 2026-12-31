@@ -494,17 +494,17 @@ bool SceneView::hasNavigationChrome() const noexcept
     return navigation_chrome_ != nullptr;
 }
 
-bool SceneView::activateTool(rptr<Tool> tool)
+void SceneView::activateTool(rptr<Tool> tool)
 {
     if (tool == nullptr) {
         deactivateTool();
-        return false;
+        return;
     }
     if (tool_adapter_ == nullptr) {
         tool_adapter_ = std::make_unique<ToolAdapter>(*this);
     }
     // The router holds the slot and calls the lifecycle; this view only supplies the live context (`2.4`).
-    return input_router_.activateTool(tool, tool_adapter_.get());
+    input_router_.activateTool(tool, tool_adapter_.get());
 }
 
 void SceneView::deactivateTool()

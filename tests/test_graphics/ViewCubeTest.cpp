@@ -800,7 +800,8 @@ TEST(InputRouterViewRegionTest, HoverAndPressInsideTheRegionNeverReachTheToolOrN
     NullToolContext           tool_context;
     RecordingViewRegion       control;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &tool_context));
+    router.activateTool(&tool, &tool_context);
+    ASSERT_EQ(router.tool(), &tool);
 
     router.pushEvent(moveTo(150.0, 50.0), &control);
     ASSERT_EQ(control.moves.size(), 1u);
@@ -839,7 +840,8 @@ TEST(InputRouterViewRegionTest, ADragFromTheRegionBecomesNavigationNotTheTool)
     NullToolContext           tool_context;
     RecordingViewRegion       control;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &tool_context));
+    router.activateTool(&tool, &tool_context);
+    ASSERT_EQ(router.tool(), &tool);
 
     router.pushEvent(pressAt(150.0, 50.0), &control);
     router.pushEvent(moveTo(260.0, 50.0), &control); // well beyond the click slop
@@ -867,7 +869,8 @@ TEST(InputRouterViewRegionTest, WithdrawingRegionClearsHoverAndCancelsItsGesture
     NullToolContext           tool_context;
     RecordingViewRegion       control;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &tool_context));
+    router.activateTool(&tool, &tool_context);
+    ASSERT_EQ(router.tool(), &tool);
 
     router.pushEvent(moveTo(150.0, 50.0), &control);
     ASSERT_EQ(control.moves.size(), 1u);
@@ -896,7 +899,8 @@ TEST(InputRouterViewRegionTest, CapturedRegionReceivesMovesAndRelease)
     RecordingViewRegion       region;
     vn::graphics::InputRouter router(&manipulator);
     region.capture_press = true;
-    ASSERT_TRUE(router.activateTool(&tool, &tool_context));
+    router.activateTool(&tool, &tool_context);
+    ASSERT_EQ(router.tool(), &tool);
 
     router.pushEvent(moveTo(150.0, 50.0), &region);
     ASSERT_EQ(region.moves.size(), 1u);

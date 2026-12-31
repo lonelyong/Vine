@@ -439,13 +439,12 @@ class VN_GRAPHICS_API SceneView {
      *   view cannot disagree about which picture is being addressed.
      * - Activating another tool ends the previous one first (`Replaced`, then `onDeactivate`), and activating the tool
      *   that is already active is a no-op - so an owner may call this on every content rebuild.
-     * - A null @p tool deactivates whatever is active. The tool is BORROWED: it must outlive the activation, and the
-     *   owner deactivates it before either dies (`N2`).
+     * - A null @p tool deactivates whatever is active (the explicit spelling is deactivateTool()). The tool is
+     *   BORROWED: it must outlive the activation, and the owner deactivates it before either dies (`N2`).
      *
      * @param tool Tool to activate (borrowed), or null to deactivate.
-     * @return true when this view now holds the activation; false when @p tool is null (nothing is active afterwards).
      */
-    bool activateTool(rptr<Tool> tool);
+    void activateTool(rptr<Tool> tool);
 
     /** @brief Deactivates the active tool, cancelling its running gesture first (`Deactivated`). */
     void deactivateTool();

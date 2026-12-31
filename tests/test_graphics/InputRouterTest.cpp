@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -332,7 +333,7 @@ TEST(InputRouterTest, AReleaseBeyondSlopWithoutMotionCancelsTheArmedClick)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnRelease);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0));
     router.pushEvent(releaseAt(160.0, 100.0)); // no move was delivered between press and release
@@ -353,7 +354,7 @@ TEST(InputRouterTest, AToolGestureAndANavigationDragEachSeeTheMotion)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right)); // navigation's drag
     router.pushEvent(pressAt(120.0, 120.0, MouseButton::Left));  // tool captures its own button
@@ -379,7 +380,7 @@ TEST(InputRouterTest, AButtonOwnedByNobodyIsNeitherHoverNorANavigationMove)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Left)); // tool captures
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right)); // second button while a gesture is in flight: nobody's
@@ -622,21 +623,34 @@ TEST(InputRouterTest, ActivatingTheSameToolAgainReportsNothing)
     EXPECT_EQ(tool.deactivations, 0);
 }
 
-// A tool with no context is not an activation: a tool that cannot read the camera, scene or size is not usable,
-// and the answer says the router did not take the request.
+// A tool with no context is a caller contract violation: a tool that cannot read the camera, scene or size is not
+// usable, and the router says so instead of returning a bool the caller has to interpret. An earlier activation is
+// left alone. A null tool deactivates whatever is active.
 TEST(InputRouterTest, AContextIsRequiredForAnActivation)
 {
     RecordingTool             tool(vn::graphics::Tool::Claim::OnPress);
+    RecordingTool             second(vn::graphics::Tool::Claim::OnPress);
     NullContext               context;
     vn::graphics::InputRouter router;
 
-    EXPECT_FALSE(router.activateTool(&tool, nullptr));
-
+    EXPECT_THROW(router.activateTool(&tool, nullptr), std::invalid_argument);
     EXPECT_EQ(router.tool(), nullptr);
     EXPECT_EQ(tool.activations, 0);
-    EXPECT_TRUE(router.activateTool(&tool, &context));
-    EXPECT_TRUE(router.activateTool(&tool, &context)) << "the no-op activation is still taken";
-    EXPECT_FALSE(router.activateTool(nullptr, &context)) << "a null tool deactivates";
+
+    router.activateTool(&tool, &context);
+    router.activateTool(&tool, &context); // the same activation is a no-op
+    EXPECT_EQ(tool.activations, 1);
+
+    EXPECT_THROW(router.activateTool(&second, nullptr), std::invalid_argument)
+        << "a refused activation leaves the existing one live";
+    EXPECT_EQ(router.tool(), &tool);
+    EXPECT_EQ(tool.activations, 1);
+    EXPECT_EQ(tool.deactivations, 0);
+    EXPECT_EQ(second.activations, 0);
+
+    router.activateTool(nullptr, &context); // a null tool deactivates
+    EXPECT_EQ(router.tool(), nullptr);
+    EXPECT_EQ(tool.deactivations, 1);
 }
 
 // A NAVIGATION DRAG ENDS WHEN ITS OWN BUTTON IS LET GO - even though a press of another button armed a tool click
@@ -647,7 +661,7 @@ TEST(InputRouterTest, NavigationsReleaseArrivesWhileAToolClickIsArmed)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnRelease, MouseButton::Left);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right));   // navigation's drag starts
     router.pushEvent(pressAt(120.0, 120.0, MouseButton::Left));    // the tool arms a click meanwhile
@@ -670,7 +684,7 @@ TEST(InputRouterTest, NavigationsReleaseArrivesWhileAToolGestureIsCaptured)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right)); // navigation's drag starts
     router.pushEvent(pressAt(120.0, 120.0, MouseButton::Left));  // the tool captures its own button
@@ -694,7 +708,7 @@ TEST(InputRouterTest, FocusLossEndsBothAToolGestureAndANavigationDrag)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right));
     router.pushEvent(pressAt(120.0, 120.0, MouseButton::Left));
@@ -722,7 +736,7 @@ TEST(InputRouterTest, APressOfAnotherButtonDuringAToolGestureBelongsToNobody)
     RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
     NullContext               context;
     vn::graphics::InputRouter router(&manipulator);
-    ASSERT_TRUE(router.activateTool(&tool, &context));
+    router.activateTool(&tool, &context);
 
     router.pushEvent(pressAt(100.0, 100.0, MouseButton::Left));
     router.pushEvent(pressAt(120.0, 120.0, MouseButton::Right));
