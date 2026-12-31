@@ -1147,8 +1147,11 @@ surface->dismiss(surface->presentedView());
 - **谁让引擎活着**：视图与管线**借**引擎（视图持 `wptr<RenderEngine>`，链只持有注册表与诊断句柄，它们也各持 `wptr<RenderEngine>`），都不持有它 —— 引擎活
   多久由创建它的人决定。你放掉引擎之后 `view->engine()` 回答空句柄、`pipeline->isValid()` 回答 false（而不是留一个悬垂
   指针），此后视图与管线的操作不再碰引擎；视图自己的尺寸、相机形状、布局步照旧可用。
-- **被拒的声明**（记一条 `PassProtocolViolation`，不静默）：视图挂在**别的引擎**上（它的 pass 注册在另一帧上，
-  永远画不到这块区）；区上**已经有**别的呈现（一块区只画一幅画）；视图已经服务着**另一块**区。
+- **声明的答案**：`present(view/pass)` 返回 `PresentationOutcome` —— `Declared`（这次新声明）、`AlreadyPresented`
+  （同一幅画已经呈现，不是失败）、或 `Refused` + `Refusal`（说明要改什么：绑定同一引擎、建链/adopt 链、声明窗口 pass、
+  注册 pass、先撤掉已有呈现）。**被拒的声明**会记一条 `PassProtocolViolation`，不静默：视图挂在**别的引擎**上（它的 pass
+  注册在另一帧上，永远画不到这块区）；区上**已经有**别的呈现（一块区只画一幅画）；视图没有链或链里没有窗口 pass；
+  视图已经服务着**另一块**区。
 
 ### 3.12 看一眼这一帧：`RenderEngine::frameTable()`
 

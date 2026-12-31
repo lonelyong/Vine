@@ -4381,9 +4381,9 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   tool gesture is `Nobody` (the tool holds one gesture); `Replaced` / `Deactivated` leave the armed button `Nobody`
   (still down), while `cancelGesture()` clears every slot to `Up` and hands navigation a synthetic release at the
   last pointer position.
-- `InputRouter::activateTool` / `SceneView::activateTool` now return `bool` (true = the router holds the activation,
-  the already-active no-op included; false = null tool or null context, which is the request not taken). The old
-  void signature made a null context a silent no-op (`G4`).
+- `InputRouter::activateTool` / `SceneView::activateTool` were `bool` here; **superseded 2026-12-31**: both are now
+  `void` (null tool deactivates; a non-null tool with null context throws `std::invalid_argument` leaving the active tool
+  alone). See `ADR-2026-12-31-tool-activation-is-a-void-command.md`.
 - Tests: `InputRouterTest` 21 cases - new `NavigationsReleaseArrivesWhileAToolClickIsArmed`,
   `NavigationsReleaseArrivesWhileAToolGestureIsCaptured`, `FocusLossEndsBothAToolGestureAndANavigationDrag`,
   `APressOfAnotherButtonDuringAToolGestureBelongsToNobody`; `RecordingTool` gained an optional `claims_button`
@@ -7024,3 +7024,22 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Docs/ADR**: `ADR-2026-12-31-bvh-adoption-is-a-checked-cache-write.md`,
   `ADR-2026-12-31-chain-commit-and-background-switch-answer-by-outcome.md`, amendments in `graphics-geometry.md`,
   `graphics-scene.md`, `graphics-architecture.md`, `graphics-rendering.md`; no backend ABI change (47u).
+
+## 2026-12-31 — presentation outcomes and void tool activation
+
+- **Presentation declarations answer by outcome**: `RenderArea::present(SceneView&)` / `present(sptr<RenderPass>)`
+  return `PresentationOutcome` (`Declared` / `AlreadyPresented` / `Refused` + `Refusal`: `EngineGone`, `ForeignArea`,
+  `ForeignView`, `NoChain`, `NoPresentingPass`, `UnregisteredPass`, `NoPass`, `AnotherPresentation`). Preconditions are
+  checked before the idempotent same-picture check, so a chain with no window pass is refused as `NoPresentingPass` and
+  reported once via the new `engine.present.no_window_pass` code (`RenderAreaTest.AViewWhoseChainNamesNoWindowPassIsRefusedOutLoud`).
+- **Tool activation is void**: `InputRouter::activateTool` / `SceneView::activateTool` return `void`; null tool
+  deactivates, non-null tool with null context throws `std::invalid_argument` and leaves the previous activation
+  untouched (`InputRouterTest.AContextIsRequiredForAnActivation`), same pair is a no-op.
+- **Chain diagnostics coded**: `PassChain`'s four refusal reports now carry stable codes
+  (`engine.chain.no_picture_pass`, `engine.chain.mode_not_expressible`, `engine.chain.unknown_role`,
+  `engine.chain.role_conflict`); `check_diagnostic_formats.py` reports 139 used/registered codes and zero uncoded
+  reports.
+- **Docs/ADR**: `ADR-2026-12-31-presentation-declarations-answer-by-outcome.md`,
+  `ADR-2026-12-31-tool-activation-is-a-void-command.md`, updates in `graphics-architecture.md`,
+  `graphics-interaction.md`, `appfw-render-view.md`, `docs/guides/graphics.md`, `docs/guides/render-views.md`,
+  `scripts/diagnostic_codes.txt`. No backend ABI change (47u).

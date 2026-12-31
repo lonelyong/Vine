@@ -71,6 +71,8 @@ same question at the level the host called it; `SceneView::setScene` returns `Sc
 `ChainOutcome`), because the view commits the scene only after its chain took it. `BuiltinPipeline::setBackgroundMap()` returns
 `ChainOutcome` too: `NotStated` says this chain has no recipe background (absent role or a foreign row), while `Invalid` / `Refused` carry
 the commit's own answer, so configuration absence cannot be mistaken for a retryable or fixable commit refusal.
+`RenderArea::present(view/pass)` returns `PresentationOutcome` (`Declared` / `AlreadyPresented` / `Refused` + `Refusal`), so the
+idempotent same picture is not reported as a refusal and a missing window pass / chain / registration names the caller move.
 THE SHAPE IS ONE CONVENTION, NOT ONE TYPE (`G6`): a fallible command returns a named value whose closed `Status` / `Outcome` enum
 carries one state per action the caller can take, a positive predicate named after the success (`applied` / `bound` / `ok` /
 `ran`), and the reason as a payload (`problems` / `refusal` / `reason` / `values`); `bool` stays for asks and for the
@@ -512,7 +514,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 | # | Feature | Notes |
 |---|---|---|
-| F18 | Declarative presentation | `RenderArea::present(view)` / `present(pass)`; who draws this surface is answered once by the view/surface. |
+| F18 | Declarative presentation | `RenderArea::present(view)` / `present(pass)` answer `PresentationOutcome` (`Declared` / `AlreadyPresented` / `Refused` + `Refusal`); who draws this surface is answered once by the view/surface, and a chain with no presenting pass is refused (`NoPresentingPass`). |
 | F19 | Multiple windows | **One device can serve several engines** (one engine / one area / one `Viewer` per window); destroying a window does not take the other windows with it. One engine driving several windows is rejected (one frame one surface, see §7 D2 and ADR-2026-11-13). |
 | F20 | Size | The single owner of the surface size is `RenderArea`; views follow through `resize` / `addSurfaceResizeHandler`. |
 
@@ -584,7 +586,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | `SceneView::setChain()` / `chain()` / `passScope()` | Adopt the recipe (returns the layout `PlanResult`); `passScope()` is the view-owned scope a rebuilt chain restates |
 | `SceneView::presentingPass()` | Forward the surface's question |
 | `SceneView::resize()` / `addSurfaceResizeHandler()` | Follow the size |
-| `RenderArea::present(view)` / `present(pass)` | Declare presentation |
+| `RenderArea::present(view)` / `present(pass)` | Declare presentation; returns `PresentationOutcome` (`Declared` / `AlreadyPresented` / `Refused` + `Refusal`), `AlreadyPresented` for the same picture, and reports foreign view/area, missing chain/window pass, unregistered pass and second presentation once |
 | `RenderArea::resize(w, h, ratio)` | The single definition of the surface size |
 
 ## 5. Constraints, Requirements and Invariants

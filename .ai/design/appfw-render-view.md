@@ -66,7 +66,9 @@ Once the lower level appears, the higher one stops deciding for it.
 
 `RenderArea` has one presentation; a second one is refused and reported once.
 Several pictures are the app's business: it computes the rectangles, gives the pass its sub-viewports and decides the clearing itself.
-When the host takes over, `surface()->present(pass)` declares its main pass and the default chain stands down.
+When the host takes over, `surface()->present(pass)` declares its main pass and the default chain stands down. The
+declaration returns `PresentationOutcome` (`Declared` / `AlreadyPresented` / `Refused` + `Refusal`), so a second
+picture is a named `AnotherPresentation` refusal and the same picture is `AlreadyPresented`, not a failure.
 
 ### 2.4 Input has one route and two handlers: the active tool, then the manipulator
 
@@ -223,7 +225,7 @@ which the framework already provides for its own overlays; no framework selectio
 
 ### 3.1.4 F4 One area, one picture, and host takeover
 
-- **Behaviour**: `RenderArea` has one presentation; a second is refused and reported once. After the host declares its own main pass with `surface()->present(pass)`, `Viewer::isActive()` is false and `takeArea()` does nothing; `release(view)` hands the view back to the host.
+- **Behaviour**: `RenderArea` has one presentation; a second is refused and reported once (`PresentationOutcome::Refused` / `AnotherPresentation`). After the host declares its own main pass with `surface()->present(pass)`, `Viewer::isActive()` is false and `takeArea()` does nothing; `release(view)` hands the view back to the host.
 - **Constraints** (C4): one area cannot carry both a host pass and the default chain; two pictures in one area have no correct answer for clearing or order.
 - **Requirements** (R4): while the host has taken over, `Viewer` builds no chain and declares nothing; after `release(view)` the chain stays adopted on the view and the host replaces it.
 - **Acceptance** (T4): `AHostPassTakesTheAreaAndTheViewerStandsDown`, `ReleasingTheViewTakesItOutOfTheArea`.

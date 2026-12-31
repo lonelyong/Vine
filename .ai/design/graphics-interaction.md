@@ -459,7 +459,7 @@ the types above.
 | Interface | Contract | Note |
 |---|---|---|
 | `InputRouter::pushEvent(event)` | routes one event to the tool or the manipulator when no region candidate is supplied | the view is still the only channel; the overload with a region candidate is the view's path |
-| `SceneView::activateTool` | the view's activation door; supplies its live context | `deactivateTool` / `cancelGesture` are the other two |
+| `InputRouter::activateTool(tool, context)` / `SceneView::activateTool(tool)` | `void` activation commands: null tool deactivates; a non-null tool with null context throws `std::invalid_argument` leaving the previous activation live; the already-active pair is a no-op | `SceneView` supplies its live adapter, so the view form has no context parameter; `deactivateTool` / `cancelGesture` are the other two |
 | `SceneView::setNavigationChrome` | the view's navigation-chrome attachment door; binds the live `ViewNavigation` | withdraws on `setChain`; a composer re-attaches after adopting a rebuilt chain |
 
 ## 5. Constraints, Requirements and Invariants
@@ -563,7 +563,7 @@ the types above.
 | T3 | A release-claiming tool commits within the slop and the camera does not move | `InputRouterTest.AClickWithinTheSlopCommitsWithoutMoving` |
 | T4 | A release-claimed gesture that becomes a drag is cancelled once, and the drag orbits from the press pixel | `InputRouterTest.AClickThatBecomesADragCancelsAndOrbits` |
 | T5 | Escape cancels a gesture and the document is unchanged | `InputRouterTest.EscapeCancelsAndChangesNothing` |
-| T6 | Activating B mid-gesture gives A `onCancel(Replaced)` then `onDeactivate`, and B `onActivate` | `SceneViewToolTest.ReplacingAToolEndsItsGestureFirst` |
+| T6 | Activating B mid-gesture gives A `onCancel(Replaced)` then `onDeactivate`, and B `onActivate`; a null context throws without replacing the active tool, and null tool deactivates | `SceneViewToolTest.ReplacingAToolEndsItsGestureFirst`, `InputRouterTest.AContextIsRequiredForAnActivation` |
 | T7 | Destroying the view mid-gesture calls no tool method; an owner that deactivates first gets cancel + deactivate | `SceneViewToolTest.TeardownNeverCallsTheTool`, `SceneViewToolTest.DeactivatingBeforeTeardownReportsCancelAndDeactivate` |
 | T8 | A pick at a triangle's centre hits it, and the overlay's layer is excluded by the mask | `PickerTest.APickHitsTheTriangleUnderThePixel`, `PickerTest.TheMaskExcludesTheOverlay` |
 | T9 | The extent is the events' own unit: the same element is hit when both the extent and the pixel are doubled | `PickerTest.ThePixelExtentIsTheEventsOwnUnit` |

@@ -127,8 +127,8 @@ classDiagram
         +frame(dt)
     }
     class RenderArea {
-        +present(view) bool
-        +present(pass) bool
+        +present(view) PresentationOutcome
+        +present(pass) PresentationOutcome
         +dismiss(view) bool
         +presentingPass() RenderPass*
         +presentedView() SceneView*
@@ -248,6 +248,9 @@ int main(int argc, char** argv)
 - "View 的 surface"不是构造参数，而是**声明关系**：谁声明了它，谁就是它现在的 surface（`presentedView()` 是读法）。
 - 同一时刻一个视图最多呈现在一块区上：已经呈现在别处的视图会被区**拒绝 + 报一次**。
 - 前提：视图必须已绑定**这个引擎**（`view->setEngine(control->engine())`）。
+- `present(view/pass)` 返回 `PresentationOutcome`：`Declared` 是这次新声明，`AlreadyPresented` 是同一幅画已经呈现
+  （不是失败；`declared()` / `alreadyPresented()` / `refused()` 可直接读），`Refused` 的 `refusal` 说明调用方要改什么
+  （`ForeignView` / `NoChain` / `NoPresentingPass` / `UnregisteredPass` / `AnotherPresentation` 等）。
 - 建链失败不会留下半个状态：请求、链与 style 都停在调用前（`Viewer` 只在成功后改记住的 recipe）。
 - `setStyle` 是另一条路：它只改**跟当前不同**的那些字段（picture pass 的档、画几何的那条 pass 的背面剔除覆写
   `state.cullMode`：`cull_backfaces` 开时为 `CullMode::Back`、关时**复位**（不是写 `None`，内容自己的 cull 状态照旧生效）、
