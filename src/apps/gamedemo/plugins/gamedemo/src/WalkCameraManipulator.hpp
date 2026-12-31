@@ -22,7 +22,8 @@ namespace gamedemo
  *
  * @details
  * - Movement is continuous: key presses only state which axes are held and `Player::advance()` integrates the motion
- *   once per frame. The left mouse button drag looks around; arrow keys also look in fixed steps.
+ *   once per frame. Space requests a jump. The left mouse button drag looks around; arrow keys also look in fixed
+ *   steps.
  * - The manipulator is the single writer of the view camera: `apply()` copies the player's eye and gaze into the
  *   camera after every look change and after every frame update.
  * - It keeps no camera state of its own; the `kit::Player` owns the pose and the level collision.

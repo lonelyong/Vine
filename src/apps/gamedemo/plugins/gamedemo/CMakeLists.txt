@@ -16,13 +16,13 @@ set_target_properties(${GAMEDEMO_TARGET} PROPERTIES
 )
 
 # gamedemo::Kit: the pure level/player model. vn::Appfw: the plugin base, document and view APIs.
-# vn::Graphics: the scene, camera, manipulator and frame update. vn::Models: models::Box for geometryFromShape().
-# vn::Math: translation and vector types. vn::Logging: refusal diagnostics.
+# vn::Graphics: the scene, camera, manipulator and frame update. vn::Imaging: procedural texture and mip generation.
+# vn::Math: translation and vector types. vn::Logging: refusal and benchmark diagnostics.
 target_link_libraries(${GAMEDEMO_TARGET} PRIVATE
     gamedemo::Kit
     vn::Appfw
     vn::Graphics
-    vn::Models
+    vn::Imaging
     vn::Math
     vn::Logging
     Qt6::Core Qt6::Gui Qt6::Widgets)

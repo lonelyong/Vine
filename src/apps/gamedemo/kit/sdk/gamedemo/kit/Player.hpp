@@ -8,15 +8,17 @@ namespace gamedemo::kit
 {
 
 /**
- * @brief First-person walking state: feet position, gaze, velocity and floor collision.
+ * @brief First-person walking and jumping state: feet position, gaze, velocity, grounded state and collision.
  *
  * @details
  * - The player is pure gameplay state and knows nothing about windows, cameras or rendering. The view feeds it
- *   movement axes and look deltas, advances it by a time step, and reads eye() / forward() to place its camera.
+ *   movement axes, jump requests and look deltas, advances it by a time step, and reads eye() / forward() to place
+ *   its camera.
  * - Movement is continuous and frame-rate independent: setMoveInput() states the held direction, advance()
- *   accelerates towards the desired horizontal velocity, decelerates when input is released and resolves the step
- *   through Level::moveOnFloor().
- * - The player stays on the level floor at a fixed eye height. There is no jump, gravity or crouch by design.
+ *   accelerates towards the desired horizontal velocity, decelerates when input is released, applies gravity and
+ *   jump impulses, and resolves the step through Level::moveCharacter().
+ * - The player walks, climbs steps up to the level's step height, jumps and stands on floors, stair treads,
+ *   crates and upper-storey slabs. There is no crouch, swimming or crouched collision.
  * - All methods are non-throwing; invalid non-positive time steps are ignored.
  */
 class GAMEDEMO_KIT_API Player
@@ -29,8 +31,9 @@ class GAMEDEMO_KIT_API Player
      * @param eye_height  Height of the eye above the feet in world units (default 1.7 m).
      * @param walk_speed  Maximum horizontal walking speed in world units per second (default 4.5 m/s).
      * @param radius      Radius of the circular collision footprint in world units (default 0.35 m).
+     * @param body_height Total standing body height from feet to head in world units (default 1.8 m).
      */
-    Player(const Level& level, double eye_height = 1.7, double walk_speed = 4.5, double radius = 0.35);
+    Player(const Level& level, double eye_height = 1.7, double walk_speed = 4.5, double radius = 0.35, double body_height = 1.8);
 
   public:
     /**
@@ -47,9 +50,18 @@ class GAMEDEMO_KIT_API Player
     void setMoveInput(double forward, double right) noexcept;
 
     /**
-     * @brief Clears the held movement input without touching position or velocity.
+     * @brief Clears the held movement input and any pending jump request without touching position, gaze or velocity.
      */
     void clearInput() noexcept;
+
+    /**
+     * @brief Requests a jump on the next advance() while the player is grounded.
+     *
+     * @details
+     * - The request is consumed by the next advance() call: it jumps when the player is grounded and is dropped
+     *   otherwise, so a press made mid-air neither double-jumps nor buffers a jump for later landing.
+     */
+    void requestJump() noexcept;
 
     /**
      * @brief Turns the view about the eye by the given angle deltas.
@@ -64,13 +76,16 @@ class GAMEDEMO_KIT_API Player
     void look(double delta_yaw, double delta_pitch) noexcept;
 
     /**
-     * @brief Advances walking state by one frame interval.
+     * @brief Advances walking, jumping and gravity state by one frame interval.
      *
      * @details
      * - Non-positive @p delta_seconds is a no-op. Values above 0.1 s are clamped to 0.1 s so a stalled frame cannot
      *   teleport the player across the level.
-     * - Velocity accelerates towards the desired velocity while input is held and decelerates to rest otherwise;
-     *   the resulting displacement is resolved against the level's solid blocks, keeping the feet on the floor.
+     * - Horizontal velocity accelerates towards the desired velocity while input is held and decelerates to rest
+     *   otherwise; a jump request sets the upward velocity when grounded; gravity applies while airborne.
+     * - The resulting displacement is resolved against the level's blocks and floor plane through
+     *   Level::moveCharacter(). A blocked axis loses its velocity instead of staying sticky, and landing or hitting
+     *   a ceiling clears the vertical velocity.
      *
      * @param delta_seconds Elapsed wall-clock time since the previous update in seconds.
      */
@@ -83,9 +98,9 @@ class GAMEDEMO_KIT_API Player
 
   public:
     /**
-     * @brief Returns the feet position on the level floor.
+     * @brief Returns the feet position.
      *
-     * @return World-space feet position; Z equals the level floor height.
+     * @return World-space feet position; Z is at or above the level floor height.
      */
     Vec3d feet() const noexcept;
 
@@ -131,6 +146,13 @@ class GAMEDEMO_KIT_API Player
      */
     double eyeHeight() const noexcept;
 
+    /**
+     * @brief Returns whether the player is standing on a floor, block top or stair step.
+     *
+     * @return true when grounded.
+     */
+    bool isGrounded() const noexcept;
+
   private:
     const Level* level_{ nullptr };
     Vec3d        feet_{};
@@ -138,10 +160,13 @@ class GAMEDEMO_KIT_API Player
     double       yaw_{ 0.0 };
     double       pitch_{ 0.0 };
     double       eye_height_{ 1.7 };
+    double       body_height_{ 1.8 };
     double       walk_speed_{ 4.5 };
     double       radius_{ 0.35 };
     double       forward_input_{ 0.0 };
     double       right_input_{ 0.0 };
+    bool         grounded_{ true };
+    bool         jump_requested_{ false };
 };
 
 } // namespace gamedemo::kit

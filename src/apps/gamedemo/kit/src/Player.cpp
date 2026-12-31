@@ -20,6 +20,15 @@ constexpr double kAcceleration = 30.0;
 /// Horizontal deceleration when no movement input is held, in world units per second squared.
 constexpr double kDeceleration = 24.0;
 
+/// Downward acceleration applied while airborne, in world units per second squared.
+constexpr double kGravity = 22.0;
+
+/// Upward speed applied by a grounded jump request, in world units per second (peak height about 0.96 m).
+constexpr double kJumpSpeed = 6.5;
+
+/// Terminal fall speed, in world units per second, bounding the vertical substeps of one frame.
+constexpr double kMaxFallSpeed = 30.0;
+
 /// Pitch limit: 85 degrees keeps the view away from the degenerate world-up pole.
 constexpr double kMaxPitchRadians = 85.0 * vn::math::DEG_TO_RAD;
 
@@ -31,19 +40,20 @@ constexpr double kMaxPitchRadians = 85.0 * vn::math::DEG_TO_RAD;
  */
 double wrapAngle(double angle)
 {
-    const double wrapped = std::remainder(angle, 2.0 * vn::math::PI);
-    return wrapped;
+    return std::remainder(angle, 2.0 * vn::math::PI);
 }
 
 } // namespace
 
-Player::Player(const Level& level, double eye_height, double walk_speed, double radius)
+Player::Player(const Level& level, double eye_height, double walk_speed, double radius, double body_height)
   : level_(&level)
   , feet_(level.spawnFeet())
   , yaw_(level.spawnYaw())
   , eye_height_(eye_height)
+  , body_height_(body_height)
   , walk_speed_(walk_speed)
   , radius_(radius)
+  , grounded_(true)
 {}
 
 void Player::setMoveInput(double forward, double right) noexcept
@@ -54,8 +64,14 @@ void Player::setMoveInput(double forward, double right) noexcept
 
 void Player::clearInput() noexcept
 {
-    forward_input_ = 0.0;
-    right_input_   = 0.0;
+    forward_input_  = 0.0;
+    right_input_    = 0.0;
+    jump_requested_ = false;
+}
+
+void Player::requestJump() noexcept
+{
+    jump_requested_ = true;
 }
 
 void Player::look(double delta_yaw, double delta_pitch) noexcept
@@ -86,6 +102,7 @@ void Player::advance(double delta_seconds) noexcept
 
     const Vec3d  desired = Vec3d{ wish.x * walk_speed_, wish.y * walk_speed_, 0.0 };
     Vec3d        change  = desired - velocity_;
+    change.z             = 0.0;
     const double change_length = std::sqrt(change.x * change.x + change.y * change.y);
     const double rate          = (wish_length > 1e-6 ? kAcceleration : kDeceleration) * dt;
     if (change_length > rate && change_length > 0.0) {
@@ -94,12 +111,52 @@ void Player::advance(double delta_seconds) noexcept
     }
     velocity_.x += change.x;
     velocity_.y += change.y;
-    velocity_.z = 0.0;
     if (std::abs(velocity_.x) < 1e-6 && std::abs(velocity_.y) < 1e-6) {
-        velocity_ = Vec3d{};
+        velocity_.x = 0.0;
+        velocity_.y = 0.0;
     }
 
-    feet_ = level_->moveOnFloor(feet_, Vec3d{ velocity_.x * dt, velocity_.y * dt, 0.0 }, radius_);
+    // A jump request is consumed here: it only starts a jump from a grounded state and is dropped otherwise.
+    const bool wants_jump = jump_requested_;
+    jump_requested_       = false;
+    if (wants_jump && grounded_) {
+        velocity_.z = kJumpSpeed;
+        grounded_   = false;
+    }
+    if (!grounded_) {
+        velocity_.z = std::max(velocity_.z - kGravity * dt, -kMaxFallSpeed);
+    }
+    else {
+        velocity_.z = 0.0;
+    }
+
+    const CharacterShape shape{ .radius = radius_, .height = body_height_, .step_height = 0.45 };
+    const Vec3d          displacement{ velocity_.x * dt, velocity_.y * dt, velocity_.z * dt };
+    const Vec3d          before = feet_;
+    const CharacterMove  moved  = level_->moveCharacter(feet_, displacement, shape, grounded_);
+    feet_                       = moved.position;
+
+    // Horizontal velocity follows the resolved displacement, so a blocked direction loses its speed instead of
+    // pushing forever against the wall (and sliding along it keeps only the tangential part).
+    const double inv_dt = 1.0 / dt;
+    velocity_.x         = (feet_.x - before.x) * inv_dt;
+    velocity_.y         = (feet_.y - before.y) * inv_dt;
+    const double speed  = std::sqrt(velocity_.x * velocity_.x + velocity_.y * velocity_.y);
+    if (speed > walk_speed_ && speed > 0.0) {
+        velocity_.x *= walk_speed_ / speed;
+        velocity_.y *= walk_speed_ / speed;
+    }
+
+    if (moved.hit_ceiling) {
+        velocity_.z = std::min(velocity_.z, 0.0);
+    }
+    if (moved.grounded) {
+        velocity_.z = 0.0;
+        grounded_   = true;
+    }
+    else {
+        grounded_ = false;
+    }
 }
 
 void Player::resetToSpawn() noexcept
@@ -107,12 +164,14 @@ void Player::resetToSpawn() noexcept
     if (level_ == nullptr) {
         return;
     }
-    feet_          = level_->spawnFeet();
-    velocity_      = Vec3d{};
-    yaw_           = level_->spawnYaw();
-    pitch_         = 0.0;
-    forward_input_ = 0.0;
-    right_input_   = 0.0;
+    feet_           = level_->spawnFeet();
+    velocity_       = Vec3d{};
+    yaw_            = level_->spawnYaw();
+    pitch_          = 0.0;
+    forward_input_  = 0.0;
+    right_input_    = 0.0;
+    grounded_       = true;
+    jump_requested_ = false;
 }
 
 Vec3d Player::feet() const noexcept
@@ -149,6 +208,11 @@ double Player::pitch() const noexcept
 double Player::eyeHeight() const noexcept
 {
     return eye_height_;
+}
+
+bool Player::isGrounded() const noexcept
+{
+    return grounded_;
 }
 
 } // namespace gamedemo::kit

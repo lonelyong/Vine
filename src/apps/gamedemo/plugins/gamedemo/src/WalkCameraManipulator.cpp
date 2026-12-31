@@ -80,6 +80,11 @@ void WalkCameraManipulator::onKeyDown(const vn::windowing::KeyEvent& event)
     case vn::windowing::KeyCode::S: key_s_ = true; syncMoveInput(); break;
     case vn::windowing::KeyCode::A: key_a_ = true; syncMoveInput(); break;
     case vn::windowing::KeyCode::D: key_d_ = true; syncMoveInput(); break;
+    case vn::windowing::KeyCode::Space:
+        if (!event.repeat) {
+            player_->requestJump();
+        }
+        break;
     case vn::windowing::KeyCode::Left: player_->look(kArrowLookStep, 0.0); apply(); break;
     case vn::windowing::KeyCode::Right: player_->look(-kArrowLookStep, 0.0); apply(); break;
     case vn::windowing::KeyCode::Up: player_->look(0.0, kArrowLookStep); apply(); break;

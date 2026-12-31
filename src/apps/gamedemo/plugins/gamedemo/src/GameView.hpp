@@ -1,6 +1,9 @@
 #pragma once
 
 #include <memory>
+#include <vector>
+
+#include <QMetaObject>
 
 #include <vine/Ptr.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
@@ -14,6 +17,8 @@ class QLabel;
 
 namespace vn::graphics
 {
+class PassChain;
+class Scene;
 class SceneView;
 } // namespace vn::graphics
 
@@ -26,18 +31,21 @@ namespace gamedemo
 {
 
 class GameDocument;
+class GameScene;
 class WalkCameraManipulator;
 
 /**
- * @brief The demo's 3D view: one render control, the generated level scene and the first-person walker.
+ * @brief The demo's 3D view: one render control, the generated world scene and the first-person walker.
  *
  * @details
- * - Composition only: the view owns the render control and the player state, builds the scene once from the kit's
- *   level, installs the walking manipulator and registers itself as a frame update for continuous movement.
- * - It renders continuously while active (the game loop is a timer-driven frame request) and stops the timer when
- *   the view is deactivated. The engine's per-frame callback advances the player with the measured frame interval
- *   and writes the camera through the manipulator, the single viewpoint writer.
- * - The bottom hint bar states the controls; the rest of the window is the 3D view.
+ * - Composition only: the view owns the render control, the player state and the scene builder, adopts one
+ *   BuiltinPipeline chain for the dusk sky, shadows, glass/firefly transparent pass and HUD overlays, and registers
+ *   itself as a frame update for continuous movement and animation.
+ * - The upper part of the window is the render area; the bottom label shows the controls and a live frame-rate,
+ *   frame-time, draw-count and GPU-time readout sampled from the engine's frame report.
+ * - Environment switches for performance measurement: `GAMEDEMO_PATH` (`forward` or `deferred`),
+ *   `GAMEDEMO_SAMPLES` (1/2/4/8), `GAMEDEMO_SHADOWS` (`0` disables the shadow map), `GAMEDEMO_STRESS` (lantern
+ *   multiplier, 0..256), and `GAMEDEMO_BENCH_FRAMES` (drives N frames and logs CPU and GPU timing statistics).
  */
 class GameView final : public vn::appfw::gui::DocumentView,
                        public vn::appfw::gui::View3D,
@@ -52,7 +60,7 @@ class GameView final : public vn::appfw::gui::DocumentView,
     explicit GameView(GameDocument& document);
 
     /**
-     * @brief Stops continuous rendering and unregisters the frame update.
+     * @brief Stops continuous rendering, removes the frame update and disconnects the focus callback.
      */
     ~GameView() override;
 
@@ -90,25 +98,58 @@ class GameView final : public vn::appfw::gui::DocumentView,
     void requestFrame() override;
 
     /**
-     * @brief Advances the player by the frame interval and applies the resulting camera pose.
+     * @brief Advances the player and animations by the frame interval, writes the camera and publishes content.
      *
      * @param context The engine's frame context carrying the measured interval.
      */
     void onFrame(const vn::graphics::FrameContext& context) override;
 
   private:
-    /// Builds the scene, lighting, camera and manipulator once before the first attach.
+    /**
+     * @brief Builds the world scenes, lighting, camera, manipulator and adopted pipeline once before first attach.
+     */
     void buildScene();
 
-    vn::appfw::gui::RenderControl* control_{ nullptr };
-    QLabel*                        hint_{ nullptr };
-    vn::sptr<vn::graphics::SceneView> view_;
-    kit::Level                     level_;
-    kit::Player                    player_;
-    vn::sptr<WalkCameraManipulator> manipulator_;
-    bool                           scene_built_{ false };
-    bool                           frame_update_registered_{ false };
-    bool                           active_{ false };
+    /**
+     * @brief Feeds one frame interval into the label's frame-rate and engine-report readout.
+     *
+     * @param delta_seconds Measured interval between the two most recent frames.
+     */
+    void updateStatsLabel(double delta_seconds);
+
+    /**
+     * @brief Starts a frame-driving benchmark that logs timing statistics.
+     *
+     * @param frames Number of frames to drive and measure.
+     */
+    void startBenchmark(int frames);
+
+    /**
+     * @brief Logs the collected benchmark samples and engine counters, then resumes continuous rendering.
+     *
+     * @param millis Per-frame wall-clock durations in milliseconds.
+     */
+    void reportBenchmark(const std::vector<double>& millis);
+
+  private:
+    vn::appfw::gui::RenderControl*       control_{ nullptr };
+    QLabel*                             hint_{ nullptr };
+    kit::Level                          level_;
+    kit::Player                         player_;
+    vn::sptr<vn::graphics::Scene>       transparent_scene_;
+    std::unique_ptr<GameScene>          scene_;
+    vn::sptr<vn::graphics::SceneView>   view_;
+    vn::sptr<vn::graphics::PassChain>   pipeline_;
+    vn::sptr<WalkCameraManipulator>     manipulator_;
+    QMetaObject::Connection             focus_connection_;
+    std::shared_ptr<bool>               life_token_;
+    bool                                scene_built_{ false };
+    bool                                frame_update_registered_{ false };
+    bool                                active_{ false };
+    bool                                benchmark_started_{ false };
+    int                                 bench_frames_{ 0 };
+    double                              stats_elapsed_{ 0.0 };
+    int                                 stats_frames_{ 0 };
 };
 
 } // namespace gamedemo
