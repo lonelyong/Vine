@@ -3,6 +3,7 @@
 #include <vine/models/models_global.hpp>
 
 #include <cstdint>
+#include <stdexcept>
 
 #include <vine/INameable.hpp>
 #include <vine/Object.hpp>
@@ -187,15 +188,20 @@ class VN_MODELS_API Shape : public vn::Object, public vn::INameable {
     }
 
     /**
-     * @brief Reports a content revision.
+     * @brief Reports a content revision; the revision only moves forward.
      *
-     * @warning Lowering it is a hazard: a consumer holding a cached revision would treat old content as current. Prefer
-     *          bumpRevision(), which cannot move the counter backwards.
+     * @details
+     * - Reporting the current value is a no-op. A lower value is refused instead of making a consumer treat old
+     *   content as current. Prefer bumpRevision() when the next revision number is not already known.
      *
-     * @param revision Revision to report.
+     * @param revision Revision to report; must not be lower than revision().
+     * @throws std::invalid_argument when @p revision would move the revision backwards.
      */
-    void setRevision(std::uint64_t revision) noexcept
+    void setRevision(std::uint64_t revision)
     {
+        if (revision < revision_) {
+            throw std::invalid_argument("Shape::setRevision: the revision must not move backwards");
+        }
         revision_ = revision;
     }
 

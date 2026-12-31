@@ -104,28 +104,12 @@ void Node::notifyChangeObservers(const NodeId changed, const bool visible_subtre
     }
 }
 
-void Node::invalidateBounds() noexcept
-{
-    // A moved subtree changes BOTH what the cached boxes answer and what a collected command would say. This node's
-    // box and every ancestor's union may now be stale, and the content announcement must reach the root as well, so
-    // ONE walk up the chain does both. Only UP: a subtree box lives in the node's own frame (see subtreeBounds), so
-    // nothing below this node depended on what changed here.
-    Node* root          = this;
-    bool chain_visible = true;
-    for (Node* node = this; node != nullptr; node = node->parent_) {
-        root = node;
-        ++node->content_epoch_;
-        ++node->bounds_stamp_;
-        chain_visible = chain_visible && node->visible_;
-    }
-    root->notifyChangeObservers(id_, chain_visible);
-}
-
 void Node::announceContentChange() noexcept
 {
     // Scoped to the ROOT SUBTREE, not the process: every ancestor carries a count of the edits below it, so a Scene
     // reading its root's value learns about its own content only. A node still cannot reach its Scene (there is no
-    // back-pointer, deliberately); the root is the value both ends can see.
+    // back-pointer, deliberately); the root is the value both ends can see. Bounds are derived from the scene's rows
+    // (and Node::subtreeBounds computes fresh), so this one announcement is the whole edit signal.
     Node* root          = this;
     bool chain_visible = true;
     for (Node* node = this; node != nullptr; node = node->parent_) {
@@ -143,7 +127,6 @@ void Node::invalidateSubtree()
     while (!pending.empty()) {
         Node* const node = pending.back();
         pending.pop_back();
-        ++node->bounds_stamp_;
         ++node->content_epoch_;
         if (const auto* group = obj_cast<Group>(node)) {
             for (const auto& child : group->children()) {
@@ -174,26 +157,16 @@ std::optional<Aabbd> Node::subtreeBounds() const
     // is the container's union and the plain node's empty answer; any other class is unknown and the walk
     // falls back to its world-space boundingBox().
     if (const auto* group = obj_cast<Group>(this)) {
-        if (cached_known_ && cached_stamp_ == bounds_stamp_) {
-            return cached_bounds_;
-        }
-        ++cache_stats_.bounds_recomputes;
         Aabbd subtree = Aabbd::empty();
         for (const auto& child : group->children()) {
             const std::optional<Aabbd> child_box = child->subtreeBounds();
             if (!child_box.has_value()) {
-                // Some node below answers only in world space (a custom leaf): this frame's box is UNKNOWN.
-                // The cache stays invalid (no stamp is stored) so every collect takes the from-scratch path -
-                // correct, and the documented price of a node the engine cannot see inside.
-                cached_known_ = false;
+                // Some node below answers only in world space (a custom leaf): this subtree has no own-frame box.
                 return std::nullopt;
             }
             subtree.expandBy(child_box->transformed(child->localTransformMatrix()));
         }
-        cached_bounds_ = subtree;
-        cached_stamp_  = bounds_stamp_;
-        cached_known_  = true;
-        return cached_bounds_;
+        return subtree;
     }
     // An exact plain Node has no content and no children: it answers empty. Any OTHER class answers
     // through its own boundingBox() only, which lives in world space and cannot be expressed in this

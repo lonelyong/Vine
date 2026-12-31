@@ -281,11 +281,13 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - geometry **借用**别人交给它的顶点字节（mesh 把自己的 buffer 交过来），所以：**先建模型、再接线**。
   之后的变化按“谁看得见”各自公告：
   - **形状变化**（通道增删换、图元 / 索引 / 实例流改动）：`Geometry` 的形状 setter 自己推进
-    `Geometry::revision()`（`setPositions()`、`addPrimitive()` 等）；重复赋同一个值不推进。
+    `Geometry::revision()`（`setPositions()`、`addPrimitive()` 等）；重复赋同一个值不推进。通道设为空缓冲 /
+    零分量等价于移除该通道。图元索引越界抛 `std::out_of_range`，实例流不满足整矩阵抛 `std::invalid_argument`。
     `setMaterial()` / `setProgram()` 的几何级默认和 Node 属性不属于形状描述，只推进 `contentEpoch()`。
   - **字节变化**（`Buffer::edit()` 填已有缓冲）：由 `Buffer::revision()` 公告，geometry revision 不动；
-    渲染侧按 geometry revision 重建描述 / 事实行，按 buffer revision 重传字节。
-  - `Geometry::setRevision()` / `bumpRevision()` 只作为“外部报告”的逃生口（例如版本号由外部模型决定）。
+    渲染侧按 geometry revision 重建描述 / 事实行，按 buffer revision 重传字节与刷新场景盒/拾取。
+  - `Geometry::setRevision()` / `bumpRevision()` 只作为“外部报告”的逃生口（例如版本号由外部模型决定）；
+    `setRevision()`（含 `Buffer` / `Shape`）不接受回退，回退抛 `std::invalid_argument`，重报当前值是无操作。
 - **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(object)`（或设备上的同名入口）接受
   `Geometry` / `ShaderProgram` / `Texture`（材质没有 per-material GPU 表，所以没有 material 重载），
   释放的是后端手里的 GPU 副本，**不是对象**：
@@ -462,8 +464,9 @@ geometry->setPositions(packAttribute(new_positions));   // 换掉 geometry 读�
 ```
 
 - 形状变化（通道 / 图元 / 索引 / 实例流）由形状 setter 自己推进 `Geometry::revision()`，重复赋同一个值不推进。
-- 只改已有缓冲里的字节：`auto edit = buffer->edit(); ...`，作用域结束自动推进 `Buffer::revision()`，geometry revision 不变。
-- 只有“外部版本号”（例如镜像模型自己的版本）才需要手工 `setRevision()` / `bumpRevision()`。
+- 只改已有缓冲里的字节：`auto edit = buffer->edit(); ...`，作用域结束自动推进 `Buffer::revision()`，geometry revision 不变；
+  场景盒和拾取读同一份实时派生行，不需要再调用一次形状 setter。
+- 只有“外部版本号”（例如镜像模型自己的版本）才需要手工 `setRevision()` / `bumpRevision()`；版本只能前进。
 
 首次渲染不受影响（那是从零建）。材质颜色**不需要**公告（动态）；重新填过的 `Texture` 自己会通过
 `Texture::revision()` 公告。
@@ -1539,7 +1542,7 @@ joint->setTransform(kinematics.frameInWorld(joint_frame, state));
   `matrix()` 是只读的合成结果，与 `MatrixTransform::matrix()` 同一种拼写。
 - **`setTransform(Isometry3d)` 不动缩放和 pivot**：等距变换里没有这两项；先用 `setScale()` / `setPivot()`
   设好，再逐帧只更新位姿。`transform()` 也只返回平移 + 姿态。
-- **每次 set 都公告**：`invalidateBounds()` 同时让上层包围盒和场景的收集记忆体失效，所以回放时下一帧
+- **每次 set 都公告**：`announceContentChange()` 让场景的派生行和收集记忆体失效，所以回放时下一帧
   会重新收集；不要绕过 setter 去改字段。
 - **零/负缩放**：0 让该轴塌成一片，负值镜像该轴（三角形绕序会翻转）。要镜像又不想翻面，就在数据侧
   做，不要在这里取负。

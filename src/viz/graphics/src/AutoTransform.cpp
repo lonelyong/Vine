@@ -577,9 +577,9 @@ void AutoTransform::recompose()
                                                               minimum_scale_,
                                                               maximum_scale_);
     }
-    // The placement changed: every box above is stale and every collected command would say a different
-    // matrix (see Node::invalidateBounds).
-    invalidateBounds();
+    // The placement changed: every derived scene row above is stale and every collected command would say a different
+    // matrix (see Node::announceContentChange).
+    announceContentChange();
 }
 
 VN_GRAPHICS_NS_END

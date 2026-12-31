@@ -240,6 +240,36 @@ TEST(PickerTest, APickHitsTheTriangleUnderThePixel)
     EXPECT_EQ(hit.triangleIndex, 0U) << "the ray samples the pixel centre, which lies in the first triangle";
 }
 
+// A byte edit is announced by the buffer's own revision: the scene's live rows refresh the watched bounds, so a pick
+// sees the moved vertices without a node setter or re-announcement call.
+TEST(PickerTest, AVertexBufferEditMovesThePickWithoutANodeEdit)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+    auto                geometry  = vn::make_shared<vn::graphics::Geometry>();
+    auto                positions = vn::make_shared<vn::Buffer<float>>(
+      std::vector<float>{ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f });
+    geometry->setPositions(positions);
+    root->addChild(geometry);
+
+    const vn::geom::spatial::Rayd old_ray(vn::math::Point3d(0.25, 0.25, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::geom::spatial::Rayd new_ray(vn::math::Point3d(5.25, 0.25, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
+    ASSERT_TRUE(vn::graphics::RayIntersection::intersectScene(old_ray, &scene).hit);
+    EXPECT_FALSE(vn::graphics::RayIntersection::intersectScene(new_ray, &scene).hit);
+
+    {
+        auto edit = positions->edit();
+        for (std::size_t index = 0; index < edit.size(); index += 3) {
+            edit[index] += 5.0f;
+        }
+    }
+
+    EXPECT_FALSE(vn::graphics::RayIntersection::intersectScene(old_ray, &scene).hit);
+    ASSERT_TRUE(vn::graphics::RayIntersection::intersectScene(new_ray, &scene).hit);
+    EXPECT_NEAR(scene.boundingBox().max().x, 6.0, 1e-6);
+}
+
 // A pick rejects a large draw by its cached world-space box before preparing that draw's lazy triangle tree: opening a
 // large model builds no tree, and a pick elsewhere must not build the trees of every chunk the ray misses.
 TEST(PickerTest, APickBoundsRejectsALargeDrawBeforeBuildingItsTree)
@@ -280,24 +310,27 @@ TEST(PickerTest, APickPrunesASubtreeWhoseCachedBoxMissesTheRay)
     auto far = vn::make_shared<CountingGroup>();
     far->transform = vn::math::translate(100.0, 0.0, 0.0);
     auto inner = vn::make_shared<CountingGroup>();
-    inner->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"far"));
+    auto far_geometry = makeQuad(0.0, 1.0, 0.0, 1.0, u8"far");
+    inner->addChild(far_geometry);
     far->addChild(inner);
     root->addChild(far);
 
-    ASSERT_TRUE(far->subtreeBounds().has_value()) << "warm the cached boxes before measuring the walk";
+    scene.publish(); // build the live row table once
     inner->matrix_calls = 0;
 
     const vn::geom::spatial::Rayd near_ray(vn::math::Point3d(0.5, 0.5, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
     const vn::graphics::RayIntersectionResult near_hit = vn::graphics::RayIntersection::intersectScene(near_ray, &scene);
     ASSERT_TRUE(near_hit.hit);
     EXPECT_EQ(near_hit.geometry->name(), u8"near");
-    EXPECT_EQ(inner->matrix_calls, 0u) << "the missing far subtree box stops the walk before its child";
+    EXPECT_EQ(inner->matrix_calls, 0u) << "the pick reads the baked rows, never the pruned subtree's nodes";
+    EXPECT_EQ(far_geometry->triangleTestCount(), 0u) << "the missing row box stops the walk before its geometry";
 
     const vn::geom::spatial::Rayd far_ray(vn::math::Point3d(100.5, 0.5, 5.0), vn::math::Vec3d(0.0, 0.0, -1.0));
     const vn::graphics::RayIntersectionResult far_hit = vn::graphics::RayIntersection::intersectScene(far_ray, &scene);
     ASSERT_TRUE(far_hit.hit);
     EXPECT_EQ(far_hit.geometry->name(), u8"far");
-    EXPECT_GT(inner->matrix_calls, 0u) << "a ray through the subtree still visits it";
+    EXPECT_GT(far_geometry->triangleTestCount(), 0u) << "a ray through the subtree still visits its geometry";
+    EXPECT_EQ(inner->matrix_calls, 0u);
 }
 
 // The traversal accumulates child_world = parent_world * localTransform top-down; nested transforms must agree with
@@ -570,19 +603,23 @@ TEST(PickerTest, ALinePickPrunesASubtreeWhoseCachedBoxMissesTheTolerance)
     auto far = vn::make_shared<CountingGroup>();
     far->transform = vn::math::translate(100.0, 0.0, 0.0);
     auto inner = vn::make_shared<CountingGroup>();
-    inner->addChild(makeLines({ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f }, { 0u, 1u }, u8"far"));
+    auto far_geometry = makeLines({ 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f }, { 0u, 1u }, u8"far");
+    inner->addChild(far_geometry);
     far->addChild(inner);
     root->addChild(far);
 
-    ASSERT_TRUE(far->subtreeBounds().has_value());
+    scene.publish(); // build the live row table once
     inner->matrix_calls = 0;
+    const std::uint64_t far_bounds_before = far_geometry->localBoundsComputationCount();
 
     auto camera = makeCamera(Vec3d(0.5, 0.0, 0.0), 5.0);
     const vn::graphics::Picker picker(camera.get(), &scene, Vec2i(800, 800));
     const vn::graphics::LineIntersectionResult hit = picker.pickLine(centreX(800), centreY(800), 2.0);
     ASSERT_TRUE(hit.hit);
     EXPECT_EQ(hit.geometry->name(), u8"near");
-    EXPECT_EQ(inner->matrix_calls, 0u) << "the far branch's box does not reach the tolerant ray";
+    EXPECT_EQ(inner->matrix_calls, 0u) << "the pick reads the baked rows, never the pruned subtree's nodes";
+    EXPECT_EQ(far_geometry->localBoundsComputationCount(), far_bounds_before)
+      << "the far branch's row box does not reach the tolerant ray";
 
     // The tolerance is real at the near geometry too: two pixels off the line still hits with radius 4.
     const double off_y = centreY(800) - 2.0;

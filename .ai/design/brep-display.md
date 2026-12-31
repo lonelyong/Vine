@@ -238,14 +238,15 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 ### 2.8 Picking is lazy and shares the scene picker
 
 - **What**: `graphics::Picker` resolves ordinary scene hits (with lazy per-draw triangle BVHs built on demand) and
-  exposes a generic line/segment query (`pickLine` / `LineIntersectionResult`). One shared scene walk applies the
-  collection's visibility/opacity/layer gates, accumulates world transforms top-down, and rejects each container's
-  cached `subtreeBounds()` before entering its children; the triangle query rejects each placement by the geometry's
-  cached local bounds before preparing a lazy draw tree, so one pick does not build the trees of distant chunks; the
-  line query uses a tolerance-inflated transformed box reject at container and geometry level, queries conformal
-  placements (rigid/uniform-scale) in local space without transforming both endpoints of every segment, uses the
-  scene-owned lazy segment BVH for line primitives at or above the 512-segment threshold, and keeps the exact
-  world-space walk for non-uniform/sheared placements with the same `LineIntersectionResult` contract.
+  exposes a generic line/segment query (`pickLine` / `LineIntersectionResult`). The shared row walk reads the scene's
+  live baked rows (folded visibility/opacity/layers, world matrices and subtree boxes already refreshed from the change
+  feed and watched buffer revisions) and rejects each row's world box before touching its geometry; the triangle query
+  rejects each placement by the geometry's cached local bounds before preparing a lazy draw tree, so one pick does not
+  build the trees of distant chunks; the line query uses a tolerance-inflated transformed box reject at row and
+  geometry level, queries conformal placements (rigid/uniform-scale) in local space without transforming both
+  endpoints of every segment, uses the scene-owned lazy segment BVH for line primitives at or above the 512-segment
+  threshold, and keeps the exact world-space walk for non-uniform/sheared placements with the same
+  `LineIntersectionResult` contract.
   BrepStudio's pick tool maps the hit through its display map to a source element address; part and body picking
   resolve the nearest visible face or edge placement (so an Edge-mode view or an edge silhouette outside the faces
   still picks), and MeshStudio maps its hits through `MeshScene`'s placement table to `(node, entry)`/triangle.

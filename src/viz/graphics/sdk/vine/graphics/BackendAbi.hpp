@@ -247,8 +247,14 @@
  *      per-material GPU state, so "release a material" was a no-op returning a success-shaped bool. A module
  *      compiled against 42u carries two extra virtual slots between the Object and Buffer overloads, and its
  *      override of those slots is gone; the vtable layout moved for every backend.
+ * 44u - `Node` lost its container bounds cache (`bounds_stamp_`, `cached_bounds_`, `cached_stamp_`, `cached_known_`)
+ *      and its `invalidateBounds()` method; `Geometry` lost `ignoredPrimitiveEdits()` and its counter, `Geometry`'s
+ *      private `LocalBoundsCache` / `TriangleIndexKey` lost `geometry_revision`, and the primitive instance mutators
+ *      return `void` / throw on invalid input (`Primitive::setInstanceTransforms` too). LAYOUT AND DECLARATIONS MOVED
+ *      for values a backend includes by value through `DrawItem` / `Geometry`: a 43u module reads the moved members
+ *      and calls a different `Geometry`/`Primitive` surface, so it must be rebuilt.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 43u
+#define VN_RENDER_BACKEND_ABI_VERSION 44u
 
 VN_GRAPHICS_NS_BEGIN
 

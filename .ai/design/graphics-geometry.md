@@ -38,8 +38,12 @@ what `description()` would build; `Buffer::revision()` describes the bytes and m
 buffer's explicit report arrives. Geometry-level `setMaterial()` / `setProgram()` defaults are not part of the shape
 description, so they only advance the Node content epoch (`contentEpoch()`), like transforms and visibility. This keeps
 the rule "a shape edit announces itself; a byte edit announces itself" without a caller-side second step, while an
-out-of-band revision report stays available as `setRevision()` / `bumpRevision()` (`G1` / `G4` / `G12`).
-2.6 **The bounding box is cached from the data**: local box key = positions buffer + its revision + segment + geometry revision.
+out-of-band revision report stays available as `setRevision()` / `bumpRevision()`. The revision is a version identity, so
+`setRevision()` refuses a lower value (`std::invalid_argument`) instead of reusing an identity. Invalid per-primitive
+edits are caller errors too: an out-of-range index throws `std::out_of_range` and a malformed instance slice throws
+`std::invalid_argument`; there is no ignored-edit counter (`G1` / `G4` / `G12`).
+2.6 **The bounding box is cached from the data**: local box key = positions buffer + its revision + segment + stride
+(exact stream identity; the geometry's own shape revision is not part of it).
 2.7 **Geometry data is uniformly float**: meshes and parametric primitives have one float implementation, with no precision template and no aliases such as `Meshf` / `Meshd`;
     indices are `uint32_t`. Geometry data is shape description in a local frame, and float covers every existing consumer (robot IO, rendering, collision),
     while double has no downstream demand and a template would push the precision choice onto every call site. `Shape` is the runtime polymorphism boundary, and one `Mesh` is the base class of all meshes.
@@ -113,7 +117,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | # | Feature | Notes |
 |---|---|---|
 | F11 | Instance stream | `BufferSlice<float> instance_transforms`, 16 floats per instance, a column-major mat4. |
-| F12 | Instance count | `std::optional<size_t> instance_count`; changes the draw parameter only and retransmits nothing; because the `Primitive` value is part of the shape description, an accepted change bumps the geometry revision itself. |
+| F12 | Instance count | `std::optional<size_t> instance_count`; changes the draw parameter only and retransmits nothing; because the `Primitive` value is part of the shape description, an accepted change bumps the geometry revision itself. Re-stating the same value is a no-op. |
 | F13 | Collection | One command per primitive; an instance count of 0 only skips that primitive. |
 | F14 | Backend | Binding 4's per-instance stream + `VN_INSTANCED` (bit 8) + `Draw.instances` / `firstInstance`. |
 | F15 | Bounding box | The union of the local box transformed by each primitive's drawn instance matrices. |
@@ -123,7 +127,7 @@ primitive carries, and these sentences say what it deliberately does not.
 
 | # | Feature | Notes |
 |---|---|---|
-| F17 | Geometry revision | The shape setters bump it themselves once per accepted change (no-op edits do not); `setRevision()` / `bumpRevision()` are the explicit out-of-band report. It means a shape-description change only: geometry-level defaults and Node properties move `contentEpoch()`, bytes move `Buffer::revision()`. |
+| F17 | Geometry revision | The shape setters bump it themselves once per accepted change (no-op edits do not); `setRevision()` / `bumpRevision()` are the explicit out-of-band report, and `setRevision()` throws `std::invalid_argument` when asked to move backwards (re-stating the current value is a no-op). It means a shape-description change only: geometry-level defaults and Node properties move `contentEpoch()`, bytes move `Buffer::revision()`. |
 | F18 | Buffer revision | Announced when the `Buffer::edit()` scope ends (the only write entry point); `setRevision()` is only for "writes from outside the object". The upload cache only looks at the revision; the revision is a `std::atomic` (the content thread releases, the engine's reader acquires) - byte and texture edits stay on the content thread at a frame boundary (`graphics-threading.md` 2.4 / 2.26), not from a second writer thread. |
 | F19 | Fact-row rebuild | A geometry revision change ⇒ rebuild the layout / channel set / counts. |
 | F20 | Local box cache | `localBounds()` + `localBoundsComputationCount()` as the witness. |
@@ -136,7 +140,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | F22 | `core::Buffer<T>` | shared through `sptr` (factory control block), internally holding a `std::vector<T>`; not an `Object`, no vptr. |
 | F23 | Uniform float | `Mesh` attributes are stored in `Buffer<float>`, indices in `Buffer<std::uint32_t>`; no precision template and no `Meshf` / `Meshd` aliases. |
 | F24 | The rendering boundary | `geometryFromShape()` shares the attribute buffers as they are for `TriangleMesh`; `QuadMesh` / `MixedMesh` are converted to `TriangleMesh` at this boundary first, `LineMesh` becomes a `Topology::Lines` primitive sharing its channels, an analytic `Primitive` is tessellated (`vn::geom::spatial::tessellateSolid()`, see `geometry-tessellation.md` 9.1) and assembled with `meshFromTriangulation()`, a `BrepShape` is not a `geometryFromShape()` kind - a structured B-rep projection (`vn::brep::tessellateToAssembly()` in BrepStudio, or a direct `tessellateToMesh()` mesh) yields a generic model with bounded face/edge chunk entries that `sceneFromModel()` converts into ordinary `Geometry` leaves (the graphics image links no `vn::Brep`), and an invalid mesh yields empty geometry rather than throwing. `sceneFromModel()` converts each model entry once (validating/triangulating it once, with a refused entry remembered per conversion) and clones an already-converted entry's leaf streams for every additional placement; the leaves stay distinct nodes over shared buffers. Direct per-leaf derived caches (`Geometry::localBounds()` / `prepareBvh()`) remain per-object, while scene bounds bake, scene traversal and scene picking consult the scene-owned `DerivedStreamCache` keyed by the validated immutable stream identity, so repeated placements share one local-bounds scan and one lazy triangle/segment tree. |
-| F25 | Announcement ownership | `Geometry`'s shape setters bump `revision()` themselves once per accepted change of the description (an unchanged assignment does not) and advance the content epoch; `setRevision()` / `bumpRevision()` stay as the explicit escape hatch for an out-of-band report. `Buffer` writes happen inside the `edit()` scope (announced once automatically), with `Buffer::setRevision()` only for writes from outside the object. Geometry-level `setMaterial()` / `setProgram()` defaults and Node properties move only the content epoch. `models::Shape` still leaves its `revision()` to its holder. |
+| F25 | Announcement ownership | `Geometry`'s shape setters bump `revision()` themselves once per accepted change of the description (an unchanged assignment does not) and advance the content epoch; `setRevision()` / `bumpRevision()` stay as the explicit escape hatch for an out-of-band report, with backwards reports refused. `Buffer` writes happen inside the `edit()` scope (announced once automatically), with `Buffer::setRevision()` only for writes from outside the object (and backwards reports refused there too). Geometry-level `setMaterial()` / `setProgram()` defaults and Node properties move only the content epoch. `models::Shape` still leaves its `revision()` to its holder. |
 | F26 | Backend aliasing | The backend reads Vine buffer `Data` in place (no copy); a vertex input's stride is the channel's element size, not the buffer's allocation size. Batch execution shares the same `StreamCache` uploads per `(Buffer, revision)` and never copies buffers per geometry; `ContentGeometry` keeps its geometry identities in a dense open-addressed table and admits a batch's distinct identities in one `ResidencyClaims::admitMany` lock. |
 | F27 | The pointer-identity criterion | Rendering evidence is indifferent to "copy vs share"; only a `dataPointer()` identity assertion can tell them apart. |
 
@@ -219,7 +223,7 @@ primitive carries, and these sentences say what it deliberately does not.
 - **Behaviour**: building goes through `vn::geom::spatial::buildTriangleBvh()` — `TriangleStream` satisfies `TriangleSource` (there is a `static_assert` in `TriangleStream.hpp`
   pinning it), so a draw's tree and a mesh's tree take the same "primitive id == triangle index" rule, and the mesh's tree can be adopted by a draw with no conversion at all (`geometry-bvh.md` F9).
 - **Constraint** (C10): the slots are in the same order and of the same length as `primitives_`; the key = position buffer + its revision + segment + index buffer + its revision +
-  slice + topology + geometry revision, and any mismatch means "no tree" (a rebuild, rather than a wrong answer).
+  slice + topology (the exact stream identity; no geometry revision), and any mismatch means "no tree" (a rebuild, rather than a wrong answer).
 - **Constraint** (C11): only a triangle-topology draw can have a tree; `prepareBvh()` on a line/point draw returns false and takes no tree.
 - **Constraint** (C12): a tree the engine builds is **sealed** (`Bvh::seal()`) with a default leaf capacity of `kPickTreeLeafSize = 64`: the former because it is a
   cache (a new key is a new tree, and it can never be `update`/`refit`ed), the latter because a tree stores boxes per **node** — with a leaf capacity of 4 each triangle amortises
@@ -339,7 +343,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | C7 | Mixed offsets start at 0, are monotonically non-decreasing, end at the corner count, and give every face at least 3 corners. |
 | C8 | Point cloud channel layout: 3 floats per point for positions and normals, 4 floats per point for colours, all in `Buffer<float>`. |
 | C9 | The triangle tree only describes the triangles already stored: primitive id == triangle index, any setter that changes triangles or face topology drops the tree, and an unbuilt tree answers no candidates. |
-| C10 | The draw frame's tree is cached per draw and invalidated by the key: any mismatch in the position/index buffers, their revisions, the segment, the slice, the topology or the geometry revision = no tree. |
+| C10 | The draw frame's tree is cached per draw and invalidated by the key: any mismatch in the position/index buffers, their revisions, the segment, the slice or the topology = no tree. |
 | C11 | Only a triangle-topology draw can have a tree; `prepareBvh()` on a line or point draw returns false and takes no tree. |
 | C12 | A tree the engine builds is sealed, with leaf capacity `kPickTreeLeafSize` (64) unless the caller passes its own builder; sealing itself is not optional. |
 | C13 | A marker whose style names no axis, or whose length is not positive, is a geometry with no channels and no primitive. |
@@ -366,8 +370,8 @@ primitive carries, and these sentences say what it deliberately does not.
 
 | # | Caveat |
 |---|---|
-| N1 | Changing bytes requires `Buffer::setRevision()`; bumping only the geometry revision keeps drawing the old bytes. |
-| N2 | Every accepted shape setter changes the description once and bumps `revision()` itself; a no-op assignment does not. Geometry-level `setMaterial()` / `setProgram()` defaults and Node properties move only `contentEpoch()`. |
+| N1 | Changing bytes requires `Buffer::Edit` (`Buffer::setRevision()` only for writes the buffer did not hand out); bumping only the geometry revision keeps drawing the old bytes. |
+| N2 | Every accepted shape setter changes the description once and bumps `revision()` itself; a no-op assignment does not, including re-stating the same instance slice. Geometry-level `setMaterial()` / `setProgram()` defaults and Node properties move only `contentEpoch()`. Out-of-range primitive indexes and malformed instance slices throw instead of being ignored; there is no ignored-edit counter. |
 | N3 | The instance stream's upload key is the whole buffer (offset 0 / count 0); the visible prefix does not change the buffer. |
 | N4 | Instance matrices multiply in **the draw's geometry local space**; all of one Geometry's primitives share the node's world matrix. |
 | N5 | A Geometry can have only one parent; several placements use several Geometry nodes (which may share buffers). |
@@ -401,7 +405,7 @@ primitive carries, and these sentences say what it deliberately does not.
   How to prevent it: build once before querying, and treat `hasBvh()` as a precondition.
 - How it fails: after the tree is built, changing the positions buffer's bytes in place around `setPositions()`, so the tree still describes the old positions.
   How to detect it: the hit position and the displayed position disagree.
-  How to prevent it: call `clearBvh()` yourself after writing bytes in place (the same kind of manual announcement as `Buffer::setRevision()`, N13).
+  How to prevent it: call `clearBvh()` yourself after writing bytes in place (the same kind of manual announcement as `Buffer::Edit`, N13).
 - How it fails: taking a candidate as the final hit.
   How to detect it: a triangle that did not actually intersect gets selected.
   How to prevent it: candidates are only used to skip; the decision still uses `intersectTriangle()` (N15).
@@ -470,9 +474,12 @@ and new code is written against §4's interfaces. Old names appear only in git h
 cache; `TriangleMesh::triangleCount()` is its override, with an unchanged signature and meaning (only that "defined by this type alone" became a base-class declaration).
 
 `Geometry`'s shape setters now bump `revision()` themselves and no-op assignments leave it alone; `setRevision()` / `bumpRevision()`
-remain for an out-of-band shape report. Geometry-level `setMaterial()` / `setProgram()` and Node properties move only `contentEpoch()`;
-bytes remain on `Buffer::revision()` (see 2.5 / F25 / N2). `DerivedStreamCache` keys exact stream identity only (its old geometry-revision
-field was removed because it counted edits of one leaf, not the stream, and stopped identical placements from sharing).
+remain for an out-of-band shape report, with a lower report refused by `std::invalid_argument`. Per-primitive edits return `void`
+and throw on an out-of-range index or a malformed instance slice (`std::out_of_range` / `std::invalid_argument`); the old
+ignored-edit counter is gone. Geometry-level `setMaterial()` / `setProgram()` and Node properties move only `contentEpoch()`;
+bytes remain on `Buffer::revision()` (see 2.5 / F25 / N2). `DerivedStreamCache` and the per-geometry caches key exact stream
+identity only (their old geometry-revision fields were removed because they counted edits of one leaf, not the stream, and
+stopped identical placements from sharing or over-invalidated pick trees).
 
 ## 10. References
 

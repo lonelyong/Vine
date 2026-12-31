@@ -457,10 +457,10 @@ class VN_GRAPHICS_API Scene : public Object {
      *   derived table is built, so neither needs an announcement. What this call reaches is the edit no setter could
      *   see: a custom node's own state or a hand-built geometry change. Call it after such an edit - it is the ONLY
      *   way the collection learns about it.
-     * - Every node's subtree-bounds stamp is reset and the next publication rebuilds the derived table once. Stream
-     *   caches (`DerivedStreamCache`, `Geometry::localBounds`) remain keyed by the exact source revisions, so a raw
-     *   byte change outside `Buffer::Edit` still follows Buffer's contract (`bumpRevision` / `setRevision`). The
-     *   built-in setters already announce themselves; this call is for what they could not see.
+     * - The next publication rebuilds the derived table once. Stream caches (`DerivedStreamCache`,
+     *   `Geometry::localBounds`) remain keyed by the exact source stream identity, so a byte change outside
+     *   `Buffer::Edit` still follows Buffer's contract (`bumpRevision` / `setRevision`). The built-in setters already
+     *   announce themselves; this call is for what they could not see.
      */
     void invalidateContent();
 

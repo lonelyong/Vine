@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
@@ -191,6 +192,10 @@ bool sameChannel(const AttributeChannel& left, const AttributeChannel& right) no
 
 void Geometry::addBuffer(std::uint32_t location, const AttributeChannel& buffer)
 {
+    if (buffer.empty()) {
+        removeBuffer(location);
+        return;
+    }
     bool       changed  = false;
     const auto existing = attributes_.find(location);
     if (existing == attributes_.end() || !sameChannel(existing->second, buffer)) {
@@ -363,8 +368,7 @@ void Geometry::addPrimitive(Primitive primitive)
 void Geometry::setPrimitive(std::size_t index, Primitive primitive)
 {
     if (index >= primitives_.size()) {
-        ++ignored_primitive_edits_;
-        return;
+        throw std::out_of_range("Geometry::setPrimitive: primitive index out of range");
     }
     if (samePrimitive(primitives_[index], primitive)) {
         return; // an assignment that changes nothing must not cost the frame's collection
@@ -409,55 +413,33 @@ std::span<const Primitive> Geometry::primitives() const
     return primitives_;
 }
 
-std::uint64_t Geometry::ignoredPrimitiveEdits() const noexcept
-{
-    return ignored_primitive_edits_;
-}
-
-bool Geometry::setInstanceTransforms(std::size_t index, BufferSlice<float> transforms)
+void Geometry::setInstanceTransforms(std::size_t index, BufferSlice<float> transforms)
 {
     if (index >= primitives_.size()) {
-        ++ignored_primitive_edits_;
-        return false;
+        throw std::out_of_range("Geometry::setInstanceTransforms: primitive index out of range");
     }
     Primitive updated = primitives_[index];
-    if (!updated.setInstanceTransforms(std::move(transforms))) {
-        return false;
-    }
+    updated.setInstanceTransforms(std::move(transforms));
     if (samePrimitive(primitives_[index], updated)) {
-        // The slice is the same, so the shape description did not move; an accepted call still re-announces the
-        // content epoch because the bytes behind that slice may have changed. Bytes stay the buffer's own
-        // announcement (Buffer::setRevision): this call does not move the shape revision.
-        invalidateBounds();
-        return true;
+        return;
     }
     primitives_[index] = std::move(updated);
     bumpRevision();
-    return true;
 }
 
-bool Geometry::setInstanceCount(std::size_t index, std::size_t count)
+void Geometry::setInstanceCount(std::size_t index, std::size_t count)
 {
-    return updatePrimitive(index, [count](Primitive& primitive) {
-        primitive.setInstanceCount(count);
-        return true;
-    });
+    updatePrimitive(index, [count](Primitive& primitive) { primitive.setInstanceCount(count); });
 }
 
-bool Geometry::clearInstanceCount(std::size_t index)
+void Geometry::clearInstanceCount(std::size_t index)
 {
-    return updatePrimitive(index, [](Primitive& primitive) {
-        primitive.clearInstanceCount();
-        return true;
-    });
+    updatePrimitive(index, [](Primitive& primitive) { primitive.clearInstanceCount(); });
 }
 
-bool Geometry::clearInstanceTransforms(std::size_t index)
+void Geometry::clearInstanceTransforms(std::size_t index)
 {
-    return updatePrimitive(index, [](Primitive& primitive) {
-        primitive.clearInstanceTransforms();
-        return true;
-    });
+    updatePrimitive(index, [](Primitive& primitive) { primitive.clearInstanceTransforms(); });
 }
 
 MaterialBinding Geometry::material() const
@@ -522,18 +504,22 @@ sptr<const GeometryDescription> Geometry::cachedDescription() const noexcept
     return description_.peek([this] { return revision_; });
 }
 
-void Geometry::setRevision(std::uint64_t revision) noexcept
+void Geometry::setRevision(std::uint64_t revision)
 {
+    if (revision < revision_) {
+        throw std::invalid_argument("Geometry::setRevision: the revision must not move backwards");
+    }
+    if (revision == revision_) {
+        return;
+    }
     revision_ = revision;
-    // The announced revision keys the data box AND every cached box above this leaf: a host that edits
-    // bytes through a buffer announces here (see Node::invalidateBounds).
-    invalidateBounds();
+    announceContentChange();
 }
 
 void Geometry::bumpRevision() noexcept
 {
     ++revision_;
-    invalidateBounds();
+    announceContentChange();
 }
 
 std::size_t Geometry::vertexCount() const
@@ -583,9 +569,9 @@ Aabbd Geometry::localBounds() const
     // The LOCAL half is remembered between calls: the pass asks every geometry for its bound on every
     // frame it walks (a moving camera invalidates the frame memo), and scanning the vertices for a box
     // that nothing announced a change to was O(visible vertices) per frame — the whole cost of frustum
-    // culling, paid before any culling decision could save anything. The keys are the stream the box was
-    // computed from plus this geometry's revision, so a writer that announces an edit gets a fresh box
-    // (the same "announce it and consumers may cache" contract every other cache here follows).
+    // culling, paid before any culling decision could save anything. The key is the exact positions stream
+    // (buffer, revision, slice, stride), so a byte edit or a changed slice re-derives the box while a shape
+    // edit that leaves the positions stream alone does not.
     const AttributeChannel* positions         = buffer(attributeLocation(VertexAttribute::Position));
     const void* const       buffer_ptr        = positions != nullptr ? positions->values.get() : nullptr;
     const std::uint64_t     buffer_revision   = positions != nullptr && positions->values != nullptr ? positions->values->revision() : 0u;
@@ -595,16 +581,15 @@ Aabbd Geometry::localBounds() const
 
     const bool cached = local_bounds_.valid && local_bounds_.buffer == buffer_ptr && local_bounds_.revision == buffer_revision &&
                         local_bounds_.offset == positions_offset && local_bounds_.scalars == positions_scalars &&
-                        local_bounds_.components == positions_components && local_bounds_.geometry_revision == revision_;
+                        local_bounds_.components == positions_components;
     if (!cached) {
-        local_bounds_.buffer            = buffer_ptr;
-        local_bounds_.revision          = buffer_revision;
-        local_bounds_.offset            = positions_offset;
-        local_bounds_.scalars           = positions_scalars;
-        local_bounds_.components        = positions_components;
-        local_bounds_.geometry_revision = revision_;
-        local_bounds_.box               = scanLocalBounds(this);
-        local_bounds_.valid             = true;
+        local_bounds_.buffer     = buffer_ptr;
+        local_bounds_.revision   = buffer_revision;
+        local_bounds_.offset     = positions_offset;
+        local_bounds_.scalars    = positions_scalars;
+        local_bounds_.components = positions_components;
+        local_bounds_.box        = scanLocalBounds(this);
+        local_bounds_.valid      = true;
         ++local_bounds_computations_;
     }
     return local_bounds_.box;
@@ -682,7 +667,6 @@ std::optional<Geometry::TriangleIndexKey> Geometry::triangleIndexKey(std::size_t
         key.index_count      = primitive->indices.size();
     }
     key.topology          = primitive->topology;
-    key.geometry_revision = revision_;
     return key;
 }
 

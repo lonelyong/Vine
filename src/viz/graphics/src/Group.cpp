@@ -50,9 +50,9 @@ void Group::addChild(sptr<Node> child)
     child->parent_ = this;
     children_.emplace_back(std::move(child));
     // The structure changed: the union this node answers with is stale, and so is every ancestor's
-    // (see Node::invalidateBounds).
+    // (see Node::announceContentChange).
     detail::announceLayerChange();
-    invalidateBounds();
+    announceContentChange();
 }
 
 void Group::removeChild(rptr<Node> child)
@@ -64,9 +64,9 @@ void Group::removeChild(rptr<Node> child)
     if (it != children_.end()) {
         child->parent_ = nullptr;
         children_.erase(it);
-        // The structure changed: the union this node answers with is stale (see Node::invalidateBounds).
+        // The structure changed: the union this node answers with is stale (see Node::announceContentChange).
         detail::announceLayerChange();
-        invalidateBounds();
+        announceContentChange();
     }
 }
 

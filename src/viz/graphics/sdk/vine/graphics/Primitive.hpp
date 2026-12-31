@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <utility>
 
 #include <vine/Ptr.hpp>
@@ -112,28 +113,27 @@ struct VN_GRAPHICS_API Primitive {
         return instance_count.has_value() ? std::min(*instance_count, capacity) : capacity;
     }
 
-    /** @brief Sets the instance stream after checking that it covers whole matrices.
+    /** @brief Sets the instance stream, which must cover whole matrices.
      *
      * @details
      * - An empty slice clears the stream. A slice that does not start on an instance boundary, or whose
-     *   resolved length is not a whole number of matrices, is rejected and leaves this primitive unchanged.
+     *   resolved length is not a whole number of matrices, is refused and leaves this primitive unchanged.
      * - The slice's own start is the draw's firstInstance; instance_count is not changed by this call.
      *
-     * @param transforms Instance matrices (16 scalars each, column-major).
-     * @return true when the stream was accepted; false when it is not a whole number of matrices.
+     * @param transforms Instance matrices (16 scalars each, column-major); null clears the stream.
+     * @throws std::invalid_argument when @p transforms does not start on or cover whole 16-scalar matrices.
      */
-    bool setInstanceTransforms(BufferSlice<float> transforms)
+    void setInstanceTransforms(BufferSlice<float> transforms)
     {
         if (transforms.values == nullptr) {
             instance_transforms = {};
             instance_count.reset();
-            return true;
+            return;
         }
         if (transforms.first % kInstanceMatrixScalars != 0u || transforms.size() % kInstanceMatrixScalars != 0u) {
-            return false;
+            throw std::invalid_argument("Primitive::setInstanceTransforms: the slice must cover whole 16-scalar instance matrices");
         }
         instance_transforms = std::move(transforms);
-        return true;
     }
 
     /** @brief Clears the instance stream (the primitive becomes a plain, one-instance draw). */

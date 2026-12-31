@@ -110,3 +110,11 @@ Chose **C**.
 - `GraphicsDerivedCacheTest.SharedBoundsAndTriangleTreeAcrossModelPlacements` and
   `SegmentTreeBuildsOnceAcrossClonedPlacements` (stream sharing independent of leaf revision history).
 - Suites: `test_graphics`, `test_vk`, `test_gui`, `test_appfw`; documentation and ABI gates.
+
+## Amendment 2026-12-31
+
+The shape-setter auto-bump decision stands. Two implementation details recorded above were refined by
+`ADR-2026-12-31-graphics-live-rows-and-explicit-edit-contracts.md`: a same-slice `setInstanceTransforms()` is now a
+true no-op (bytes are announced only on the buffer, and scene queries read live rows refreshed from the watches), and
+T106 is closed by making `setRevision()` refuse a lower value with `std::invalid_argument` on `Geometry`, `Buffer` and
+`Shape`. Per-primitive edit failures now throw instead of incrementing a side counter.

@@ -113,9 +113,12 @@ enum class PlanScope : std::uint8_t
 };
 
 /**
- * @brief What one applyPlan() call answered: the plan is applied, the plan is invalid, or it was refused.
+ * @brief What one pass-table plan commit answered: the plan is applied, the plan is invalid, or it was refused.
  *
  * @details
+ * - "Plan" is the `Plan` value (the pass declarations the call hands to `applyPlan()`); the result is the engine's
+ *   answer to that commit, not a result belonging to the declaration value. A layout commit (a chain or view resize)
+ *   is the same pass-table plan commit with viewport rows restated, so it answers this type too.
  * - THREE MUTUALLY EXCLUSIVE ANSWERS (`G4`), not a bool plus an empty vector:
  *   - #Status::Applied: the plan was valid and the pass table now states it. Both payloads are empty/default.
  *   - #Status::Invalid: the plan itself has problems; `problems` carries every one of them and NOTHING changed.

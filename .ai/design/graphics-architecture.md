@@ -57,10 +57,14 @@ refused while a frame records - the same gate `applyPlan` takes, see `graphics-t
 `frame()`'s `FrameCallOutcome` answers only Ran / Submitted (`NotReady` + `EngineNotReadyReason` is a precondition, not a frame ending),
 `prepare()` reuses the same `EngineNotReadyReason`. `setDevice` / `initialize` / `shutdown` return
 `EngineLifecycleOutcome` (`Applied` or `Refused` + `EngineLifecycleRefusal::Reentrant / Concurrent / NoDevice / DeviceNotUp`)
-instead of `void` / `bool` with diagnostic-only reasons; `PassChain::resize` and `SceneView::resize` / `setChain`
-return the chain layout's `ChainOutcome` (`RenderArea::resize` forwards the same answer). Outcome structs have no default
-success: a default-constructed `PlanResult`, `ChainOutcome`, `ContentBindOutcome`, `SceneBindOutcome` or
-`FrameThreadingOutcome` does not exist, and the preconditions have a value reason.
+instead of `void` / `bool` with diagnostic-only reasons; `PassChain::resize`, `SceneView::resize` / `setChain` and
+`RenderArea::resize` answer the layout commit with `PlanResult` (`Applied` / `Invalid` + problems / `Refused` + refusal),
+the exact states a layout can return. Outcome structs have no default success: a default-constructed `PlanResult`,
+`ChainOutcome`, `ContentBindOutcome`, `SceneBindOutcome` or `FrameThreadingOutcome` does not exist, and the preconditions
+have a value reason. `bool` is not the shape of a negative with more than one move; an expected runtime refusal that the
+caller must act on gets its own named outcome, a violated host contract (out-of-range index, malformed stream, backwards
+revision) throws at the boundary, and a call the caller cannot act on returns `void` or its value (`Geometry` shape
+setters, `Buffer::edit()` / `setRevision()`, `removePass`).
 `PassChain`'s commit verbs (`apply` / `restate` / `rebindContent` / `restyle` / `setShadingMode` / `setPassEnabled`) return the five-state
 `ChainOutcome` (`Applied` / `NotStated` / `CannotExpress` / `Invalid` + problems / `Refused` + `PlanRefusal`), so a chain edit answers the
 same question at the level the host called it; `SceneView::setScene` returns `SceneBindOutcome` (`Bound` / `NotBound` + the chain's
@@ -553,7 +557,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | `addOwnedScene(scene)` / `publishContent()` | The scenes the chain owns (a background, a transparent layer) |
 | `rebindContent(previous, replacement)` | Restates every pass that draws that content |
 | `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
-| `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit; returns `ChainOutcome` (a refused layout leaves targets and rows unchanged) |
+| `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit; returns `PlanResult` (a refused layout leaves targets and rows unchanged) |
 | `setShadingMode()` / `restyle(style, rows)` / `canExpress(mode)` / `shadingMode()` / `style()` | What the picture means (`PictureStyle`: mode + backface-culling switch + background colour), how the style and the rows beside it are stated as ONE plan, and the ASK that says whether this chain can say it (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
 | `restate(desc)` / `restate(descs)` | State one or several of this chain's rows as one plan: all or nothing, and the table follows only a plan the engine took |
 | `passByRole(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup (distinct from the plan-name lookup `RenderEngine::pass(name)`) and the switch over a leaf pass |
@@ -569,8 +573,8 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | Interface | Purpose |
 |---|---|
 | `SceneView::setEngine()` / `setScene()` / `camera()` | Binding and the view's own camera handle; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7); a null scene is a fresh empty scene, so the view's scene is never null and a later setScene re-binds cleanly |
-| `SceneView::resize()` | Returns the layout `ChainOutcome` (a presenting view forwards `RenderArea::resize`'s answer) |
-| `SceneView::setChain()` / `chain()` / `passScope()` | Adopt the recipe (returns the layout `ChainOutcome`); `passScope()` is the view-owned scope a rebuilt chain restates |
+| `SceneView::resize()` | Returns the layout `PlanResult` (a presenting view forwards `RenderArea::resize`'s answer) |
+| `SceneView::setChain()` / `chain()` / `passScope()` | Adopt the recipe (returns the layout `PlanResult`); `passScope()` is the view-owned scope a rebuilt chain restates |
 | `SceneView::presentingPass()` | Forward the surface's question |
 | `SceneView::resize()` / `addSurfaceResizeHandler()` | Follow the size |
 | `RenderArea::present(view)` / `present(pass)` | Declare presentation |

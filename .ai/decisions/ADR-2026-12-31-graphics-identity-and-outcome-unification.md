@@ -131,3 +131,11 @@ virtual slots from `RenderDevice` and is therefore ABI revision 43 (`BackendAbi.
   the control's scope rather than a borrowed object address, and its resize callback captures the scope by value.
 - The next round still owns the `Geometry` revision/edit protocol (auto-bump vs scoped edit) and any further
   kind-specific `PassDesc` restructuring if a third pass kind or a real consumer makes the flat trade-off pay off.
+
+## Amendment 2026-12-31
+
+The layout verbs no longer return the five-state `ChainOutcome`: `PassChain::resize`, `SceneView::resize` / `setChain` /
+`applySurfaceGeometry`, and `RenderArea::resize` return `PlanResult`, because a layout commit cannot answer `NotStated`
+or `CannotExpress` and only `Applied` / `Invalid` / `Refused` are actionable there. Chain edit verbs that can express a
+style or name a row keep `ChainOutcome`. See
+`ADR-2026-12-31-graphics-live-rows-and-explicit-edit-contracts.md`.

@@ -43,9 +43,9 @@ VN_MODELS_NS_BEGIN
  *   (setPositions(), setNormals(), setTexcoords(), setColors(), setIndices()). There is no incremental append that could
  *   grow one channel and leave the others behind.
  * - Geometry never advances a revision by itself: a holder that changes content reports it once the change is complete
- *   (Shape::bumpRevision() for the shape as a whole, Buffer::setRevision() for bytes it wrote in place).
+ *   (Shape::bumpRevision() for the shape as a whole, Buffer::edit() for bytes it wrote in place).
  * - The channel handles are `sptr<const Buffer<T>>`: a mesh REPLACES a channel, it never writes through one. A
- *   writer that edits bytes in place owns its own mutable handle and announces with Buffer::setRevision() - which is
+ *   writer that edits bytes in place owns its own mutable handle and announces with `Buffer::edit()` - which is
  *   also why the buffers it shares with a geometry can change under that geometry.
  * - The optional triangle tree is a cache in the same sense as the box: it describes the stored triangles, holds no
  *   identity, and is dropped by every setter that changes them.

@@ -161,8 +161,8 @@
   slice/offset/count/components + primitive topology/index slice (no geometry revision: leaf edit count is not stream
   identity and blocked sharing between cloned placements); recycled buffer addresses with
   restarted revisions miss and drop the stale entry. Scene bounds bake (`buildRows`/`refreshBoxes`), `Scene::boundingBox`,
-  container pick bounds and scene picks consult it, while direct `Geometry::localBounds()` / `prepareBvh()` / `bvh()`
-  stay per-object and the public Geometry/Scene headers are unchanged. Line primitives at or above 512 segments use a
+  the scene's baked rows consult it (collection, bounds and picking all read those rows), while direct `Geometry::localBounds()` /
+  `prepareBvh()` / `bvh()` stay per-object and the public Geometry/Scene headers are unchanged. Line primitives at or above 512 segments use a
   lazy segment BVH: the conformal node test converts the world tolerance at the node's farthest ray distance into
   local units, non-conformal placements use the conservative world-space transformed-node test, candidates are visited
   in ordinal order and the exact segment test decides (invalid corners and odd strip corners keep their ordinals).
@@ -183,12 +183,12 @@
 - Indices and the instance stream are written only on `Primitive`; `Geometry::material` / `program` are **geometry-level defaults** (the primitive's own value wins, otherwise the nearest `StateNode`).
 - A channel = `BufferSlice<float>` + components. `setPositions` / `setNormals` / `setTexcoords2` / `setTexcoords3` share a buffer; an arena uses slices.
 - Instance stream: 16 floats per instance (column-major mat4); `instance_count` is a draw parameter and is not re-uploaded; `instanceCapacity()` is the slice's capacity; `VN_INSTANCED` decides binding 4 and the vertex layout.
-- Per-primitive mutators share the private `Geometry::updatePrimitive` (range guard that counts an ignored edit, copy, `setPrimitive`); `setInstanceTransforms` does that guard inline so an accepted call with an unchanged slice re-announces the content epoch (`invalidateBounds`) without moving revision.
-- revision: **shape belongs to geometry** (`Geometry::revision()`: the shape setters bump it themselves once per accepted change; `setRevision()` / `bumpRevision()` are the explicit out-of-band report), **bytes belong to the buffer** (`Buffer::Edit` / `Buffer::setRevision()`). Geometry-level `setMaterial` / `setProgram` defaults and Node properties move only `contentEpoch()`. The upload cache keys on the buffer revision only; the geometry revision only drives fact-row rebuilds; `ContentRef{id, revision}` keys `GeometryDescription`.
+- Per-primitive mutators share the private `Geometry::updatePrimitive` (range check, copy, `setPrimitive`); out-of-range indexes throw `std::out_of_range` and malformed instance slices throw `std::invalid_argument`. There is no ignored-edit counter; re-stating an unchanged slice is a true no-op.
+- revision: **shape belongs to geometry** (`Geometry::revision()`: the shape setters bump it themselves once per accepted change; `setRevision()` / `bumpRevision()` are the explicit out-of-band report, with a backwards `setRevision` throwing `std::invalid_argument`), **bytes belong to the buffer** (`Buffer::Edit`; `Buffer::setRevision()` only for external writes and it also refuses backwards reports; `Shape::setRevision()` matches). Geometry-level `setMaterial` / `setProgram` defaults and Node properties move only `contentEpoch()`. The upload cache keys on the buffer revision only; the geometry revision only drives fact-row rebuilds; `ContentRef{id, revision}` keys `GeometryDescription`.
 - Identity: `vn::graphics::Handle` (gen24/domain8/index32) + `ContentRef{id, revision}`, public header `sdk/vine/graphics/ContentId.hpp`. `Node::id()` / `MaterialBase::id()` are allocated at construction and released at destruction; `Row::identity`, `RenderWorld::RowId`, delta, `RenderCommand::node`, `CompiledCommand::geometry`, `GeometryFacts::geometry` and the material table all key on it. **A table builds rows by `(id, revision)`**, and a row of an old revision keeps answering inside the parking window. An address is no longer an identity (`ADR-2026-11-11-content-identity-is-a-handle`); `Buffer`/stream upload still is an address + `ADR-2026-11-09`'s “holding is identity” (content objects, plans and compiled halves have all moved to `ContentRef`).
 - Picking tree: `Geometry::prepareBvh(draw, builder)` defaults to `pickTreeBuilder()` (`kPickTreeLeafSize = 64`), and the built tree is **sealed** (`Bvh::seal()`) — a 14M-triangle tree with a self-chosen leaf capacity of 4 went from 1.36 GB down to 88 MB. A sealed tree's query callback gets the leaf box as its second argument, which picking never uses anyway.
 - Collection: `Scene::collectRenderCommands` emits one command per primitive, snapshotting world / state / material / program / instance; sorted by `drawOrder`, opaque front-to-back and transparent back-to-front.
-- Bounding boxes: the `Geometry::localBounds` cache key = positions buffer + its revision + segment + geometry revision; `subtreeBounds` in the node's own space; `Scene::boundingBox` counts only content that is visible and matches the layer mask.
+- Bounding boxes: the `Geometry::localBounds` cache key = positions buffer + its revision + segment + stride (exact stream identity, no geometry revision); `Node::subtreeBounds()` computes the current union on demand (no node container-box cache); the scene's baked rows own subtree boxes and refresh them from announcements and watched position/instance buffer revisions; scene picks and region picks read those live rows. `Scene::boundingBox` counts only content that is visible and matches the layer mask.
 - Box/line/plane types live in `vn::geometry`: `Aabb<T>` (`Aabbf/Aabbd/Aabbi`), `Obb<T>`, `Line<T>`, `Plane<T>`; `math` has numbers and transforms only — no `Rect3`, no `math::Aabb*`. See `.ai/design/geometry-primitives.md`.
 - OBB fitting: `Obb::computePca` / `computeFixedOrientation`; the eigendecomposition is `math::symmetricEigen` (ascending spectrum, upper triangle only), and matrix → quaternion is `math::toQuaternion`. The minimum-volume OBB and `merge` are not done.
 
@@ -6902,3 +6902,37 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `GeometryTest.MaterialAndProgramAreGeometryDefaultsNotBatchWrites`, `GeometryTest.TexcoordChannelUsesTheCanonicalLocation`,
   `GeometryTest.OpenAttributeChannelList` updated; vk test helpers no longer call `Geometry::bumpRevision()` after setters.
   `FpsOverlay::writePattern` relies on `setPositions()`; its explicit bump is gone.
+
+## 2026-12-31 — Live scene rows for picking, monotonic revisions and throwing edit contracts
+
+- **One derived table for scene queries**: `ScenePublisher::liveRows()` / `detail::SceneRows::liveRows()` expose the
+  live baked rows to `RayIntersection::intersectScene` / `intersectSceneAll` / `intersectSceneLine` and
+  `Picker::pickRegion`; `detail::walkPickableRows()` walks them (folded opacity, resolved layers, world matrix, world
+  box). `ScenePublisher::ensureRows()` catches rows up after an in-batch query without republishing on an epoch-only
+  hidden-subtree edit. The per-node container bounds cache (`Node::cached_bounds_`, `bounds_stamp_`, `cached_stamp_`,
+  `cached_known_`) and `Node::invalidateBounds()` are deleted; `Node::announceContentChange()` is the one node edit
+  announcement and `Node::subtreeBounds()` computes the current union on demand. `NodeCacheStats` keeps only
+  `layer_union_recomputes`. Witness: `PickerTest.AVertexBufferEditMovesThePickWithoutANodeEdit`,
+  `PrimitiveInstancingTest.ABufferEditReachesSceneBoundsAndPickingWithoutAnEditCall`.
+- **Monotonic revisions**: `Geometry::setRevision`, `Buffer::setRevision` and `Shape::setRevision` throw
+  `std::invalid_argument` for a lower value; reporting the current value is a no-op (`GeometryTest` /
+  `BufferTest.SetRevisionStaysForBytesWrittenOutsideTheBuffer` / `MeshShapeTest`). Backlog T106 is closed. The geometry
+  `setRevision` / `bumpRevision` call `announceContentChange()`; `Buffer::setRevision` no longer `noexcept`.
+- **Throwing edits, no bool/counter side channel**: `Geometry::setPrimitive`, `setInstanceTransforms`, `setInstanceCount`,
+  `clearInstanceCount`, `clearInstanceTransforms` return `void` and throw `std::out_of_range` for a missing primitive;
+  `Primitive::setInstanceTransforms` and `Geometry::setInstanceTransforms` throw `std::invalid_argument` for a slice not
+  covering whole 16-scalar matrices. `ignoredPrimitiveEdits()` is deleted, and an unchanged instance slice is a true no-op.
+  `Geometry::addBuffer` treats an empty channel (null buffer, zero scalars or zero components) as removal;
+  `AttributeChannel::empty()` includes zero components.
+- **Exact stream identity everywhere**: `Geometry`'s per-object `LocalBoundsCache` / `TriangleIndexKey` dropped
+  `geometry_revision` (it no longer invalidates on unrelated shape edits); `DerivedStreamCache`'s keys dropped derived
+  duplicate fields (`first_vertex` / `vertex_count` / `first_index` / `index_count`), keeping raw slice + buffer revision.
+- **Outcome rule**: layout commits (`PassChain::resize`, `SceneView::resize` / `setChain` / `applySurfaceGeometry`,
+  `RenderArea::resize`) return `PlanResult` (`Applied` / `Invalid` + problems / `Refused` + refusal) instead of the
+  five-state `ChainOutcome`; chain edit verbs that can express a style or name a row keep `ChainOutcome`. A caller that
+  cannot act on a reason receives no reason; host contract violations throw at the boundary, and `bool` is not the shape
+  of a multi-reason refusal.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` is 44u (`BackendAbi.hpp`), with baseline line `44 baedabb3...`.
+- **Docs/ADR**: `ADR-2026-12-31-graphics-live-rows-and-explicit-edit-contracts.md` (and amendments on the two prior
+  2026-12-31 ADRs), `graphics-scene.md`, `graphics-geometry.md`, `graphics-content-lifecycle.md`,
+  `graphics-architecture.md`, `vk-backend.md`, `docs/guides/graphics.md`, backlog T106 removed.

@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -184,10 +185,16 @@ struct VN_GRAPHICS_API AttributeChannel {
         return out;
     }
 
-    /** @brief Returns whether no scalar data is attached (or the slice lies past the end of its buffer). */
+    /**
+     * @brief Returns whether this channel carries no usable layout or scalars.
+     *
+     * @details
+     * - True for a null buffer, zero components (no stride) or an empty slice; such a channel is absent wherever it
+     *   is attached.
+     */
     bool empty() const
     {
-        return floatCount() == 0u;
+        return components == 0u || floatCount() == 0u;
     }
 
     /** @brief Returns the packed scalars as a view.
@@ -435,13 +442,15 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - The list is OPEN and keyed by shader location: any number of custom channels can be added (only the
      *   backend's max-attribute limit applies). Convention: location 0 holds positions (three components per
      *   vertex) and drives vertex counts and the bounding box; location 1 may hold normals.
-     * - A channel that changes the shape announces it: the call bumps revision() and announces the geometry's
-     *   content change, so a collected-command memo cannot answer from the old data and a backend re-describes it.
-     *   Re-stating the channel already at @p location is a no-op; the exception is a POSITION channel on a
-     *   geometry with no primitives, which also installs the default draw (see the constructor).
+     * - An EMPTY channel means absent: a null buffer, a zero-length coverage or a zero component count removes the
+     *   location (the same as removeBuffer()). A non-empty channel changes the shape and announces itself: the call
+     *   bumps revision() and announces the geometry's content change, so a collected-command memo cannot answer
+     *   from the old data and a backend re-describes it. Re-stating the channel already at @p location is a no-op;
+     *   the exception is a POSITION channel on a geometry with no primitives, which also installs the default draw
+     *   (see the constructor).
      *
      * @param location Shader attribute location (0 = positions).
-     * @param buffer   Packed per-vertex data.
+     * @param buffer   Packed per-vertex data; an empty channel clears the location.
      */
     void addBuffer(std::uint32_t location, const AttributeChannel& buffer);
 
@@ -455,10 +464,10 @@ class VN_GRAPHICS_API Geometry : public Node {
      */
     void removeBuffer(std::uint32_t location);
 
-    /** @brief Returns whether an attribute buffer is present at @p location.
+    /** @brief Returns whether a usable attribute buffer is present at @p location.
      *
      * @param location Shader attribute location to query.
-     * @return true when a channel is attached there.
+     * @return true when a non-empty channel is attached there.
      */
     bool hasBuffer(std::uint32_t location) const;
 
@@ -658,12 +667,12 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - The way to change one part's topology, index span, material or program while a scene runs. A real
      *   change bumps revision() itself (the primitives are part of the shape description) and announces the
      *   geometry's content change; assigning the same draw is a no-op.
-     * - An index at or past primitiveCount() is ignored (and counted, see ignoredPrimitiveEdits) rather
-     *   than growing the list: appending is what addPrimitive is for, and a silent append from a typo'd
-     *   index is a draw nobody asked for.
+     * - An index at or past primitiveCount() is a caller error rather than a silent append: appending is what
+     *   addPrimitive is for, and a silent append from a typo'd index is a draw nobody asked for.
      *
-     * @param index     Primitive to replace.
+     * @param index     Primitive to replace; must be below primitiveCount().
      * @param primitive The new draw.
+     * @throws std::out_of_range when @p index is at or past primitiveCount().
      */
     void setPrimitive(std::size_t index, Primitive primitive);
 
@@ -703,36 +712,25 @@ class VN_GRAPHICS_API Geometry : public Node {
      */
     std::span<const Primitive> primitives() const;
 
-    /** @brief Gets how many setPrimitive calls named a primitive that does not exist.
-     *
-     * @details
-     * - The witness for the ignore rule above: a number that is not zero means a caller believed the
-     *   geometry had a primitive it never added, which is a bug worth seeing rather than a silent no-op.
-     *
-     * @return The ignored-call count since construction.
-     */
-    std::uint64_t ignoredPrimitiveEdits() const noexcept;
-
     /** @brief Sets one primitive's instance stream (16 scalars per instance, column-major).
      *
      * @details
      * - The draw, not the geometry, owns the stream: every primitive may carry its own instance set, and
      *   several primitives may point at the same buffer through different slices.
-     * - A stream that does not cover whole matrices is rejected and leaves the primitive unchanged; a
-     *   null slice clears it. The stream's start is the draw's firstInstance.
+     * - A stream that does not cover whole matrices is refused and leaves the primitive unchanged; a null
+     *   slice clears it. The stream's start is the draw's firstInstance.
      * - Adding or replacing a stream changes the draw's shape description, so the call bumps revision() itself
-     *   and announces the geometry's content change (bounds and collected commands).
-     * - An accepted call with an UNCHANGED slice re-announces the content epoch only: the description did not
-     *   move, so revision() stays where it is. The bytes behind that slice are the buffer's own announcement
-     *   (Buffer::setRevision), not this call's.
+     *   and announces the geometry's content change (bounds and collected commands). Re-stating the same slice is
+     *   a no-op; bytes behind it are announced on the buffer (`Buffer::Edit` / `setRevision()`), like every stream.
      * - The shape revision is what a backend rebuilds its geometry row on, and that row is where the stream is
      *   DECLARED: a replaced slice moves the description, so the row follows without a separate call.
      *
-     * @param index      Primitive to edit; must exist.
+     * @param index      Primitive to edit; must be below primitiveCount().
      * @param transforms Instance matrices, or a null slice to clear.
-     * @return true when the edit was applied; false for a missing primitive or a malformed slice.
+     * @throws std::out_of_range when @p index is at or past primitiveCount().
+     * @throws std::invalid_argument when @p transforms does not cover whole 16-scalar matrices.
      */
-    bool setInstanceTransforms(std::size_t index, BufferSlice<float> transforms);
+    void setInstanceTransforms(std::size_t index, BufferSlice<float> transforms);
 
     /** @brief Limits how many instances one primitive draws from its stream.
      *
@@ -740,11 +738,11 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - The count is a draw parameter (nothing is uploaded), but it is part of the primitive the shape description
      *   carries: an accepted change bumps revision() itself, and re-stating the current count is a no-op.
      *
-     * @param index Primitive to edit; must exist.
+     * @param index Primitive to edit; must be below primitiveCount().
      * @param count Instances to draw (clamped to the stream's capacity at read time).
-     * @return true when applied; false when @p index is out of range.
+     * @throws std::out_of_range when @p index is at or past primitiveCount().
      */
-    bool setInstanceCount(std::size_t index, std::size_t count);
+    void setInstanceCount(std::size_t index, std::size_t count);
 
     /** @brief Draws every instance one primitive's stream holds again.
      *
@@ -752,16 +750,16 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - Accepted and a change to the primitive value: bumps revision() itself; clearing a count that is not set is a
      *   no-op.
      *
-     * @param index Primitive to edit.
-     * @return true when applied; false when @p index is out of range.
+     * @param index Primitive to edit; must be below primitiveCount().
+     * @throws std::out_of_range when @p index is at or past primitiveCount().
      */
-    bool clearInstanceCount(std::size_t index);
+    void clearInstanceCount(std::size_t index);
 
     /** @brief Clears one primitive's instance stream (it becomes a plain draw).
-     * @param index Primitive to edit.
-     * @return true when applied; false when @p index is out of range.
+     * @param index Primitive to edit; must be below primitiveCount().
+     * @throws std::out_of_range when @p index is at or past primitiveCount().
      */
-    bool clearInstanceTransforms(std::size_t index);
+    void clearInstanceTransforms(std::size_t index);
 
     /** @brief Gets this geometry's default material.
      *
@@ -820,10 +818,11 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   (for example a host mirroring a model's version). A setter afterwards bumps from whatever value that
      *   report left.
      * - This number is NOT about bytes, and it is NOT a fallback for a buffer that was never announced:
-     *   the renderer re-uploads a stream when the STREAM's own buffer announces (Buffer::setRevision), and
-     *   treats bytes nobody announced as unchanged (an upload's identity includes that revision). What this
-     *   number drives is the DESCRIPTION: a backend rebuilds the geometry's fact row (layout, channel set,
-     *   counts) when it moves, and by doing so picks up a replaced buffer, a new slice or an added channel.
+     *   the renderer re-uploads a stream when the STREAM's own buffer announces (`Buffer::Edit`; `setRevision()`
+     *   is only for writes made outside the buffer), and treats bytes nobody announced as unchanged (an upload's
+     *   identity includes that revision). What this number drives is the DESCRIPTION: a backend rebuilds the
+     *   geometry's fact row (layout, channel set, counts) when it moves, and by doing so picks up a replaced
+     *   buffer, a new slice or an added channel.
      * - The counter is only ever COMPARED, so one bump per setter is all a consumer needs: several edits between
      *   two frames need no batching, because the frame reads the value the last one left.
      *
@@ -882,21 +881,19 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @details
      * - The shape setters bump the revision themselves (see revision()); this call is for a shape report made
-     *   outside them, for example a host mirroring an external model version. It moves the counter and announces
-     *   the geometry's content change in one call.
+     *   outside them, for example a host mirroring an external model version. Reporting a higher value moves the
+     *   counter and announces the geometry's content change in one call; reporting the current value is a no-op.
      * - IT IS NOT HOW BYTES ARE ANNOUNCED. An edit in place is announced on the buffer that holds the
-     *   bytes (Buffer::setRevision), and that is the only announcement the upload cache listens to; a host
-     *   that edits bytes and calls this instead will keep drawing the bytes it uploaded first, because the
-     *   renderer never compares bytes itself and has no fallback from this number.
+     *   bytes (`Buffer::Edit`; `setRevision()` only for writes made outside the buffer), and that is the only
+     *   announcement the upload cache listens to; a host that edits bytes and calls this instead will keep drawing
+     *   the bytes it uploaded first, because the renderer never compares bytes itself and has no fallback from this
+     *   number.
      * - The counter is only ever COMPARED, so nothing breaks if it jumps.
      *
-     * @warning
-     * - LOWERING it is a real hazard: a consumer holding a cached revision could then treat an old
-     *   description as current. Treat it as monotonic and report `revision() + 1`.
-     *
-     * @param revision Revision to report.
+     * @param revision Revision to report; must not be lower than revision().
+     * @throws std::invalid_argument when @p revision would move the revision backwards.
      */
-    void setRevision(std::uint64_t revision) noexcept;
+    void setRevision(std::uint64_t revision);
 
     /** @brief Advances the shape revision by one and announces the content change (the explicit shape report).
      *
@@ -1118,28 +1115,27 @@ class VN_GRAPHICS_API Geometry : public Node {
     /**
      * @brief What the local data box was computed from, and the box itself.
      *
-     * Keyed by the STREAM (buffer, its revision, the segment) and by this geometry's revision: a buffer
-     * written through a raw pointer is announced by bumping one of them (the contract every cache in this
-     * codebase keys on), so a box computed from the old bytes is never served for the new ones.
+     * Keyed by the STREAM (buffer, its revision, the segment): a buffer edit announces on the buffer's revision,
+     * so a box computed from old bytes is never served for new ones. The geometry's own shape revision is NOT part
+     * of the key: changing a primitive or an unrelated channel does not change the positions stream.
      */
     struct LocalBoundsCache {
-        const void*   buffer            = nullptr; // Positions buffer the box was computed from.
-        std::uint64_t revision          = 0;       // That buffer's revision at the time.
-        std::size_t   offset            = 0;       // First scalar of the positions segment.
-        std::size_t   scalars           = 0;       // Scalars the positions segment covered (0 = to the end).
-        std::uint32_t components        = 0;       // Components per vertex (the stride the box scan reads).
-        std::uint64_t geometry_revision = 0;       // This geometry's revision at the time.
-        Aabbd         box;                         // The box those keys describe.
-        bool          valid = false;               // False until something was computed.
+        const void*   buffer    = nullptr; // Positions buffer the box was computed from.
+        std::uint64_t revision  = 0;       // That buffer's revision at the time.
+        std::size_t   offset    = 0;       // First scalar of the positions segment.
+        std::size_t   scalars   = 0;       // Scalars the positions segment covered (0 = to the end).
+        std::uint32_t components = 0;      // Components per vertex (the stride the box scan reads).
+        Aabbd         box;                 // The box those keys describe.
+        bool          valid = false;       // False until something was computed.
     };
 
     /**
-     * @brief What one draw's cached triangle tree was built from: the exact bytes and the exact ordinals.
+     * @brief What one draw's cached triangle tree was built from: the exact stream and topology.
      *
      * @details
-     * - The half of LocalBoundsCache's key that bounds a box (the position buffer, its revision, the segment) plus the
-     *   half a box never needed: the index stream (buffer, revision, slice) and the topology, because those decide
-     *   WHICH triangles exist. Plus this geometry's revision for the same reason the box cache keys on it.
+     * - The key is the triangle stream identity: the position buffer and revision + segment, the index buffer and
+     *   revision + slice, and the topology. The geometry's own shape revision is NOT part of it: editing an unrelated
+     *   channel or a primitive's material does not change the triangles this tree describes.
      * - A key that does not match means "no tree", never "an old tree": rebuilding costs one build, answering from a
      *   tree over other bytes would report hits on triangles that are not drawn.
      */
@@ -1153,7 +1149,6 @@ class VN_GRAPHICS_API Geometry : public Node {
         std::size_t   first_index        = 0;       // First index the draw reads.
         std::size_t   index_count        = 0;       // Indices the draw read (resolved).
         Topology      topology           = Topology::Triangles; // How those corners make triangles.
-        std::uint64_t geometry_revision  = 0;       // This geometry's revision at the time.
 
         constexpr bool operator==(const TriangleIndexKey&) const noexcept = default;
     };
@@ -1171,28 +1166,22 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @details
      * - The shared frame of the per-primitive mutators that write back through setPrimitive() (the instance-count
-     *   setters and clearInstanceTransforms): the range guard (which counts an ignored edit, see
-     *   ignoredPrimitiveEdits), the copy-modify-write-back shape, and setPrimitive()'s no-op rule. setInstanceTransforms()
-     *   keeps its own body because an unchanged slice must still re-announce the content epoch without moving revision().
-     * - @p mutate answers whether it accepted the value; a rejection leaves the primitive untouched.
+     *   setters and clearInstanceTransforms): the range check, the copy-modify-write-back shape, and setPrimitive()'s
+     *   no-op rule.
      *
-     * @param index  Primitive to edit.
-     * @param mutate Edit applied to the copy; returns whether it accepted the value.
-     * @return true when the edit was accepted; false for a missing primitive or a rejected value.
+     * @param index  Primitive to edit; must be below primitiveCount().
+     * @param mutate Edit applied to the copy.
+     * @throws std::out_of_range when @p index is at or past primitiveCount().
      */
     template <typename Mutate>
-    bool updatePrimitive(std::size_t index, Mutate&& mutate)
+    void updatePrimitive(std::size_t index, Mutate&& mutate)
     {
         if (index >= primitives_.size()) {
-            ++ignored_primitive_edits_;
-            return false;
+            throw std::out_of_range("Geometry::updatePrimitive: primitive index out of range");
         }
         Primitive updated = primitives_[index];
-        if (!mutate(updated)) {
-            return false;
-        }
+        mutate(updated);
         setPrimitive(index, std::move(updated));
-        return true;
     }
 
     /**
@@ -1221,8 +1210,7 @@ class VN_GRAPHICS_API Geometry : public Node {
     /// inherits from the nearest StateNode (see Scene.cpp's fold).
     MaterialBinding material_;
     sptr<ShaderProgram> program_;
-    std::uint64_t    revision_                = 0;
-    std::uint64_t    ignored_primitive_edits_ = 0;
+    std::uint64_t    revision_ = 0;
     // Mutable because boundingBox() is const and the cache is a pure function of the keys above: the
     // collection is single-threaded by contract (see Node/Scene), so remembering a derived value while
     // reading is not a data race between engine threads.

@@ -194,7 +194,7 @@ class VN_GRAPHICS_API Material final {
      *
      * @details
      * - THE MATERIAL MOVES ITS OWN REVISION. Geometry's shape setters do the same for the shape description,
-     *   while bytes stay with the buffer that holds them (`Buffer::setRevision()`) - a material has no such byte
+     *   while bytes stay with the buffer that holds them (`Buffer::edit()`; `setRevision()` only for writes outside it) - a material has no such byte
      *   hole: every one of its shading values travels through a setter, so the setter can report the change
      *   itself and nobody has to remember to.
      * - WHAT MOVES IT: the base colour, emissive, metallic, roughness, occlusion, normal scale, occlusion

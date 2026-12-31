@@ -231,10 +231,10 @@ rptr<SceneView> RenderArea::presentedView() const noexcept
     return view_;
 }
 
-ChainOutcome RenderArea::resize(int width, int height, double pixel_ratio)
+PlanResult RenderArea::resize(int width, int height, double pixel_ratio)
 {
     if (width <= 0 || height <= 0) {
-        return ChainOutcome{ ChainOutcome::Status::Applied };
+        return PlanResult{ PlanResult::Status::Applied };
     }
     width_  = width;
     height_ = height;
@@ -253,7 +253,7 @@ ChainOutcome RenderArea::resize(int width, int height, double pixel_ratio)
     if (view_ != nullptr) {
         return view_->applySurfaceGeometry();
     }
-    return ChainOutcome{ ChainOutcome::Status::Applied };
+    return PlanResult{ PlanResult::Status::Applied };
 }
 
 double RenderArea::pixelRatio() const noexcept

@@ -52,8 +52,6 @@ struct LocalBoundsKey {
     std::size_t   offset{ 0 };
     std::size_t   scalar_count{ 0 };
     std::uint32_t components{ 0 };
-    std::size_t   first_vertex{ 0 };
-    std::size_t   vertex_count{ 0 };
 
     bool operator==(const LocalBoundsKey& other) const noexcept = default;
 };
@@ -66,8 +64,6 @@ struct LocalBoundsKeyHash {
         seed             = hashCombine(seed, key.offset);
         seed             = hashCombine(seed, key.scalar_count);
         seed             = hashCombine(seed, key.components);
-        seed             = hashCombine(seed, key.first_vertex);
-        seed             = hashCombine(seed, key.vertex_count);
         return seed;
     }
 };
@@ -79,14 +75,10 @@ struct StreamTreeKey {
     std::size_t   positions_offset{ 0 };
     std::size_t   positions_scalar_count{ 0 };
     std::uint32_t positions_components{ 0 };
-    std::size_t   first_vertex{ 0 };
-    std::size_t   vertex_count{ 0 };
     const void*   indices{ nullptr };
     std::uint64_t indices_revision{ 0 };
     std::size_t   indices_first_raw{ 0 };
     std::size_t   indices_count_raw{ 0 };
-    std::size_t   first_index{ 0 };
-    std::size_t   index_count{ 0 };
     Topology      topology{ Topology::Triangles };
 
     bool operator==(const StreamTreeKey& other) const noexcept = default;
@@ -100,14 +92,10 @@ struct StreamTreeKeyHash {
         seed             = hashCombine(seed, key.positions_offset);
         seed             = hashCombine(seed, key.positions_scalar_count);
         seed             = hashCombine(seed, key.positions_components);
-        seed             = hashCombine(seed, key.first_vertex);
-        seed             = hashCombine(seed, key.vertex_count);
         seed             = hashCombine(seed, hashPointer(key.indices));
         seed             = hashCombine(seed, static_cast<std::size_t>(key.indices_revision));
         seed             = hashCombine(seed, key.indices_first_raw);
         seed             = hashCombine(seed, key.indices_count_raw);
-        seed             = hashCombine(seed, key.first_index);
-        seed             = hashCombine(seed, key.index_count);
         seed             = hashCombine(seed, static_cast<std::size_t>(key.topology));
         return seed;
     }
@@ -125,8 +113,6 @@ std::optional<LocalBoundsKey> makeLocalBoundsKey(const Geometry& geometry, const
     key.offset            = positions->offset;
     key.scalar_count      = positions->scalarCount;
     key.components        = positions->components;
-    key.first_vertex      = positions->offset / positions->components;
-    key.vertex_count      = positions->vertexCount();
     return key;
 }
 
@@ -154,15 +140,11 @@ std::optional<StreamTreeKey> makeStreamTreeKey(const Geometry& geometry, std::si
     key.positions_offset       = positions->offset;
     key.positions_scalar_count = positions->scalarCount;
     key.positions_components   = positions->components;
-    key.first_vertex           = positions->offset / positions->components;
-    key.vertex_count           = positions->vertexCount();
     if (primitive->indices.values != nullptr) {
-        key.indices             = primitive->indices.values.get();
-        key.indices_revision    = primitive->indices.values->revision();
-        key.indices_first_raw   = primitive->indices.first;
-        key.indices_count_raw   = primitive->indices.count;
-        key.first_index         = primitive->indices.begin();
-        key.index_count         = primitive->indices.size();
+        key.indices           = primitive->indices.values.get();
+        key.indices_revision  = primitive->indices.values->revision();
+        key.indices_first_raw = primitive->indices.first;
+        key.indices_count_raw = primitive->indices.count;
     }
     key.topology          = primitive->topology;
     return key;

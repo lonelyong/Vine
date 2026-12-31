@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -361,15 +362,21 @@ class Buffer {
      * - The escape hatch, not the ordinary path: a file mapped elsewhere, a device write into the same
      *   allocation, or a producer that already owns a version number. Everything a caller does through @ref Edit
      *   is announced by that scope, so a call here is only ever about bytes this object did not hand out.
-     * - The usual value is `revision() + 1` — for that case prefer bumpRevision(), which cannot move the counter
-     *   backwards by accident. The counter is only ever COMPARED, so nothing breaks if it jumps; but lowering it
-     *   is a real hazard: a consumer holding a cached revision could then treat old bytes as current.
+     * - The revision only moves forward: reporting the current value is a no-op, and a lower value is refused
+     *   instead of making a cached revision name the old bytes again.
      *
-     * @param revision Revision to report.
+     * @param revision Revision to report; must not be lower than revision().
+     * @throws std::invalid_argument when @p revision would move the revision backwards.
      */
-    void setRevision(std::uint64_t revision) noexcept
+    void setRevision(std::uint64_t revision)
     {
-        revision_.store(revision, std::memory_order_release);
+        const std::uint64_t current = revision_.load(std::memory_order_acquire);
+        if (revision < current) {
+            throw std::invalid_argument("Buffer::setRevision: the revision must not move backwards");
+        }
+        if (revision != current) {
+            revision_.store(revision, std::memory_order_release);
+        }
     }
 
     /**

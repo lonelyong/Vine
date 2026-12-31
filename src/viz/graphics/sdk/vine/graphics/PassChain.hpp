@@ -599,10 +599,11 @@ class VN_GRAPHICS_API PassChain {
      * @param width       New surface width in LOGICAL pixels (<= 0 is ignored), as reported to SceneView::resize.
      * @param height      New surface height in LOGICAL pixels (<= 0 is ignored).
      * @param pixel_ratio Device pixel ratio of that surface (<= 0 is treated as 1).
-     * @return What the commit did (see ChainOutcome); `Applied` when the size was ignored or no row needed restating,
-     *         otherwise the restate's own answer (a refusal leaves the rows and named targets unchanged).
+     * @return What the layout commit did (see PlanResult): `Applied` when the size was ignored or no row needed
+     *         restating, otherwise the plan's own `Applied` / `Invalid` + problems / `Refused` + refusal. A refusal
+     *         leaves the rows and named targets unchanged.
      */
-    ChainOutcome resize(int width, int height, double pixel_ratio);
+    PlanResult resize(int width, int height, double pixel_ratio);
 
     /** @brief Gets the mode this chain's picture is currently drawn with.
      *
@@ -784,6 +785,20 @@ class VN_GRAPHICS_API PassChain {
      * @return What the commit did (see ChainOutcome); every refusal is also reported here.
      */
     ChainOutcome commit(std::span<const PassDesc> replacements);
+
+    /** @brief Builds the chain plan with @p replacements applied, commits it and writes the rows on success.
+     *
+     * @details
+     * - The shared engine-facing half of every chain edit: builds the whole shape from this chain's rows with the
+     *   named candidates replacing their rows, calls `PassRegistry::applyPlan(..., PlanScope::Replace, PlanWait::Wait)`,
+     *   and writes the rows only when the plan applied. The caller has already established that every replacement
+     *   names a row of this chain (see commit()); layout uses this directly because its candidates are built from
+     *   this chain's own rows.
+     *
+     * @param replacements The candidate declarations, each replacing the row of the same name.
+     * @return The plan result, with the problems or refusal the engine answered.
+     */
+    PlanResult commitShape(std::span<const PassDesc> replacements);
 
     // The engine the passes were registered on, held strongly (see the class
     // comment). Declared with a forward declaration and destroyed by the

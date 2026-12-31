@@ -163,6 +163,22 @@ class ScenePublisher final
     DerivedStreamCache& derivedCache() const noexcept;
 
     /**
+     * @brief Gets the live baked rows for a geometric query (see Scene::picking and picking's region query).
+     *
+     * @details
+     * - The rows are the scene's one derived table: their boxes are refreshed from the buffer watches, their layer
+     *   and opacity folds carry the collection's gates, and their world matrices are the top-down accumulation.
+     *   Geometric queries read them instead of walking the node graph and caching a second set of container boxes
+     *   (`SceneRows::liveRows` is the module-facing door).
+     * - Inside an edit batch this still updates the live rows (the batch holds the PUBLICATION back, not geometric
+     *   queries); the publication catches up after endEdit() because ensureRows() publishes every moved version once
+     *   it is outside a batch.
+     *
+     * @return The live rows; valid until the next edit/query mutates the derived table.
+     */
+    const SceneBake& liveRows() const;
+
+    /**
      * @brief Gets the derived cache behind @p scene, or null when @p scene has none.
      *
      * @param scene Scene to inspect.
@@ -255,7 +271,7 @@ class ScenePublisher final
     void commitTouchedRowEpochs() const;
 
     /**
-     * @brief Builds (once per epoch) and box-refreshes the rows a collection reads, and returns them.
+     * @brief Builds (once per epoch) and box-refreshes the rows a collection or geometric query reads, and returns them.
      *
      * @details
      * - The one step of the derived side that needs the content thread: building reads the graph, and the box refresh

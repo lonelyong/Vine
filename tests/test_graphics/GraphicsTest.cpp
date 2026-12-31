@@ -572,7 +572,6 @@ TEST(SceneTest, TheCacheStatsAreASnapshotAndReadingThemDisturbsNothing)
 
     // Asking for the counters is not an operation on the caches.
     const NodeCacheStats again = group->cacheStats();
-    EXPECT_EQ(again.bounds_recomputes, snapshot.bounds_recomputes);
     EXPECT_EQ(again.layer_union_recomputes, snapshot.layer_union_recomputes);
 
     // A copy taken before the rebuild does not follow the rebuild; a fresh read does.
@@ -2804,7 +2803,7 @@ TEST(PrimitiveInstancingTest, AnInstancedPrimitiveDrawsEveryPlacement)
         auto edit     = storage->edit();
         edit[16 + 12] = 2.0f; // the second instance translates by +2 in x (column 3, row 0)
     }
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage)));
+    geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage));
 
     Camera cam;
     setupLookAtCamera(cam);
@@ -2835,20 +2834,20 @@ TEST(PrimitiveInstancingTest, TheInstanceCountIsTheDrawRangeAndCanChangeWithoutA
     root->addChild(geom);
 
     sptr<vn::Buffer<float>> storage = identityInstances(3);
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 16u, 16u)));
+    geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 16u, 16u));
     ASSERT_NE(geom->primitive(0), nullptr);
     EXPECT_EQ(geom->primitive(0)->firstInstance(), 1u);
     EXPECT_EQ(geom->primitive(0)->instanceCapacity(), 1u);
 
-    ASSERT_TRUE(geom->setInstanceCount(0U, 0u));
+    geom->setInstanceCount(0U, 0u);
     Camera cam;
     setupLookAtCamera(cam);
     EXPECT_TRUE(scene.collectDrawItems(&cam)->empty());
     EXPECT_EQ(geom->primitive(0)->instanceCount(), 0u);
 
-    ASSERT_TRUE(geom->clearInstanceTransforms(0u));
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 16u, 16u)));
-    ASSERT_TRUE(geom->clearInstanceCount(0U));
+    geom->clearInstanceTransforms(0u);
+    geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 16u, 16u));
+    geom->clearInstanceCount(0U);
     EXPECT_EQ(geom->primitive(0)->instanceCount(), 1u);
     const auto commands = scene.collectDrawItems(&cam);
     ASSERT_EQ(commands->size(), 1u);
@@ -2873,9 +2872,15 @@ TEST(PrimitiveInstancingTest, WithoutAStreamItIsAPlainDrawAndMalformedStreamsAre
 
     // A slice that is not a whole number of matrices is refused, not floored into one.
     sptr<vn::Buffer<float>> storage = identityInstances(1);
-    EXPECT_FALSE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 0u, 8u)));
+    EXPECT_THROW(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::slice(storage, 0u, 8u)), std::invalid_argument);
     EXPECT_FALSE(geom->primitive(0)->hasInstances());
     EXPECT_TRUE(scene.collectDrawItems(&cam)->size() == 1u);
+
+    // A missing primitive is a caller error, not a silent no-op.
+    EXPECT_THROW(geom->setInstanceTransforms(1U, vn::BufferSlice<float>::whole(storage)), std::out_of_range);
+    EXPECT_THROW(geom->setInstanceCount(1U, 1U), std::out_of_range);
+    EXPECT_THROW(geom->clearInstanceCount(1U), std::out_of_range);
+    EXPECT_THROW(geom->clearInstanceTransforms(1U), std::out_of_range);
 }
 
 TEST(PrimitiveInstancingTest, CullingUsesTheInstancesOwnBounds)
@@ -2890,7 +2895,7 @@ TEST(PrimitiveInstancingTest, CullingUsesTheInstancesOwnBounds)
         auto edit = storage->edit();
         edit[12]  = 4000.0f;
     }
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage)));
+    geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage));
 
     // The geometry's data box is at the origin; the instance is at x=4000. The geometry's instance-aware
     // box must keep the draw when the camera is aimed at the placement, not cull it at the origin.
@@ -2916,9 +2921,9 @@ TEST(PrimitiveInstancingTest, EachPrimitiveOwnsItsInstanceStream)
 
     sptr<vn::Buffer<float>> first_stream  = identityInstances(2);
     sptr<vn::Buffer<float>> second_stream = identityInstances(3);
-    ASSERT_TRUE(geom->setInstanceTransforms(0u, vn::BufferSlice<float>::whole(first_stream)));
-    ASSERT_TRUE(geom->setInstanceTransforms(1u, vn::BufferSlice<float>::whole(second_stream)));
-    ASSERT_TRUE(geom->setInstanceCount(0u, 1u));
+    geom->setInstanceTransforms(0u, vn::BufferSlice<float>::whole(first_stream));
+    geom->setInstanceTransforms(1u, vn::BufferSlice<float>::whole(second_stream));
+    geom->setInstanceCount(0u, 1u);
 
     Camera cam;
     setupLookAtCamera(cam);
@@ -2930,7 +2935,7 @@ TEST(PrimitiveInstancingTest, EachPrimitiveOwnsItsInstanceStream)
     EXPECT_EQ((*commands)[1].instance_transforms.values.get(), second_stream.get());
 }
 
-TEST(PrimitiveInstancingTest, ASameSliceAfterABufferEditStillInvalidatesTheDraw)
+TEST(PrimitiveInstancingTest, ABufferEditReachesSceneBoundsAndPickingWithoutAnEditCall)
 {
     Scene scene;
     auto  root = setIdentityRoot(scene);
@@ -2938,17 +2943,29 @@ TEST(PrimitiveInstancingTest, ASameSliceAfterABufferEditStillInvalidatesTheDraw)
     root->addChild(geom);
 
     sptr<vn::Buffer<float>> storage = identityInstances(1);
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage)));
-    const std::uint64_t before = geom->contentEpoch();
+    geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage));
+    const std::uint64_t revision_before = geom->revision();
+    const std::uint64_t epoch_before    = geom->contentEpoch();
 
-    // Same buffer, same slice, new bytes: the draw really changed, so the announcement must not be
-    // swallowed by "the slice pointer looks the same".
     {
         auto edit = storage->edit();
-        edit[12]  = 4.0f;
+        edit[12]  = 4.0f; // instance translates to x = 4
     }
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage)));
-    EXPECT_GT(geom->contentEpoch(), before);
+
+    // The buffer's own revision is the one announcement: no geometry setter is needed, and the geometry's shape
+    // revision and content epoch do not move.
+    EXPECT_EQ(geom->revision(), revision_before);
+    EXPECT_EQ(geom->contentEpoch(), epoch_before);
+
+    // Both the scene's box and scene picking read the live row table refreshed from the watched buffer revision.
+    EXPECT_NEAR(scene.boundingBox().max().x, 5.0, 1e-6);
+    const vn::geom::spatial::Rayd moved_ray(vn::math::Point3d(4.25, 0.25, 1.0), Vec3d(0, 0, -1));
+    const RayIntersectionResult   moved = RayIntersection::intersectScene(moved_ray, &scene);
+    ASSERT_TRUE(moved.hit);
+    EXPECT_EQ(moved.geometry.get(), geom.get());
+    EXPECT_EQ(moved.instanceIndex, 0u);
+    const vn::geom::spatial::Rayd old_ray(vn::math::Point3d(0.25, 0.25, 1.0), Vec3d(0, 0, -1));
+    EXPECT_FALSE(RayIntersection::intersectScene(old_ray, &scene).hit);
 }
 
 TEST(PrimitiveInstancingTest, PickingReportsThePrimitiveAndTheInstanceThatWasHit)
@@ -2963,7 +2980,7 @@ TEST(PrimitiveInstancingTest, PickingReportsThePrimitiveAndTheInstanceThatWasHit
         auto edit     = storage->edit();
         edit[16 + 12] = 2.0f;
     }
-    ASSERT_TRUE(geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage)));
+    geom->setInstanceTransforms(0U, vn::BufferSlice<float>::whole(storage));
 
     const vn::geom::spatial::Rayd ray(vn::math::Point3d(2.25, 0.25, 1.0), Vec3d(0, 0, -1));
     const RayIntersectionResult   result = RayIntersection::intersectScene(ray, &scene);
@@ -2975,7 +2992,7 @@ TEST(PrimitiveInstancingTest, PickingReportsThePrimitiveAndTheInstanceThatWasHit
     EXPECT_NEAR(result.point.y, 0.25, 1e-6);
 
     // Picking follows the instance count: the second instance is not there once the primitive hides it.
-    ASSERT_TRUE(geom->setInstanceCount(0U, 1u));
+    geom->setInstanceCount(0U, 1u);
     EXPECT_FALSE(RayIntersection::intersectScene(ray, &scene).hit);
     EXPECT_TRUE(RayIntersection::intersectScene(vn::geom::spatial::Rayd(vn::math::Point3d(0.25, 0.25, 1.0), Vec3d(0, 0, -1)), &scene).hit);
 }
@@ -4586,8 +4603,9 @@ TEST(GeometryTest, BumpRevisionMovesForwardFromWhereverItIs)
     geometry.bumpRevision();
     EXPECT_EQ(geometry.revision(), 42u);
 
-    // And the counter cannot be LOWERED by arithmetic: the hazard setRevision documents as "treat it as
-    // monotonic" is not something a bumper can get wrong.
+    // And the counter cannot be LOWERED: a backwards report is refused, and a bumper cannot get it wrong.
+    EXPECT_THROW(geometry.setRevision(41u), std::invalid_argument);
+    EXPECT_EQ(geometry.revision(), 42u);
     for (int i = 0; i < 3; ++i) {
         geometry.bumpRevision();
     }
@@ -12916,6 +12934,8 @@ TEST(GeometryTest, RevisionCanBeReportedByHand)
 
     geom.setRevision(41u);
     EXPECT_EQ(geom.revision(), 41u);
+    EXPECT_THROW(geom.setRevision(40u), std::invalid_argument);
+    EXPECT_EQ(geom.revision(), 41u) << "a refused report changes nothing";
 
     setPrimitiveIndices(geom, 0U, packIndices(std::vector<std::uint32_t>{ 0u }));
     ASSERT_EQ(geom.primitiveCount(), 1u);
@@ -12960,28 +12980,28 @@ TEST(GeometryTest, PrimitiveAndInstanceEditsAnnounceTheShapeChange)
     ASSERT_EQ(geom.primitiveCount(), 1u);
     EXPECT_EQ(geom.revision(), 5u);
 
-    // The instance stream is part of the shape description; an unchanged slice re-announces the content only.
-    const auto                       storage = vn::make_shared<vn::Buffer<float>>(std::vector<float>(16U, 0.0F));
-    const vn::BufferSlice<float>     stream  = vn::BufferSlice<float>::whole(storage);
-    ASSERT_TRUE(geom.setInstanceTransforms(0U, stream));
+    // The instance stream is part of the shape description; re-stating the same slice is a true no-op.
+    const auto                   storage = vn::make_shared<vn::Buffer<float>>(std::vector<float>(16U, 0.0F));
+    const vn::BufferSlice<float> stream  = vn::BufferSlice<float>::whole(storage);
+    geom.setInstanceTransforms(0U, stream);
     EXPECT_EQ(geom.revision(), 6u) << "replacing the instance stream changes the draw's description";
     const std::uint64_t epoch = geom.contentEpoch();
-    ASSERT_TRUE(geom.setInstanceTransforms(0U, stream));
+    geom.setInstanceTransforms(0U, stream);
     EXPECT_EQ(geom.revision(), 6u) << "the same slice does not describe another shape";
-    EXPECT_GT(geom.contentEpoch(), epoch) << "an accepted call still re-announces the draw";
+    EXPECT_EQ(geom.contentEpoch(), epoch) << "re-stating the same slice is not an edit";
 
     // The count is part of the Primitive value the description carries; re-stating it is a no-op.
-    ASSERT_TRUE(geom.setInstanceCount(0U, 1U));
+    geom.setInstanceCount(0U, 1U);
     EXPECT_EQ(geom.revision(), 7u);
-    ASSERT_TRUE(geom.setInstanceCount(0U, 1U));
+    geom.setInstanceCount(0U, 1U);
     EXPECT_EQ(geom.revision(), 7u);
-    ASSERT_TRUE(geom.clearInstanceCount(0U));
+    geom.clearInstanceCount(0U);
     EXPECT_EQ(geom.revision(), 8u);
 
     // Clearing the stream that carries the count resets both as one accepted edit.
-    ASSERT_TRUE(geom.clearInstanceTransforms(0U));
+    geom.clearInstanceTransforms(0U);
     EXPECT_EQ(geom.revision(), 9u);
-    ASSERT_TRUE(geom.clearInstanceTransforms(0U));
+    geom.clearInstanceTransforms(0U);
     EXPECT_EQ(geom.revision(), 9u);
 }
 
@@ -13534,13 +13554,15 @@ TEST(GeometryTest, Vec4NormalsCountedByStride)
 TEST(GeometryTest, ZeroStrideBufferBoundsNothing)
 {
     Geometry geom;
-    // A zero stride carries no usable layout for any vertex count.
+    // A zero stride carries no usable layout, so the channel is empty and an empty channel is absent.
     const AttributeChannel broken = AttributeChannel::packed({ 1.0f, 2.0f, 3.0f }, 0u);
+    EXPECT_TRUE(broken.empty());
     geom.addBuffer(0, broken);
 
-    ASSERT_NE(geom.buffer(0), nullptr);
-    EXPECT_EQ(geom.buffer(0)->vertexCount(), 0u);
+    EXPECT_EQ(geom.buffer(0), nullptr);
+    EXPECT_FALSE(geom.hasPositions());
     EXPECT_EQ(geom.positionCount(), 0u);
+    EXPECT_EQ(geom.primitiveCount(), 0u) << "no data does not install a default draw";
     // No usable positions -> empty bound, so nothing is culled out by accident
     // and nothing is drawn from a phantom vertex.
     EXPECT_TRUE(geom.boundingBox().isEmpty());
@@ -13918,21 +13940,7 @@ void pointCameraAtX5(Camera& camera)
 }
 
 /**
- * @brief Sums Node::cacheStats().bounds_recomputes over @p node's subtree (the per-node bounds cache's witness).
- */
-std::uint32_t sumBoundsRecomputes(const Node* node)
-{
-    std::uint32_t total = node->cacheStats().bounds_recomputes;
-    if (const auto* group = dynamic_cast<const Group*>(node)) {
-        for (const auto& child : group->children()) {
-            total += sumBoundsRecomputes(child.get());
-        }
-    }
-    return total;
-}
-
-/**
- * @brief A node whose placement lives OUTSIDE the engine's setters - the case Node::invalidateBounds() exists for: the node announces its own changes
+ * @brief A node whose placement lives OUTSIDE the engine's setters - the case Node::announceContentChange() exists for: the node announces its own changes
  *   through the hook.
  */
 class ShiftedGroup : public Group {
@@ -14065,7 +14073,7 @@ TEST(SceneTest, AnEditedGeometryAnnouncesItsBoundsThroughItsSetters)
 TEST(SceneTest, ACustomPlacementAnnouncesThroughInvalidateBounds)
 {
     // A node whose local matrix comes from its own state is outside every built-in setter: the
-    // documented hook is Node::invalidateBounds(), called after the change - the same announce pattern
+    // documented hook is Node::announceContentChange(), called after the change - the same announce pattern
     // the rest of the SDK follows (a Geometry shape setter bumps its revision and bounds). The hook is what makes the custom
     // case part of the contract instead of a silent stale box.
     Scene scene;
@@ -14081,7 +14089,7 @@ TEST(SceneTest, ACustomPlacementAnnouncesThroughInvalidateBounds)
     EXPECT_TRUE(scene.collectDrawItems(&camera)->empty()) << "x in [0, 1] is out of view";
 
     custom->setShift(5.0);
-    custom->invalidateBounds();
+    custom->announceContentChange();
     scene.setContentFrame(2);
     EXPECT_EQ(scene.collectDrawItems(&camera)->size(), 1u) << "the announced custom placement must be picked up";
 }

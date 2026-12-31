@@ -229,7 +229,7 @@ TEST(ChainRegistrationTest, ARefusedResizeLeavesEveryNamedTargetAtItsSize)
     broken.target   = Target::transient(String()); // an invalid row makes the whole restatement fail
     ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, broken, [](int, int, double) { return Viewport{ 0, 0, 64, 64 }; }));
 
-    const ChainOutcome resized = chain->resize(800, 600, 2.0);
+    const PlanResult resized = chain->resize(800, 600, 2.0);
     EXPECT_TRUE(resized.invalid()) << "the refusal travels as a value, not only as a diagnostic";
     EXPECT_FALSE(resized.problems.empty());
     EXPECT_EQ(target->width(), 64) << "a refused resize must not resize the named targets";

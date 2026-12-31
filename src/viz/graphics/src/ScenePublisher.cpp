@@ -248,6 +248,11 @@ DerivedStreamCache& ScenePublisher::derivedCache() const noexcept
     return *derived_cache_;
 }
 
+const SceneBake& ScenePublisher::liveRows() const
+{
+    return ensureRows();
+}
+
 DerivedStreamCache* ScenePublisher::cacheOf(const vn::graphics::Scene& scene) noexcept
 {
     return scene.publisher_ != nullptr ? scene.publisher_->derived_cache_.get() : nullptr;
@@ -415,7 +420,6 @@ const SceneBake& ScenePublisher::ensureRows() const
 
     const Node&         root       = *scene_.root_;
     const std::uint64_t root_epoch = root.contentEpoch();
-    const RowsVersion   before     = currentRowsVersion();
     RowsRefresh         refresh    = RowsRefresh::None;
 
     if (content_bake_ == nullptr || baked_root_ != root.id()) {
@@ -451,7 +455,10 @@ const SceneBake& ScenePublisher::ensureRows() const
         }
     }
 
-    if (edit_depth_ == 0 && rowsVersionMoved(before)) {
+    // Outside an edit batch a live row change is published at once. During a batch a geometric query may have
+    // refreshed the rows; comparing the published version's visible-row generations catches that up without
+    // republishing on an epoch-only change (an edit wholly inside a hidden subtree changes no row).
+    if (edit_depth_ == 0 && rowsVersionMoved(published_version_)) {
         published_version_ = currentRowsVersion();
     }
     return *content_bake_;

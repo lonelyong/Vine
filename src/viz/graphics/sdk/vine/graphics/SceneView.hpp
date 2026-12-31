@@ -307,10 +307,11 @@ class VN_GRAPHICS_API SceneView {
      * @param width        New surface width in logical pixels (<= 0 is ignored).
      * @param height       New surface height in logical pixels (<= 0 is ignored).
      * @param pixel_ratio  Device pixels per logical pixel (devicePixelRatio); <= 0 keeps the current one.
-     * @return What the chain relayout answered (see ChainOutcome): `Applied` when the view has no chain or the
-     *         chain applied the layout; a refusal leaves the chain's geometry unchanged.
+     * @return What the layout commit answered (see PlanResult): `Applied` when the view has no chain or the chain
+     *         applied the layout; `Invalid` carries the plan problems and `Refused` the precondition; a refusal leaves
+     *         the chain's geometry unchanged.
      */
-    ChainOutcome resize(int width, int height, double pixel_ratio = 0.0);
+    PlanResult resize(int width, int height, double pixel_ratio = 0.0);
 
     /** @brief Registers a creator-managed surface-resize step.
      *
@@ -533,10 +534,10 @@ class VN_GRAPHICS_API SceneView {
      *   chrome after adopting the new one.
      *
      * @param pipeline Pipeline that draws this view; null drops the current one.
-     * @return What laying the chain out answered (see ChainOutcome); a refused layout still adopted the chain handle
+     * @return What laying the chain out answered (see PlanResult); a refused layout still adopted the chain handle
      *         (call `resize` or restate the declarations to try again) and leaves the engine's rows unchanged.
      */
-    ChainOutcome setChain(sptr<PassChain> pipeline);
+    PlanResult setChain(sptr<PassChain> pipeline);
 
     /** @brief Gets whether this view presents a surface (RenderArea::present bound it to one).
      *
@@ -573,7 +574,7 @@ class VN_GRAPHICS_API SceneView {
      * @param height       Surface height in logical pixels.
      * @param pixel_ratio  Device pixels per logical pixel; <= 0 keeps the current one.
      */
-    ChainOutcome setOwnSurfaceSize(int width, int height, double pixel_ratio);
+    PlanResult setOwnSurfaceSize(int width, int height, double pixel_ratio);
 
     /** @brief Turns {surface size, pixel ratio} into this view's picture, in one place.
      *
@@ -582,7 +583,7 @@ class VN_GRAPHICS_API SceneView {
      *   step this view runs on its own when it presents nothing; not host API either way - the announcement
      *   that leads here is resize() / RenderArea::resize.
      */
-    ChainOutcome applySurfaceGeometry();
+    PlanResult applySurfaceGeometry();
 
     /** @brief Reports once per episode when the adopted chain draws none of this view's content.
      *

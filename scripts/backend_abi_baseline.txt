@@ -151,3 +151,7 @@
 #      per-material GPU state; a release was a no-op returning a success-shaped bool). Two virtual slots removed, so
 #      a module compiled against 42u carries the old vtable and must be rebuilt.
 43 a63fd1588ce7bf13fbc229f102624f3b03b3192ddbed030b1c31bcf9210561c0
+# 44 - `Node` lost its container bounds cache and `invalidateBounds()`; `Geometry` / `Primitive` lost the ignored-edit
+#      counter and bool returns (invalid edits throw), `Geometry`'s per-object stream keys dropped `geometry_revision`.
+#      Layout and declarations moved for values embedded in the backend contract; a 43u module must be rebuilt.
+44 baedabb31dbd02c3732e41d7c8abab35200456ea693e07211cacd9e65f427649

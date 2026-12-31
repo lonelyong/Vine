@@ -92,10 +92,10 @@ PassScope SceneView::passScope() const noexcept
     return scope_;
 }
 
-ChainOutcome SceneView::setChain(sptr<PassChain> pipeline)
+PlanResult SceneView::setChain(sptr<PassChain> pipeline)
 {
     if (pipeline_.get() == pipeline.get()) {
-        return ChainOutcome{ ChainOutcome::Status::Applied };
+        return PlanResult{ PlanResult::Status::Applied };
     }
     const bool adopting = pipeline != nullptr;
     const bool dropping = pipeline_ != nullptr && pipeline == nullptr;
@@ -127,7 +127,7 @@ ChainOutcome SceneView::setChain(sptr<PassChain> pipeline)
     // creator's callback, so the drop path must not call one (the view's destruction is a drop: it happens inside the
     // creator's own teardown, where the callback's captures may already be gone).
     if (adopting) {
-        const ChainOutcome layout = applySurfaceGeometry();
+        const PlanResult layout = applySurfaceGeometry();
         checkChainContent();
         return layout;
     }
@@ -135,7 +135,7 @@ ChainOutcome SceneView::setChain(sptr<PassChain> pipeline)
     // per episode (see checkChainContent) - the structure is legal, and drawing a scene nobody has is exactly
     // what an empty surface looks like from the host's side.
     checkChainContent();
-    return ChainOutcome{ ChainOutcome::Status::Applied };
+    return PlanResult{ PlanResult::Status::Applied };
 }
 
 void SceneView::checkChainContent()
@@ -176,15 +176,15 @@ double SceneView::surfacePixelRatio() const noexcept
     return surface_ != nullptr ? surface_->pixel_ratio_ : resize_.pixelRatio();
 }
 
-ChainOutcome SceneView::applySurfaceGeometry()
+PlanResult SceneView::applySurfaceGeometry()
 {
     const int surface_w = areaWidth();
     const int surface_h = areaHeight();
     if (surface_w <= 0 || surface_h <= 0) {
-        return ChainOutcome{ ChainOutcome::Status::Applied };
+        return PlanResult{ PlanResult::Status::Applied };
     }
 
-    ChainOutcome outcome = ChainOutcome{ ChainOutcome::Status::Applied };
+    PlanResult layout = PlanResult{ PlanResult::Status::Applied };
 
     // The view's own step runs first and in one place: the camera's shape, the manipulator's aspect, then the
     // adopted pipeline's targets and HUD boxes. Everything else is a step registered against the layout (see
@@ -195,7 +195,7 @@ ChainOutcome SceneView::applySurfaceGeometry()
     // the frame in flight on its own - a chain commit is a UI verb, so the engine takes the wait (PlanWait::Wait, the
     // same wait the next frame takes in FramePump::beginFrame; `graphics-threading.md` R8). No timeout lives here:
     // the wait ends when the frame it waits for does.
-    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this, &outcome](int width, int height, double ratio) {
+    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this, &layout](int width, int height, double ratio) {
         // 1) The camera's shape: the surface IS the picture this view's projection is built for (one camera, one
         //    shape - see Camera), so the shape is pushed where the size is known. The manipulator is told the same
         //    size for its own aspect, and it drags the camera rather than holding a shape of its own.
@@ -210,10 +210,10 @@ ChainOutcome SceneView::applySurfaceGeometry()
         //    pass draws the whole of it (a pass with no viewport of its own - the view states none: one area draws
         //    one picture, and its rectangle is the area).
         if (pipeline_ != nullptr) {
-            outcome = pipeline_->resize(width, height, ratio);
+            layout = pipeline_->resize(width, height, ratio);
         }
     });
-    return outcome;
+    return layout;
 }
 
 void SceneView::update(const FrameContext& context)
@@ -537,10 +537,10 @@ bool SceneView::hasSurface() const noexcept
     return surface_ != nullptr;
 }
 
-ChainOutcome SceneView::resize(int width, int height, double pixel_ratio)
+PlanResult SceneView::resize(int width, int height, double pixel_ratio)
 {
     if (width <= 0 || height <= 0) {
-        return ChainOutcome{ ChainOutcome::Status::Applied };
+        return PlanResult{ PlanResult::Status::Applied };
     }
     if (surface_ != nullptr) {
         // While this view presents a surface, the size of the thing the picture ends up in is that SURFACE's
@@ -552,7 +552,7 @@ ChainOutcome SceneView::resize(int width, int height, double pixel_ratio)
     return setOwnSurfaceSize(width, height, pixel_ratio > 0.0 ? pixel_ratio : surfacePixelRatio());
 }
 
-ChainOutcome SceneView::setOwnSurfaceSize(int width, int height, double pixel_ratio)
+PlanResult SceneView::setOwnSurfaceSize(int width, int height, double pixel_ratio)
 {
     resize_.resize(width, height, pixel_ratio);
     // One place turns {surface size, viewport, ratio} into this view's rectangle: the camera aspect, the window

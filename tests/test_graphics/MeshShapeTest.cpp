@@ -239,6 +239,8 @@ TEST(MeshShapeTest, TheRevisionIsReportedByTheHolderNotByASetter)
 
     mesh->setRevision(7u);
     EXPECT_EQ(mesh->revision(), 7u);
+    EXPECT_THROW(mesh->setRevision(6u), std::invalid_argument);
+    EXPECT_EQ(mesh->revision(), 7u);
 }
 
 TEST(MeshShapeTest, EveryMeshTypeReportsItsOwnClassAndFamily)

@@ -41,22 +41,18 @@ inline constexpr std::uint32_t kAllLayers = 0xFFFFFFFFu;
 inline constexpr std::uint32_t kDefaultLayer = 1u << 0;
 
 /**
- * @brief What a node's caches had to recompute since construction (see Node::cacheStats).
+ * @brief What a node's layer cache had to recompute since construction (see Node::cacheStats).
  *
  * @details
- * - OBSERVABILITY, NOT STATE: nothing in the engine reads these values and no decision depends on
- *   them, so a copy answers a question about the node as well as the node itself would.
- * - One counter per cache: the subtree box (subtreeBounds, keyed by the node's own bounds stamp) and
- *   the subtree layer union (subtreeLayerUnion, keyed by the process-wide layer epoch).
- * - A steady walk adds nothing to either - a moving camera included, because a subtree box lives in the
- *   node's own frame. A count that keeps rising while nothing announced a change means a key is too
- *   eager, which is the whole reason these exist.
- * - 32 bits is deliberate: a counter that wraps after four billion rebuilds has already answered the
- *   question, and keeping it small keeps it out of the node's layout argument.
+ * - OBSERVABILITY, NOT STATE: nothing in the engine reads this value and no decision depends on it, so a copy
+ *   answers a question about the node as well as the node itself would.
+ * - The counter covers `subtreeLayerUnion`, which is keyed by the process-wide layer epoch. A steady walk adds
+ *   nothing to it; a count that keeps rising while nothing announced a change means the epoch is too eager.
+ * - 32 bits is deliberate: a counter that wraps after four billion rebuilds has already answered the question,
+ *   and keeping it small keeps it out of the node's layout argument.
  */
 struct NodeCacheStats
 {
-    std::uint32_t bounds_recomputes{ 0 };      ///< How many times the subtree box was rebuilt from the children.
     std::uint32_t layer_union_recomputes{ 0 }; ///< How many times the subtree layer union was rebuilt.
 };
 
@@ -78,13 +74,12 @@ struct NodeCacheStats
  *     (see opacity);
  *   - layers and drawOrder take the NEAREST declaration: a node that declares its own replaces what it
  *     inherited, and clearing goes back to inheriting (see setLayers / setDrawOrder).
- * - BOUNDS ARE CACHED PER NODE (see .ai/design/graphics-scene.md 4.3): the collection walk keeps each
- *   subtree's box in the node's OWN frame, so a camera move recomputes nothing and a culled subtree costs
- *   one transformed box instead of a walk. The cache lives by ANNOUNCEMENT: every built-in mutation
- *   (MatrixTransform::setMatrix / PositionAttitudeTransform / AutoTransform setters, Group::addChild /
- *   removeChild, the geometry setters) calls invalidateBounds(), and a node whose placement or extent is
- *   computed OUTSIDE those paths must call it too. A node that answers only in world space (an overridden boundingBox()) is left uncached - its
- *   ancestors compute from scratch, which is always sound (see subtreeBounds).
+ * - BOUNDS ARE DERIVED, NOT A SECOND CACHE ON THE NODE: scene collections, scene bounds and scene picking
+ *   read the scene's baked row table, which folds the current subtree boxes once per change. `Node::subtreeBounds()`
+ *   computes a subtree's box on demand from its children and current data; only a Geometry leaf's data box is
+ *   cached, keyed by the exact position stream (buffer + revision + slice + stride). Every built-in mutation
+ *   calls `announceContentChange()` so the scene's derived rows re-read the changed facts; a node whose placement
+ *   or extent is computed outside those paths calls it too.
  * - THREAD [CONTENT THREAD] (default): node edits, the derived bounds/layer caches and every query belong to the
  *   content thread that owns the scene; a live node is not safe to read from another thread either, and a
  *   published `SceneSnapshotRef` is what a frame on another thread reads instead.
@@ -290,44 +285,28 @@ class VN_GRAPHICS_API Node : public Object {
      *   SAME object while what the value carries is unchanged, so a publication can compare two rows' placements by
      *   identity (`RowOwn::Fold`) - the fold's answer cannot stand in for it, because two placements can fold to the
      *   same box. The value itself never changes, and a mutator that changes those facts rebuilds it AND announces
-     *   (`invalidateBounds()` / `announceContentChange()`), which is what re-reads the row. Resolving it for a view is
+     *   (`announceContentChange()`), which is what re-reads the row. Resolving it for a view is
      *   `localToWorldForView` (see ViewPlacement.hpp), which reads nothing but the value.
      *
      * @return The placement value, or null for a view-independent placement.
      */
     virtual sptr<const ViewPlacement> viewPlacement() const;
 
-    /** @brief Announces that this subtree's bound may have changed.
+    /** @brief Announces that this subtree changed: what a collected command list and the baked scene rows depend on.
      *
      * @details
-     * - The collection caches every subtree's bound in the node's own frame, and a cached box is served
-     *   until something announces a change: this bumps the node's stamp AND every ancestor's (a box unions
-     *   its children's). A change ABOVE cannot stale a box below - a subtree box lives in the node's own
-     *   frame (see subtreeBounds).
-     * - One walk up the chain does both of this node's announcements: the bounds stamps above and the content epoch
-     *   (see announceContentChange), because a moved subtree changes the cached boxes AND what a command would say.
-     * - Every built-in mutation announces through it; a `Geometry` shape setter reaches it through its
-     *   `bumpRevision()` (which also moves the shape revision). Code the engine cannot see that changes a local
-     *   matrix or an extent must call it; a raw data writer announces bytes through `Buffer::setRevision()`.
-     */
-    void invalidateBounds() noexcept;
-
-    /** @brief Announces that this subtree's CONTENT changed: what a collected command list depends on.
-     *
-     * @details
-     * - A collected command list is a pure function of the graph (transforms, visibility, layers, opacity, draw order,
-     *   per-view placements, material, program, state), so reusing one across frames is only sound while nothing
-     *   changed.
+     * - A collected command list and a baked row table are pure functions of the graph (transforms, visibility,
+     *   layers, opacity, draw order, per-view placements, material, program, state), so reusing either across edits
+     *   is only sound while nothing changed.
      * - Nodes cannot reach their Scene (there is no back-pointer, deliberately), so the announcement climbs the PARENT
      *   CHAIN: this node and every ancestor increment their subtree epoch, which makes the ROOT answer "something
      *   below me changed". A Scene reads its own root's value (see Scene), so the announcement is scoped to the tree
      *   that owns the edited node - editing one scene does NOT throw away another scene's collected lists.
-     * - Every built-in mutator that changes what a command would say announces through it - `invalidateBounds()`
-     *   does too, since a moved subtree changes the commands, and a `Geometry` shape setter reaches it through
-     *   `bumpRevision()`. A CUSTOM node whose state reaches its commands must call it; a raw data writer announces
-     *   bytes through `Buffer::setRevision()`.
-     * - The cost is one increment per ancestor: it is not a per-frame call, it is a per-EDIT call, and the mutators
-     *   that move or resize content already pay the same walk in invalidateBounds().
+     * - Every built-in mutator that changes what a command would say announces through it; a `Geometry` shape setter
+     *   reaches it through its `bumpRevision()` (which also moves the shape revision). A CUSTOM node whose state
+     *   reaches its commands must call it. Buffer byte edits are announced by `Buffer::Edit` / `setRevision()`, and
+     *   the scene publication watches the streams whose bytes affect geometry bounds.
+     * - The cost is one increment per ancestor: it is not a per-frame call, it is a per-EDIT call.
      */
     void announceContentChange() noexcept;
 
@@ -346,21 +325,20 @@ class VN_GRAPHICS_API Node : public Object {
      */
     std::uint64_t contentEpoch() const noexcept;
 
-    /** @brief Gets this subtree's box in THIS node's own frame, served from the per-node cache.
+    /** @brief Gets this subtree's box in THIS node's own frame, computed from the current children and data.
      *
      * @details
-     * - "Own frame" is the frame this node's worldMatrix() maps to world: a container's box is its
-     *   children's boxes transformed by each child's localTransformMatrix(), so a change above cannot
-     *   stale the cache - only a change inside the subtree can, which invalidateBounds() announces.
-     *
-     * - A LEAF THAT KNOWS ITS OWN EXTENT OVERRIDES THIS (Geometry): the answer is in that
-     *   leaf's frame, so a parent's cached union is invalidated by the same edit that invalidated the leaf.
-     *   The default answers a Group's union and an empty plain Node; any other class returns nullopt, which
-     *   tells the walk to fall back to its world-space boundingBox().
+     * - "Own frame" is the frame this node's worldMatrix() maps to world: a container's box is its children's
+     *   boxes transformed by each child's localTransformMatrix(). It reads the current state, so a byte edit
+     *   announced on a buffer is reflected on the next call; scene queries do not call this per node, they read
+     *   the scene's baked rows.
+     * - A LEAF THAT KNOWS ITS OWN EXTENT OVERRIDES THIS (Geometry): the answer is in that leaf's frame and uses
+     *   the scene's shared stream cache. The default answers a Group's union and an empty plain Node; any other
+     *   class returns nullopt, which tells the caller to fall back to its world-space boundingBox().
      *
      * @return The box (possibly genuinely empty), or nullopt when the subtree cannot be answered in this
      *         frame - what a custom leaf that overrides neither this nor a Group yields, and what a plain Node
-     *         (no content, no children) avoids by answering empty. A nullopt answer tells the walk to compute
+     *         (no content, no children) avoids by answering empty. A nullopt answer tells the caller to compute
      *         from scratch, which stays sound for any node class.
      */
     virtual std::optional<Aabbd> subtreeBounds() const;
@@ -383,18 +361,15 @@ class VN_GRAPHICS_API Node : public Object {
      */
     std::uint32_t subtreeLayerUnion(std::uint32_t inherited_layers) const;
 
-    /** @brief Gets the two cache-recomputation counters of this node.
+    /** @brief Gets the layer-cache recomputation counter of this node.
      *
      * @details
-     * - The witnesses of the caches above, the way Geometry::localBoundsComputationCount() witnesses its
+     * - The witness of `subtreeLayerUnion`, the way Geometry::localBoundsComputationCount() witnesses its
      *   data box: a steady scene recomputes nothing after the first collect, and a count that keeps rising
-     *   while nothing announces a change means a stamp or an epoch is too eager.
-     * - ONE entry rather than one accessor per cache: these are the engine's own observation holes, not
-     *   vocabulary a host draws with, so the public face pays for one name and the next witness becomes a
-     *   field instead of another method.
-     * - Reading them does not disturb any cache: the counters only move when a cache is rebuilt.
+     *   while nothing announces a change means the layer epoch is too eager.
+     * - Reading it does not disturb the cache: the counter only moves when the union is rebuilt.
      *
-     * @return The counters since construction, by value.
+     * @return The counter since construction, by value.
      */
     NodeCacheStats cacheStats() const noexcept;
 
@@ -414,22 +389,14 @@ class VN_GRAPHICS_API Node : public Object {
     // NOT atomic: graph edits and collection are single-threaded by contract, exactly like the bounds cache.
     std::uint64_t content_epoch_{ 0 };
 
-    // The bounds cache (see invalidateBounds / subtreeBounds). Mutable for the same reason
-    // Geometry::local_bounds_ is (see its note): collection is single-threaded by contract, and the
-    // cache is a pure function of the stamps.
-    std::uint64_t         bounds_stamp_{ 0 };      // Bumped by invalidateBounds() on this node and every ancestor.
-    mutable Aabbd         cached_bounds_;          // Subtree box in this node's frame, valid at cached_stamp_.
-    mutable std::uint64_t cached_stamp_{ 0 };     // bounds_stamp_ when the box was computed.
-    mutable bool          cached_known_{ false }; // False until a recompute succeeded (or after one failed).
-
     // The subtree layer union cache (see subtreeLayerUnion). It is a pure function of the layer declarations
-    // and the tree shape, not of geometry bytes, so it has its own epoch rather than sharing bounds_stamp_.
+    // and the tree shape, so it is keyed by the process-wide layer epoch.
     mutable std::uint32_t cached_subtree_layers_{ 0 };   // OR of resolved layers in this subtree.
     mutable std::uint32_t cached_inherited_layers_{ 0 }; // Inherited value the union was computed with.
     mutable std::uint64_t cached_layer_epoch_{ 0 };     // layerEpoch() when the union was computed.
     mutable bool          cached_layer_known_{ false }; // False until the first recompute.
 
-    // Both caches' recompute counters (see cacheStats): observability only, never read by a walk.
+    // The layer cache's recompute counter (see cacheStats): observability only, never read by a walk.
     mutable NodeCacheStats cache_stats_;
 
     // The root-scoped change observers: lazily allocated on a node that is observed as a tree root. The list holds
@@ -440,11 +407,11 @@ class VN_GRAPHICS_API Node : public Object {
     void detachChangeObserver(detail::NodeChangeObserver& observer) const;
     void notifyChangeObservers(NodeId changed, bool visible_subtree) const noexcept;
     /**
-     * @brief Bumps this subtree's bounds stamps and content epochs once per node, then signals observers once.
+     * @brief Bumps this subtree's content epochs once per node, then signals observers once.
      *
      * @details
-     * - One iterative walk resets every node's cache stamps without the per-node ancestor re-walk; observers of the
-     *   root receive one `subtreeInvalidated()` call instead of one id per node (see Scene::invalidateContent).
+     * - One iterative walk avoids the per-node ancestor re-walk; observers of the root receive one
+     *   `subtreeInvalidated()` call instead of one id per node (see Scene::invalidateContent).
      */
     void invalidateSubtree();
     mutable std::unique_ptr<ChangeObservers> change_observers_;

@@ -180,6 +180,8 @@ TEST(BufferTest, SetRevisionStaysForBytesWrittenOutsideTheBuffer)
 
     buffer->setRevision(41u); // a writer that has a revision of its own reports it
     EXPECT_EQ(buffer->revision(), 41u);
+    EXPECT_THROW(buffer->setRevision(40u), std::invalid_argument);
+    EXPECT_EQ(buffer->revision(), 41u) << "a refused report changes nothing";
 
     buffer->bumpRevision(); // the safe step, which cannot lower it
     EXPECT_EQ(buffer->revision(), 42u);
