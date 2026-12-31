@@ -25,6 +25,7 @@ class SceneView;
 
 VN_APPFWGUI_NS_BEGIN
 
+class Menu;
 class Viewer;
 
 /**
@@ -360,6 +361,25 @@ class VN_APPFW_API RenderControl : public Control {
      *   reset to its home view (a host that wants that calls the view's `home()`).
      */
     void fitToScreen();
+
+    /// Provider of product entries for the area's right-click context menu.
+    /// Receives the menu to populate and the right-click position in logical pixels from the area's top-left corner.
+    using ContextMenuProvider = std::function<void(Menu& menu, const Point& viewport_point)>;
+
+    /**
+     * @brief Installs the product's entries for the area's right-click context menu.
+     *
+     * @details
+     * - A right-click in the area builds one generic `Menu`: the provider populates it with product actions or
+     *   command-bound `RibbonAction`s, then the framework appends a divider and its own `Fit to window` action.
+     *   Empty groups and dividers are trimmed by `Menu`; the menu is not opened when it has no entry.
+     * - The provider is called on the application thread each time the menu opens, with the click position in the
+     *   area; an empty function leaves the framework action alone.
+     * - A right-drag is navigation's (pan); only a release within the click slop opens the menu.
+     *
+     * @param provider Populates the menu for one open; may be empty.
+     */
+    void setContextMenuProvider(ContextMenuProvider provider);
 
     /** @brief Gets the render surface device pixel ratio.
      *

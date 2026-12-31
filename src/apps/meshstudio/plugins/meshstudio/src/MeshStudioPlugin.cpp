@@ -38,6 +38,7 @@
 #include "MeshPropertiesPanel.hpp"
 #include "MeshRead.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshShortcuts.hpp"
 #include "MeshStructurePanel.hpp"
 #include "MeshStudioBackstage.hpp"
 #include "MeshStudioMark.hpp"
@@ -201,6 +202,7 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
         backstage_pages_.export_item.reset();
     }
     panel_toggles_.reset();
+    shortcuts_.clear();
     availability_refresh_.reset();
 }
 
@@ -291,6 +293,7 @@ void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
     }
     panel_toggles_ = installRibbon(app, window, panels);
     installBackstage(app, window);
+    shortcuts_ = installMeshStudioShortcuts(window, app.commandPolicy());
 
     // Bound command items ask their commands whether they can run now; announce each selection/domain/visibility or
     // current-view change once so commands that read the live view stay greyed or enabled before the click. The
@@ -362,6 +365,7 @@ vn::appfw::gui::DockPanel* MeshStudioPlugin::installMeshStructurePanel(vn::appfw
     }
 
     auto* panel = new MeshStructurePanel();
+    panel->setCommandPolicy(app.commandPolicy());
     auto* dock = docks->createPanel(kMeshStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Left);
     if (dock == nullptr) {
         delete panel; // Not adopted means no owner remains (see installMeshInfoPanel).

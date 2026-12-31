@@ -23,21 +23,21 @@ namespace meshstudio
 {
 
 /**
- * @brief Installs MeshStudio's Edit tab and View tab (with one toggle per dock panel).
+ * @brief Installs MeshStudio's Edit and View tabs (with one toggle per dock panel).
  *
  * @details
- * - The Edit tab holds command buttons, not code: a button names a command (`undo_edit`, `redo_edit`,
- *   `reload_document`, `select_all`, `invert_selection`, `clear_selection`, `delete_triangles`, `merge`, `simplify`,
- *   `generate_normals`, `weld_vertices`, `compact_vertices`, `flip_normals`) and `CommandManager` answers whether it
- *   can run now, what to say about it and what a click does. Selection/visibility/history-dependent commands override
- *   `availability()` and the plugin's `MeshAvailabilityRefresh` announces view state changes, so a button without a
- *   runnable action is greyed with its reason instead of failing after the click. The task groups read left to right: `Document`
- *   (history, divider, reload), `Select` (selection commands), `Modify` (selection edits), `Refine` (surface
- *   algorithms) and `Cleanup` (topology repairs).
- * - The View tab is the product's own view surface: a `Panels` group with `DockPanelToggles` for the docking panels
- *   (closing a panel hides it; the toggle is the way back), a `Navigate` group for `frame_selection` and a
- *   `Visibility` group for `hide_selected` and `show_all`. Nothing about shading or the camera metaphor is here: the
- *   shell's Render page owns rendering switches and the application preference owns navigation mode.
+ * - The Edit tab holds document edits as command buttons, not code: a button names a command (`undo_edit`,
+ *   `redo_edit`, `reload_document`, `delete_triangles`, `merge`, `simplify`, `generate_normals`, `weld_vertices`,
+ *   `compact_vertices`, `flip_normals`) and `CommandManager` answers whether it can run now, what to say about it and
+ *   what a click does. Selection/visibility/history-dependent commands override `availability()` and the plugin's
+ *   `MeshAvailabilityRefresh` announces view state changes, so a button without a runnable action is greyed with its
+ *   reason instead of failing after the click. The task groups read left to right: `Document` (history, divider,
+ *   reload), `Modify` (selection edits), `Refine` (surface algorithms) and `Cleanup` (topology repairs).
+ * - The View tab is the product's view-state surface, every group's state being view-only: `Selection` (select all,
+ *   invert selection, clear selection) leads because the working set is the entry, `Visibility` (hide selected, hide
+ *   unselected, show all) follows, `Navigate` holds `frame_selection`, and `Panels` carries a `DockPanelToggles` per
+ *   docked panel (closing a panel hides it; the toggle is the way back). Nothing about shading or the camera metaphor
+ *   is here: the shell's Render page owns rendering switches and the application preference owns navigation mode.
  * - File commands that choose a file are not here: the shell's `FilePages` carries Open/Save and this product's
  *   Backstage page carries `export` (see MeshStudioBackstage.hpp).
  * - The product's command policy decides the command surface: a command it does not show gets no button, a command

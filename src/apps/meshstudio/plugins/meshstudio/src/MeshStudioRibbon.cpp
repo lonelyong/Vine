@@ -27,10 +27,10 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
     // button's identity: its enabled state, tooltip and click all follow the command registration, so a button
     // cannot disagree with the command it names.
     //
-    // ONE TAB NAMES ONE SUBJECT: Edit holds only document edits, Select holds the view's working set (selection is
-    // view state, never dirty and never in history), and View holds framing, visibility and panel layout. The Edit
-    // and Select tabs group by task, not by algorithm: Document anchors the open document's history and reset (a
-    // divider keeps reload apart from undo/redo); Modify acts on the current selection (delete triangles, merge
+    // ONE TAB NAMES ONE SUBJECT, AND THE SUBJECT IS THE STATE OWNER: Edit holds only document edits (dirty and
+    // history), View holds only view state (selection, visibility, framing and panel layout - never dirty, never in
+    // history). The Edit tab groups by task, not by algorithm: Document anchors the open document's history and reset
+    // (a divider keeps reload apart from undo/redo); Modify acts on the current selection (delete triangles, merge
     // nodes); Refine changes the surface (simplify, generate normals); Cleanup removes/repairs defects (weld, compact,
     // flip normals). Every button is a command binding, so policy, enablement and tooltip come from the registry.
     auto* document_group = vn::appfw::gui::buildCommandGroup(
@@ -86,10 +86,13 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         bar->addTab(edit_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.render"));
     }
 
-    // THE SELECT TAB HOLDS THE WORKING SET: selection is view state, so it has its own subject instead of sitting in
-    // Edit with the document commands that consume it. It is the place later selection tools (box, grow/shrink) grow.
-    auto* select_group = vn::appfw::gui::buildCommandGroup(
-        u8"meshstudio.select",
+    // THE VIEW TAB HOLDS EVERY VIEW STATE, ONE TAB FOR ONE STATE OWNER: the working set (selection), what geometry
+    // is hidden (visibility), how the camera frames the selection (navigate) and which panels are open (panels) are
+    // all view state - never dirty, never in history. Selection leads because it is the entry: select, then hide or
+    // frame in the groups right beside it. The hidden-selection helpers in the Visibility group name the two sides
+    // of the same working-set action so "select, then hide" never changes tabs.
+    auto* selection_group = vn::appfw::gui::buildCommandGroup(
+        u8"meshstudio.selection",
         vn::appfw::translate("meshstudio", "Selection"),
         {
             { vn::appfw::translate("meshstudio", "Select All"), u8":/meshstudio/icons/select_all.svg", u8"select_all" },
@@ -100,21 +103,17 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         },
         policy);
 
-    auto select_tab = std::make_unique<vn::appfw::gui::RibbonTab>();
-    select_tab->setId(u8"meshstudio.tab.select");
-    select_tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
-    select_tab->setTitle(vn::appfw::translate("meshstudio", "Select"));
-    if (select_group != nullptr) {
-        select_tab->addGroup(select_group);
-    }
-    if (select_tab->numGroups() > 0) {
-        bar->addTab(select_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"meshstudio.tab.mesh"));
-    }
+    auto* visibility_group = vn::appfw::gui::buildCommandGroup(
+        u8"meshstudio.visibility",
+        vn::appfw::translate("meshstudio", "Visibility"),
+        {
+            { vn::appfw::translate("meshstudio", "Hide Selected"), u8":/meshstudio/icons/hide.svg", u8"hide_selected" },
+            { vn::appfw::translate("meshstudio", "Hide Unselected"), u8":/meshstudio/icons/isolate.svg",
+              u8"hide_unselected" },
+            { vn::appfw::translate("meshstudio", "Show All"), u8":/meshstudio/icons/show_all.svg", u8"show_all" },
+        },
+        policy);
 
-    // THE VIEW TAB SPLITS BY VIEW CONCERN: how the camera frames the selection (Navigate), what geometry the view
-    // hides (Visibility), and which panels are open (Panels). Framing and visibility are different jobs, so they are
-    // not one mixed group; panels are window arrangement and sit last. A host with no docked panel still gets both
-    // view groups; hidden commands drop their buttons.
     auto* navigate_group = vn::appfw::gui::buildCommandGroup(
         u8"meshstudio.navigate",
         vn::appfw::translate("meshstudio", "Navigate"),
@@ -123,25 +122,15 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         },
         policy);
 
-    auto* visibility_group = vn::appfw::gui::buildCommandGroup(
-        u8"meshstudio.visibility",
-        vn::appfw::translate("meshstudio", "Visibility"),
-        {
-            { vn::appfw::translate("meshstudio", "Hide Selected"), u8":/meshstudio/icons/hide.svg", u8"hide_selected" },
-            { vn::appfw::translate("meshstudio", "Show All"), u8":/meshstudio/icons/show_all.svg", u8"show_all" },
-        },
-        policy);
-
     auto view_tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     view_tab->setId(u8"meshstudio.tab.view");
     view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
     view_tab->setTitle(vn::appfw::translate("meshstudio", "View"));
 
-    if (navigate_group != nullptr) {
-        view_tab->addGroup(navigate_group);
-    }
-    if (visibility_group != nullptr) {
-        view_tab->addGroup(visibility_group);
+    for (auto* group : { selection_group, visibility_group, navigate_group }) {
+        if (group != nullptr) {
+            view_tab->addGroup(group);
+        }
     }
 
     std::unique_ptr<vn::appfw::gui::DockPanelToggles> toggles;
@@ -159,7 +148,7 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         }
     }
     if (view_tab->numGroups() > 0) {
-        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"meshstudio.tab.select"));
+        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"meshstudio.tab.mesh"));
     }
     return toggles;
 }

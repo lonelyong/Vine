@@ -487,6 +487,23 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   ribbon item visibly dims: `SvgIconEngine` fades SVG artwork for `QIcon::Disabled`, and `RibbonButton` restores the
   application palette's disabled `ButtonText` colour because the ribbon stylesheet otherwise flattens disabled onto
   the active colour.
+- `gui::Menu` (`sdk/vine/appfw/gui/Menu.hpp`, `src/gui/Menu.cpp`) is a generic GUI popup menu: owns the native
+  QMenu and every action is one menu-owned `RibbonAction` (`addAction(text, icon)` returns it unbound for
+  `setCommand()`/event wiring; `addAction(text, on_trigger, icon, checked)` wires a callback and optional checked
+  provider), plus `addSeparator()`, `addSubmenu()`, `isEmpty()`, `exec(Point)`. It trims leading/trailing/duplicate
+  separators and empty submenus, sets tooltips visible on every level, and takes an optional non-owning
+  `lifetime_guard` `QObject*` closing the menu on destruction. It knows no CommandManager/CommandPolicy/Application.
+  Product-side `MeshSelectionMenu.hpp` applies `CommandPolicy` and binds `RibbonAction`s;
+  `RenderControl::setContextMenuProvider()` receives a `Menu&` plus the click point, populates it, then SurfaceWindow
+  appends `Fit to window` (`appfw-render-view.md` 2.13, `appfw-command-binding.md` 2.13).
+- Window shortcuts are product-owned: MeshStudio's `MeshShortcuts.hpp` defines `MeshShortcut`, a window-level
+  `QAction` over a `RibbonAction` bound through `CommandBinding` (`Qt::WindowShortcut`, removable on destruction);
+  appfw has no shortcut class (`appfw-command-binding.md` 2.14).
+- `RibbonAction::tooltip()` tracks the text written through the wrapper/binding (`Impl::tooltip_text`), because
+  `QAction::toolTip()` falls back to the action text when no tooltip is set; reading the native getter back made
+  `CommandBinding` treat the fallback as a caller-owned tooltip and drop the command description/refusal reason
+  (`appfw-command-binding.md` P9). One helper maps an empty string to a single blank native tooltip for both the
+  binding's apply callback and `setTooltip()`.
 - A command started from the UI (`executeCommandFromUi`) closes the window's Backstage before dispatch, so the
   command's own form/picker is not left under the overlay. Navigation rows and page bodies do not; a command that
   opens the Backstage (About) runs after the close and wins.

@@ -21,6 +21,7 @@
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Point3.hpp>
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/Selection.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -45,6 +46,7 @@
 #include "MeshScene.hpp"
 #include "MeshSelection.hpp"
 #include "MeshSelectionPopulation.hpp"
+#include "MeshSelectionMenu.hpp"
 #include "MeshVisibility.hpp"
 
 namespace meshstudio
@@ -95,6 +97,13 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
         auto* layout = new QVBoxLayout(impl<QWidget>());
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(control_->impl<QWidget>());
+        // The viewport's right-click menu is the product's selection menu; the framework adds its own view action,
+        // and the product policy is applied where the product builds its entries.
+        control_->setContextMenuProvider([](vn::appfw::gui::Menu& menu, const vn::appfw::gui::Point&) {
+            static const vn::appfw::CommandPolicy kNoPolicy;
+            const auto* const app = vn::appfw::Application::current();
+            populateMeshSelectionMenu(menu, app != nullptr ? app->commandPolicy() : kNoPolicy);
+        });
         document_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { onDocumentChanged(); });
     }
 
@@ -396,11 +405,25 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      *
      * @details
      * - Snapshots the selected node set before hiding prunes it, so a multi-node selection hides completely.
-     * - Shares one implementation with the view's `H` chord and the `hide_selected` command.
+     * - Called by the `hide_selected` command and its window-level `H` shortcut.
      *
      * @return true when at least one node was selected and hidden; false when nothing was selected.
      */
     bool hideSelectedNodes();
+
+    /**
+     * @brief Hides every node outside the selected subtrees, keeping their ancestor paths visible (`hide_unselected`).
+     *
+     * @details
+     * - The plan is the headless `MeshVisibility::unselectedNodesToHide()` set: selected nodes keep their whole
+     *   subtree (the unit `hide_selected` addresses), the ancestors that lead to them stay visible, and every other
+     *   branch is hidden at its topmost unselected node. All new hidden flags are applied before the hidden-selection
+     *   pruning runs once, so the view announces one `visibilityChanged` and draws one frame. The `hide_unselected`
+     *   command and its window-level `Shift+H` shortcut call this method.
+     *
+     * @return true when at least one node was selected; false when nothing was selected.
+     */
+    bool hideUnselectedNodes();
 
     /**
      * @brief Returns the model node indices whose placement is effectively visible (no hidden ancestor).
@@ -460,7 +483,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      *
      * @details
      * - `Ctrl+A` selects every effectively visible element of the active domain; `Ctrl+I` inverts it.
-     * - `F` frames the current selection; `H` hides the selected nodes; `Alt+H` shows every hidden node.
+     * - `F`, `H`, `Shift+H` and `Alt+H` are window-level command shortcuts (`MeshShortcuts.hpp`), not view tool
+     *   chords: the command binding gates them on live availability, product policy and the user's disable
+     *   preference, and Qt delivers an active shortcut before this handler sees the key.
      * - Bare 1/2 (top row or numpad) switch Node/Triangle; modified digits stay with the host.
      * - Bare `Escape` clears a non-empty selection and keeps the active domain.
      *
@@ -826,6 +851,40 @@ inline void MeshRenderView::showAll()
     }
 }
 
+inline bool MeshRenderView::hideUnselectedNodes()
+{
+    const vn::models::Model*             model    = document_ != nullptr ? document_->model() : nullptr;
+    const std::span<const std::uint32_t> selected = selectedNodes();
+    if (model == nullptr || selected.empty()) {
+        return false;
+    }
+    const std::vector<std::uint32_t> to_hide = MeshVisibility::unselectedNodesToHide(*model, selected);
+    bool                             changed = false;
+    for (const std::uint32_t index : to_hide) {
+        if (index >= scene_.nodeCount() || !scene_.hasNode(index) || !visibility_.isVisible(index)) {
+            continue;
+        }
+        visibility_.setVisible(index, false);
+        scene_.setNodeVisible(index, false);
+        changed = true;
+    }
+    if (!changed) {
+        return true;
+    }
+    const SelectionChange pruned = selectionpopulation::pruneHiddenSelection(selection_, *model, scene_, visibility_);
+    if (pruned.any()) {
+        applySelectionChange(pruned, false);
+    }
+    else {
+        refreshHighlights();
+    }
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+    visibilityChanged.trigger(*this);
+    return true;
+}
+
 inline bool MeshRenderView::hideSelectedNodes()
 {
     const std::vector<std::uint32_t> nodes(selectedNodes().begin(), selectedNodes().end());
@@ -853,13 +912,6 @@ inline bool MeshRenderView::handleKey(const vn::windowing::KeyEvent& event)
         invertSelection();
         return true;
     }
-    if (event.code == vn::windowing::KeyCode::H && event.modifiers == vn::windowing::ModifierKey::Alt) {
-        if (!hasHiddenNodes()) {
-            return false;
-        }
-        showAll();
-        return true;
-    }
     if (event.modifiers != vn::windowing::ModifierKey::None) {
         return false;
     }
@@ -870,13 +922,6 @@ inline bool MeshRenderView::handleKey(const vn::windowing::KeyEvent& event)
             }
             clearSelection();
             return true;
-        case vn::windowing::KeyCode::F:
-            if (selection_.selectedNodes().empty() && selection_.selectedTriangles().empty()) {
-                return false;
-            }
-            return frameSelection();
-        case vn::windowing::KeyCode::H:
-            return hideSelectedNodes();
         default:
             break;
     }

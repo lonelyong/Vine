@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include <span>
 #include <unordered_set>
 #include <vector>
 
@@ -74,6 +76,126 @@ class MeshVisibility {
     const std::unordered_set<std::uint32_t>& hiddenNodes() const noexcept
     {
         return hidden_;
+    }
+
+    /**
+     * @brief Returns the minimal hidden-node set that leaves only @p selected nodes and their ancestor paths visible.
+     *
+     * @details
+     * - Visibility addresses a node's whole SUBTREE (`hide_selected` on a node hides its descendants too), so a
+     *   selected node keeps its entire subtree visible - the same unit `hide_selected` would hide. Ancestors of a
+     *   selected node stay visible as well, because hiding one would hide the selected node below it through the
+     *   subtree gate. Every other branch reachable from the model root is hidden at its topmost unselected node.
+     * - The walk is cycle-safe (a repeated node on the current path contributes no selected descendant) and treats a
+     *   shared node's selection through every parent path.
+     * - The result is computed over the MODEL, not over the current hidden set; the caller applies it on top of the
+     *   existing visibility state so previously hidden branches stay hidden. Selected indices outside the model or
+     *   unreachable from the root are ignored; an empty selection returns an empty plan.
+     *
+     * @param model    Model whose node tree is walked; borrowed.
+     * @param selected Selected model node indices to keep visible; borrowed.
+     * @return Unique node indices to hide, ascending; empty when nothing needs hiding or the selection is empty.
+     */
+    static std::vector<std::uint32_t> unselectedNodesToHide(const vn::models::Model& model,
+                                                            std::span<const std::uint32_t> selected)
+    {
+        const std::vector<vn::models::Model::Node>& nodes = model.nodes();
+        if (nodes.empty() || selected.empty() || model.root() >= nodes.size()) {
+            return {};
+        }
+        std::vector<bool>          keep(nodes.size(), false);
+        std::vector<bool>          selected_node(nodes.size(), false);
+        std::vector<std::uint32_t> frontier;
+        for (const std::uint32_t index : selected) {
+            if (index < nodes.size() && !selected_node[index]) {
+                selected_node[index] = true;
+                keep[index]          = true;
+                frontier.push_back(index);
+            }
+        }
+        if (frontier.empty()) {
+            return {};
+        }
+
+        // KEEP = selected nodes, every descendant of a selected node (the subtree hide_selected would hide), and
+        // every ancestor that can reach a selected node (hiding it would hide the selected node through the subtree
+        // gate). Reachability from the selected set handles shared and cyclic graphs without the memoized-DFS
+        // trap: a node can be reached again through another path after a first path was pruned.
+        std::vector<bool>          visited(nodes.size(), false);
+        std::vector<std::uint32_t> work = frontier;
+        for (const std::uint32_t index : frontier) {
+            visited[index] = true;
+        }
+        while (!work.empty()) {
+            const std::uint32_t index = work.back();
+            work.pop_back();
+            for (const std::uint32_t child : nodes[index].children) {
+                if (child < nodes.size() && !visited[child]) {
+                    visited[child] = true;
+                    keep[child]    = true;
+                    work.push_back(child);
+                }
+            }
+        }
+
+        std::vector<std::vector<std::uint32_t>> parents(nodes.size());
+        for (std::size_t index = 0; index < nodes.size(); ++index) {
+            for (const std::uint32_t child : nodes[index].children) {
+                if (child < nodes.size()) {
+                    parents[child].push_back(static_cast<std::uint32_t>(index));
+                }
+            }
+        }
+        std::fill(visited.begin(), visited.end(), false);
+        work = frontier;
+        for (const std::uint32_t index : frontier) {
+            visited[index] = true;
+        }
+        while (!work.empty()) {
+            const std::uint32_t index = work.back();
+            work.pop_back();
+            for (const std::uint32_t parent : parents[index]) {
+                if (!visited[parent]) {
+                    visited[parent] = true;
+                    keep[parent]    = true;
+                    work.push_back(parent);
+                }
+            }
+        }
+
+        if (!keep[model.root()]) {
+            return {};
+        }
+
+        // Hide every topmost node that is not KEEP; a selected node keeps its whole subtree, so the walk stops there.
+        // Hiding a topmost unneeded node cannot hide a KEEP node: a KEEP descendant of a selected node is reachable
+        // from that selected node by its own path, and a KEEP ancestor of a selected node would make the node itself
+        // KEEP. `walked` keeps shared nodes and cycles to one visit.
+        std::vector<std::uint32_t> hidden;
+        std::vector<bool>          walked(nodes.size(), false);
+        work = { model.root() };
+        while (!work.empty()) {
+            const std::uint32_t index = work.back();
+            work.pop_back();
+            if (walked[index] || selected_node[index]) {
+                continue;
+            }
+            walked[index] = true;
+            for (const std::uint32_t child : nodes[index].children) {
+                if (child >= nodes.size()) {
+                    continue;
+                }
+                if (!keep[child]) {
+                    hidden.push_back(child);
+                }
+                else if (!walked[child]) {
+                    work.push_back(child);
+                }
+            }
+        }
+        std::sort(hidden.begin(), hidden.end());
+        hidden.erase(std::unique(hidden.begin(), hidden.end()), hidden.end());
+        return hidden;
     }
 
     /**

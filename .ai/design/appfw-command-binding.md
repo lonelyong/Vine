@@ -2,8 +2,8 @@
 
 > **Status**: current
 > **Last verified**: 2026-12-05
-> **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target, including the busy fact that greys exactly what the gate would refuse; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
-> **Sources**: `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `gui/RibbonButton.hpp`, `gui/RibbonAction.hpp`, `src/fw/appfw/src/gui/CommandBinding.hpp`; the cases in `tests/test_gui`.
+> **Scope**: how a command item (a button, a drop-down or application-menu entry, a Backstage item, an action entry of a generic context menu, or a window keyboard shortcut) derives its enabled / tooltip / checked state from `CommandManager` and from this dispatch's target, including the busy fact that greys exactly what the gate would refuse; not the identity and placement of ribbon tabs and groups (see `appfw-ribbon.md`).
+> **Sources**: `src/fw/appfw/sdk/vine/appfw/CommandManager.hpp`, `gui/RibbonButton.hpp`, `gui/RibbonAction.hpp`, `gui/Menu.hpp`, `src/fw/appfw/src/gui/CommandBinding.hpp`, `src/fw/appfw/src/gui/Menu.cpp`, `src/apps/meshstudio/plugins/meshstudio/src/MeshShortcuts.hpp`; the cases in `tests/test_gui`.
 > **Backlog**: `../backlog/appfw-ribbon.md`
 
 ## 1. Overview
@@ -16,7 +16,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 ### 1.2 Goals
 
 - One rule: the item that called `setCommand(name)` is a **view** of the command, and its display state is derived in one place.
-- Every kind of command item is covered: ribbon buttons, drop-down items, application-menu items, Backstage items, quick-access items.
+- Every kind of command item is covered: ribbon buttons, drop-down items, application-menu items, Backstage items, quick-access items, generated context-menu entries and window keyboard shortcuts.
 - A command's declared availability (`CommandRequirements`: target, document types, host capabilities, interactive) is judged against **this dispatch's context**, and a missing fact only greys the item out without touching the preference.
 - A condition the declarations cannot express (a selection count, an edit mode) is asked of the command itself — `CommandManager::commandAvailability()` runs the declaration and then `Command::availability()` — and re-asked when the fact's owner announces it.
 - The tooltip follows the command's description; the checked state comes from an optional provider, with no "radio group" model introduced.
@@ -31,7 +31,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 ### 1.4 One-paragraph conclusion
 
-**A command item only displays the command's state: registration, preference and target requirement are answered by `CommandManager`, the description is the tooltip, the checked state is answered by a provider; and the rule has exactly one implementation, `CommandBinding`.**
+**A command item only displays the command's state: registration, preference and target requirement are answered by `CommandManager`, the description is the tooltip, the checked state is answered by a provider; and the rule has exactly one implementation, `CommandBinding`. A generated context menu is another command catalogue over that binding - declarative entries, policy-filtered, dividers trimmed - never a hand-built menu with its own enable logic, and a shortcut is a command item that happens to live on the window rather than in a panel.**
 
 ## 2. Design Points
 
@@ -120,6 +120,46 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
   will answer. A reason joins the hidable pair only with a surface that asks for it, and only if a deliberate act of the
   user settles it (`MissingHostCapability` is the next candidate, not a selection or a busy task).
 
+### 2.13 A context menu is a generic GUI surface, not a command catalogue (`G1` `G2` `G7`)
+
+- **What**: `gui::Menu` (`gui/Menu.hpp`) owns the native `QMenu` and arranges actions, submenus and separators: it
+  makes tooltips visible on every level, trims leading/trailing/duplicate separators and empty submenus, closes when
+  its optional lifetime guard is destroyed, and runs modally at a point. It knows no `CommandManager`,
+  `CommandPolicy` or application layer. Every menu action is one menu-owned `RibbonAction`: `addAction(text, icon)`
+  returns it unbound for `setCommand()` or event wiring, and `addAction(text, on_trigger, icon, checked)` wires a
+  plain callback and optional checked provider. A command item binds that same wrapper with
+  `RibbonAction::setCommand()`, so enablement, tooltip (description plus live refusal reason), checked state, fixed
+  arguments and dispatch remain the one command-item rule of §2.2. A product builds its entry list with its own
+  helper, applies its policy before creating an item, and populates the `Menu`; the framework creates no
+  command-specific menu type or menu entry vocabulary.
+- **Why**: every hand-built `QMenu` repeated presentation work - action ownership, visible tooltips, divider trimming,
+  host-teardown closure - and command surfaces also repeated policy and enablement. Splitting the two subjects keeps
+  the menu reusable for any action, keeps command binding on `RibbonAction` where `CommandBinding` lives, and keeps
+  product policy in the product catalogue (`G1`, `G2`). Inventing a command-specific menu type and entry
+  vocabulary beside `CommandItem` and `RibbonAction` would be a second menu vocabulary with no second consumer
+  (`G8`).
+- **Boundary**: `Menu` owns presentation and native lifetimes only; it never filters commands or derives enablement.
+  A command entry is a view through `CommandBinding`, and every document mutation stays a registered command. The
+  native menu is not parented to the lifetime guard; the guard's destruction closes it. A surface extends its menu by
+  adding actions to the `Menu` its provider receives (`RenderControl::setContextMenuProvider`, `appfw-render-view.md`
+  §2.13).
+
+### 2.14 A shortcut is a window-level action, installed by the product (`G1` `G4` `G8`)
+
+- **What**: a keyboard shortcut is a native `QAction` with `Qt::WindowShortcut` added to the window widget's action
+  list. A command shortcut is a product-owned `RibbonAction` bound through `setCommand()`: its enabled state, tooltip
+  and dispatch come from `CommandBinding`, and the product installs it as MeshStudio's `MeshShortcuts.hpp` does.
+  The framework adds no command-shortcut class; a plain shortcut is any `QAction` callback on the window.
+- **Why**: a chord implemented only in a view's tool handler fires while that view holds the keyboard and disappears
+  when the user works in another panel; a window-level action reuses the command item binding instead of inventing a
+  second keymap (`G1`, `G7`). The only consumer today is MeshStudio's four view-state shortcuts, so a framework-wide
+  shortcut wrapper has no second consumer (`G8`); its key parsing, owner and cleanup stay product rules.
+- **Boundary**: one product owner removes its action from the scope widget; there is no global keymap, no rebinding
+  UI, no persistence and no conflict resolution. The shortcut does not decide whether a run is allowed -
+  `CommandBinding` does - and it never dispatches on its own. Text editors keep printable keys through Qt's
+  shortcut-override event. A view's tool handler must not interpret the same key as a fallback: a direct handler
+  bypasses availability, product policy and the user's disable preference.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -135,6 +175,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | F7 | A hidden command has no item | the catalogue builder asks the policy before it creates an item; empty groups, tabs and pages are not added | landed |
 | F8 | A busy operation greys exactly what it refuses | `commandAvailability()` includes the busy fact for document-target commands; one `availabilityChanged` at claim and release - and when the ambient host the gate reads comes or goes - flips every item in every window | landed |
 | F9 | A surface states how a refusal is presented | `Disable` greys with the reason, `Hide` takes the entry off the surface for a refusal about which document is open, `Ignore` leaves the item to its owner | landed |
+| F10 | A menu is a generic GUI surface; command entries stay RibbonAction views | `Menu` arranges actions, submenus and dividers with visible tooltips and host-teardown closure; command entries are `RibbonAction`s bound through the one command binding, and product policy filters before they are added | landed |
+| F11 | A shortcut is a product-installed window action | MeshStudio's product helper installs command-bound `RibbonAction`s as window-level `QAction` shortcuts; availability/user enablement gate the key and the command manager dispatches it | landed |
 
 ### 3.1.1 F1 The enabled state follows the command
 
@@ -215,6 +257,49 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Caveat** (N9): a hidden entry explains nothing where it is missing; the palette (`show_commands`) still lists the
   command and states the refusal, which is where a user looks when no entry is there.
 
+### 3.1.10 F10 A menu is a generic GUI surface; command entries stay RibbonAction views
+
+- **Behaviour**: `gui::Menu` owns the native menu and every action is one menu-owned `RibbonAction`:
+  `addAction(text, icon)` returns it unbound for `setCommand()` or event wiring (description tooltip, availability,
+  checked provider, fixed arguments and dispatch through the GUI entry come from `CommandBinding`);
+  `addAction(text, on_trigger, icon, checked)` wires a plain callback and re-reads its checked provider after a
+  trigger; `addSeparator()` and `addSubmenu()` build the hierarchy. `isEmpty()` reports whether any action or non-empty submenu exists; `exec(Point)` prunes leading,
+  trailing and duplicate separators and empty submenus, then runs the menu modally at a global desktop position.
+  Tooltips are visible on the root and every submenu; a lifetime guard's destruction closes the open menu.
+- **Constraints** (`C10`): `Menu` owns presentation and native lifetimes only - no command manager, policy, or
+  application layer; tooltips are visible on every level; separators survive only between two shown entries; the
+  optional lifetime guard neither owns nor is owned by the menu.
+- **Requirements** (`R10`): a command entry remains a `RibbonAction` view and its state follows `CommandBinding`
+  exactly as on the ribbon; a plain action runs its callback without a command; one menu is built per open and a
+  changed availability is reflected on the next open.
+- **Acceptance** (`T14`): `MenuTest.PlainActionsRunCallbacksAndReReadTheirCheckedProvider`,
+  `MenuTest.EmptyMenuIgnoresSeparatorsAndEmptySubmenus`,
+  `MenuTest.ExecPrunesDividersAndEmptySubmenusAndShowsTooltipsOnEveryLevel`,
+  `MenuTest.CommandBoundRibbonActionKeepsItsCommandStateInsideTheMenu`,
+  `MenuTest.ExecOpensAtTheAnchorAndCloses`, `MenuTest.DestroyingTheLifetimeGuardClosesTheOpenMenu`.
+- **Caveat** (`N10`): a menu entry's command tooltip is the command description plus the refusal detail while greyed;
+  the menu is built and run only on the application thread.
+
+### 3.1.11 F11 A shortcut is a product-installed window action
+
+- **Behaviour**: MeshStudio's `MeshShortcut` (`MeshShortcuts.hpp`) parses a portable `QKeySequence::fromString` key,
+  creates a `RibbonAction` bound to the command through `setCommand()`, sets its `QAction` shortcut with
+  `Qt::WindowShortcut`, adds it to the scope widget and removes it on destruction. Availability and the user enable
+  preference gate the shortcut exactly as a ribbon item, and an active shortcut dispatches through the GUI command
+  entry; text editors keep typed keys through Qt's shortcut-override handling. The product applies its command policy
+  before creating a shortcut.
+- **Constraints** (`C11`): no framework shortcut class or separate keymap; an empty or unparsable sequence installs
+  nothing; one product owner removes its own action, and a scope widget destroyed first leaves the owner safe.
+- **Requirements** (`R9`): a bound shortcut follows the command's availability and user enable preference; a
+  disabled/unavailable command leaves the key to the focused control; installing and destroying the owner adds and
+  removes the action on the scope widget.
+- **Acceptance** (`T15`): `MeshShortcutTest.ShortcutFollowsCommandAvailabilityAndDispatches`,
+  `MeshShortcutTest.InvalidKeyInstallsNothingAndDestructionRemovesTheAction`,
+  `MeshShortcutTest.ScopeDestroyedFirstLeavesTheOwnerSafeToDestroy`,
+  `MeshShortcutTest.MeshStudioInstallsTheFourViewShortcutsOnTheWindow`.
+- **Caveat** (`N9`): Qt consumes a matching key before a focused `QWindow` key handler sees it while the shortcut is
+  enabled; an unavailable command's shortcut is disabled and does not consume the key.
+
 ## 4. Public Interface
 
 ### 4.1 CommandManager
@@ -246,6 +331,20 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | `gui::divider()` | marks a divider entry | emitted only between two shown entries |
 | `CommandItem` | one entry: text, icon, canonical command, optional checked provider | consumed while building; never retained |
 
+### 4.4 Menus
+
+| Interface | Contract | Note |
+|---|---|---|
+| `gui::Menu` (`gui/Menu.hpp`) | generic popup menu owning the native menu: `addAction(text, icon)` returns a menu-owned `RibbonAction` for optional `setCommand()`; `addAction(text, on_trigger, icon, checked)` adds a plain callback action; `addSeparator()` / `addSubmenu()` build the hierarchy; tooltips visible on every level; separators and empty submenus trimmed; optional lifetime guard closes it | `Menu.hpp`; no command/policy/application dependency |
+| `Menu::isEmpty()` / `exec(Point)` | reports whether any action or non-empty submenu is present / runs the pruned menu modally at a global point | one per open |
+| `RenderControl::setContextMenuProvider(provider)` | product populates a generic `Menu` for the 3D area's right-click menu; framework appends `Fit to window` | `appfw-render-view.md` §2.13 |
+
+### 4.5 Shortcuts
+
+| Interface | Contract | Note |
+|---|---|---|
+| `RibbonAction` (existing command item) | can be installed as a native `QAction` shortcut by a product; state/dispatch stay derived through `CommandBinding` | the product `MeshShortcut` is MeshStudio's helper (`MeshShortcuts.hpp`), not appfw public API |
+
 ## 5. Constraints, Requirements and Invariants
 
 ### 5.1 Constraints (C#)
@@ -258,6 +357,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - C6: whether an item exists is the catalogue builder's decision; the binding derives only the state of an existing item.
 - C7: the busy fact is the manager's; the binding asks the same `commandAvailability()` and never caches or recomputes it.
 - C8: no window or widget registry exists for disabling; the unit is the item and the subscriptions are the collection.
+- C10: a generic menu owns presentation and native lifetimes only - never command policy, manager or application; tooltips are visible on every level, separators survive only between two shown entries, and its optional lifetime guard cancels the menu on destruction without owning each other.
+- C11: a command shortcut is a product-owned window-level `QAction` over a `RibbonAction` command view, with no separate keymap or dispatch path; an empty or unparsable key sequence installs nothing, and one owner removes its own action.
 
 ### 5.2 Requirements (R#)
 
@@ -268,6 +369,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - R5: the rule for every command item has one implementation, `CommandBinding`.
 - R6: a generated catalogue creates its items through `gui::buildCommandGroup()` / `gui::addBackstageCommand()` (or asks `CommandPolicy::isShown()` itself), and an empty container is not added.
 - R7: an item created while a task runs is greyed on its first paint; a `view` command stays enabled during the task; an `Exclusive` command stays enabled (it is the takeover).
+- R8: a menu is built through the generic `Menu` from actions the surface adds; a command entry is a `RibbonAction` bound through the one command binding with the product policy applied before creation, and one menu is built per open.
+- R9: a shortcut's enabled state follows the command exactly as a ribbon item's; an inactive shortcut does not consume its key, and destroying its owner removes the action from the scope widget.
 
 ### 5.3 Invariants (N#)
 
@@ -278,6 +381,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - N5: a hidden command is not disabled: it stays registered and executable by name.
 - N6: the busy fact is process-global; the target is per window. A floating palette uses its owning main window's target; a second main window resolves its own (`T9`).
 - N7: a refresh touches only its own item; no refresh walks a window or widget tree.
+- N8: a generic menu carries no enablement state of its own; a plain callback action is a view action with no command and never a document mutation, while a command action is a `RibbonAction` view of its command.
+- N9: an enabled shortcut is delivered by Qt before a focused window's key handler; a disabled one is left to the focused control (a text editor keeps typing it).
 
 ## 6. Caveats and Traps
 
@@ -329,6 +434,38 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - How to detect it: the control's state disagrees with `commandAvailability()` before and after the task.
 - How to prevent it: bind the command (`setCommand()`); a control that must be disabled without a command owns its own subscription to `availabilityChanged` - at that point it is outside the one rule and owns the drift.
 
+### 6.9 P9 `QAction::toolTip()` falls back to the action text
+
+- How it fails: a fresh `RibbonAction` bound to a command reads its native tooltip back as its own text, which the
+  binding takes for a caller-set tooltip; the command description and the refusal reason never appear in a menu item
+  or Backstage entry.
+- How to detect it: `MenuTest.CommandBoundRibbonActionKeepsItsCommandStateInsideTheMenu` requires the item's
+  tooltip to be the command description, not its label; the dynamic test requires the refusal detail while greyed.
+- How to prevent it: `RibbonAction` tracks the tooltip text the wrapper or the binding wrote and gives it to
+  `CommandBinding` as the current value; the binding stays the owner of description and refusal text.
+
+### 6.10 P10 A QMenu does not delete an action created outside it
+
+- How it fails: `QMenu::addAction(QAction*)` displays an action but does not take ownership of it (only the
+  `addAction(text)` overload creates an action parented to the menu). A wrapper that hands its action to a menu and
+  drops its own ownership leaks the action when the menu goes away; one that deletes its action while the menu still
+  lists it dangles.
+- How to detect it: instrument `QAction` destruction or run the menu cases under a leak checker; inspect
+  `QObject::parent()` of the wrapped action (it is null for a `RibbonAction`).
+- How to prevent it: `Menu` keeps every `RibbonAction` wrapper alive beside the native menu and lets the wrapper
+  own its action; destruction order destroys the native menu first and the wrappers (and their actions) afterwards.
+  Every menu action - callback or command-bound - goes through that one ownership path.
+
+### 6.11 P11 A product menu builder creates an item before asking its policy
+
+- How it fails: a product menu helper that allocates `RibbonAction`s and then asks `CommandPolicy::isShown()` leaves
+  a withheld command in the native menu or changes a selection for a menu that ends up empty; the generic `Menu`
+  does not filter commands itself.
+- How to detect it: `MeshStudioStructureTest.RightClickSelectsAnUnselectedRowAndOpensTheSelectionMenu` hides every
+  selection command, requires no popup and requires the prior selection to stay unchanged.
+- How to prevent it: the product builder checks `CommandPolicy::isShown()` (or `hasMeshSelectionMenuCommands()`)
+  before adding an action; `Menu` trims dividers and empty submenus as presentation only.
+
 ## 7. Rejected Options
 
 | # | Option | Reason | ADR |
@@ -340,6 +477,8 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | D5 | A per-item availability provider next to the checked provider | A second implementation of the command's own answer: every consumer re-derives the condition and the copies drift (G1, G7) | `../decisions/ADR-2026-11-30-dynamic-command-availability-is-asked-of-the-instance.md` |
 | D6 | Walking the window / widget tree to disable everything while busy | It misses windows created later, crosses into plugin code, runs on the wrong thread and couples appfw to the widget tree (G5, G7); the per-item subscription covers any number of windows | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D7 | A per-item busy flag written by the manager | A second copy of one fact: the item would cache "busy" while `commandAvailability()` already answers it (G1); the announcement, not a flag, is what changes | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
+| D8 | A hand-built `QMenu` per surface with its own `QAction`s and enable checks | Each copy re-implements policy filtering, refusal text and dispatch beside the one binding (G1, G5); it drifts from the ribbon and cannot be shared by a panel and a viewport | §2.13 of this page |
+| D9 | A separate menu-specific item type with its own availability predicate | A second implementation of the command item rule (G1, G7); a command menu action is a `RibbonAction` view of the command and has no private enablement state | §2.13 of this page |
 
 ## 8. Tests and Acceptance
 
@@ -357,12 +496,14 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T9 | a hidden command has no item, and an empty container is not added | `AppShellCatalogueTest.*`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.ACommandTheProductHidesGetsNoPage` |
 | T10 | a document command greys at slot claim and recovers at release; a view command stays enabled; an item created during the task starts greyed; an item created while the boot host is current recovers when the boot ends | the query half of `GuiTest.CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (a document command answers NotApplicable while a document task runs, a command with no document target answers available); `GuiTest.CommandManager_AvailabilityChangedBracketsTheBusyInterval` is the announcement the bound items listen to; `GuiTest.CommandItemsRecoverWhenTheBootHostLeavesTheForeground` is the boot half |
 | T11 | an item in another window follows the same busy fact, and a refresh may arrive from another thread | the busy fact is process-global (`CommandManager`), so every binding asks the same manager; the cross-thread path is the existing `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
+| T14 | a generic menu runs callback actions, trims dividers and empty submenus, shows tooltips on every level, closes on its lifetime guard, and hosts a command-bound `RibbonAction` that follows availability and dispatches through the GUI entry | `MenuTest.PlainActionsRunCallbacksAndReReadTheirCheckedProvider`, `MenuTest.EmptyMenuIgnoresSeparatorsAndEmptySubmenus`, `MenuTest.ExecPrunesDividersAndEmptySubmenusAndShowsTooltipsOnEveryLevel`, `MenuTest.CommandBoundRibbonActionKeepsItsCommandStateInsideTheMenu`, `MenuTest.ExecOpensAtTheAnchorAndCloses`, `MenuTest.DestroyingTheLifetimeGuardClosesTheOpenMenu` |
+| T15 | a product command shortcut is installed on the scope widget, follows command availability and user enablement, dispatches on trigger, installs nothing for an invalid key and is removed on destruction | `MeshShortcutTest.ShortcutFollowsCommandAvailabilityAndDispatches`, `MeshShortcutTest.InvalidKeyInstallsNothingAndDestructionRemovesTheAction`, `MeshShortcutTest.ScopeDestroyedFirstLeavesTheOwnerSafeToDestroy`, `MeshShortcutTest.MeshStudioInstallsTheFourViewShortcutsOnTheWindow` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1–F8 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item. F8 landed 2026-12-05: `CommandManager::commandAvailability()` answers the busy fact for a document-target command (never for an `Exclusive` one), and the manager fires `availabilityChanged` at claim and at release, which is what makes every bound item re-ask in the same instant the gate closes or opens. The decision is `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
+F1–F8 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item. F8 landed 2026-12-05: `CommandManager::commandAvailability()` answers the busy fact for a document-target command (never for an `Exclusive` one), and the manager fires `availabilityChanged` at claim and at release, which is what makes every bound item re-ask in the same instant the gate closes or opens. The decision is `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`. F10 adds the generic GUI menu `Menu`: actions/submenus/dividers with visible tooltips and host-teardown closure, with command entries still `RibbonAction`s bound through `CommandBinding` and policy applied by the product catalogue; `RenderControl::setContextMenuProvider` lets a product populate it (`appfw-render-view.md` §2.13). F11 records the shortcut rule: a product installs its command-bound `RibbonAction` as a window-level `QAction`; MeshStudio's `MeshShortcut` owns its four view-state shortcuts, and appfw exposes no command-shortcut class.
 
 ### 9.2 Known gaps / backlog
 
@@ -375,6 +516,7 @@ F1–F8 are in place; `test_gui` is green; all nine of app_shell's display butto
 - `CommandManager::commandFlags/commandDescription` and `setCheckedProvider` are non-virtual additions, so the plugin ABI is unchanged.
 - `CommandManager::commandAvailability()` now asks the command itself; `declaredCommandAvailability()` is the cheap half the listing uses. `CommandManager` gains one `Event` member (a layout change of a class plugins only reference by a pointer), while `Command`'s vtable, `CommandRequirements` and `CommandContext` are unchanged, so `VINE_PLUGIN_ABI_VERSION` stays 14u.
 - The click semantics of `setCommand()` are unchanged; once bound, enabled / tooltip / checked become derived display state.
+- `gui::Menu` is an additive public class and header; `RibbonAction` keeps its wrapper layout (its private `Impl` gains the tooltip text it owns), and `CommandBinding` is unchanged, so no plugin ABI revision is required. MeshStudio's `MeshShortcut` is product-local, not appfw API.
 
 ## 10. References
 
@@ -383,6 +525,8 @@ F1–F8 are in place; `test_gui` is green; all nine of app_shell's display butto
 - `src/fw/appfw/src/gui/CommandBinding.hpp` (the single implementation of the rule)
 - `src/fw/appfw/src/gui/RibbonButton.cpp`, `RibbonAction.cpp` (writing back to the native control)
 - `src/fw/appfw/sdk/vine/appfw/gui/CommandItems.hpp` (the catalogue helpers of §4.3)
+- `src/fw/appfw/sdk/vine/appfw/gui/Menu.hpp`, `src/fw/appfw/src/gui/Menu.cpp` (the generic menu of §2.13)
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshShortcuts.hpp` (the product window shortcut helper of §2.14)
 - `src/plugins/app_shell/src/commands/ShadingModeCommands.hpp` (the `isCurrentShadingMode` provider)
 
 ### 10.2 Documents and ADRs

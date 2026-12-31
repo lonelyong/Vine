@@ -11,13 +11,16 @@
 #include <thread>
 #include <vector>
 
+#include <QAction>
 #include <QApplication>
 #include <QColor>
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QPoint>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QWindow>
@@ -26,6 +29,8 @@
 #include <vine/Colorf.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/Menu.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/Viewer.hpp>
 
@@ -1492,4 +1497,72 @@ TEST(RenderControlTest, TheViewerOptionsLayerMaskReachesTheContentPassesAndNotTh
     EXPECT_EQ(content_passes, 1u) << "前向路径只有那条窗口 pass 画内容";
     EXPECT_EQ(hud_passes, 2u) << "请求了坐标轴与读数，两条都在";
     control->renderFrame();
+}
+
+TEST(RenderControlTest, RightClickOpensTheMenuWithProductEntriesAndTheFrameworkAction)
+{
+    HostedControl host;
+    auto* const   control = host.control();
+    QWindow* const surface = host.surface();
+    ASSERT_NE(surface, nullptr);
+
+    vn::appfw::gui::Point seen{ -1, -1 };
+    bool         product_action_ran = false;
+    control->setContextMenuProvider([&](vn::appfw::gui::Menu& menu, const vn::appfw::gui::Point& point) {
+        seen = point;
+        menu.addAction(u8"Product action", [&product_action_ran] { product_action_ran = true; });
+        menu.addSeparator();
+        menu.addAction(u8"Second product action", [] {});
+    });
+
+    QStringList labels;
+    bool        inspected = false;
+    QTimer::singleShot(20, [&labels, &inspected] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menu == nullptr) {
+            return;
+        }
+        QAction* first = nullptr;
+        for (QAction* action : menu->actions()) {
+            if (action == nullptr) {
+                continue;
+            }
+            if (action->isSeparator()) {
+                labels.push_back(QStringLiteral("---"));
+            }
+            else {
+                labels.push_back(action->text());
+                if (first == nullptr) {
+                    first = action;
+                }
+            }
+        }
+        inspected = true;
+        if (first != nullptr) {
+            first->trigger();
+        }
+        menu->close();
+    });
+
+    const auto send_right = [&](QEvent::Type type) {
+        const Qt::MouseButton button    = Qt::RightButton;
+        const Qt::MouseButtons buttons  = type == QEvent::MouseButtonPress ? Qt::RightButton : Qt::NoButton;
+        QMouseEvent           event(type, QPointF(30, 40), surface->mapToGlobal(QPoint(30, 40)), button, buttons,
+                                    Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    send_right(QEvent::MouseButtonPress);
+    send_right(QEvent::MouseButtonRelease);
+    for (int tick = 0; tick < 200 && !inspected; ++tick) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+
+    EXPECT_TRUE(inspected) << "a right click opens the context menu";
+    EXPECT_EQ(seen.x, 30);
+    EXPECT_EQ(seen.y, 40);
+    EXPECT_TRUE(product_action_ran) << "choosing a product action runs its callback";
+    const vn::String fit = vn::appfw::translate("appfw", "Fit to window");
+    const QString  fit_text = QString::fromUtf8(fit.data(), static_cast<int>(fit.size()));
+    EXPECT_EQ(labels, (QStringList{ QStringLiteral("Product action"), QStringLiteral("---"),
+                                    QStringLiteral("Second product action"), QStringLiteral("---"), fit_text }));
 }

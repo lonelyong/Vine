@@ -11,9 +11,13 @@
 #include <optional>
 #include <vector>
 
+#include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QHeaderView>
+#include <QMenu>
 #include <QString>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QWidget>
 
@@ -42,6 +46,8 @@
 #include "commands/DeleteTrianglesCommand.hpp"
 #include "commands/FrameSelectionCommand.hpp"
 #include "commands/HideSelectedCommand.hpp"
+#include "commands/HideUnselectedCommand.hpp"
+#include "commands/ShowAllCommand.hpp"
 #include "commands/MergeCommand.hpp"
 
 namespace
@@ -705,6 +711,146 @@ TEST(MeshStudioStructureTest, HidingMirrorsIntoThePanelAndPrunesTheHiddenSelecti
     EXPECT_FALSE(panel.rowChecked(2));
     EXPECT_TRUE(view->selectedNodes().empty());
     EXPECT_FALSE(documents.current()->isDirty());
+}
+
+TEST(MeshStudioStructureTest, HideUnselectedKeepsTheSelectedSubtreeAndMirrorsThePanel)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(panel.rowCount(), 3);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::HideUnselectedCommand>(vn::String(u8"hide_unselected")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ShowAllCommand>(vn::String(u8"show_all")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+
+    panel.clickRow(1);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    const auto isolated = commands.executeCommandAndWait(vn::String(u8"hide_unselected"), target);
+    EXPECT_EQ(isolated.status(), vn::appfw::CommandStatus::Success) << isolated.message().as_std_str();
+    EXPECT_TRUE(panel.rowChecked(0)) << "the ancestor path of the selection stays visible";
+    EXPECT_TRUE(panel.rowChecked(1)) << "the selected node stays visible";
+    EXPECT_FALSE(panel.rowChecked(2)) << "the unselected sibling branch is hidden";
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_FALSE(documents.current()->isDirty());
+
+    const auto shown = commands.executeCommandAndWait(vn::String(u8"show_all"), target);
+    EXPECT_EQ(shown.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(panel.rowChecked(2));
+}
+
+TEST(MeshStudioStructureTest, RightClickSelectsAnUnselectedRowAndOpensTheSelectionMenu)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    panel.impl<QWidget>()->resize(320, 280);
+    panel.impl<QWidget>()->show();
+    QCoreApplication::processEvents();
+
+    QTreeWidget* tree = panel.impl<QWidget>()->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    QTreeWidgetItem* root = tree->topLevelItem(0);
+    ASSERT_NE(root, nullptr);
+    ASSERT_GE(root->childCount(), 2);
+    QTreeWidgetItem* right_row = root->child(1);
+    ASSERT_NE(right_row, nullptr);
+
+    panel.selectRows({ 1 });
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+
+    QStringList labels;
+    bool        inspected = false;
+    int         menu_opens = 0;
+    QTimer::singleShot(0, [&labels, &inspected, &menu_opens] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menu == nullptr) {
+            return;
+        }
+        ++menu_opens;
+        for (QAction* action : menu->actions()) {
+            if (action != nullptr && !action->isSeparator()) {
+                labels.push_back(action->text());
+            }
+        }
+        inspected = true;
+        menu->close();
+    });
+    const QRect row_rect = tree->visualItemRect(right_row);
+    ASSERT_FALSE(row_rect.isEmpty());
+    panel.showContextMenuAt(row_rect.center());
+
+    EXPECT_TRUE(inspected) << "the right-click opens the selection menu";
+    EXPECT_EQ(view->selectedNodes().size(), 1u) << "a right click on an unselected row selects only that row";
+    EXPECT_EQ(view->selectedNodes()[0], 2u);
+    EXPECT_EQ(labels, (QStringList{ QStringLiteral("Frame Selection"), QStringLiteral("Hide Selected"),
+                                    QStringLiteral("Hide Unselected"), QStringLiteral("Show All") }));
+
+    // The product policy filters the menu: a withheld command gets no item.
+    vn::appfw::CommandPolicy policy;
+    policy.hidden = { vn::String(u8"hide_unselected") };
+    panel.setCommandPolicy(policy);
+    labels.clear();
+    inspected = false;
+    QTimer::singleShot(0, [&labels, &inspected, &menu_opens] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menu == nullptr) {
+            return;
+        }
+        ++menu_opens;
+        for (QAction* action : menu->actions()) {
+            if (action != nullptr && !action->isSeparator()) {
+                labels.push_back(action->text());
+            }
+        }
+        inspected = true;
+        menu->close();
+    });
+    panel.showContextMenuAt(row_rect.center());
+    EXPECT_TRUE(inspected);
+    EXPECT_FALSE(labels.contains(QStringLiteral("Hide Unselected")));
+    EXPECT_TRUE(labels.contains(QStringLiteral("Hide Selected")));
+
+    // A policy that withholds every entry makes the right click a no-op, including the selection change.
+    vn::appfw::CommandPolicy all_hidden;
+    all_hidden.hidden = { vn::String(u8"frame_selection"), vn::String(u8"hide_selected"),
+                          vn::String(u8"hide_unselected"), vn::String(u8"show_all") };
+    panel.setCommandPolicy(all_hidden);
+    panel.selectRows({ 1 });
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    ASSERT_EQ(view->selectedNodes()[0], 1u);
+    const int opens_before = menu_opens;
+    panel.showContextMenuAt(row_rect.center());
+    EXPECT_EQ(menu_opens, opens_before) << "no menu is opened when the policy withholds every entry";
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 1u) << "a policy-empty right click does not change the selection";
 }
 
 TEST(SelectionDomainsTest, MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent)

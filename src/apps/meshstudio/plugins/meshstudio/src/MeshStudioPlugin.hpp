@@ -29,6 +29,7 @@ namespace meshstudio
 {
 
 class MeshAvailabilityRefresh;
+class MeshShortcut;
 
 /**
  * @brief The Mesh Studio product plugin: one mesh document type, its view, three panels and the shell contributions.
@@ -135,6 +136,9 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
 
     /// View tab panel-toggle owner; must outlive the ribbon buttons it drives.
     std::unique_ptr<vn::appfw::gui::DockPanelToggles> panel_toggles_;
+
+    /// Window-level view-state command shortcuts (`F`, `H`, `Shift+H`, `Alt+H`); removed on unload.
+    std::vector<std::unique_ptr<MeshShortcut>> shortcuts_;
 
     /// Keeps command-item availability in step with the current view's selection/visibility (widget hosts).
     std::unique_ptr<MeshAvailabilityRefresh> availability_refresh_;

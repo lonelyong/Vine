@@ -1,7 +1,7 @@
 # appfw's render view
 
 > **Status**: current (the backface-culling style field of §2.5 - `ViewStyle::cull_backfaces` - is specified 2026-12-21 and landed with `T119`; the per-view interactive ViewCube composition landed 2026-12-27; the picture background field and its palette/theme following landed 2026-12-28)
-> **Last verified**: 2026-12-28
+> **Last verified**: 2026-12-31
 > **Scope**: the host-facing side of `RenderControl` / `Viewer` / `SceneView` / `PassChain`; the surface lifetime is in `appfw-render-surface.md`, and the graphics layer's recipes and pass scheduling are in `graphics-architecture.md`.
 > **Sources**: `RenderControl.hpp`, `Viewer.hpp`, `ViewerOptions.hpp`, `SceneView.hpp`, `PassChain.hpp`.
 > **Backlog**: `../backlog/graphics.md`
@@ -154,6 +154,27 @@ are business logic.
   `picturePass()` for the same reason, so the background lands on the pass that clears the picture and not on the copy
   that presents it.
 
+### 2.13 Right-click is a provider of generic menu entries, not a hard-coded menu (`G1`, `G2`, `G7`)
+
+- **What**: `RenderControl::setContextMenuProvider(provider)` installs `ContextMenuProvider`, a function receiving a
+  `Menu&` and the right-click position in logical surface pixels. `SurfaceWindow` already owns right-click detection:
+  a right-drag pans; a release within the click slop of the right press opens one menu. It builds a generic
+  `gui::Menu` guarded by the surface's host widget, calls the provider to populate it, appends a divider and the
+  framework's own `Fit to window` action, and runs it at the global click point; the menu is not opened while another
+  popup is active and `Menu` trims empty dividers/submenus. The framework knows no command policy or command binding:
+  a product adds plain callback actions or command-bound `RibbonAction`s and applies its own policy before adding
+  them. A right press is cleared on focus loss, and the click point is captured per event rather than stored in
+  shared state.
+- **Why**: the old menu held one hard-coded action and a product with its own actions could only add a second event
+  filter or its own `QMenu`; `Menu` centralizes presentation and ownership rules once (`G1`, `G7`), while command
+  state stays on `RibbonAction`/`CommandBinding` and product policy stays in the product (`G2`). `Fit to window`
+  becomes one more action entry rather than a special case inside the menu.
+- **Boundary**: the provider populates the menu; it never receives a native menu pointer and never mutates a document
+  directly. Document mutations stay registered commands, and only a view action with no command is a plain callback.
+  The framework owns right-click arbitration (navigation keeps the drag), divider/empty-submenu trimming, tooltip
+  visibility, host-teardown cancellation and the built-in action; product entries carry their own command binding and
+  policy filtering. An area with no provider still offers `Fit to window`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -170,6 +191,7 @@ are business logic.
 | F8 | A recipe change is one restatement, in the view's scope | `PipelineRecipe` compares by value: equal states nothing, a difference restates the view's rows (removing what the recipe dropped) | landed |
 | F9 | The viewer owns only the picture it built | the recipe verbs refuse while a host presents a pass or holds its own chain; the style verbs answer through the live chain without writing the viewer's style | landed |
 | F10 | The picture background follows the window palette | `ViewStyle::background` states the picture pass' clear colour; `RenderControl` takes `QPalette::Window` and follows `GuiApplication::theme_changed` (2.12) | landed |
+| F11 | A right-click menu is a product-extensible generic menu | `RenderControl::setContextMenuProvider` populates a generic `Menu`; `SurfaceWindow` adds `Fit to window`, and command/policy decisions stay with the product entries (2.13) | landed |
 
 ### 3.1.1 F1 Construction only assembles; attaching has an explicit entry
 
@@ -253,6 +275,24 @@ are business logic.
 - **Acceptance**: `PassChainTest.ABackgroundStyleClearsThePicturePassOfBothRecipes`, `BrepStudioTest.TheViewBackgroundFollowsTheApplicationTheme`, `RenderControlTest.TheThemeBackgroundFollowsThemeAndKeepsAHostColour`.
 - **Caveat**: N13.
 
+### 3.1.11 F11 A right-click menu is a product-extensible generic menu
+
+- **Behaviour**: `RenderControl::setContextMenuProvider()` forwards the provider to its `SurfaceWindow`. On a
+  right-click (right press then release within 6 px) `SurfaceWindow` builds a generic `Menu` guarded by the host
+  widget, calls the provider with the menu and the click position, adds a divider and a `Fit to window` action, and
+  runs the menu at the global click position; right-drag remains pan navigation and another active popup suppresses
+  opening. `Menu` trims empty dividers and submenus, so a provider that adds nothing still yields `Fit to window`.
+- **Constraints** (`C12`): the provider is called on the application thread per open; the framework appends the
+  built-in action and never passes a native menu pointer; product entries carry their own policy and command binding.
+- **Requirements** (`R11`): a right-click with no provider shows only `Fit to window`; a provider's command entries
+  follow availability and the product policy exactly as on the ribbon; the click position reaches the provider in the
+  surface's logical coordinates.
+- **Acceptance** (`T21`): `RenderControlTest.RightClickOpensTheMenuWithProductEntriesAndTheFrameworkAction`,
+  `MeshStudioWorkbenchTest.TheViewportRightClickOffersTheSelectionCommandsAndFitToWindow`.
+- **Caveat** (`N14`): right-click detection uses a 6 px slop around the press; a small pointer travel that the user
+  intended as a pan opens the menu only when it stayed within the slop, and a release outside the surface still
+  reaches the captured drag.
+
 ## 4. Public Interface
 
 ### 4.1 `RenderControl` (appfw)
@@ -267,6 +307,7 @@ are business logic.
 | `init()` / `initAsync()` | synchronous, idempotent attach | `initAsync()` never suspends |
 | `state()` / `failureReason()` | `Pending` / `Presenting` / `Failed` | `failureReason` non-empty ⟺ `Failed` |
 | `renderFrame()` / `fitToScreen()` | render on demand / frame the content | must not push the state to `Presenting` before the attach |
+| `setContextMenuProvider(provider)` | product populates a generic `Menu` for the area's right-click menu; framework appends `Fit to window` | provider gets `Menu&` and the click point in logical surface pixels; one `Menu` per open (§2.13) |
 
 ### 4.2 `Viewer` (appfw)
 
@@ -306,6 +347,7 @@ are business logic.
 | C9 | One area, one picture, one author: the viewer builds and rebuilds only the chain it holds, and only while the area presents its view or presents nothing. |
 | C10 | A recipe change is a SCOPED REPLACE in the view's scope - the rows the new recipe no longer names are removed, the ones it still names are updated in place. A scoped upsert alone is not a rebuild (`T95`). |
 | C11 | A picture background is stated only on the pass that clears the picture; a host chain or host main pass owns its clear policy and `RenderControl` never rewrites it when the theme changes. |
+| C12 | The right-click menu is a generic `Menu` populated by the provider plus the framework action, with the host widget as its non-owning lifetime guard; the provider is called on the application thread per open, a right-drag stays navigation, focus loss clears a pending right press and a second popup is not opened. |
 
 ### 5.2 Requirements (R#)
 
@@ -321,6 +363,7 @@ are business logic.
 | R8 | The same recipe states nothing - including before the first attach, where the FIRST statement still builds because no chain exists; a rebuild keeps the pass rows and the pipelines keyed by them, and REMOVES the rows the new recipe does not name. |
 | R9 | A recipe verb refused because a host owns the picture changes nothing and names the owner - the test is the view's live chain, including one adopted before the viewer's first build; a style verb answered through the host's chain does not write the viewer's style; `release(view)` is the way back. |
 | R10 | `RenderControl` states `QPalette::Window` (linear light) as its viewer's background on construction and on `GuiApplication::theme_changed`, asking for a frame when the style lands; a picture the host owns is left alone. |
+| R11 | A right-click opens the menu the provider populated (with product policy and command binding on its own entries) followed by `Fit to window`; right-drag still pans; an empty menu is never opened. |
 
 ### 5.3 Invariants (N#)
 
@@ -339,6 +382,7 @@ are business logic.
 | N11 | A host chain adopted on the same view is not a takeover of the AREA, but it is not the viewer's chain either - whether it was adopted before or after the viewer's first build: the recipe verbs refuse, and the style verbs answer through it without writing the viewer's style. |
 | N12 | The style is remembered independently of the recipe's existence bits: hiding an overlay survives a recipe that drops and then restores it, because the style is the memory (today the live chain carries that fact for exactly one rebuild). |
 | N13 | A theme-driven background update follows `ownsPicture()` and only the default: a host picture's clear policy is not rewritten, and a background the host stated through `setStyle` (different from the last palette colour stated) survives theme changes; a refused style change leaves the previous background until the next theme change or rebuild states it again. |
+| N14 | The view area holds no native menu construction of its own: `SurfaceWindow` builds one generic `Menu`, lets the product populate it, and adds only the framework action; `Menu` knows no command or policy. |
 
 ## 6. Caveats and Traps
 
@@ -434,6 +478,7 @@ are business logic.
 | T18 | the backface-culling style field maps to the picture's geometry passes' `state.cullMode` (Back when true, reset when false) in the same one-plan diff and never builds | `RenderControlTest.AStyleCullSwitchStatesThePicturePassAndNeverBuilds`, `AppShellDisplayTest.TheBackfaceCullingCommandTogglesTheStyleAndNeverRebuilds` |
 | T19 | the viewer keeps one ViewCube across recipe rebuilds and attaches its chrome only while the live pass is enabled and the picture is the viewer's | `RenderControlTest.TheViewerKeepsOneViewCubeAndGatesItsControlByLiveVisibility` |
 | T20 | the background style lands on the clearing picture pass of both recipes (including the deferred composite form), and the view's background follows the window palette on open and on live theme changes while a host-stated colour is kept | `PassChainTest.ABackgroundStyleClearsThePicturePassOfBothRecipes`, `BrepStudioTest.TheViewBackgroundFollowsTheApplicationTheme`, `RenderControlTest.TheThemeBackgroundFollowsThemeAndKeepsAHostColour` |
+| T21 | a right-click opens the provider's entries followed by `Fit to window`, the click point reaches the provider, and a chosen product action runs | `RenderControlTest.RightClickOpensTheMenuWithProductEntriesAndTheFrameworkAction`, `MeshStudioWorkbenchTest.TheViewportRightClickOffersTheSelectionCommandsAndFitToWindow` |
 
 ## 9. Status and Evolution
 
@@ -445,6 +490,10 @@ composition in `Viewer` (§2.11, T19); the cube's HUD pass, hit table and input 
 2026-12-28: `ViewStyle::background` (and `PictureStyle::background`) landed for the picture's empty colour; `RenderControl`
 states `QPalette::Window` and follows `GuiApplication::theme_changed` (§2.12, F10, T20). `VN_APPFW_PLUGIN_ABI_VERSION`
 moves 58u -> 59u because `ViewerOptions` changed; every plugin is rebuilt.
+
+2026-12-31: `RenderControl::setContextMenuProvider` landed: the area's right-click menu is a generic `Menu` the
+product populates plus `Fit to window`, replacing the hard-coded one-action menu (§2.13, F11, T21). The new public
+surface is additive (a non-virtual method and `Menu.hpp`); no existing layout or vtable changed.
 
 F1-F9 are landed. The request is two values - a `PipelineRecipe` a change restates and a `ViewStyle` a change restates on one pass - and `ViewerOptions` is the construction pair with no live setter. `BuiltinPipeline::effectivePath` and `BuiltinPipelineDesc::mode` are gone, so a Deferred request carrying a non-Lit mode is REFUSED instead of built forward (`../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md`, batches `B1`-`B8`).
 `Viewer` holds the chain it built (so `ownsPicture()` can answer "is the picture still mine"), and `SceneView` adopts it.
@@ -477,6 +526,7 @@ A host that read `viewerOptions().mode` while a HOST chain was live must read th
 ### 10.1 Code
 
 - `src/fw/appfw/sdk/vine/appfw/gui/RenderControl.hpp`
+- `src/fw/appfw/sdk/vine/appfw/gui/Menu.hpp`, `src/fw/appfw/src/gui/Menu.cpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp` (the right-click menu of §2.13)
 - `src/fw/appfw/sdk/vine/appfw/gui/Viewer.hpp`
 - `src/fw/appfw/sdk/vine/appfw/gui/ViewerOptions.hpp`
 - `src/viz/graphics/sdk/vine/graphics/SceneView.hpp`

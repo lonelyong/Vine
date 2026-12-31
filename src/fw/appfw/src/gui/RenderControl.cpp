@@ -1,6 +1,7 @@
 ﻿#include <vine/appfw/gui/RenderControl.hpp>
 
 #include <cstdint>
+#include <utility>
 
 #include <QColor>
 #include <QGuiApplication>
@@ -279,6 +280,11 @@ void RenderControl::renderFrame()
 void RenderControl::requestFrame()
 {
     dptr()->surface->requestFrame();
+}
+
+void RenderControl::setContextMenuProvider(ContextMenuProvider provider)
+{
+    dptr()->surface->setContextMenuProvider(std::move(provider));
 }
 
 void RenderControl::fitToScreen()

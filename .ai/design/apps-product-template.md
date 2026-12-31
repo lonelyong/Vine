@@ -375,7 +375,7 @@ src/apps/<id>/
 ### 3.5 F5 Content plugin
 
 - **Behaviour**: `MeshStudioPlugin::load()` registers the `mesh` document type, its one payload opener and the
-  view under `Widgets`/`Render`, builds the info and structure panels, the Edit/Select/View tabs and the Open/Export pages under
+  view under `Widgets`/`Render`, builds the info and structure panels, the Edit/View tabs and the Open/Export pages under
   `Widgets`, and lets `VN_DECLARE_COMMAND` register each command. `unload()` withdraws the Backstage pages by provider.
 - **Constraints**: `C5`, `C6`, `N4`.
 - **Requirements**: `R5`, `R6`.
@@ -384,7 +384,7 @@ src/apps/<id>/
 
 ### 3.6 F6 Shell contributions
 
-- **Behaviour**: the Edit, Select and View tabs are placed after `vine.tab.render` in that order; the Open and Export
+- **Behaviour**: the Edit and View tabs are placed after `vine.tab.render` in that order; the Open and Export
   pages carry a role and the provider `meshstudio`, and their entries bind command names. The shell still owns the Render/Plugins/Help tabs, the About page
   and the console dock.
 - **Constraints**: `C7`, `C8`.
@@ -658,7 +658,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 | T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |
 | T12 | A new product passes the F10 checklist; `vntest` is the second consumer that proves the shared unit is not MeshStudio-shaped | `vntest_product_layout`, `vntest_cli_version`, `vntest_cli_list_commands`, `vntest_cli_product_plugin` |
-| T13 | The product's contributions are registrations with product-prefixed ids: the Edit/Select/View tabs `meshstudio.tab.mesh` / `meshstudio.tab.select` / `meshstudio.tab.view`, the provider `meshstudio`, the dock ids `meshstudio.dock.*` | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*`, the panel ids in `MeshStudioPlugin.cpp` |
+| T13 | The product's contributions are registrations with product-prefixed ids: the Edit/View tabs `meshstudio.tab.mesh` / `meshstudio.tab.view`, the provider `meshstudio`, the dock ids `meshstudio.dock.*` | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*`, the panel ids in `MeshStudioPlugin.cpp` |
 | T14 | A product catalogue is one table: every row builds the model value it states, ids and kinds are unique, an unbuildable variant is absent, and the su, with the framework mark as the fallback for an identity that declares none | `ProductIdentityTest.ProductMarkAndSplashTextComeFromTheIdentity`, `ProductIdentityTest.UndeclaredMarkLeavesTheFrameworkFallbackToTheReader`, `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant`, `AppMarkTest.FrameworkDefaultMarkServesAnIdentityWithNoMark`, `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |
 | T16 | Every application mark is a transparent flat glyph on the compact 256 canvas, any dark colourway changes only fill/stroke colours and draws the same glyph, matches its `app.qrc` aliases / `app.rc` icon and the ICO's standard size set with each entry's ink filling at least 97 % of its canvas | CTest `check_icons` (`scripts/check_icons.py`); `tools/vnicon` regenerates the auto-fitted `.ico` from the SVG |
 | T15 | Product identity carries the application mark and splash text once; the framework installs the mark as window icon and theme-aware splash/about logo | `ProductIdentityTest.ProductMarkAndSplashTextComeFromTheIdentity`, `AppMarkTest.WindowIconAndSplashLogoUseTheApplicationMarkAndItsThemeVariant`, `GuiTest.AboutPanel_FollowsTheThemeWithTheDarkLogoVariant` |

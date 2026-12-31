@@ -16,8 +16,9 @@ VN_APPFWGUI_NS_BEGIN
  * menu, the RibbonBar application menu, or used as a RibbonGroup option button.
  *
  * @note This header includes and exposes no Qt types (icons are bridged via
- * Icon); once added to a menu, its QAction is owned by the menu (see the
- * ownership notes in RibbonButton).
+ * Icon). `QMenu::addAction(QAction*)` displays an action without taking
+ * ownership of it; a surface that adds the action to a menu states who keeps
+ * the wrapper alive (see the ownership notes in RibbonButton and Menu).
  */
 class VN_APPFW_API RibbonAction : public UIElement {
     VN_OBJECT_META_DECL

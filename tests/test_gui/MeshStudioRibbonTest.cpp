@@ -51,7 +51,7 @@ int tabIndex(const guifw::RibbonBar& bar, const guifw::RibbonTab* tab)
 
 } // namespace
 
-TEST(MeshStudioRibbonTest, AddsTheEditSelectAndViewTabsAfterTheShellsViewTab)
+TEST(MeshStudioRibbonTest, AddsTheEditAndViewTabsAfterTheShellsRenderTab)
 {
     auto  wnd = std::make_unique<guifw::MainWindow>();
     auto* bar = wnd->ribbonBar();
@@ -74,7 +74,7 @@ TEST(MeshStudioRibbonTest, AddsTheEditSelectAndViewTabsAfterTheShellsViewTab)
     ASSERT_EQ(edit_tab->numGroups(), 4) << "Document, Modify, Refine and Cleanup are document-edit groups";
 
     EXPECT_EQ(edit_tab->findGroup(u8"meshstudio.model"), nullptr) << "Open / Export sit on the Backstage, not the ribbon";
-    EXPECT_EQ(edit_tab->findGroup(u8"meshstudio.select"), nullptr) << "selection is view state, not a document edit";
+    EXPECT_EQ(edit_tab->findGroup(u8"meshstudio.selection"), nullptr) << "selection is view state, not a document edit";
 
     auto* document_group = edit_tab->findGroup(u8"meshstudio.document");
     ASSERT_NE(document_group, nullptr);
@@ -113,52 +113,50 @@ TEST(MeshStudioRibbonTest, AddsTheEditSelectAndViewTabsAfterTheShellsViewTab)
     EXPECT_EQ(cleanup_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Compact Vertices").as_std_str());
     EXPECT_EQ(cleanup_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Flip Normals").as_std_str());
 
-    auto* select_tab = bar->findTab(u8"meshstudio.tab.select");
-    ASSERT_NE(select_tab, nullptr);
-    EXPECT_EQ(select_tab->role(), guifw::RibbonTabRole::Tools);
-    EXPECT_EQ(select_tab->title(), vn::String(u8"Select"));
-    ASSERT_EQ(select_tab->numGroups(), 1) << "Selection is the working-set group";
-    auto* select_group = select_tab->findGroup(u8"meshstudio.select");
-    ASSERT_NE(select_group, nullptr);
-    EXPECT_EQ(select_group->title(), vn::appfw::translate("meshstudio", "Selection"));
-    const auto select_buttons = select_group->impl<QWidget>()->findChildren<QToolButton*>();
-    ASSERT_EQ(select_buttons.size(), 3);
-    EXPECT_EQ(select_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Select All").as_std_str());
-    EXPECT_EQ(select_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Invert Selection").as_std_str());
-    EXPECT_EQ(select_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Clear Selection").as_std_str());
+    EXPECT_EQ(bar->findTab(u8"meshstudio.tab.select"), nullptr) << "selection is view state and lives on the View tab";
 
     auto* view_tab = bar->findTab(u8"meshstudio.tab.view");
     ASSERT_NE(view_tab, nullptr);
     EXPECT_EQ(view_tab->role(), guifw::RibbonTabRole::View);
     EXPECT_EQ(view_tab->title(), vn::String(u8"View"));
-    ASSERT_EQ(view_tab->numGroups(), 2) << "Navigate and Visibility exist even without docked panels";
-    auto* navigate_group = view_tab->findGroup(u8"meshstudio.navigate");
-    ASSERT_NE(navigate_group, nullptr);
-    EXPECT_EQ(view_tab->groupAt(0), navigate_group);
-    EXPECT_EQ(navigate_group->title(), vn::appfw::translate("meshstudio", "Navigate"));
-    const auto navigate_buttons = navigate_group->impl<QWidget>()->findChildren<QToolButton*>();
-    ASSERT_EQ(navigate_buttons.size(), 1);
-    EXPECT_EQ(navigate_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Frame Selection").as_std_str());
+    ASSERT_EQ(view_tab->numGroups(), 3) << "Selection, Visibility and Navigate exist even without docked panels";
+
+    auto* selection_group = view_tab->findGroup(u8"meshstudio.selection");
+    ASSERT_NE(selection_group, nullptr);
+    EXPECT_EQ(view_tab->groupAt(0), selection_group) << "the working set leads the view-state tab";
+    EXPECT_EQ(selection_group->title(), vn::appfw::translate("meshstudio", "Selection"));
+    const auto select_buttons = selection_group->impl<QWidget>()->findChildren<QToolButton*>();
+    ASSERT_EQ(select_buttons.size(), 3);
+    EXPECT_EQ(select_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Select All").as_std_str());
+    EXPECT_EQ(select_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Invert Selection").as_std_str());
+    EXPECT_EQ(select_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Clear Selection").as_std_str());
+
     auto* visibility_group = view_tab->findGroup(u8"meshstudio.visibility");
     ASSERT_NE(visibility_group, nullptr);
     EXPECT_EQ(view_tab->groupAt(1), visibility_group);
     EXPECT_EQ(visibility_group->title(), vn::appfw::translate("meshstudio", "Visibility"));
     const auto visibility_buttons = visibility_group->impl<QWidget>()->findChildren<QToolButton*>();
-    ASSERT_EQ(visibility_buttons.size(), 2);
+    ASSERT_EQ(visibility_buttons.size(), 3);
     EXPECT_EQ(visibility_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Hide Selected").as_std_str());
-    EXPECT_EQ(visibility_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Show All").as_std_str());
+    EXPECT_EQ(visibility_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Hide Unselected").as_std_str());
+    EXPECT_EQ(visibility_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Show All").as_std_str());
 
-    const int shell_index  = tabIndex(*bar, shell_tab);
-    const int edit_index   = tabIndex(*bar, edit_tab);
-    const int select_index = tabIndex(*bar, select_tab);
-    const int view_index   = tabIndex(*bar, view_tab);
+    auto* navigate_group = view_tab->findGroup(u8"meshstudio.navigate");
+    ASSERT_NE(navigate_group, nullptr);
+    EXPECT_EQ(view_tab->groupAt(2), navigate_group);
+    EXPECT_EQ(navigate_group->title(), vn::appfw::translate("meshstudio", "Navigate"));
+    const auto navigate_buttons = navigate_group->impl<QWidget>()->findChildren<QToolButton*>();
+    ASSERT_EQ(navigate_buttons.size(), 1);
+    EXPECT_EQ(navigate_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Frame Selection").as_std_str());
+
+    const int shell_index = tabIndex(*bar, shell_tab);
+    const int edit_index  = tabIndex(*bar, edit_tab);
+    const int view_index  = tabIndex(*bar, view_tab);
     ASSERT_GE(shell_index, 0);
     ASSERT_GE(edit_index, 0);
-    ASSERT_GE(select_index, 0);
     ASSERT_GE(view_index, 0);
     EXPECT_EQ(edit_index, shell_index + 1) << "document edits belong beside Render";
-    EXPECT_EQ(select_index, edit_index + 1) << "the Select tab follows the Edit tab";
-    EXPECT_EQ(view_index, select_index + 1) << "the View tab follows the Select tab";
+    EXPECT_EQ(view_index, edit_index + 1) << "the View tab follows the Edit tab";
     EXPECT_EQ(shell_tab->numGroups(), 0) << "the product contributes nothing to the shell's Render page";
 }
 
@@ -171,7 +169,7 @@ TEST(MeshStudioRibbonTest, StillAddsTheTabsWhenTheShellHasNoRenderTab)
     meshstudio::installMeshStudioRibbon(*wnd, vn::appfw::CommandPolicy{});
 
     EXPECT_NE(bar->findTab(u8"meshstudio.tab.mesh"), nullptr);
-    EXPECT_NE(bar->findTab(u8"meshstudio.tab.select"), nullptr);
+    EXPECT_EQ(bar->findTab(u8"meshstudio.tab.select"), nullptr);
     EXPECT_NE(bar->findTab(u8"meshstudio.tab.view"), nullptr);
 }
 
@@ -207,8 +205,8 @@ TEST(MeshStudioRibbonTest, TheViewTabOffersBothPanelsAndFollowsAClose)
     auto* group = view_tab->findGroup(u8"meshstudio.panels");
     ASSERT_NE(group, nullptr);
     EXPECT_EQ(group->title(), vn::appfw::translate("meshstudio", "Panels"));
-    EXPECT_EQ(view_tab->numGroups(), 3) << "Navigate, Visibility and Panels";
-    EXPECT_EQ(view_tab->groupAt(2), group) << "panel toggles come after the viewport commands";
+    EXPECT_EQ(view_tab->numGroups(), 4) << "Selection, Visibility, Navigate and Panels";
+    EXPECT_EQ(view_tab->groupAt(3), group) << "panel toggles come after the viewport commands";
 
     ASSERT_EQ(toggles->buttons().size(), 3u);
     EXPECT_EQ(toggles->buttons()[0]->text(), vn::appfw::translate("meshstudio", "Structure"));
@@ -253,7 +251,7 @@ TEST(MeshStudioRibbonTest, EveryRibbonButtonCarriesAPicture)
     auto* bar = wnd->ribbonBar();
     ASSERT_NE(bar, nullptr);
 
-    for (const char8_t* id : { u8"meshstudio.tab.mesh", u8"meshstudio.tab.select", u8"meshstudio.tab.view" }) {
+    for (const char8_t* id : { u8"meshstudio.tab.mesh", u8"meshstudio.tab.view" }) {
         auto* tab = bar->findTab(id);
         ASSERT_NE(tab, nullptr);
         for (int group_index = 0; group_index < tab->numGroups(); ++group_index) {
@@ -302,7 +300,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     EXPECT_EQ(doc_hidden_tab->numGroups(), 3);
     EXPECT_EQ(doc_hidden_tab->findGroup(u8"meshstudio.document"), nullptr) << "no empty group is added";
 
-    // Every Edit command hidden: the Edit tab disappears, but Select and View remain.
+    // Every Edit command hidden: the Edit tab disappears, but the View tab remains.
     auto  wnd_edit_hidden = std::make_unique<guifw::MainWindow>();
     auto* bar_edit_hidden = wnd_edit_hidden->ribbonBar();
     ASSERT_NE(bar_edit_hidden, nullptr);
@@ -315,10 +313,9 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     meshstudio::installMeshStudioRibbon(*wnd_edit_hidden, edit_hidden);
 
     EXPECT_EQ(bar_edit_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr) << "a tab left with no group is not added";
-    EXPECT_NE(bar_edit_hidden->findTab(u8"meshstudio.tab.select"), nullptr) << "the Select tab is independent";
     EXPECT_NE(bar_edit_hidden->findTab(u8"meshstudio.tab.view"), nullptr) << "the View tab is independent";
 
-    // Every selection command hidden: the Select tab disappears, but Edit and View remain.
+    // Every selection command hidden: the Selection group disappears, but the View tab survives on its other groups.
     auto  wnd_select_hidden = std::make_unique<guifw::MainWindow>();
     auto* bar_select_hidden = wnd_select_hidden->ribbonBar();
     ASSERT_NE(bar_select_hidden, nullptr);
@@ -328,9 +325,12 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
                              vn::String(u8"clear_selection") };
     meshstudio::installMeshStudioRibbon(*wnd_select_hidden, select_hidden);
 
-    EXPECT_NE(bar_select_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr);
-    EXPECT_EQ(bar_select_hidden->findTab(u8"meshstudio.tab.select"), nullptr);
-    EXPECT_NE(bar_select_hidden->findTab(u8"meshstudio.tab.view"), nullptr);
+    auto* view_select_hidden = bar_select_hidden->findTab(u8"meshstudio.tab.view");
+    ASSERT_NE(bar_select_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr);
+    ASSERT_NE(view_select_hidden, nullptr);
+    EXPECT_EQ(view_select_hidden->findGroup(u8"meshstudio.selection"), nullptr) << "no empty group is added";
+    EXPECT_NE(view_select_hidden->findGroup(u8"meshstudio.visibility"), nullptr);
+    EXPECT_NE(view_select_hidden->findGroup(u8"meshstudio.navigate"), nullptr);
 
     // Every command hidden and no panels: no product tab is added.
     auto  wnd_all_hidden = std::make_unique<guifw::MainWindow>();
@@ -343,10 +343,9 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
                           vn::String(u8"merge"), vn::String(u8"select_all"), vn::String(u8"invert_selection"),
                           vn::String(u8"clear_selection"), vn::String(u8"undo_edit"), vn::String(u8"redo_edit"),
                           vn::String(u8"reload_document"), vn::String(u8"frame_selection"), vn::String(u8"hide_selected"),
-                          vn::String(u8"show_all") };
+                          vn::String(u8"hide_unselected"), vn::String(u8"show_all") };
     meshstudio::installMeshStudioRibbon(*wnd_all_hidden, all_hidden);
 
     EXPECT_EQ(bar_all_hidden->findTab(u8"meshstudio.tab.mesh"), nullptr);
-    EXPECT_EQ(bar_all_hidden->findTab(u8"meshstudio.tab.select"), nullptr);
     EXPECT_EQ(bar_all_hidden->findTab(u8"meshstudio.tab.view"), nullptr) << "a view tab with no group is not added";
 }

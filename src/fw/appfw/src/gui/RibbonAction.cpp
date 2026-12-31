@@ -16,6 +16,27 @@ VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(RibbonAction, UIElement)
 
+namespace
+{
+
+/**
+ * @brief The native tooltip text for a wrapper tooltip.
+ *
+ * @details
+ * - `QAction::toolTip()` falls back to the action text when the property is empty, which would read as a
+ *   caller-owned tooltip to `CommandBinding`; a single blank keeps the native tooltip blank for an empty
+ *   description while `tooltip()` remains the empty contract value.
+ *
+ * @param tip Tooltip text owned by the wrapper.
+ * @return Native tooltip string; a single space when @p tip is empty.
+ */
+QString nativeTooltip(const String& tip)
+{
+    return tip.empty() ? QStringLiteral(" ") : vn::appfw::detail::toQString(tip);
+}
+
+} // namespace
+
 struct RibbonAction::Impl : public UIElementData {
     void*     user = nullptr;
     EventArgs triggeredArgs;
@@ -23,6 +44,11 @@ struct RibbonAction::Impl : public UIElementData {
     /// The values this entry sends when it is one call; `has_arguments` tells "none stated" from "an empty set".
     CommandArguments arguments;
     bool             has_arguments = false;
+
+    /// The action's tooltip as set through this wrapper or written by the binding. QAction::toolTip() falls back to
+    /// the action text when no tooltip was set, which would read as a caller-owned tooltip to CommandBinding, so the
+    /// binding's tooltip ownership is tracked here instead.
+    String tooltip_text;
 
     /// Keeps the action in step with the command setCommand() names (enabled/tooltip/checked).
     detail::CommandBinding binding;
@@ -73,10 +99,11 @@ RibbonAction::RibbonAction()
             act->setVisible(shown);
             act->setEnabled(enabled);
 
-            const QString desired = vn::appfw::detail::toQString(tip);
+            const QString desired = nativeTooltip(tip);
             if (act->toolTip() != desired) {
                 act->setToolTip(desired);
             }
+            dptr()->tooltip_text = tip;
 
             if (checked.has_value()) {
                 act->setCheckable(true);
@@ -128,7 +155,8 @@ void RibbonAction::setTooltip(const String& t)
     auto* act = impl<QAction>();
     if (!act)
         return;
-    act->setToolTip(vn::appfw::detail::toQString(t));
+    dptr()->tooltip_text = t;
+    act->setToolTip(nativeTooltip(t));
 }
 
 String RibbonAction::tooltip() const
@@ -136,7 +164,7 @@ String RibbonAction::tooltip() const
     auto* act = impl<QAction>();
     if (!act)
         return {};
-    return vn::appfw::detail::fromQString(act->toolTip());
+    return dptr()->tooltip_text;
 }
 
 void RibbonAction::setEnabled(bool on)

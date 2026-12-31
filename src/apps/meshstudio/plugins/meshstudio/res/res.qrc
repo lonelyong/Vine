@@ -13,6 +13,7 @@
         <file alias="export.svg">icons/export.svg</file>
         <file alias="frame.svg">icons/frame.svg</file>
         <file alias="hide.svg">icons/hide.svg</file>
+        <file alias="isolate.svg">icons/isolate.svg</file>
         <file alias="show_all.svg">icons/show_all.svg</file>
         <file alias="delete.svg">icons/delete.svg</file>
         <file alias="merge.svg">icons/merge.svg</file>

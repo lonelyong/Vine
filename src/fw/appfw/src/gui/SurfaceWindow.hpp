@@ -57,8 +57,8 @@ class SurfaceWindow : public QWindow {
     /**
      * @brief Creates the surface, its engine and its view, and tries the attach once.
      *
-     * @param host Widget the surface is embedded in, and the parent of the context menu. Its show - and the runtime
-     *             container's show/resize - is what the attach is retried on.
+     * @param host Widget the surface is embedded in; its show - and the runtime container's show/resize - is what the
+     *             attach is retried on, and its destruction cancels any context menu opened for the surface.
      */
     explicit SurfaceWindow(QWidget* host);
     ~SurfaceWindow() override;
@@ -169,6 +169,9 @@ class SurfaceWindow : public QWindow {
      */
     String failureReason() const;
 
+    /** @brief Installs the provider of product entries for the right-click context menu (see RenderControl). */
+    void setContextMenuProvider(RenderControl::ContextMenuProvider provider);
+
   public:
     /// Fired on every lifecycle transition, on the application thread (RenderControl re-publishes it).
     std::function<void(SurfaceState)> on_state_changed;
@@ -257,8 +260,8 @@ class SurfaceWindow : public QWindow {
     void setState(SurfaceState next);
     /** @brief Records a permanent attach failure and publishes it. */
     void failAttach(String reason);
-    /** @brief Pops up the view context menu at the cursor position. */
-    void showContextMenu();
+    /** @brief Opens the view context menu at @p click (logical surface coordinates), then closes on teardown. */
+    void showContextMenu(const Point& click);
     /** @brief Gets the native handle of the render surface, tagged with the API Qt created it through.
      *
      * @details

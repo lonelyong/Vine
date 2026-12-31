@@ -11,8 +11,18 @@
 #include <utility>
 #include <vector>
 
+#include <QAction>
+#include <QApplication>
+#include <QGuiApplication>
+#include <QKeySequence>
 #include <QLineEdit>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
 #include <QWidget>
+#include <QWindow>
 
 #include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
@@ -36,6 +46,7 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshAvailabilityRefresh.hpp"
+#include "MeshShortcuts.hpp"
 #include "MeshDocument.hpp"
 #include "MeshProperties.hpp"
 #include "MeshPropertiesPanel.hpp"
@@ -47,6 +58,7 @@
 #include "commands/FlipNormalsCommand.hpp"
 #include "commands/GenerateNormalsCommand.hpp"
 #include "commands/HideSelectedCommand.hpp"
+#include "commands/HideUnselectedCommand.hpp"
 #include "commands/ClearSelectionCommand.hpp"
 #include "commands/InvertSelectionCommand.hpp"
 #include "commands/MeshRedoEditCommand.hpp"
@@ -244,6 +256,16 @@ void setCameraLookingDownZ(meshstudio::MeshRenderView& view)
     camera->setPerspective(30.0, 0.1, 100.0);
     camera->setAspect(1.0);
     scene_view->resize(400, 400, 1.0);
+}
+
+} // namespace
+
+namespace
+{
+
+QString toQtText(const vn::String& text)
+{
+    return QString::fromUtf8(text.data(), static_cast<int>(text.size()));
 }
 
 } // namespace
@@ -554,12 +576,42 @@ TEST(MeshStudioWorkbenchTest, ViewChordsFrameHideShowAndInvertWithoutTouchingThe
     ASSERT_TRUE(host.open());
     setCameraLookingDownZ(*host.view);
 
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    auto* commands = app->commandManager();
+    ASSERT_NE(commands, nullptr);
+    for (const char8_t* name : { u8"frame_selection", u8"hide_selected", u8"hide_unselected", u8"show_all" }) {
+        commands->unregisterCommand(vn::String(name));
+    }
+    ASSERT_TRUE(commands->registerCommand<meshstudio::FrameSelectionCommand>(vn::String(u8"frame_selection")));
+    ASSERT_TRUE(commands->registerCommand<meshstudio::HideSelectedCommand>(vn::String(u8"hide_selected")));
+    ASSERT_TRUE(commands->registerCommand<meshstudio::HideUnselectedCommand>(vn::String(u8"hide_unselected")));
+    ASSERT_TRUE(commands->registerCommand<meshstudio::ShowAllCommand>(vn::String(u8"show_all")));
+
+    meshstudio::MeshAvailabilityRefresh availability_refresh(*commands, *host.host);
+    auto shortcuts = meshstudio::installMeshStudioShortcuts(host.window, app->commandPolicy());
+    ASSERT_EQ(shortcuts.size(), 4u);
+    QWidget* const window_widget = host.window.impl<QWidget>();
+    ASSERT_NE(window_widget, nullptr);
+    const auto press_shortcut = [&](const char8_t* key) {
+        const QKeySequence wanted = QKeySequence::fromString(QString::fromUtf8(reinterpret_cast<const char*>(key)));
+        for (QAction* action : window_widget->actions()) {
+            if (action != nullptr && action->shortcut() == wanted) {
+                action->trigger();
+                for (int tick = 0; tick < 200; ++tick) {
+                    QCoreApplication::processEvents();
+                }
+                return true;
+            }
+        }
+        return false;
+    };
+
     const auto scene_view = host.view->renderControl()->view();
     ASSERT_NE(scene_view, nullptr);
     const auto camera = scene_view->camera();
     ASSERT_NE(camera, nullptr);
-
-    const auto press = [&](vn::windowing::KeyCode code, vn::windowing::ModifierKey modifiers = vn::windowing::ModifierKey::None) {
+    const auto press_view = [&](vn::windowing::KeyCode code, vn::windowing::ModifierKey modifiers = vn::windowing::ModifierKey::None) {
         vn::windowing::KeyEvent key;
         key.pressed   = true;
         key.code      = code;
@@ -567,22 +619,33 @@ TEST(MeshStudioWorkbenchTest, ViewChordsFrameHideShowAndInvertWithoutTouchingThe
         scene_view->pushEvent(key);
     };
 
-    // F frames the selection: the right node sits at x = 1 in world space.
+    // The four view chords are window-level command shortcuts: F frames the selection (the right node sits at x = 1).
     host.view->selectNode(2u);
-    press(vn::windowing::KeyCode::F);
+    ASSERT_TRUE(press_shortcut(u8"F"));
     EXPECT_NEAR(camera->target().x, 1.0, 1.0e-5);
     EXPECT_FALSE(host.document->isDirty()) << "framing is view state";
 
     // H hides the selected node; hiding prunes the selection. Alt+H shows every hidden node again.
-    press(vn::windowing::KeyCode::H);
+    ASSERT_TRUE(press_shortcut(u8"H"));
     EXPECT_FALSE(host.view->isNodeVisible(2u));
     EXPECT_TRUE(host.view->selectedNodes().empty());
-    press(vn::windowing::KeyCode::H, vn::windowing::ModifierKey::Alt);
+    ASSERT_TRUE(press_shortcut(u8"Alt+H"));
     EXPECT_TRUE(host.view->isNodeVisible(2u));
 
-    // Ctrl+I inverts the active domain's selection over the visible population: {1} -> {0, 2}.
+    // Shift+H hides the unselected nodes while keeping the selection and its ancestor path visible.
     host.view->selectNode(1u);
-    press(vn::windowing::KeyCode::I, vn::windowing::ModifierKey::Control);
+    ASSERT_TRUE(press_shortcut(u8"Shift+H"));
+    EXPECT_TRUE(host.view->isNodeVisible(0u));
+    EXPECT_TRUE(host.view->isNodeVisible(1u));
+    EXPECT_FALSE(host.view->isNodeVisible(2u));
+    EXPECT_EQ(host.view->selectedNodes().size(), 1u);
+    EXPECT_EQ(host.view->selectedNodes()[0], 1u);
+    ASSERT_TRUE(press_shortcut(u8"Alt+H"));
+    EXPECT_TRUE(host.view->isNodeVisible(2u));
+
+    // Ctrl+I stays a view tool chord and inverts the active domain's selection over the visible population.
+    host.view->selectNode(1u);
+    press_view(vn::windowing::KeyCode::I, vn::windowing::ModifierKey::Control);
     const std::span<const std::uint32_t> selected = host.view->selectedNodes();
     ASSERT_EQ(selected.size(), 2u);
     EXPECT_EQ(selected[0], 0u);
@@ -590,6 +653,11 @@ TEST(MeshStudioWorkbenchTest, ViewChordsFrameHideShowAndInvertWithoutTouchingThe
 
     EXPECT_FALSE(host.document->isDirty()) << "every chord is view state only";
     EXPECT_EQ(host.document->undoDepth(), 0u);
+
+    shortcuts.clear();
+    for (const char8_t* name : { u8"frame_selection", u8"hide_selected", u8"hide_unselected", u8"show_all" }) {
+        commands->unregisterCommand(vn::String(name));
+    }
 }
 
 TEST(MeshStudioWorkbenchTest, EscapeClearsTheSelectionWithoutTouchingTheDocument)
@@ -993,6 +1061,7 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
     vn::appfw::CommandManager commands(vn::appfw::Application::current());
     ASSERT_TRUE(commands.registerCommand<meshstudio::FrameSelectionCommand>(vn::String(u8"frame_selection")));
     ASSERT_TRUE(commands.registerCommand<meshstudio::HideSelectedCommand>(vn::String(u8"hide_selected")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::HideUnselectedCommand>(vn::String(u8"hide_unselected")));
     ASSERT_TRUE(commands.registerCommand<meshstudio::ShowAllCommand>(vn::String(u8"show_all")));
     ASSERT_TRUE(commands.registerCommand<meshstudio::SelectAllCommand>(vn::String(u8"select_all")));
     ASSERT_TRUE(commands.registerCommand<meshstudio::InvertSelectionCommand>(vn::String(u8"invert_selection")));
@@ -1023,6 +1092,7 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
     available(u8"invert_selection");
     unavailable(u8"frame_selection");
     unavailable(u8"hide_selected");
+    unavailable(u8"hide_unselected");
     unavailable(u8"clear_selection");
     unavailable(u8"delete_triangles");
     unavailable(u8"show_all");
@@ -1033,6 +1103,7 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
     host.view->selectNode(2u);
     available(u8"frame_selection");
     available(u8"hide_selected");
+    available(u8"hide_unselected");
     available(u8"clear_selection");
     unavailable(u8"delete_triangles");
 
@@ -1041,6 +1112,7 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
     EXPECT_TRUE(host.view->selectedNodes().empty());
     unavailable(u8"frame_selection");
     unavailable(u8"hide_selected");
+    unavailable(u8"hide_unselected");
     available(u8"show_all");
     const auto shown = commands.executeCommandAndWait(vn::String(u8"show_all"), vn::appfw::gui::resolveCommandTarget(&host.window));
     EXPECT_EQ(shown.status(), vn::appfw::CommandStatus::Success) << shown.message().as_std_str();
@@ -1055,6 +1127,7 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
     available(u8"frame_selection");
     available(u8"clear_selection");
     unavailable(u8"hide_selected");
+    unavailable(u8"hide_unselected");
 
     host.view->setNodeVisible(1u, false);
     EXPECT_TRUE(host.view->selectedTriangles().empty());
@@ -1151,6 +1224,55 @@ TEST(MeshStudioWorkbenchTest, HideSelectedAndShowAllAreViewCommandsThatLeaveTheD
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
 }
 
+TEST(MeshStudioWorkbenchTest, HideUnselectedIsolatesTheSelectedSubtreeAndLeavesTheDocumentClean)
+{
+    WorkbenchHost host;
+    ASSERT_TRUE(host.open());
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::HideUnselectedCommand>(vn::String(u8"hide_unselected")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ShowAllCommand>(vn::String(u8"show_all")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&host.window);
+
+    // Without a node selection the command refuses; a triangle selection does not name a node to keep.
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"hide_unselected"), target).status(),
+              vn::appfw::CommandStatus::NotApplicable);
+    ASSERT_TRUE(host.view->setActiveSelectionDomain(u8"triangle"));
+    host.view->selectTriangle(0u, 0u);
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"hide_unselected"), target).status(),
+              vn::appfw::CommandStatus::NotApplicable);
+    host.view->clearSelection();
+    ASSERT_TRUE(host.view->setActiveSelectionDomain(u8"node"));
+
+    int  visibility_changes = 0;
+    auto visibility_connection = host.view->visibilityChanged.connect(
+      [&visibility_changes](meshstudio::MeshRenderView&) { ++visibility_changes; });
+
+    // Selecting the left leaf keeps the root path and the selected node visible, hides the right branch, and
+    // announces visibility once.
+    host.view->selectNode(1u);
+    const auto isolated = commands.executeCommandAndWait(vn::String(u8"hide_unselected"), target);
+    EXPECT_EQ(isolated.status(), vn::appfw::CommandStatus::Success) << isolated.message().as_std_str();
+    EXPECT_TRUE(host.view->isNodeVisible(0u));
+    EXPECT_TRUE(host.view->isNodeVisible(1u));
+    EXPECT_FALSE(host.view->isNodeVisible(2u));
+    ASSERT_EQ(host.view->selectedNodes().size(), 1u);
+    EXPECT_EQ(host.view->selectedNodes()[0], 1u);
+    EXPECT_EQ(visibility_changes, 1);
+    EXPECT_FALSE(host.document->isDirty()) << "isolation is view state";
+
+    // Running it again with the same selection is a clean no-op: no new visibility announcement.
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"hide_unselected"), target).status(),
+              vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(visibility_changes, 1);
+
+    // Show All restores the hidden branch.
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"show_all"), target).status(),
+              vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(host.view->isNodeVisible(2u));
+    EXPECT_FALSE(host.document->isDirty());
+}
+
 TEST(MeshStudioWorkbenchTest, SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain)
 {
     WorkbenchHost host;
@@ -1224,4 +1346,55 @@ TEST(MeshStudioWorkbenchTest, SelectAllInvertAndClearCommandsCoverTheVisibleActi
 
     EXPECT_FALSE(host.document->isDirty()) << "selection commands are view state only";
     EXPECT_EQ(host.document->undoDepth(), 0u);
+}
+
+TEST(MeshStudioWorkbenchTest, TheViewportRightClickOffersTheSelectionCommandsAndFitToWindow)
+{
+    const QWindowList windows_before = QGuiApplication::allWindows();
+    WorkbenchHost      host;
+    ASSERT_TRUE(host.open());
+
+    QWindow* surface = nullptr;
+    for (QWindow* candidate : QGuiApplication::allWindows()) {
+        if (!windows_before.contains(candidate) && candidate->surfaceType() == QSurface::VulkanSurface) {
+            surface = candidate;
+            break;
+        }
+    }
+    ASSERT_NE(surface, nullptr) << "the mesh view creates its render surface";
+
+    QStringList labels;
+    bool        inspected = false;
+    QTimer::singleShot(20, [&labels, &inspected] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        if (menu == nullptr) {
+            return;
+        }
+        for (QAction* action : menu->actions()) {
+            if (action != nullptr && !action->isSeparator()) {
+                labels.push_back(action->text());
+            }
+        }
+        inspected = true;
+        menu->close();
+    });
+
+    const auto send_right = [&](QEvent::Type type) {
+        const Qt::MouseButtons buttons = type == QEvent::MouseButtonPress ? Qt::RightButton : Qt::NoButton;
+        QMouseEvent            event(type, QPointF(24, 24), surface->mapToGlobal(QPoint(24, 24)), Qt::RightButton,
+                                     buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    send_right(QEvent::MouseButtonPress);
+    send_right(QEvent::MouseButtonRelease);
+    for (int tick = 0; tick < 200 && !inspected; ++tick) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+
+    EXPECT_TRUE(inspected) << "the viewport right click opens the selection context menu";
+    EXPECT_EQ(labels, (QStringList{ toQtText(vn::appfw::translate("meshstudio", "Frame Selection")),
+                                    toQtText(vn::appfw::translate("meshstudio", "Hide Selected")),
+                                    toQtText(vn::appfw::translate("meshstudio", "Hide Unselected")),
+                                    toQtText(vn::appfw::translate("meshstudio", "Show All")),
+                                    toQtText(vn::appfw::translate("appfw", "Fit to window")) }));
 }

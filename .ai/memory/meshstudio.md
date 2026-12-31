@@ -119,13 +119,13 @@
   plugin installs both in widget hosts and clears both on unload (`MeshCloseQuestion.{hpp,cpp}` - keep the filename
   distinct from RobotStudio's `CloseQuestion.hpp`). The ribbon adds Edit (`Document`: Undo/Redo/divider/Reload;
   `Modify`: Delete Triangles/Merge Nodes; `Refine`: Simplify/Generate Normals; `Cleanup`: Weld Vertices/Compact
-  Vertices/Flip Normals), Select (`Selection`: Select All/Invert Selection/Clear Selection) and View (`Navigate`:
-  Frame Selection; `Visibility`: Hide Selected/Show All; `Panels` dock toggles); `installMeshStudioRibbon` returns the
-  `DockPanelToggles` owner and the plugin keeps
-  it + sets panel icons from `MeshPanelIcons.hpp`. `frame_selection` frames the selected node or triangle world box;
-  `Escape` clears a non-empty selection keeping the domain; `hide_selected`/`show_all` are view-only. View and
-  selection commands never dirty the document. New product `*` filenames must not collide with
-  BrepStudio/RobotStudio headers in `test_gui`'s flat include search (hence `MeshUndoEditCommand` etc.).
+  Vertices/Flip Normals) and one View tab (`Selection`: Select All/Invert Selection/Clear Selection; `Visibility`:
+  Hide Selected/Hide Unselected/Show All; `Navigate`: Frame Selection; `Panels` dock toggles);
+  `installMeshStudioRibbon` returns the `DockPanelToggles` owner and the plugin keeps it + sets panel icons from
+  `MeshPanelIcons.hpp`. `frame_selection` frames the selected node or triangle world box; `Escape` clears a non-empty
+  selection keeping the domain; `hide_selected`/`hide_unselected`/`show_all` are view-only. View and selection
+  commands never dirty the document. New product `*` filenames must not collide with BrepStudio/RobotStudio headers in
+  `test_gui`'s flat include search (hence `MeshUndoEditCommand` etc.).
 - **Cleanup operations (2026-12-30)**: `kit::weldVertices` (`WeldOptions{tolerance=1e-4}`), `kit::compactVertices`
   and `kit::flipNormals` live in `Operations.hpp` with matching `*Operation` classes and Undoable commands
   `weld_vertices` (`--tolerance`), `compact_vertices`, `flip_normals` in the Edit/Mesh group. Weld preserves
@@ -133,13 +133,26 @@
   re-authors smooth normals when the source had them; compact preserves triangle/quad/mixed layout via
   `kit/src/MeshEdit.hpp`; flip reverses per-face corner order and negates valid normals. All replace entries, so they
   work on the undo snapshots unchanged.
-- **Ribbon layout and panels (2026-12-30, tab split 2026-12-31)**: Edit tab groups document edits only, left to
+- **Ribbon layout and panels (2026-12-30, tab merge 2026-12-31)**: Edit tab groups document edits only, left to
   right: `Document` (Undo/Redo, divider, Reload), `Modify` (Delete Triangles/Merge Nodes), `Refine`
-  (Simplify/Generate Normals), `Cleanup` (Weld Vertices/Compact Vertices/Flip Normals). Select tab holds the working
-  set in `Selection` (Select All/Invert Selection/Clear Selection); selection is view state, so it no longer sits in
-  Edit. View tab groups: `Navigate` (Frame Selection), `Visibility` (Hide Selected/Show All), `Panels`. Tab order after
-  the shell's Render tab is Edit (`meshstudio.tab.mesh`), Select (`meshstudio.tab.select`), View
-  (`meshstudio.tab.view`). Structure docks LEFT (navigation), Information and Properties RIGHT
+  (Simplify/Generate Normals), `Cleanup` (Weld Vertices/Compact Vertices/Flip Normals). View is the single
+  view-state tab (selection is view state): groups left to right `Selection` (`meshstudio.selection`: Select
+  All/Invert Selection/Clear Selection), `Visibility` (`meshstudio.visibility`: Hide Selected/Hide Unselected/Show
+  All), `Navigate` (`meshstudio.navigate`: Frame Selection), `Panels` (`meshstudio.panels`). Tab order after the
+  shell's Render tab is Edit (`meshstudio.tab.mesh`), View (`meshstudio.tab.view`); there is no Select tab
+  (`meshstudio.tab.select` retired). `hide_unselected` (Shift+H) keeps selected nodes' subtrees and their ancestor
+  paths visible and hides every other branch at its topmost unselected node (`MeshVisibility::unselectedNodesToHide`,
+  `MeshRenderView::hideUnselectedNodes` announces/prunes once); `MeshSelectionMenu.hpp` owns
+  `hasMeshSelectionMenuCommands(policy)` and `populateMeshSelectionMenu(Menu&, policy)` (Frame Selection | Hide
+  Selected, Hide Unselected, Show All) populating the generic `vn::appfw::gui::Menu` with command-bound
+  `RibbonAction`s; the viewport reaches it through `RenderControl::setContextMenuProvider()` (framework appends
+  `Fit to window` through a divider) and `MeshStructurePanel::showContextMenuAt()` uses it directly with
+  `setCommandPolicy` (right-click on an unselected row selects it first). `MeshSelectionMenu.hpp` is header-only;
+  `isolate.svg` is the new icon. View-state shortcuts are product-local `MeshShortcut` owners from
+  `MeshShortcuts.hpp` (window-level `QAction`s over command-bound `RibbonAction`s, `F`/`H`/`Shift+H`/`Alt+H` ->
+  `frame_selection`/`hide_selected`/`hide_unselected`/`show_all`), filtered by `CommandPolicy::isShown`, owned by
+  the plugin and cleared on unload; `MeshRenderView::handleKey` no longer handles those four chords (it keeps
+  `Ctrl+A`/`Ctrl+I`/`Escape` and `1`/`2`). Structure docks LEFT (navigation), Information and Properties RIGHT
   (readout/properties); panels vector order Structure, Information, Properties. `MeshPanelStyle.hpp` holds the
   shared palette-driven panel margins, section labels, muted captions, selectable wrapping values and dividers.
   Info panel shows `Document` (bold title, type) and `Geometry` (right-aligned vertices/triangles/meshes) sections;
@@ -163,20 +176,24 @@
 - **Live availability and visibility mirror (2026-12-30)**: `MeshRenderView::setNodeVisible()` prunes selected nodes
   that are no longer effectively visible and selected triangles whose entry no visible node draws (`SelectionMode::Remove`,
   active domain unchanged), then fires `visibilityChanged`; `showAll()` fires it when it clears hidden nodes. Hiding via
-  the ribbon `hide_selected` command, Structure checkbox or viewport `H` therefore clears hidden selection and keeps
-  checkboxes in step (children keep their own checked flags per `meshstudio.md` N8); `MeshRenderView::hideSelectedNodes()`
-  snapshots the selected node span before mutating and is shared by `HideSelectedCommand` and `H`. Viewport chords
-  also include `F` frame selection, `Alt+H` show all and `Ctrl+I` invert active visible selection (with `Ctrl+A`,
-  `Escape`, `1`/`2`); command descriptions name their chords. New view helpers `hasVisiblePopulation()` and
-  `hasHiddenNodes()` feed dynamic
+  the ribbon `hide_selected` command, Structure checkbox or viewport `H` shortcut therefore clears hidden selection and
+  keeps checkboxes in step (children keep their own checked flags per `meshstudio.md` N8);
+  `MeshRenderView::hideSelectedNodes()` snapshots the selected node span before mutating and is shared by
+  `HideSelectedCommand` and `H`. View chords also include `Ctrl+I` invert active visible selection (with `Ctrl+A`,
+  `Escape`, `1`/`2`); the view keys `F`/`H`/`Shift+H`/`Alt+H` are product `MeshShortcut` window actions
+  (`MeshShortcuts.hpp`) over command-bound `RibbonAction`s dispatching
+  `frame_selection`/`hide_selected`/`hide_unselected`/`show_all` and are no longer in
+  `MeshRenderView::handleKey`. Command descriptions name the matching shortcuts. New view helpers
+  `hasVisiblePopulation()` and `hasHiddenNodes()` feed dynamic
   `Command::availability()` overrides on `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`,
-  `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected` and `show_all` (same `NotApplicable` detail
-  as the body; `show_all` execute refuses when nothing is hidden). `MeshAvailabilityRefresh` (plugin-owned, reset on
-  unload, `MeshAvailabilityRefresh.hpp`; its host is the window's adopted host or the `GuiApplication` central host
-  while the first document has not adopted it yet) binds the current view's `selectionChanged`/`triangleSelectionChanged`/
-  `activeSelectionDomainChanged`/`visibilityChanged` plus `CentralDocumentHost::currentViewChanged` and calls
-  `CommandManager::notifyAvailabilityChanged()`; `CommandBinding` then greys the button and appends the reason to its
-  tooltip. `MeshPropertiesPanel` drops the Name clear button (empty names are invalid), scrolls to the top when the
+  `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected` and `show_all` (same
+  `NotApplicable` detail as the body; `show_all` execute refuses when nothing is hidden). `MeshAvailabilityRefresh`
+  (plugin-owned, reset on unload, `MeshAvailabilityRefresh.hpp`; its host is the window's adopted host or the
+  `GuiApplication` central host while the first document has not adopted it yet) binds the current view's
+  `selectionChanged`/`triangleSelectionChanged`/`activeSelectionDomainChanged`/`visibilityChanged` plus
+  `CentralDocumentHost::currentViewChanged` and calls `CommandManager::notifyAvailabilityChanged()`; `CommandBinding`
+  then greys the button and appends the reason to its tooltip. `MeshPropertiesPanel` drops the Name clear button
+  (empty names are invalid), scrolls to the top when the
   selection identity changes (not on a same-selection content refresh), separates entries with dividers and shows
   `Open a mesh document to inspect its properties.` for an empty document.
 - **Multi-node selection and rename (2026-12-30)**: `MeshSelection` holds an ordered
@@ -196,7 +213,7 @@
   population (visible nodes via `visibleNodes()` filtered by `scene_.hasNode`, or every triangle of entries drawn by
   visible nodes) or its complement; `clearSelection()` clears both sets keeping domain; `Ctrl+A` / `Ctrl+I` in the
   view call `selectAll()` / `invertSelection()`. Empty population / no view / empty selection answers
-  `NotApplicable`. The dedicated Select tab carries these commands in its `Selection` group.
+  `NotApplicable`. The View tab's `Selection` group carries these commands.
 - **Progress-aware edit commands (2026-12-31)**: `simplify`, `generate_normals`, `delete_triangles`, `merge`,
   `weld_vertices`, `compact_vertices` and `flip_normals` declare `LongRunning | Undoable` and share
   `runMeshWorkerEdit()` (`commands/MeshEditSupport.hpp`): working copy captured on the app thread, kit call on a

@@ -7,14 +7,14 @@
 #include <string>
 #include <utility>
 
-#include <QAction>
-#include <QCursor>
+#include <QApplication>
 #include <QEvent>
 #include <QKeyEvent>
-#include <QMenu>
 #include <QMouseEvent>
 #include <QObject>
 #include <QPlatformSurfaceEvent>
+#include <QPointer>
+#include <QPoint>
 #include <QResizeEvent>
 #include <QScreen>
 #include <QSurface>
@@ -24,6 +24,8 @@
 #include <QWindow>
 
 #include <vine/Ptr.hpp>
+#include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/Menu.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/Viewer.hpp>
 #include <vine/graphics/RenderArea.hpp>
@@ -36,7 +38,6 @@
 #include <vine/windowing/MouseButton.hpp>
 
 #include "BackendChoice.hpp"
-#include "GuiText.hpp"
 
 namespace
 {
@@ -241,7 +242,7 @@ String targetRefusalReason(vn::graphics::SurfaceTargetStatus status)
 } // namespace
 
 struct SurfaceWindow::Impl {
-    /// The widget the surface is embedded in (the control's own); parent of the context menu.
+    /// The widget the surface is embedded in (the control's own); also the lifetime guard that cancels a context menu.
     QWidget*                                      host = nullptr;
     vn::sptr<vn::graphics::RenderEngine> engine;
     /// This surface's own view: one control holds one session (see appfw-document-model.md §9).
@@ -276,6 +277,8 @@ struct SurfaceWindow::Impl {
     bool   right_press_active  = false;
     double right_press_x       = 0.0;
     double right_press_y       = 0.0;
+    /// Product entries for the context menu, called per open; empty leaves the framework action alone.
+    RenderControl::ContextMenuProvider context_menu_provider;
     /// Whether the native surface exists and is laid out (cleared while Qt replaces the platform window).
     bool surface_ok            = false;
     /// Coalesces resize/surface-created notices into one deferred update.
@@ -592,7 +595,9 @@ void SurfaceWindow::handleMouse(const vn::windowing::MouseEvent& event)
             const double dx       = event.x - d->right_press_x;
             const double dy       = event.y - d->right_press_y;
             if ((dx * dx + dy * dy) < 36.0) { // within 6 px: a click
-                QTimer::singleShot(0, this, [this] { showContextMenu(); });
+                const int click_x = static_cast<int>(event.x + 0.5);
+                const int click_y = static_cast<int>(event.y + 0.5);
+                QTimer::singleShot(0, this, [this, click_x, click_y] { showContextMenu(Point{ click_x, click_y }); });
             }
         }
     }
@@ -909,15 +914,32 @@ void SurfaceWindow::recreateArea()
     scheduleUpdate();
 }
 
-void SurfaceWindow::showContextMenu()
+void SurfaceWindow::setContextMenuProvider(RenderControl::ContextMenuProvider provider)
 {
-    if (d->view == nullptr) {
+    d->context_menu_provider = std::move(provider);
+}
+
+void SurfaceWindow::showContextMenu(const Point& click)
+{
+    if (d->view == nullptr || QApplication::activePopupWidget() != nullptr) {
         return;
     }
-    QMenu    menu(d->host);
-    QAction* fit = menu.addAction(translate("appfw", "Fit to window"));
-    QObject::connect(fit, &QAction::triggered, [this] { fitToScreen(); });
-    menu.exec(QCursor::pos());
+
+    // The menu is a generic GUI surface: the product populates its actions at the pointer, then the framework adds
+    // its own view action after a divider. The menu trims empty dividers and submenus and closes on host teardown.
+    Menu menu(d->host);
+    if (d->context_menu_provider) {
+        d->context_menu_provider(menu, click);
+    }
+    menu.addSeparator();
+    const QPointer<SurfaceWindow> self(this);
+    menu.addAction(vn::appfw::translate("appfw", "Fit to window"), [self] {
+        if (self != nullptr) {
+            self->fitToScreen();
+        }
+    });
+    const QPoint global = mapToGlobal(QPoint(click.x, click.y));
+    menu.exec(Point{ global.x(), global.y() });
 }
 
 void SurfaceWindow::requestFrame()
@@ -1198,6 +1220,7 @@ void SurfaceWindow::focusOutEvent(QFocusEvent* event)
     // A surface that loses the focus may never receive the release of the drag it is holding (Alt-Tab mid-drag), so the
     // gesture is ended here instead of leaving a tool - or the manipulator - waiting for an event that will not arrive
     // (design graphics-interaction.md C12 / P12). Nothing is committed.
+    d->right_press_active = false; // a right click whose release will never arrive must not open a menu later
     if (d->view != nullptr) {
         d->view->cancelGesture(vn::graphics::Tool::CancelReason::FocusLost);
     }
