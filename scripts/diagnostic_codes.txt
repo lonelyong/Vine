@@ -86,6 +86,10 @@ engine.compile.duplicate_output         — two passes publish one output name t
 engine.compile.layered_depth_refused    — a layered depth view is not built yet, so the declaration is refused
 engine.compile.depth_view_conflict      — two passes name different depth views for one target
 engine.compile.plan_refused             — the plan statement was refused (see PlanResult)
+engine.chain.no_picture_pass           — the chain has no picture pass yet, so a style verb has no pass to change
+engine.chain.mode_not_expressible      — the chain's picture pass is full-screen, so it has no geometry to shade a non-Lit mode
+engine.chain.unknown_role              — the role names no row of this chain, so a role-keyed verb changed nothing
+engine.chain.role_conflict             — the role already names a different pass, so a second declaration was not added
 
 # --- engine: a pass declaration the engine could not honour ---
 engine.pass.layer_mask_empty          — a content pass' layer mask selects nothing, so it draws an empty picture
@@ -115,6 +119,7 @@ engine.area.picture_already_declared  — one area draws one picture: the second
 engine.area.foreign                   — the area is not the one its engine drives, so nothing it declares reaches the frame
 engine.present.view_foreign           — a view bound to another engine cannot present this surface
 engine.present.no_chain               — a view with no chain has nothing to present: build a chain and adopt it first
+engine.present.no_window_pass         — the view's chain names no window pass, so there is nothing to present the area with
 engine.present.pass_unregistered      — the pass named for presentation is not registered on this surface' engine
 engine.shadow.not_built               — shadow-casting lights have no shadow pass (or fewer maps than casters): they are drawn unshadowed
 engine.shadow.bounds_implausible      — the shadow camera's content bounding box is non-finite or too large to frame: a vertex of the content is corrupt (a garbage tessellation node)

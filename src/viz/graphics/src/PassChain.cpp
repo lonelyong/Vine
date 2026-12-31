@@ -14,6 +14,7 @@
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/Scene.hpp>
 
+#include "EngineDiagnostics.hpp"
 #include "PixelGeometry.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -237,10 +238,11 @@ ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cul
         // NOTHING DRAWS: there is no picture pass to override, and the mode is not the problem - the shape is. Once
         // per episode, because a host that ignored it would be looking at a picture that did not change.
         if (mode_refused_.shouldReport()) {
-            diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning,
-                                vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                String(u8"this chain has no picture pass yet, so it has no mode to change: state the pass (or the "
-                                       u8"picture pass' name) when the picture is assembled"));
+            diagnostics_.reportEngineProblem(detail::engineProblem(
+              u8"engine.chain.no_picture_pass",
+              vn::graphics::DiagnosticCategory::UnsupportedRequest,
+              String(u8"this chain has no picture pass yet, so it has no mode to change: state the pass (or the "
+                     u8"picture pass' name) when the picture is assembled")));
         }
         return ChainOutcome{ ChainOutcome::Status::CannotExpress };
     }
@@ -250,11 +252,12 @@ ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cul
         // for instead - nothing here can make the picture mean it. Reported once per episode, because the alternative
         // is a host that believes it switched something.
         if (mode_refused_.shouldReport()) {
-            diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning,
-                                vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                String(u8"this chain's picture pass draws a full-screen triangle, so it has no geometry to shade: "
-                                       u8"the shading mode was not changed. State the mode when the picture is assembled (a "
-                                       u8"Non-Lit mode needs the geometry pass, see ShadingMode)"));
+            diagnostics_.reportEngineProblem(detail::engineProblem(
+              u8"engine.chain.mode_not_expressible",
+              vn::graphics::DiagnosticCategory::UnsupportedRequest,
+              String(u8"this chain's picture pass draws a full-screen triangle, so it has no geometry to shade: "
+                     u8"the shading mode was not changed. State the mode when the picture is assembled (a "
+                     u8"Non-Lit mode needs the geometry pass, see ShadingMode)")));
         }
         return ChainOutcome{ ChainOutcome::Status::CannotExpress };
     }
@@ -575,7 +578,8 @@ void PassChain::reportUnknownRole(const String& role)
     const String message = vn::format(u8"this chain states no pass as '{}', so nothing changed: state it with "
                                       u8"PassChain::addPass / addOverlay (or build with the recipe option that declares it)",
                                       role);
-    diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
+    diagnostics_.reportEngineProblem(detail::engineProblem(
+      u8"engine.chain.unknown_role", vn::graphics::DiagnosticCategory::UnsupportedRequest, message, role));
 }
 
 bool PassChain::addPass(const PassDesc& desc, const String& role)
@@ -594,7 +598,8 @@ bool PassChain::addPass(const PassDesc& desc, const String& role)
             const String message = vn::format(u8"the role '{}' already names the pass '{}', so the pass '{}' was not "
                                               u8"declared: state one pass per role (a second declaration of the same name "
                                               u8"replaces it)", role, named->declaration.name, desc.name);
-            diagnostics_.reportEngineProblem(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
+            diagnostics_.reportEngineProblem(detail::engineProblem(
+              u8"engine.chain.role_conflict", vn::graphics::DiagnosticCategory::UnsupportedRequest, message, role));
             return false;
         }
     }
