@@ -182,7 +182,7 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
                         if (shared_tree != nullptr) {
                             tree = shared_tree.get();
                             if (geometry->bvh(index) != tree) {
-                                (void)geometry->adoptBvh(index, shared_tree);
+                                geometry->adoptBvh(index, shared_tree);
                             }
                         }
                     }

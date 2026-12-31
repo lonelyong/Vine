@@ -551,22 +551,21 @@ class Mesh : public Shape {
      *
      * @details
      * - This is how a caller that configures its own builder keeps that choice: build it elsewhere and adopt it.
-     * - The tree has to be built and to cover THIS mesh's triangles (one primitive per triangle, ids in triangle order),
-     *   which is the same admission rule a draw applies to an adopted tree: a tree over another triangle set would report
-     *   hits on triangles this mesh does not have, so it is refused rather than cached.
+     * - The mesh has to be valid, and the tree has to be built and cover THIS mesh's triangles (one primitive per
+     *   triangle, ids in triangle order), which is the same admission rule a draw applies to an adopted tree: a tree
+     *   over another triangle set would report hits on triangles this mesh does not have, so it is rejected before
+     *   it can enter the cache.
      *
      * @param tree Tree to cache; taken by value, moved into the published object.
-     * @return true when the cache holds the tree afterwards; false for an unbuilt tree or one that covers another
-     *         triangle count, which leaves the cache as it was.
+     * @throws std::invalid_argument when this mesh is invalid, or @p tree is not built or covers a different
+     *         triangle count; the cache is unchanged.
      */
-    [[nodiscard]]
-    bool setBvh(Bvh tree)
+    void setBvh(Bvh tree)
     {
-        if (!tree.isBuilt() || tree.primCount() != triangleCount()) {
-            return false;
+        if (!isValid() || !tree.isBuilt() || tree.primCount() != triangleCount()) {
+            throw std::invalid_argument("Mesh::setBvh: an invalid mesh or a tree that does not cover its triangles");
         }
         bvh_ = std::make_shared<const Bvh>(std::move(tree));
-        return true;
     }
 
     /**

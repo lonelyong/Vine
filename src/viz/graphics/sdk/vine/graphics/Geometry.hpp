@@ -1174,12 +1174,12 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   over a different stream.
      *
      * @param draw Primitive index; 0 is the ordinary single-draw geometry.
-     * @param tree A built tree with one primitive per triangle, in triangle order; null or unbuilt is rejected.
-     * @return true when the tree was adopted; false for a missing primitive, a non-triangle draw, a null/unbuilt tree
-     *         or a tree whose primitive count is not the draw's triangle count.
+     * @param tree A built tree with one primitive per triangle, in triangle order.
+     * @throws std::out_of_range when @p draw is not a primitive of this geometry.
+     * @throws std::invalid_argument when @p tree is null or unbuilt, when draw @p draw is not a triangle stream, or
+     *         when the tree's primitive count is not that draw's triangle count; the draw's previous tree is kept.
      */
-    [[nodiscard]]
-    bool adoptBvh(std::size_t draw, std::shared_ptr<const Bvh> tree);
+    void adoptBvh(std::size_t draw, std::shared_ptr<const Bvh> tree);
 
     /** @brief Drops every prepared tree this geometry holds (the data and the primitives are untouched).
      *

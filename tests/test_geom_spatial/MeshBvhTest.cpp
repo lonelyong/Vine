@@ -285,7 +285,7 @@ TEST(MeshBvhTest, AnAdoptedTreeIsUsedAsIs)
     vn::geom::spatial::BvhBuilder{}.leafSize(1u).build(adopted);
     ASSERT_TRUE(adopted.isBuilt());
 
-    EXPECT_TRUE(mesh->setBvh(std::move(adopted)));
+    mesh->setBvh(std::move(adopted));
     EXPECT_TRUE(mesh->hasBvh()) << "a caller that configures its own builder adopts the result";
 
     const Pick pick = pickClosest(*mesh, vn::geom::spatial::Rayd(Point3d(0.2, 0.2, 4.0),
@@ -297,10 +297,10 @@ TEST(MeshBvhTest, AnAdoptedTreeIsUsedAsIs)
     EXPECT_FALSE(mesh->hasBvh()) << "clearing drops the tree";
 }
 
-TEST(MeshBvhTest, AnAdoptedTreeThatCoversAnotherTriangleCountIsRefused)
+TEST(MeshBvhTest, AnAdoptedTreeThatCoversAnotherTriangleCountIsRejected)
 {
     // The mesh frame's half of the admission rule a draw applies in Geometry::adoptBvh(): a tree over another triangle
-    // set would report hits on triangles this mesh does not have, so it is refused rather than cached.
+    // set would report hits on triangles this mesh does not have, so it throws before entering the cache.
     auto mesh = gridMesh(4u);
     ASSERT_GT(mesh->triangleCount(), 1u);
 
@@ -315,15 +315,31 @@ TEST(MeshBvhTest, AnAdoptedTreeThatCoversAnotherTriangleCountIsRefused)
 
     Mesh::Bvh foreign = one_triangle_tree();
     ASSERT_TRUE(foreign.isBuilt());
-    EXPECT_FALSE(mesh->setBvh(std::move(foreign)));
-    EXPECT_FALSE(mesh->hasBvh()) << "a refused tree does not enter the cache";
+    EXPECT_THROW(mesh->setBvh(std::move(foreign)), std::invalid_argument);
+    EXPECT_FALSE(mesh->hasBvh()) << "a rejected tree does not enter the cache";
 
     Mesh::Bvh unbuilt;
     unbuilt.add(vn::geom::spatial::Aabbd::compute(std::array<vn::math::Vector3<double>, 3>{
         vn::math::Vector3<double>(0.0, 0.0, 0.0), vn::math::Vector3<double>(1.0, 0.0, 0.0),
         vn::math::Vector3<double>(0.0, 1.0, 0.0) }));
-    EXPECT_FALSE(mesh->setBvh(std::move(unbuilt))) << "an unbuilt tree answers nothing, so caching it would lie";
+    EXPECT_THROW(mesh->setBvh(std::move(unbuilt)), std::invalid_argument)
+        << "an unbuilt tree answers nothing, so caching it would lie";
     EXPECT_FALSE(mesh->hasBvh());
+
+    // A rejected adoption leaves the tree the mesh already published in place (strong guarantee).
+    ASSERT_TRUE(mesh->buildBvh());
+    const std::shared_ptr<const Mesh::Bvh> existing = mesh->sharedBvh();
+    ASSERT_NE(existing, nullptr);
+    EXPECT_THROW(mesh->setBvh(one_triangle_tree()), std::invalid_argument);
+    EXPECT_EQ(mesh->sharedBvh(), existing) << "the rejection leaves the previous cache untouched";
+
+    // An invalid mesh is no triangle source either, even when a tree happens to carry the same count.
+    auto broken = vn::make_shared<TriangleMesh>();
+    broken->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(0, 1, 0) });
+    broken->setIndices({ 0u, 1u, 7u });
+    ASSERT_FALSE(broken->isValid());
+    EXPECT_THROW(broken->setBvh(one_triangle_tree()), std::invalid_argument);
+    EXPECT_FALSE(broken->hasBvh());
 }
 
 TEST(MeshBvhTest, ARebuildPublishesANewObjectAndLeavesTheOldOneAlive)

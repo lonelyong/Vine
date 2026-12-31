@@ -115,7 +115,9 @@ sptr<Geometry> geometryFromMesh(const vn::models::TriangleMesh& mesh)
     // instead of building a second one over the same triangles. A mesh without a built tree simply adopts nothing.
     // A triangulated Quad/Mixed mesh adopts nothing either: its stream comes from a NEW buffer, and "the values happen
     // to be equal" is not the identity this cache keys on.
-    (void)geometry->adoptBvh(0u, mesh.sharedBvh());
+    if (mesh.hasBvh()) {
+        geometry->adoptBvh(0u, mesh.sharedBvh());
+    }
     return geometry;
 }
 
@@ -696,24 +698,26 @@ bool Geometry::hasBvh(std::size_t draw) const
     return bvh(draw) != nullptr;
 }
 
-bool Geometry::adoptBvh(std::size_t draw, std::shared_ptr<const Bvh> tree)
+void Geometry::adoptBvh(std::size_t draw, std::shared_ptr<const Bvh> tree)
 {
-    if (tree == nullptr || !tree->isBuilt() || draw >= triangle_trees_.size()) {
-        return false;
+    if (draw >= triangle_trees_.size()) {
+        throw std::out_of_range("Geometry::adoptBvh: primitive index out of range");
+    }
+    if (tree == nullptr || !tree->isBuilt()) {
+        throw std::invalid_argument("Geometry::adoptBvh: the tree must be non-null and built");
     }
     const std::optional<detail::DrawStreamIdentity> key = triangleIndexKey(draw);
     if (!key.has_value()) {
-        return false;
+        throw std::invalid_argument("Geometry::adoptBvh: the draw is not a triangle stream");
     }
     // One primitive per triangle, ids in triangle order, is what makes a primitive id equal the triangle ordinal.
     // The count is the cheap proof that the tree was built over this draw's stream and not another one.
     DrawTriangleStream view(*this, draw);
     if (!view.valid() || tree->primCount() != view.stream().triangleCount()) {
-        return false;
+        throw std::invalid_argument("Geometry::adoptBvh: the tree does not cover this draw's triangles");
     }
     triangle_trees_[draw].key  = *key;
     triangle_trees_[draw].tree = std::move(tree);
-    return true;
 }
 
 void Geometry::clearBvh()

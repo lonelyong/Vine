@@ -13246,6 +13246,33 @@ TEST(GeometryTest, MeshSourceGeometryAdoptsTheMeshesTree)
     EXPECT_EQ(geometry->bvh(0), mesh_tree.get()) << "preparing adopts the same tree, it does not build a second one";
 }
 
+TEST(GeometryTest, AdoptingATreeThatDoesNotDescribeTheDrawThrowsAndKeepsTheCache)
+{
+    auto source = makeUnitTriangle();
+    ASSERT_TRUE(source->buildBvh());
+    const std::shared_ptr<const vn::models::Mesh::Bvh> one_triangle_tree = source->sharedBvh();
+    ASSERT_NE(one_triangle_tree, nullptr);
+
+    const auto geometry = makeGridGeometry(2u); // 8 triangles
+    ASSERT_TRUE(geometry->prepareBvh(0));
+    const Geometry::Bvh* const before = geometry->bvh(0);
+    ASSERT_NE(before, nullptr);
+
+    EXPECT_THROW(geometry->adoptBvh(0u, nullptr), std::invalid_argument);
+    EXPECT_THROW(geometry->adoptBvh(0u, std::make_shared<const Geometry::Bvh>()), std::invalid_argument)
+        << "an unbuilt tree answers nothing";
+    EXPECT_THROW(geometry->adoptBvh(0u, one_triangle_tree), std::invalid_argument)
+        << "one primitive cannot describe an eight-triangle draw";
+    EXPECT_EQ(geometry->bvh(0), before) << "a rejected adoption leaves the draw's previous tree in place";
+
+    EXPECT_THROW(geometry->adoptBvh(geometry->primitiveCount(), one_triangle_tree), std::out_of_range);
+    Primitive lines;
+    lines.topology = Topology::Lines;
+    geometry->addPrimitive(lines);
+    EXPECT_THROW(geometry->adoptBvh(1u, one_triangle_tree), std::invalid_argument)
+        << "a line draw has no triangle stream to index";
+}
+
 TEST(GeometryTest, ThePreparedTreeIsSealedAndKeepsTheEnginesCoarseLeaf)
 {
     // Two facts a big model pays for, pinned on eight triangles: the tree holds no per-primitive volume (it is a
