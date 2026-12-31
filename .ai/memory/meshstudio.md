@@ -116,9 +116,10 @@
   !isDirty()`); `MeshCloseQuestion` supplies the product wording over `vn::apps::CloseQuestion` and `askToQuit`, the
   plugin installs both in widget hosts and clears both on unload (`MeshCloseQuestion.{hpp,cpp}` - keep the filename
   distinct from RobotStudio's `CloseQuestion.hpp`). The ribbon adds Edit (`Document`: Undo/Redo/divider/Reload;
-  `Select`: Select All/Invert/Clear; `Modify`: Delete Triangles/Merge Nodes; `Refine`: Simplify/Generate Normals;
-  `Cleanup`: Weld Vertices/Compact Vertices/Flip Normals) and View (`Panels` dock toggles; `Navigate`: Frame;
-  `Visibility`: Hide/Show All); `installMeshStudioRibbon` returns the `DockPanelToggles` owner and the plugin keeps
+  `Modify`: Delete Triangles/Merge Nodes; `Refine`: Simplify/Generate Normals; `Cleanup`: Weld Vertices/Compact
+  Vertices/Flip Normals), Select (`Selection`: Select All/Invert Selection/Clear Selection) and View (`Navigate`:
+  Frame Selection; `Visibility`: Hide Selected/Show All; `Panels` dock toggles); `installMeshStudioRibbon` returns the
+  `DockPanelToggles` owner and the plugin keeps
   it + sets panel icons from `MeshPanelIcons.hpp`. `frame_selection` frames the selected node or triangle world box;
   `Escape` clears a non-empty selection keeping the domain; `hide_selected`/`show_all` are view-only. View and
   selection commands never dirty the document. New product `*` filenames must not collide with
@@ -130,11 +131,14 @@
   re-authors smooth normals when the source had them; compact preserves triangle/quad/mixed layout via
   `kit/src/MeshEdit.hpp`; flip reverses per-face corner order and negates valid normals. All replace entries, so they
   work on the undo snapshots unchanged.
-- **Ribbon layout and panels (2026-12-30)**: Edit tab groups by task, left to right: `Document` (Undo/Redo,
-  divider, Reload), `Select` (Select All/Invert/Clear), `Modify` (Delete Triangles/Merge Nodes), `Refine`
-  (Simplify/Generate Normals), `Cleanup` (Weld Vertices/Compact Vertices/Flip Normals). View tab groups: `Panels`,
-  `Navigate` (Frame), `Visibility` (Hide/Show All). Structure docks LEFT (navigation), Information and Properties
-  RIGHT (readout/properties); panels vector order Structure, Information, Properties. `MeshPanelStyle.hpp` holds the
+- **Ribbon layout and panels (2026-12-30, tab split 2026-12-31)**: Edit tab groups document edits only, left to
+  right: `Document` (Undo/Redo, divider, Reload), `Modify` (Delete Triangles/Merge Nodes), `Refine`
+  (Simplify/Generate Normals), `Cleanup` (Weld Vertices/Compact Vertices/Flip Normals). Select tab holds the working
+  set in `Selection` (Select All/Invert Selection/Clear Selection); selection is view state, so it no longer sits in
+  Edit. View tab groups: `Navigate` (Frame Selection), `Visibility` (Hide Selected/Show All), `Panels`. Tab order after
+  the shell's Render tab is Edit (`meshstudio.tab.mesh`), Select (`meshstudio.tab.select`), View
+  (`meshstudio.tab.view`). Structure docks LEFT (navigation), Information and Properties RIGHT
+  (readout/properties); panels vector order Structure, Information, Properties. `MeshPanelStyle.hpp` holds the
   shared palette-driven panel margins, section labels, muted captions, selectable wrapping values and dividers.
   Info panel shows `Document` (bold title, type) and `Geometry` (right-aligned vertices/triangles/meshes) sections;
   Structure panel expands its tree on open, retains user-collapsed branches across same-document content rebuilds
@@ -189,7 +193,7 @@
   population (visible nodes via `visibleNodes()` filtered by `scene_.hasNode`, or every triangle of entries drawn by
   visible nodes) or its complement; `clearSelection()` clears both sets keeping domain; `Ctrl+A` / `Ctrl+I` in the
   view call `selectAll()` / `invertSelection()`. Empty population / no view / empty selection answers
-  `NotApplicable`. Ribbon `Select` group sits between Document and Modify.
+  `NotApplicable`. The dedicated Select tab carries these commands in its `Selection` group.
 - **Progress-aware edit commands (2026-12-31)**: `simplify`, `generate_normals`, `delete_triangles`, `merge`,
   `weld_vertices`, `compact_vertices` and `flip_normals` declare `LongRunning | Undoable` and share
   `runMeshWorkerEdit()` (`commands/MeshEditSupport.hpp`): working copy captured on the app thread, kit call on a

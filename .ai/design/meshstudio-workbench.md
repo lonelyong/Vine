@@ -4,8 +4,8 @@
 > **Last verified**: 2026-12-31
 > **Scope**: the product mechanisms that make MeshStudio safe and predictable to edit: the working-copy edit request and
 > revision-checked commit, the document-owned undo/redo history and dirty baseline, the close/quit question wiring,
-> the View tab's panel toggles and view-only commands, the multi-node selection set and its select-all / invert /
-> clear commands, the export visible scope, the workbench operations built on that protocol (weld, compact vertices,
+> the Select tab's selection commands, the View tab's panel toggles and view-only commands, the multi-node selection
+> set, the export visible scope, the workbench operations built on that protocol (weld, compact vertices,
 > flip normals, node rename), the shared panel presentation style, and the Properties panel over a headless property
 > snapshot with an inline node-name editor. It excludes box selection, transform and material editing and B-rep
 > features.
@@ -40,8 +40,8 @@ This page states the mechanisms that make that direction real before adding more
 - Saving updates the baseline; reload/adoption clears history; undo back to the baseline is clean again.
 - A dirty document refuses silent close, and the product asks save / discard / cancel through the shared
   `ProductSession` question; quitting asks the same question through the window close gate.
-- The View tab and its panel toggles give every view action and closed panel a way back; view and selection commands
-  never dirty the document.
+- The Select tab gives the working set one subject, the View tab and its panel toggles give every view action and
+  closed panel a way back, and selection and view commands never dirty the document.
 - Framing, clearing, selecting all, inverting and clearing selection work for both node and triangle selections over
   the effectively visible population, and all panels present the document's data through one palette-driven style.
 - Selection-, visibility- and history-dependent command items reflect the live view and document before the click:
@@ -64,9 +64,9 @@ An edit is a working copy taken with its document revision and owner (`beginEdit
 and installed only by `commitEdit()` when the same document still owns that revision and both models exist; the
 document then pushes its previous shallow snapshot on a bounded undo stack, derives dirty against the saved baseline
 and announces `changed` once. Close and
-quit ask the product's `CloseQuestion`, view-only commands (frame node/triangles, hide selected, show all, panel
-toggles) live in a View tab, and selection commands (select all, invert, clear) shape the working set in the active
-domain without touching the document. Hiding a node prunes it (and any selected triangle no visible node draws) from
+quit ask the product's `CloseQuestion`, selection commands (select all, invert, clear) live on a Select tab and
+shape the working set in the active domain without touching the document, and view-only commands (frame node/triangles,
+hide selected, show all, panel toggles) live in a View tab. Hiding a node prunes it (and any selected triangle no visible node draws) from
 the selection and announces `visibilityChanged`, so the Structure checkboxes mirror every visibility path; the same
 view signals drive live command availability, greying ribbon items whose selection, visibility or history is empty.
 
@@ -139,13 +139,15 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 2.5 View actions are view state on their own tab
 
-- **What**: `installMeshStudioRibbon()` adds an Edit tab and a View tab after the shell's Render tab. The Edit tab
-  groups by task, left to right: `Document` (Undo, Redo, a divider, Reload), `Select` (Select All, Invert, Clear),
-  `Modify` (Delete Triangles, Merge Nodes), `Refine` (Simplify, Generate Normals) and `Cleanup` (Weld Vertices,
-  Compact Vertices, Flip Normals). The View tab's `Panels` group holds one `DockPanelToggles` per docked product
-  panel (Structure on the left; Information and Properties on the right, each with an icon from `MeshPanelIcons.hpp`);
-  its `Navigate` group holds `frame_selection` and its `Visibility` group holds `hide_selected` and `show_all`
-  (framing and visibility are separate concerns). Every ribbon button carries an icon from `res/icons/`.
+- **What**: `installMeshStudioRibbon()` adds Edit, Select and View tabs after the shell's Render tab. Edit holds
+  document edits only, grouped by task left to right: `Document` (Undo, Redo, a divider, Reload), `Modify` (Delete
+  Triangles, Merge Nodes), `Refine` (Simplify, Generate Normals) and `Cleanup` (Weld Vertices, Compact Vertices, Flip
+  Normals). Select holds the working set on its own tab in a `Selection` group (Select All, Invert Selection, Clear
+  Selection): selection is view state, never dirty and never in history, so it no longer sits beside document edits.
+  View splits by view concern: `Navigate` holds `frame_selection` (button `Frame Selection`), `Visibility` holds
+  `hide_selected` (`Hide Selected`) and `show_all` (`Show All`), and `Panels` holds one `DockPanelToggles` per docked
+  product panel (Structure on the left; Information and Properties on the right, each with an icon from
+  `MeshPanelIcons.hpp`). Every ribbon button carries an icon from `res/icons/`.
   The node selection is a set: `MeshRenderView::frameSelection()` frames the union of every selected node's world box
   or, when no node is selected, the world-space box of the selected triangles (applying every node placement's
   transform); `hide_selected` hides every selected node through `MeshRenderView::hideSelectedNodes()`; `Escape`
@@ -165,12 +167,12 @@ view signals drive live command availability, greying ribbon items whose selecti
   `visibilityChanged`; `showAll()` fires it when it clears a non-empty hidden set. The Structure panel listens to that
   signal, so a Hide/Show All command or a direct view call wakes its checkboxes even when the user did not click that
   row. All these commands and chords change view state only, declare no `Undoable` flag and never dirty the document.
-- **Why**: `G6`, `G12` - editing commands, selection commands and view concerns are separated by tab and task group,
-  and an action that only changes what is looked at cannot enter the undo stack (`G13`, `G14`). `G11` - a closed
-  dock panel is always recoverable through the toggle, a triangle selection can be framed directly instead of
-  through the node that owns it, and selection commands make the working set reachable without picking every row.
+- **Why**: `G6`, `G12` - document edits, selection commands and view concerns each name one subject, and an action
+  that only changes what is looked at cannot enter the undo stack (`G13`, `G14`). `G11` - a closed dock panel is
+  always recoverable through the toggle, a triangle selection can be framed directly instead of through the node that
+  owns it, and selection commands make the working set reachable without picking every row.
 - **Boundary**: the shell's Render tab still owns shading and render switches; the camera metaphor remains an
-  application preference. The View tab is built even when no dock panel was docked (the view command group remains)
+  application preference. The View tab is built even when no dock panel was docked (the view command groups remain)
   and a tab/group whose commands are all hidden is omitted (except the panel toggles, which belong to the panels, not
   to the command policy).
 
@@ -318,7 +320,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | F2 | Document undo/redo and dirty baseline | Bounded shallow-snapshot history; undo/redo announce once, revert/raise dirty against the saved baseline, and clear on reload | in place |
 | F3 | Dirty close and quit question | Dirty documents refuse silent close; widget hosts ask save/discard/cancel for close and quit | in place |
 | F4 | Selection framing and view commands | Frame the selected node set or triangle set in world space, Escape clears selection, hide all selected nodes and show all; viewport chords F/H/Alt+H/Ctrl+I and Structure double-click reach the same view methods | in place |
-| F5 | Ribbon tabs, task groups and panel toggles | Product Edit tab grouped Document/Select/Modify/Refine/Cleanup and View tab with Panels/Navigate/Visibility toggles and commands, every button carrying a product icon | in place |
+| F5 | Ribbon tabs, task groups and panel toggles | Product Edit tab grouped Document/Modify/Refine/Cleanup, Select tab with Selection commands and View tab with Navigate/Visibility/Panels toggles and commands; every button carries a product icon | in place |
 | F6 | Weld vertices | `weld_vertices [--tolerance]` merges near-coincident vertices per entry, preserving UV/colour seams and re-authoring smooth normals | in place |
 | F7 | Compact vertices | `compact_vertices` drops unreferenced vertices of indexed triangle/quad/mixed entries and remaps indices | in place |
 | F8 | Flip normals | `flip_normals` reverses every face's winding and negates the normal channel | in place |
@@ -379,11 +381,12 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 3.6 F5 Ribbon tabs, task groups and panel toggles
 
-- **Behaviour**: the ribbon installer adds the Edit tab and the View tab after the shell's Render tab. Edit tab groups
-  by task, left to right: `Document` (Undo, Redo, divider, Reload), `Select` (Select All, Invert, Clear), `Modify`
-  (Delete Triangles, Merge Nodes), `Refine` (Simplify, Generate Normals) and `Cleanup` (Weld Vertices, Compact
-  Vertices, Flip Normals). View tab groups: `Panels` (one toggle per docked panel, Structure/Information/Properties),
-  `Navigate` (Frame) and `Visibility` (Hide, Show All). Every ribbon button carries a product icon from
+- **Behaviour**: the ribbon installer adds the Edit, Select and View tabs after the shell's Render tab. Edit tab groups
+  by task, left to right: `Document` (Undo, Redo, divider, Reload), `Modify` (Delete Triangles, Merge Nodes), `Refine`
+  (Simplify, Generate Normals) and `Cleanup` (Weld Vertices, Compact Vertices, Flip Normals). Select tab has the
+  `Selection` group (Select All, Invert Selection, Clear Selection). View tab groups, left to right: `Navigate`
+  (Frame Selection), `Visibility` (Hide Selected, Show All) and `Panels` (one toggle per docked panel,
+  Structure/Information/Properties). Every ribbon button carries a product icon from
   `res/icons/`; the Backstage Export entry reads `Export…`. Commands hidden by the product policy get no button; empty
   groups and tabs are omitted; panel toggles follow panel on-screen state. Structure docks left (navigation) and
   Information and Properties dock right (readout and properties).
@@ -457,7 +460,7 @@ view signals drive live command availability, greying ribbon items whose selecti
   with a reason, and the command's `availability()` reports the same refusal before the click so Select All, Invert
   and Clear grey out when they cannot act. `Ctrl+A` in the view runs `selectAll()` and `Ctrl+I` runs
   `invertSelection()`, and `MeshSelection::selectTriangles()` provides the batch replacement the triangle domain
-  needs. The Edit tab's `Select` group carries Select All, Invert and Clear.
+  needs. The Select tab's `Selection` group carries Select All, Invert Selection and Clear Selection.
 - **Constraints**: `C16`, `C17`.
 - **Requirements**: `R20`, `R21`.
 - **Acceptance**: `T24`, `T25`.
@@ -555,7 +558,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | `MeshInfoPanel` / `MeshStructurePanel` | Document/geometry sections and node tree with self-visibility checkboxes, size footer and `visibilityChanged` mirror; double-click selects and frames a node, and collapsed branches survive same-document content rebuilds; both follow the current document and rebind on `CentralDocumentHost::currentViewChanged` | `MeshInfoPanel.hpp`, `MeshStructurePanel.hpp` |
 | `MeshPanelStyle.hpp` | Shared palette-driven panel margins, section labels, captions, wrapping value labels and dividers | used by the three panels |
 | `MeshRenderView` keys | `Ctrl+A` selects all effectively visible elements of the active domain; `Ctrl+I` inverts it; `F` frames the selection; `H` hides selected nodes; `Alt+H` shows all hidden nodes; `1`/`2` switch domain; `Escape` clears a non-empty selection | `MeshHighlight`/`MeshPickTool` unchanged; command descriptions name the matching chords |
-| `installMeshStudioRibbon(window, policy, panels)` | Adds Edit and View tabs; returns the `DockPanelToggles` owner or null | `MeshStudioRibbon.hpp` |
+| `installMeshStudioRibbon(window, policy, panels)` | Adds Edit, Select and View tabs; returns the View tab's `DockPanelToggles` owner or null | `MeshStudioRibbon.hpp` |
 | `kInfoPanelIcon` / `kStructurePanelIcon` / `kPropertiesPanelIcon` | Panel picture resource paths | `MeshPanelIcons.hpp` |
 
 ## 5. Constraints, Requirements and Invariants
@@ -574,8 +577,8 @@ view signals drive live command availability, greying ribbon items whose selecti
 - `C7` The product installs its close question and window close gate only in a widget host and clears both on unload.
 - `C8` View commands and view state changes never call `commitChange()` and never enter history.
 - `C9` `frame_selection` accepts a node set or triangle selection and refuses with `NotApplicable` when there is none.
-- `C10` Ribbon tabs are added after `vine.tab.render` / the Edit tab; hidden commands yield no button and empty
-  groups/tabs are omitted.
+- `C10` Ribbon tabs are added after `vine.tab.render` in Edit, Select, View order; hidden commands yield no button
+  and empty groups/tabs are omitted.
 - `C11` Cleanup operations replace entries and never mutate a shared mesh; each is atomic on refusal/cancellation
   and preserves the concrete face layout.
 - `C12` Weld never merges vertices with different texture coordinates or colours, and refuses a tolerance that would
@@ -627,8 +630,9 @@ view signals drive live command availability, greying ribbon items whose selecti
   it frames the world box of their union and refuses when nothing valid is selected.
 - `R10` `Escape` clears a non-empty selection and leaves the active selection domain unchanged; `hide_selected` and
   `show_all` change view visibility only.
-- `R11` The View tab offers panel toggles that follow collapse/restore plus Navigate (Frame) and Visibility
-  (Hide/Show All) groups; the Edit tab orders Document, Select, Modify, Refine and Cleanup task groups.
+- `R11` The Select tab holds Selection (Select All/Invert Selection/Clear Selection), the View tab orders Navigate
+  (Frame Selection), Visibility (Hide Selected/Show All) and Panels toggles, and the Edit tab orders Document, Modify,
+  Refine and Cleanup document-edit groups.
 - `R12` Every mutating content command declares `CommandFlags::Undoable`.
 - `R13` The smooth-normal operation replaces the entry's mesh object, leaving an older snapshot's normal channel
   unchanged.
@@ -767,7 +771,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 | T11 | Escape clears node and triangle selections and keeps the active domain | `MeshStudioWorkbenchTest.EscapeClearsTheSelectionWithoutTouchingTheDocument` |
 | T12 | Hide selected and show all change visibility only; hiding prunes the hidden selection and refreshes the Structure checkboxes | `MeshStudioWorkbenchTest.HideSelectedAndShowAllAreViewCommandsThatLeaveTheDocumentClean`, `MeshStudioStructureTest.HidingMirrorsIntoThePanelAndPrunesTheHiddenSelection` |
 | T13 | Node framing still works, frames the union of several selected nodes and refuses without a selection | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioStructureTest.FrameAndHideActOnEverySelectedNode`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox` |
-| T14 | Edit and View tabs, task-group order and labels, hidden-command/empty-group rules | `MeshStudioRibbonTest.AddsTheEditAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
+| T14 | Edit, Select and View tabs, task-group order and labels, hidden-command/empty-group rules | `MeshStudioRibbonTest.AddsTheEditSelectAndViewTabsAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
 | T15 | View tab panel toggles follow panel collapse/restore, every panel picture resolves, and every ribbon button carries an icon | `MeshStudioRibbonTest.TheViewTabOffersBothPanelsAndFollowsAClose`, `MeshStudioRibbonTest.EveryPanelPictureResolves`, `MeshStudioRibbonTest.EveryRibbonButtonCarriesAPicture` |
 | T16 | The worker-run `simplify` command computes on a working copy, commits once and undoes back to the pre-edit model | `MeshStudioWorkbenchTest.SimplifyRunsOnAWorkingCopyAndUndoesTheCommit` |
 | T17 | Weld merges matching duplicates, keeps UV seams, refuses total collapse and is a no-op on already welded input | `MeshOperationsTest.WeldVerticesMergesCoincidentPositionsButKeepsUvSeams`, `MeshOperationsTest.WeldVerticesRefusesAToleranceThatRemovesEveryFace` |
@@ -794,7 +798,7 @@ node set, structure-panel extended selection, headless `MeshVisibility`/`MeshFra
 `frame_selection` over the selected node set or triangles, Escape clear, `hide_selected`/`show_all` with selection
 pruning and a visibility signal mirrored into the Structure panel, `select_all`/`invert_selection`/`clear_selection`
 and `Ctrl+A`, viewport chords `F`/`H`/`Alt+H`/`Ctrl+I`, Structure double-click framing and collapse retention, the
-product Edit and View tabs with their task groups and panel toggles, live command availability through
+product Edit, Select and View tabs with their task groups and panel toggles, live command availability through
 `Command::availability()` and `MeshAvailabilityRefresh`, the refreshed icon set, the shared panel style with the
 scrollable Properties sheet, and the undoable `rename_node` command.
 

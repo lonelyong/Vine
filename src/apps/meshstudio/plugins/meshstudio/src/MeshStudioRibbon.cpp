@@ -27,11 +27,12 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
     // button's identity: its enabled state, tooltip and click all follow the command registration, so a button
     // cannot disagree with the command it names.
     //
-    // THE EDIT TAB GROUPS BY TASK, not by algorithm: Document anchors the open document's history and reset
-    // (a divider keeps reload apart from undo/redo); Select builds the working set in the active domain; Modify acts
-    // on that selection (delete triangles, merge nodes); Refine changes the surface (simplify, generate normals);
-    // Cleanup removes/repairs defects (weld, compact, flip normals). Every button is a command binding, so policy,
-    // enablement and tooltip come from the registry.
+    // ONE TAB NAMES ONE SUBJECT: Edit holds only document edits, Select holds the view's working set (selection is
+    // view state, never dirty and never in history), and View holds framing, visibility and panel layout. The Edit
+    // and Select tabs group by task, not by algorithm: Document anchors the open document's history and reset (a
+    // divider keeps reload apart from undo/redo); Modify acts on the current selection (delete triangles, merge
+    // nodes); Refine changes the surface (simplify, generate normals); Cleanup removes/repairs defects (weld, compact,
+    // flip normals). Every button is a command binding, so policy, enablement and tooltip come from the registry.
     auto* document_group = vn::appfw::gui::buildCommandGroup(
         u8"meshstudio.document",
         vn::appfw::translate("meshstudio", "Document"),
@@ -40,16 +41,6 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
             { vn::appfw::translate("meshstudio", "Redo"), u8":/meshstudio/icons/redo.svg", u8"redo_edit" },
             vn::appfw::gui::divider(),
             { vn::appfw::translate("meshstudio", "Reload"), u8":/meshstudio/icons/reload.svg", u8"reload_document" },
-        },
-        policy);
-
-    auto* select_group = vn::appfw::gui::buildCommandGroup(
-        u8"meshstudio.select",
-        vn::appfw::translate("meshstudio", "Select"),
-        {
-            { vn::appfw::translate("meshstudio", "Select All"), u8":/meshstudio/icons/select_all.svg", u8"select_all" },
-            { vn::appfw::translate("meshstudio", "Invert"), u8":/meshstudio/icons/invert_selection.svg", u8"invert_selection" },
-            { vn::appfw::translate("meshstudio", "Clear"), u8":/meshstudio/icons/clear_selection.svg", u8"clear_selection" },
         },
         policy);
 
@@ -86,7 +77,7 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
     edit_tab->setId(u8"meshstudio.tab.mesh");
     edit_tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
     edit_tab->setTitle(vn::appfw::translate("meshstudio", "Edit"));
-    for (auto* group : { document_group, select_group, modify_group, refine_group, cleanup_group }) {
+    for (auto* group : { document_group, modify_group, refine_group, cleanup_group }) {
         if (group != nullptr) {
             edit_tab->addGroup(group);
         }
@@ -95,14 +86,40 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         bar->addTab(edit_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"vine.tab.render"));
     }
 
-    // THE VIEW TAB SPLITS BY VIEW CONCERN: which panels are open, how the camera frames the selection (Navigate),
-    // and what geometry the view hides (Visibility). Framing and visibility are different jobs, so they are not
-    // one mixed group. A host with no docked panel still gets both view groups; hidden commands drop their buttons.
+    // THE SELECT TAB HOLDS THE WORKING SET: selection is view state, so it has its own subject instead of sitting in
+    // Edit with the document commands that consume it. It is the place later selection tools (box, grow/shrink) grow.
+    auto* select_group = vn::appfw::gui::buildCommandGroup(
+        u8"meshstudio.select",
+        vn::appfw::translate("meshstudio", "Selection"),
+        {
+            { vn::appfw::translate("meshstudio", "Select All"), u8":/meshstudio/icons/select_all.svg", u8"select_all" },
+            { vn::appfw::translate("meshstudio", "Invert Selection"), u8":/meshstudio/icons/invert_selection.svg",
+              u8"invert_selection" },
+            { vn::appfw::translate("meshstudio", "Clear Selection"), u8":/meshstudio/icons/clear_selection.svg",
+              u8"clear_selection" },
+        },
+        policy);
+
+    auto select_tab = std::make_unique<vn::appfw::gui::RibbonTab>();
+    select_tab->setId(u8"meshstudio.tab.select");
+    select_tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
+    select_tab->setTitle(vn::appfw::translate("meshstudio", "Select"));
+    if (select_group != nullptr) {
+        select_tab->addGroup(select_group);
+    }
+    if (select_tab->numGroups() > 0) {
+        bar->addTab(select_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"meshstudio.tab.mesh"));
+    }
+
+    // THE VIEW TAB SPLITS BY VIEW CONCERN: how the camera frames the selection (Navigate), what geometry the view
+    // hides (Visibility), and which panels are open (Panels). Framing and visibility are different jobs, so they are
+    // not one mixed group; panels are window arrangement and sit last. A host with no docked panel still gets both
+    // view groups; hidden commands drop their buttons.
     auto* navigate_group = vn::appfw::gui::buildCommandGroup(
         u8"meshstudio.navigate",
         vn::appfw::translate("meshstudio", "Navigate"),
         {
-            { vn::appfw::translate("meshstudio", "Frame"), u8":/meshstudio/icons/frame.svg", u8"frame_selection" },
+            { vn::appfw::translate("meshstudio", "Frame Selection"), u8":/meshstudio/icons/frame.svg", u8"frame_selection" },
         },
         policy);
 
@@ -110,7 +127,7 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         u8"meshstudio.visibility",
         vn::appfw::translate("meshstudio", "Visibility"),
         {
-            { vn::appfw::translate("meshstudio", "Hide"), u8":/meshstudio/icons/hide.svg", u8"hide_selected" },
+            { vn::appfw::translate("meshstudio", "Hide Selected"), u8":/meshstudio/icons/hide.svg", u8"hide_selected" },
             { vn::appfw::translate("meshstudio", "Show All"), u8":/meshstudio/icons/show_all.svg", u8"show_all" },
         },
         policy);
@@ -119,6 +136,13 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
     view_tab->setId(u8"meshstudio.tab.view");
     view_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
     view_tab->setTitle(vn::appfw::translate("meshstudio", "View"));
+
+    if (navigate_group != nullptr) {
+        view_tab->addGroup(navigate_group);
+    }
+    if (visibility_group != nullptr) {
+        view_tab->addGroup(visibility_group);
+    }
 
     std::unique_ptr<vn::appfw::gui::DockPanelToggles> toggles;
     if (!panels.empty()) {
@@ -134,14 +158,8 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
             view_tab->addGroup(group);
         }
     }
-    if (navigate_group != nullptr) {
-        view_tab->addGroup(navigate_group);
-    }
-    if (visibility_group != nullptr) {
-        view_tab->addGroup(visibility_group);
-    }
     if (view_tab->numGroups() > 0) {
-        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"meshstudio.tab.mesh"));
+        bar->addTab(view_tab.release(), vn::appfw::gui::RibbonPlacement::after(u8"meshstudio.tab.select"));
     }
     return toggles;
 }

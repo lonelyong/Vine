@@ -192,10 +192,6 @@
         <translation>结构</translation>
     </message>
     <message>
-        <source>Frame</source>
-        <translation>对准</translation>
-    </message>
-    <message>
         <source>Frame the selected node or triangles in the view (F)</source>
         <translation>把选中的节点或三角形对准到画面 (F)</translation>
     </message>
@@ -376,20 +372,32 @@
         <translation>修改</translation>
     </message>
     <message>
+        <source>Invert Selection</source>
+        <translation>反向选择</translation>
+    </message>
+    <message>
+        <source>Clear Selection</source>
+        <translation>清除选择</translation>
+    </message>
+    <message>
         <source>Navigate</source>
         <translation>定位</translation>
+    </message>
+    <message>
+        <source>Frame Selection</source>
+        <translation>对准所选</translation>
     </message>
     <message>
         <source>Visibility</source>
         <translation>可见性</translation>
     </message>
     <message>
-        <source>Panels</source>
-        <translation>面板</translation>
+        <source>Hide Selected</source>
+        <translation>隐藏所选</translation>
     </message>
     <message>
-        <source>Hide</source>
-        <translation>隐藏</translation>
+        <source>Panels</source>
+        <translation>面板</translation>
     </message>
     <message>
         <source>Show All</source>
@@ -550,14 +558,6 @@
     <message>
         <source>Select All</source>
         <translation>全选</translation>
-    </message>
-    <message>
-        <source>Invert</source>
-        <translation>反选</translation>
-    </message>
-    <message>
-        <source>Clear</source>
-        <translation>清除</translation>
     </message>
     <message>
         <source>Delete Triangles</source>
