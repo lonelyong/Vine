@@ -1043,7 +1043,7 @@ TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
     FrameHead::Packet& first = open_frame();
     (void)head.geometryPlanFor(geometry_bindings);
     const FrameHead::DrawPlan* const                 plan_data   = first.plans().data();
-    const FrameHead::DrawPlan::VertexBinding* const stream_data = head.geometryPlan(0U).vertex_streams.data();
+    const FrameHead::GeometryBinding* const          binding_data = head.geometryPlan(0U).bindings.data();
     const std::uint64_t                              grown       = head.storageGrows();
     ASSERT_GT(grown, 0U) << "the counter never saw the first frame grow anything, so this case would prove nothing";
 
@@ -1053,8 +1053,8 @@ TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
         ASSERT_EQ(next.plans().size(), 2U);
         EXPECT_EQ(head.geometryPlanFor(geometry_bindings), 0U);
         EXPECT_EQ(next.plans().data(), plan_data) << "a steady frame rebuilt the plan slots instead of clearing them";
-        EXPECT_EQ(head.geometryPlan(0U).vertex_streams.data(), stream_data) << "a steady frame freed a plan's stream storage";
-        EXPECT_GE(head.geometryPlan(0U).vertex_streams.capacity(), 3U);
+        EXPECT_EQ(head.geometryPlan(0U).bindings.data(), binding_data) << "a steady frame freed a plan's binding storage";
+        EXPECT_GE(head.geometryPlan(0U).bindings.capacity(), 3U);
         EXPECT_EQ(head.storageGrows(), grown) << "the growth witness moved on a frame whose storage fits";
     }
 }

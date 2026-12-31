@@ -6838,3 +6838,25 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `HostWindowReadTest.*` 439 / 437 passed / 2 skipped, `test_graphics` 934/934; all doc/static/ABI gates green. The
   vector backend bench keeps identical counters (N=1 fallback, N=50/200 batch runs, descriptor binds 1,
   `batch_buffer_direct` path barriers 2) with no measurable frame-time change against the pre-cleanup build.
+
+## 2026-12-31 — shared flat indexes, in-place batch ordering and single geometry-plan bindings
+
+- **Shared `FlatIndex` expansion**: `SceneBake::material_slots` / `program_slots`, `SceneBuild`'s conversion material
+  cache and `DerivedStreamCache`'s bounds / triangle-tree / segment-tree tables now use the existing
+  `detail::FlatIndex` instead of node-allocating `std::unordered_map`s. `FlatIndex` gained `eraseIf` for the stale-lease
+  sweep; the content tables reuse capacity across scene rebuilds and avoid one heap node per cached geometry/material.
+  `SceneChangeFeed` drops its duplicate pointer-hash functor and uses `std::hash<const void*>`.
+- **Batch selection**: `buildDrawBatchPayload` fills `payload->records` directly during the walk and permutes it in
+  place into derived batch order, removing the second full record array and copy; a culled selection shrinks the
+  scene-sized capacity before batches take their spans, and `LayoutTable` interns layouts through `FlatIndex` instead of
+  a per-selection `unordered_map`. `EpochTable::rehash` moves live slots instead of copying them;
+  `ResidencyClaims::admitLocked` uses one `try_emplace` per key instead of find+emplace.
+- **Geometry plan and recording**: `FrameHead::GeometryPlan` stores only its `GeometryBinding` vector (key facts plus
+  the recorder's `VkBuffer`/offset); the duplicate `DrawPlan::VertexBinding` vector is deleted.
+  `ContentDraw::bindVertexStreams` compares a repeated binding against its shadow before filling scratch vectors and
+  swaps them instead of copying; slice writers and `bindIndexStream` rely on their callers' ready/reserved/non-null
+  contract, and the batch recorder relies on the frame head's range and pack-time dynamic-offset invariants instead of
+  re-checking them per run. The raster state family is read once per call. `ContentGeometry` reuses
+  `detail::mixContentRef` for its geometry-table hash.
+- **Verified**: Debug `test_graphics` 934/934, `test_vk` 442 cases / 440 passed / 2 skipped; Release `test_vk` excluding
+  `HostWindowReadTest.*` 439 cases / 437 passed / 2 skipped, `test_graphics` 934/934; all doc/static/ABI gates green.

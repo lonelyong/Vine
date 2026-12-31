@@ -16,7 +16,6 @@
 #include <limits>
 #include <optional>
 #include <typeinfo>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -270,9 +269,9 @@ std::uint32_t buildSegmentTree(std::vector<SegmentBuildItem>& items, std::vector
 } // namespace
 
 struct DerivedStreamCache::Impl {
-    std::unordered_map<LocalBoundsKey, BoundsEntry, LocalBoundsKeyHash> bounds_entries{};
-    std::unordered_map<StreamTreeKey, TreeEntry, StreamTreeKeyHash>     triangle_entries{};
-    std::unordered_map<StreamTreeKey, SegmentEntry, StreamTreeKeyHash>  segment_entries{};
+    FlatIndex<LocalBoundsKey, BoundsEntry, LocalBoundsKeyHash>          bounds_entries{};
+    FlatIndex<StreamTreeKey, TreeEntry, StreamTreeKeyHash>              triangle_entries{};
+    FlatIndex<StreamTreeKey, SegmentEntry, StreamTreeKeyHash>           segment_entries{};
     DerivedStreamCache::Stats                                           stats{};
     std::uint64_t bound_inserts{ 0 };
     std::uint64_t triangle_inserts{ 0 };
@@ -317,13 +316,12 @@ Aabbd DerivedStreamCache::localBounds(const Geometry& geometry)
         return Aabbd::empty();
     }
     auto& entries = impl_->bounds_entries;
-    auto  found   = entries.find(*key);
-    if (found != entries.end()) {
-        if (sourceLeaseMatches(found->second.positions, key->buffer, key->buffer_revision, true)) {
+    if (BoundsEntry* const found = entries.find(*key)) {
+        if (sourceLeaseMatches(found->positions, key->buffer, key->buffer_revision, true)) {
             ++impl_->stats.bounds_cache_hits;
-            return found->second.box;
+            return found->box;
         }
-        entries.erase(found);
+        (void)entries.erase(*key);
         ++impl_->stats.stale_entries_dropped;
     }
     const std::uint64_t scans_before = geometry.localBoundsComputationCount();
@@ -331,16 +329,15 @@ Aabbd DerivedStreamCache::localBounds(const Geometry& geometry)
     if (geometry.localBoundsComputationCount() != scans_before) {
         ++impl_->stats.bounds_scans;
     }
-    entries.emplace(*key, BoundsEntry{ wptr<const vn::Buffer<float>>(positions->values), box });
+    (void)entries.insertOrAssign(*key, BoundsEntry{ wptr<const vn::Buffer<float>>(positions->values), box });
     if (Impl::pruneDue(entries.size(), impl_->bound_inserts)) {
-        for (auto it = entries.begin(); it != entries.end();) {
-            if (!sourceLeaseMatches(it->second.positions, it->first.buffer, it->first.buffer_revision, true)) {
-                it = entries.erase(it);
-                ++impl_->stats.stale_entries_dropped;
-                continue;
+        (void)entries.eraseIf([this](const LocalBoundsKey& entry_key, const BoundsEntry& entry) {
+            if (sourceLeaseMatches(entry.positions, entry_key.buffer, entry_key.buffer_revision, true)) {
+                return false;
             }
-            ++it;
-        }
+            ++impl_->stats.stale_entries_dropped;
+            return true;
+        });
     }
     return box;
 }
@@ -352,17 +349,14 @@ std::shared_ptr<const Bvh<double>> DerivedStreamCache::triangleTree(const Geomet
         return {};
     }
     auto& entries = impl_->triangle_entries;
-    auto  found   = entries.find(*key);
-    if (found != entries.end()) {
-        const bool positions_live =
-          sourceLeaseMatches(found->second.positions, key->positions, key->positions_revision, true);
-        const bool indices_live = sourceLeaseMatches(found->second.indices, key->indices, key->indices_revision,
-                                                     key->indices != nullptr);
+    if (TreeEntry* const found = entries.find(*key)) {
+        const bool positions_live = sourceLeaseMatches(found->positions, key->positions, key->positions_revision, true);
+        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices, key->indices_revision, key->indices != nullptr);
         if (positions_live && indices_live) {
             ++impl_->stats.triangle_tree_hits;
-            return found->second.tree;
+            return found->tree;
         }
-        entries.erase(found);
+        (void)entries.erase(*key);
         ++impl_->stats.stale_entries_dropped;
     }
     DrawTriangleStream view(geometry, draw);
@@ -385,21 +379,18 @@ std::shared_ptr<const Bvh<double>> DerivedStreamCache::triangleTree(const Geomet
         entry.indices = wptr<const vn::Buffer<std::uint32_t>>(primitive->indices.values);
     }
     entry.tree = shared;
-    entries.emplace(*key, std::move(entry));
+    (void)entries.insertOrAssign(*key, std::move(entry));
     ++impl_->stats.triangle_tree_builds;
     if (Impl::pruneDue(entries.size(), impl_->triangle_inserts)) {
-        for (auto it = entries.begin(); it != entries.end();) {
-            const bool positions_live =
-              sourceLeaseMatches(it->second.positions, it->first.positions, it->first.positions_revision, true);
-            const bool indices_live = sourceLeaseMatches(it->second.indices, it->first.indices,
-                                                         it->first.indices_revision, it->first.indices != nullptr);
-            if (!positions_live || !indices_live) {
-                it = entries.erase(it);
-                ++impl_->stats.stale_entries_dropped;
-                continue;
+        (void)entries.eraseIf([this](const StreamTreeKey& entry_key, const TreeEntry& entry) {
+            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions, entry_key.positions_revision, true);
+            const bool indices_live   = sourceLeaseMatches(entry.indices, entry_key.indices, entry_key.indices_revision, entry_key.indices != nullptr);
+            if (positions_live && indices_live) {
+                return false;
             }
-            ++it;
-        }
+            ++impl_->stats.stale_entries_dropped;
+            return true;
+        });
     }
     return shared;
 }
@@ -416,17 +407,14 @@ std::shared_ptr<const SegmentBvh> DerivedStreamCache::segmentTree(const Geometry
         return {};
     }
     auto& entries = impl_->segment_entries;
-    auto  found   = entries.find(*key);
-    if (found != entries.end()) {
-        const bool positions_live =
-          sourceLeaseMatches(found->second.positions, key->positions, key->positions_revision, true);
-        const bool indices_live = sourceLeaseMatches(found->second.indices, key->indices, key->indices_revision,
-                                                     key->indices != nullptr);
+    if (SegmentEntry* const found = entries.find(*key)) {
+        const bool positions_live = sourceLeaseMatches(found->positions, key->positions, key->positions_revision, true);
+        const bool indices_live   = sourceLeaseMatches(found->indices, key->indices, key->indices_revision, key->indices != nullptr);
         if (positions_live && indices_live) {
             ++impl_->stats.segment_tree_hits;
-            return found->second.tree;
+            return found->tree;
         }
-        entries.erase(found);
+        (void)entries.erase(*key);
         ++impl_->stats.stale_entries_dropped;
     }
     std::vector<SegmentBuildItem> items;
@@ -466,21 +454,18 @@ std::shared_ptr<const SegmentBvh> DerivedStreamCache::segmentTree(const Geometry
         entry.indices = wptr<const vn::Buffer<std::uint32_t>>(primitive->indices.values);
     }
     entry.tree = shared;
-    entries.emplace(*key, std::move(entry));
+    (void)entries.insertOrAssign(*key, std::move(entry));
     ++impl_->stats.segment_tree_builds;
     if (Impl::pruneDue(entries.size(), impl_->segment_inserts)) {
-        for (auto it = entries.begin(); it != entries.end();) {
-            const bool positions_live =
-              sourceLeaseMatches(it->second.positions, it->first.positions, it->first.positions_revision, true);
-            const bool indices_live = sourceLeaseMatches(it->second.indices, it->first.indices,
-                                                         it->first.indices_revision, it->first.indices != nullptr);
-            if (!positions_live || !indices_live) {
-                it = entries.erase(it);
-                ++impl_->stats.stale_entries_dropped;
-                continue;
+        (void)entries.eraseIf([this](const StreamTreeKey& entry_key, const SegmentEntry& entry) {
+            const bool positions_live = sourceLeaseMatches(entry.positions, entry_key.positions, entry_key.positions_revision, true);
+            const bool indices_live   = sourceLeaseMatches(entry.indices, entry_key.indices, entry_key.indices_revision, entry_key.indices != nullptr);
+            if (positions_live && indices_live) {
+                return false;
             }
-            ++it;
-        }
+            ++impl_->stats.stale_entries_dropped;
+            return true;
+        });
     }
     return shared;
 }

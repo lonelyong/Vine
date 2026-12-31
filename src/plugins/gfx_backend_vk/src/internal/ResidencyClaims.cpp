@@ -97,8 +97,8 @@ void ResidencyClaims::admitMany(const std::span<const Key> keys, const FrameDriv
 
 ResidencyClaims::Decision ResidencyClaims::admitLocked(const Key key, const FrameDriverId session)
 {
-    const auto found = entries_.find(key);
-    if (found != entries_.end()) {
+    const auto [found, inserted] = entries_.try_emplace(key);
+    if (!inserted) {
         if (found->second.state == State::Resident) {
             return Decision{ Decision::Kind::Use, 0, Claim{} };
         }
@@ -109,14 +109,13 @@ ResidencyClaims::Decision ResidencyClaims::admitLocked(const Key key, const Fram
         return Decision{ Decision::Kind::Copy, found->second.owner, Claim{} };
     }
 
-    // ABSENT -> UPLOADING(me, token): the compare-and-set under the table's one small lock, so exactly one caller
-    // wins this key.
+    // ABSENT -> UPLOADING(me, token): one lookup both answers the presence test and reserves the row under the table's
+    // one small lock, so exactly one caller wins this key.
     const std::uint64_t token = next_token_++;
-    Entry               entry;
+    Entry&              entry = found->second;
     entry.state = State::Uploading;
     entry.owner = session;
     entry.token = token;
-    entries_.emplace(key, entry);
     ++numbers_.claims;
     return Decision{ Decision::Kind::Build, session, Claim{ *this, key, token } };
 }

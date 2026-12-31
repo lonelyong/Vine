@@ -144,13 +144,6 @@ class SceneChangeFeed final : private NodeChangeObserver
         std::uint32_t next_in_row{ 0 };
     };
 
-    struct PointerHash {
-        std::size_t operator()(const void* pointer) const noexcept
-        {
-            return std::hash<const void*>{}(pointer);
-        }
-    };
-
     static constexpr std::uint32_t kNoLink = 0xFFFFFFFFU;
 
   private:
@@ -160,7 +153,7 @@ class SceneChangeFeed final : private NodeChangeObserver
     bool                         node_inbox_overflow_{ false };
     std::uint64_t                observed_value_epoch_{ 0 };
 
-    FlatIndex<const void*, std::uint32_t, PointerHash> watch_index_{};
+    FlatIndex<const void*, std::uint32_t, std::hash<const void*>> watch_index_{};
     std::vector<BufferWatch>     watches_{};
     std::vector<RowBufferLink>   links_{};
     std::vector<std::uint32_t>   row_heads_{};

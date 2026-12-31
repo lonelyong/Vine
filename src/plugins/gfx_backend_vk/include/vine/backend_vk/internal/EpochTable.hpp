@@ -298,7 +298,7 @@ class EpochTable final {
         std::vector<Slot> replacement(capacity);
         if (!slots_.empty()) {
             const std::size_t mask = capacity - 1U;
-            for (const Slot& slot : slots_) {
+            for (Slot& slot : slots_) {
                 if (slot.stamp != epoch_) {
                     continue;
                 }
@@ -306,7 +306,7 @@ class EpochTable final {
                 while (replacement[index].stamp == epoch_) {
                     index = (index + 1U) & mask;
                 }
-                replacement[index] = slot;
+                replacement[index] = std::move(slot);
             }
         }
         slots_ = std::move(replacement);

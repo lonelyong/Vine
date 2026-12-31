@@ -589,6 +589,8 @@ class VN_BACKEND_VK_API ContentDraw final {
 
     /**
      * @brief Records the batch-ABI runs of one recipe using an already-prepared packet setup and slice.
+     *
+     * @param runs The recipe's resolved runs (non-empty, within @p batch_plans; verified by the frame head).
      */
     void recordBatchRunsUsing(const DrawScope&                       scope,
                               const vn::graphics::DrawPacket&        draw,
@@ -676,7 +678,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *
      * @param table           The device entry points.
      * @param commands        The command buffer.
-     * @param geometry_plan   The shared geometry plan whose vertex streams to bind.
+     * @param geometry_plan   The shared geometry plan whose stream bindings to bind.
      * @param instance_buffer The instance stream buffer appended as the last binding, or null.
      * @param instance_offset The instance stream's byte offset.
      */
@@ -691,7 +693,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *
      * @param table    The device entry points.
      * @param commands The command buffer.
-     * @param buffer   The index buffer to bind.
+     * @param buffer   The non-null index buffer to bind.
      * @param offset   The index buffer's byte offset.
      */
     void bindIndexStream(const VolkDeviceTable& table, VkCommandBuffer commands, VkBuffer buffer, VkDeviceSize offset) noexcept;

@@ -1429,7 +1429,9 @@ and every cache has a witness a test can read.**
   separated `ProgramStore` (compilation, modules, compile refusals) and `PipelineStore` (layouts, cache, pipelines,
   refusals) under one lock proof and retirement seam, destroying pipelines before program modules. `FrameHead` owns a
   reusable per-frame geometry-plan table (`GeometryPlan`, `GeometryBinding`) keyed by stream identity and offset
-  through a stamped hash index (reused across frames), so repeated placements share one vertex binding plan;
+  through a stamped hash index (reused across frames), so repeated placements share one vertex binding plan; one
+  binding vector carries both the key facts and the recorder's buffer/offset, so no second vertex-stream vector is
+  stored;
   `FrameWorkspace` groups the reusable per-frame head/recording/claims/admissions/tally/book-staging values on the
   driver; `FrameRun` is the one open/release transaction for `executeFrame` and `prepareFrame`, and the driver's
   refusal episodes are one `ReportEpisodes<FrameCause>` set. `FrameClock` owns the reused timestamp sample buffer.

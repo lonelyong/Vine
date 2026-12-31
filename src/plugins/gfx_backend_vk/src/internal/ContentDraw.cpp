@@ -352,15 +352,17 @@ void ContentDraw::recordCallState(const VolkDeviceTable& table,
     }
 
     // THE RASTER HALF: cull, polygon mode, depth test/write/compare and blend - commands since `T54`, each stated only
-    // when it differs from what the buffer already holds.
-    const VkPolygonMode polygon = StateMapping::polygonMode(dynamic.polygon_mode, caches_.fillModeNonSolid());
-    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.polygon != polygon) {
+    // when it differs from what the buffer already holds. The family is read once: while it is unstated every field
+    // below is issued, and a stated family compares only the fields this call carries.
+    const bool          raster_stated = recorded_.wasSet(DynamicStateField::Raster);
+    const VkPolygonMode polygon       = StateMapping::polygonMode(dynamic.polygon_mode, caches_.fillModeNonSolid());
+    if (!raster_stated || recorded_.polygon != polygon) {
         table.vkCmdSetPolygonModeEXT(commands, polygon);
         recorded_.polygon = polygon;
         ++state_commands_;
     }
     const VkCullModeFlags cull = StateMapping::cullMode(dynamic.cull_mode);
-    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.cull != cull) {
+    if (!raster_stated || recorded_.cull != cull) {
         table.vkCmdSetCullMode(commands, cull);
         recorded_.cull = cull;
         ++state_commands_;
@@ -370,30 +372,32 @@ void ContentDraw::recordCallState(const VolkDeviceTable& table,
     // and then `CullMode` and `gl_FrontFacing` (two-sided shading) both mean the AUTHORED side. Unmirrored draws keep
     // the pipeline's constant, so the usual pass states nothing here.
     const VkFrontFace front_face = StateMapping::frontFace(reverses_winding);
-    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.front_face != front_face) {
+    if (!raster_stated || recorded_.front_face != front_face) {
         table.vkCmdSetFrontFace(commands, front_face);
         recorded_.front_face = front_face;
         ++state_commands_;
     }
     const VkBool32 depth_test = dynamic.depth.test ? VK_TRUE : VK_FALSE;
-    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.depth_test != depth_test) {
+    if (!raster_stated || recorded_.depth_test != depth_test) {
         table.vkCmdSetDepthTestEnable(commands, depth_test);
         recorded_.depth_test = depth_test;
         ++state_commands_;
     }
     const VkBool32 depth_write = dynamic.depth.write ? VK_TRUE : VK_FALSE;
-    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.depth_write != depth_write) {
+    if (!raster_stated || recorded_.depth_write != depth_write) {
         table.vkCmdSetDepthWriteEnable(commands, depth_write);
         recorded_.depth_write = depth_write;
         ++state_commands_;
     }
     const VkCompareOp depth_compare = StateMapping::compareOp(dynamic.depth.compare);
-    if (!recorded_.wasSet(DynamicStateField::Raster) || recorded_.depth_compare != depth_compare) {
+    if (!raster_stated || recorded_.depth_compare != depth_compare) {
         table.vkCmdSetDepthCompareOp(commands, depth_compare);
         recorded_.depth_compare = depth_compare;
         ++state_commands_;
     }
-    recorded_.markSet(DynamicStateField::Raster);
+    if (!raster_stated) {
+        recorded_.markSet(DynamicStateField::Raster);
+    }
 
     // A DEPTH-ONLY PASS HAS NO ATTACHMENT TO BLEND INTO, so it states no blend at all - the content rule for an MRT
     // target too (its attachments hold data, not a surface), which is why "enabled" is decided here rather than sent.
@@ -549,34 +553,50 @@ void ContentDraw::bindVertexStreams(const VolkDeviceTable&         table,
                                     const VkBuffer                 instance_buffer,
                                     const VkDeviceSize             instance_offset) noexcept
 {
-    // THE BIND LISTS ARE THE RECORDER'S, NOT THE CALL'S (see bind_buffers_ in the header): cleared and refilled
-    // here, their storage is allocated once - when the widest geometry this driver has seen binds for the first time.
+    // THE BIND LISTS ARE THE RECORDER'S, NOT THE CALL'S (see bind_buffers_ in the header): their storage is allocated
+    // once - when the widest geometry this driver has seen binds for the first time - and a repeated binding is
+    // compared against the shadow before touching either list.
+    const std::span<const FrameHead::GeometryBinding> bindings      = geometry_plan.bindings;
+    const std::size_t                                 binding_count = bindings.size() + (instance_buffer != VK_NULL_HANDLE ? 1U : 0U);
+    bool                                              unchanged     = bound_buffers_.size() == binding_count && bound_offsets_.size() == binding_count;
+    if (unchanged) {
+        for (std::size_t index = 0U; index < bindings.size(); ++index) {
+            if (bound_buffers_[index] != bindings[index].buffer || bound_offsets_[index] != bindings[index].offset) {
+                unchanged = false;
+                break;
+            }
+        }
+        if (unchanged && instance_buffer != VK_NULL_HANDLE) {
+            unchanged = bound_buffers_.back() == instance_buffer && bound_offsets_.back() == instance_offset;
+        }
+    }
+    if (unchanged) {
+        return;
+    }
     bind_buffers_.clear();
     bind_offsets_.clear();
-    for (const FrameHead::DrawPlan::VertexBinding& stream : geometry_plan.vertex_streams) {
+    for (const FrameHead::GeometryBinding& binding : bindings) {
         // THE OFFSET IS THE CHANNEL'S, not zero: a segment of an arena binds the shared upload where its own first
         // vertex is (`ContentGeometry` derived it as first_scalar * sizeof(float)).
-        bind_buffers_.push_back(stream.buffer);
-        bind_offsets_.push_back(stream.offset);
+        bind_buffers_.push_back(binding.buffer);
+        bind_offsets_.push_back(binding.offset);
     }
     if (instance_buffer != VK_NULL_HANDLE) {
         // THE INSTANCE STREAM is the LAST binding; its arena slice offset is part of the bind offset.
         bind_buffers_.push_back(instance_buffer);
         bind_offsets_.push_back(instance_offset);
     }
-    if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
-        if (!bind_buffers_.empty()) {
-            table.vkCmdBindVertexBuffers(commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
-            ++buffer_binds_;
-        }
-        bound_buffers_ = bind_buffers_;
-        bound_offsets_ = bind_offsets_;
+    if (!bind_buffers_.empty()) {
+        table.vkCmdBindVertexBuffers(commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
+        ++buffer_binds_;
     }
+    bound_buffers_.swap(bind_buffers_);
+    bound_offsets_.swap(bind_offsets_);
 }
 
 void ContentDraw::bindIndexStream(const VolkDeviceTable& table, const VkCommandBuffer commands, const VkBuffer buffer, const VkDeviceSize offset) noexcept
 {
-    if (buffer != VK_NULL_HANDLE && (recorded_.index_buffer != buffer || recorded_.index_offset != offset)) {
+    if (recorded_.index_buffer != buffer || recorded_.index_offset != offset) {
         table.vkCmdBindIndexBuffer(commands, buffer, offset, VK_INDEX_TYPE_UINT32);
         recorded_.index_buffer = buffer;
         recorded_.index_offset = offset;
@@ -586,20 +606,12 @@ void ContentDraw::bindIndexStream(const VolkDeviceTable& table, const VkCommandB
 
 void ContentDraw::writeMaterialSlice(const VkDeviceSize slice, const vn::graphics::VineMaterialBlock& material) const noexcept
 {
-    std::byte* const bytes = scratch_.slicePointer(slice);
-    if (bytes == nullptr) {
-        return;
-    }
-    std::memcpy(bytes, &material, sizeof(material));
+    std::memcpy(scratch_.slicePointer(slice), &material, sizeof(material));
 }
 
 void ContentDraw::writeDrawSlice(const VkDeviceSize slice, const vn::graphics::VineDrawBlock& draw) const noexcept
 {
-    std::byte* const bytes = scratch_.slicePointer(slice);
-    if (bytes == nullptr) {
-        return;
-    }
-    std::memcpy(bytes, &draw, sizeof(draw));
+    std::memcpy(scratch_.slicePointer(slice), &draw, sizeof(draw));
 }
 
 void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
@@ -607,9 +619,6 @@ void ContentDraw::writePacketSlice(const VkDeviceSize                    slice,
                                    const vn::graphics::VineShadowBlock&  shadow) const noexcept
 {
     std::byte* const bytes = scratch_.slicePointer(slice);
-    if (bytes == nullptr) {
-        return;
-    }
     std::memcpy(bytes, &lights, sizeof(lights));
     // THE SHADOW BLOCK is the call's own statement (see buildShadowBlock); its `params.x = 0` is the engine's "no
     // shadow reached this pass" switch, which is what a pass that samples no map states.
@@ -939,12 +948,6 @@ void ContentDraw::recordBatchPacket(const DrawScope&                            
                    vn::String(u8"vk: the 1x1 stand-in every absent texture slot binds could not be made"));
         return;
     }
-    if (fallback_plans.size() < fallback_commands.size()) {
-        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                   contentRefusalCode(ContentRefusalCause::PlanMissing),
-                   vn::String(u8"vk: the frame head did not resolve every command of this draw packet"));
-        return;
-    }
 
     const CallSetup       setup             = setupCall(scope, draw);
     const vn::math::Mat4d folded_projection = foldToDeviceClip(draw.view.camera.projection);
@@ -957,22 +960,15 @@ void ContentDraw::recordBatchPacket(const DrawScope&                            
     }
     writePacketSlice(packet_slice, setup.lights_block, setup.shadow_block);
 
+    // The head builds the recipe ranges from these same arrays (planBatchPacket), so each subspan names exactly the
+    // runs/fallbacks that recipe owns; the pack step verified every run's chunk offset fits a 32-bit dynamic offset.
     bool pushed_view = false;
     for (const FrameHead::BatchPlan& plan : batch_plans) {
         if (plan.fallback_count != 0U) {
-            const std::size_t begin = plan.fallback_begin;
-            const std::size_t count = plan.fallback_count;
-            if (begin > fallback_commands.size() || count > fallback_commands.size() - begin ||
-                begin > fallback_plans.size() || count > fallback_plans.size() - begin) {
-                out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                           contentRefusalCode(ContentRefusalCause::PlanMissing),
-                           vn::String(u8"vk: a batch fallback plan range is out of bounds"));
-                continue;
-            }
             recordContentCommandsUsing(scope,
                                        draw,
-                                       fallback_commands.subspan(begin, count),
-                                       fallback_plans.subspan(begin, count),
+                                       fallback_commands.subspan(plan.fallback_begin, plan.fallback_count),
+                                       fallback_plans.subspan(plan.fallback_begin, plan.fallback_count),
                                        out,
                                        lights,
                                        true,
@@ -984,24 +980,10 @@ void ContentDraw::recordBatchPacket(const DrawScope&                            
             pushed_view = false;
         }
         if (plan.run_count != 0U) {
-            const std::size_t begin = plan.run_begin;
-            const std::size_t count = plan.run_count;
-            if (begin > runs.size() || count > runs.size() - begin) {
-                out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                           contentRefusalCode(ContentRefusalCause::PlanMissing),
-                           vn::String(u8"vk: a batch run range is out of bounds"));
-                continue;
-            }
-            if (batch_buffer == VK_NULL_HANDLE || batch_set == VK_NULL_HANDLE) {
-                out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
-                           contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
-                           vn::String(u8"vk: the frame's batch record buffer is unavailable"));
-                continue;
-            }
             recordBatchRunsUsing(scope,
                                  draw,
                                  batch_plans,
-                                 runs.subspan(begin, count),
+                                 runs.subspan(plan.run_begin, plan.run_count),
                                  batch_buffer,
                                  batch_set,
                                  out,
@@ -1027,10 +1009,6 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
                                        const vn::math::Mat4d&                 folded_projection,
                                        bool&                                  pushed_view)
 {
-    if (runs.empty() || batch_buffer == VK_NULL_HANDLE || batch_set == VK_NULL_HANDLE) {
-        return;
-    }
-
     const FrameHead&       head                   = *scope.head;
     const VkCommandBuffer  commands               = setup.commands;
     const VolkDeviceTable& table                  = caches_.table();
@@ -1041,15 +1019,7 @@ void ContentDraw::recordBatchRunsUsing(const DrawScope&                       sc
     std::uint32_t last_counted_batch = std::numeric_limits<std::uint32_t>::max();
 
     for (const FrameHead::BatchRun& run : runs) {
-        if (run.record_count == 0U || run.batch_plan >= batch_plans.size() || run.geometry_plan == FrameHead::kNoGeometryPlan ||
-            run.record_buffer_offset > std::numeric_limits<std::uint32_t>::max())
-        {
-            continue;
-        }
         const FrameHead::BatchPlan& plan = batch_plans[run.batch_plan];
-        if (!plan.batch_abi || plan.pipeline == VK_NULL_HANDLE || plan.material_entry == FrameHead::kNoMaterial) {
-            continue;
-        }
         const FrameHead::Material& material_plan = head.materials()[plan.material_entry];
         VkDeviceSize               material_slice = 0;
         VkDescriptorSet            content_set    = VK_NULL_HANDLE;

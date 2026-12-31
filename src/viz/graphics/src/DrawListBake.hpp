@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 #include <vine/SmallVector.hpp>
@@ -24,6 +24,7 @@
 
 #include <vine/graphics/graphics_global.hpp>
 
+#include "FlatIndex.hpp"
 #include "Frustum.hpp"
 #include "SceneContent.hpp"
 
@@ -270,9 +271,9 @@ struct SceneBake {
 
     /// The immutable-content tables this bake currently references (chunks are shared with published snapshots).
     SceneContent content{};
-    /// Identity dedup maps for content slots; content-side build/refresh bookkeeping only (a snapshot drops them).
-    std::unordered_map<const void*, std::uint32_t> material_slots{};
-    std::unordered_map<const void*, std::uint32_t> program_slots{};
+    /// Identity dedup indexes for content slots; content-side build/refresh bookkeeping only (a snapshot drops them).
+    FlatIndex<const void*, std::uint32_t, std::hash<const void*>> material_slots{};
+    FlatIndex<const void*, std::uint32_t, std::hash<const void*>> program_slots{};
 
     /// Live primitive-binding slots referenced by the geometry rows (sum of `RowOwn::Body::draw_count`).
     std::size_t live_draw_slots{ 0 };

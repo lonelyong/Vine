@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <optional>
-#include <unordered_map>
 #include <vector>
 
 #include <vine/models/ColorMaterial.hpp>
@@ -18,6 +18,8 @@
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/MatrixTransform.hpp>
+
+#include "FlatIndex.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -88,7 +90,7 @@ struct Conversion {
     SceneBuild&                                                     scene;
     /// One flag per model entry; null includes every entry.
     const std::vector<bool>*                                        included{ nullptr };
-    std::unordered_map<const vn::models::Material*, sptr<Material>> materials;
+    detail::FlatIndex<const vn::models::Material*, sptr<Material>, std::hash<const void*>> materials;
     /// One conversion per model entry, so a shared mesh is validated/triangulated once and every placement clones the
     /// data streams instead of repeating the work. The optional distinguishes "not tried yet" from a refused mesh.
     std::vector<std::optional<sptr<Geometry>>>                      entry_templates;
@@ -216,12 +218,11 @@ struct Conversion {
      */
     sptr<Material> sharedMaterial(const vn::models::Material& source)
     {
-        const auto found = materials.find(&source);
-        if (found != materials.end()) {
-            return found->second;
+        if (sptr<Material>* const found = materials.find(&source)) {
+            return *found;
         }
         sptr<Material> converted = materialFrom(source);
-        materials.emplace(&source, converted);
+        (void)materials.insertOrAssign(&source, converted);
         return converted;
     }
 };

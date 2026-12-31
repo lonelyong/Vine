@@ -224,7 +224,7 @@ class FrameHead final {
      * - THE MATERIAL IS A FRAME-LEVEL ENTRY, NOT A PER-PLAN PAYLOAD: `material_entry` indexes `FrameHead::materials()`
      *   for a content command; the declaration and its resolved slots live there ONCE for every draw that names it.
      *   `variant` and streams still describe one `DrawItem`, and a full-screen packet has none of them.
-     * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `VertexBinding`): two channels of one arena share ONE uploaded
+     * - A VERTEX STREAM IS A HANDLE AND AN OFFSET (see `GeometryBinding`): two channels of one arena share ONE uploaded
      *   buffer and differ only where they start, so a `VkBuffer` alone cannot say what this draw reads.
      */
     struct GeometryBinding {
@@ -243,14 +243,6 @@ class FrameHead final {
     static constexpr std::uint32_t kNoGeometryPlan = std::numeric_limits<std::uint32_t>::max();
 
     struct DrawPlan {
-        /**
-         * @brief Where one vertex-input binding reads: the shared upload and the byte offset this channel starts at.
-         */
-        struct VertexBinding {
-            VkBuffer     buffer{ VK_NULL_HANDLE }; ///< The uploaded buffer this channel reads (shared with other readers).
-            VkDeviceSize offset{ 0 };              ///< Bytes from the buffer's start where this channel's first vertex is.
-        };
-
         VkPipeline                         pipeline{ VK_NULL_HANDLE };
         vn::graphics::ResolvedCommandState resolved{};
         /// The colour attachment count this plan was resolved against: the length of the blend commands the recorder
@@ -301,13 +293,11 @@ class FrameHead final {
 
     /// One shared vertex-stream plan resolved once per geometry recipe per frame.
     struct GeometryPlan {
-        std::vector<GeometryBinding>         bindings{};               ///< Key + source facts.
-        std::vector<DrawPlan::VertexBinding> vertex_streams{};         ///< Binding list consumed by the recorder.
+        std::vector<GeometryBinding> bindings{}; ///< Key, source buffer and offset in binding order.
 
         void clear() noexcept
         {
             bindings.clear();
-            vertex_streams.clear();
         }
     };
 
@@ -789,11 +779,6 @@ class FrameHead final {
         const std::uint32_t index = geometry_plan_count_++;
         GeometryPlan&       plan  = geometry_plans_[index];
         plan.bindings.assign(bindings.begin(), bindings.end());
-        plan.vertex_streams.clear();
-        plan.vertex_streams.reserve(bindings.size());
-        for (const GeometryBinding& binding : bindings) {
-            plan.vertex_streams.push_back(DrawPlan::VertexBinding{ binding.buffer, binding.offset });
-        }
         geometry_index_[slot] = GeometryIndexSlot{ index, frame_serial_ };
         ++geometry_plan_builds_;
         return index;
@@ -826,8 +811,8 @@ class FrameHead final {
      *   cleared. A steady frame must leave it unchanged; the first frames may grow it freely.
      * - WHAT IT COUNTS: the pass slots, the source-slot vector inside each pass, the packet slots, the plan slots and
      *   the material entries - the storage this class owns, counted only when capacity was short. What it does not
-     *   count is `DrawPlan::vertex_streams`, which the planner reserves while it fills a plan, and the pipeline key's
-     *   channel list; both grow outside this class.
+     *   count is the planner's geometry-binding scratch and the pipeline key's channel list; both grow outside this
+     *   class.
      *
      * @return The cumulative growth count (0 before the first frame).
      */

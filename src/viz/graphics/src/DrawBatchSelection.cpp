@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -16,6 +16,7 @@
 
 #include "DrawBatchHash.hpp"
 #include "DrawListBake.hpp"
+#include "FlatIndex.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -30,9 +31,9 @@ namespace
 struct LayoutTable {
     static constexpr std::uint32_t kNoLayout = std::numeric_limits<std::uint32_t>::max();
 
-    std::vector<DrawBatchLayout>                   layouts{};
-    std::vector<std::uint32_t>                     next{};
-    std::unordered_map<std::size_t, std::uint32_t> buckets{};
+    std::vector<DrawBatchLayout>                                  layouts{};
+    std::vector<std::uint32_t>                                    next{};
+    FlatIndex<std::size_t, std::uint32_t, std::hash<std::size_t>> buckets{};
 
     static std::size_t hashOf(const GeometryDescription* const description) noexcept
     {
@@ -86,9 +87,9 @@ struct LayoutTable {
 
     std::uint32_t intern(const GeometryDescription* const description)
     {
-        const std::size_t   hash    = hashOf(description);
-        const auto          head_it = buckets.find(hash);
-        const std::uint32_t head    = head_it != buckets.end() ? head_it->second : kNoLayout;
+        const std::size_t          hash     = hashOf(description);
+        const std::uint32_t* const head_ptr = buckets.find(hash);
+        const std::uint32_t        head     = head_ptr != nullptr ? *head_ptr : kNoLayout;
         for (std::uint32_t index = head; index != kNoLayout; index = next[index]) {
             if (matches(layouts[index], description)) {
                 return index;
@@ -97,7 +98,7 @@ struct LayoutTable {
         const std::uint32_t index = static_cast<std::uint32_t>(layouts.size());
         layouts.push_back(make(description));
         next.push_back(head);
-        buckets[hash] = index;
+        (void)buckets.insertOrAssign(hash, index);
         return index;
     }
 };
@@ -332,15 +333,24 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
 
     const Frustum frustum = Frustum::fromViewProjection(view.viewProjection());
 
-    LayoutTable                       layouts;
-    RecipeTable                          recipe_lookup;
-    vn::SmallVector<StoredRecipe, 8U>    recipes;
-    vn::SmallVector<DrawBatchRecord, 8U> raw_records;
-    vn::SmallVector<SortKey, 8U>         keys;
-    vn::SmallVector<std::uint32_t, 8U>   recipe_of;
-    raw_records.reserve(snapshot.row_count);
+    LayoutTable                        layouts;
+    RecipeTable                        recipe_lookup;
+    vn::SmallVector<StoredRecipe, 8U>  recipes;
+    vn::SmallVector<SortKey, 8U>       keys;
+    vn::SmallVector<std::uint32_t, 8U> recipe_of;
+    vn::SmallVector<std::uint32_t, 8U> final_order;
+
+    struct PendingBatch {
+        std::uint32_t recipe{ 0 };
+        std::size_t   begin{ 0 };
+        std::size_t   count{ 0 };
+    };
+
+    vn::SmallVector<PendingBatch, 8U> pending_batches;
+    payload->records.reserve(snapshot.row_count);
     keys.reserve(snapshot.row_count);
     recipe_of.reserve(snapshot.row_count);
+    final_order.reserve(snapshot.row_count);
     OpaqueGroups opaque_groups;
 
     bool unsupported = false;
@@ -396,7 +406,7 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
                             record.opacity            = selected.opacity;
                             record.reverses_winding   = selected.world.determinant() < 0.0;
 
-                            raw_records.push_back(record);
+                            payload->records.push_back(record);
                             recipe_of.push_back(recipe_index);
                             keys.push_back(makeSortKeyFor(transparent,
                                                           selected.row.resolved.draw_order,
@@ -411,28 +421,55 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
         return nullptr;
     }
 
-    const std::size_t count = raw_records.size();
-    payload->records.reserve(count);
-    payload->batches.reserve(std::min(count, recipes.size()));
+    const std::size_t count = payload->records.size();
+    // The walk reserved for the whole scene so it never reallocated; a culled or filtered view must not keep that
+    // scene-sized capacity on the cached payload, so release the slack before batches take their spans.
+    if (payload->records.capacity() > count * 2U + 8U) {
+        payload->records.shrink_to_fit();
+    }
 
     const auto emit_batch = [&](const std::uint32_t recipe_index, const std::span<const std::uint32_t> raw_indices) {
         if (raw_indices.empty()) {
             return;
         }
-        const std::size_t begin = payload->records.size();
+        const std::size_t begin = final_order.size();
         for (const std::uint32_t raw_index : raw_indices) {
-            payload->records.push_back(raw_records[raw_index]);
+            final_order.push_back(raw_index);
         }
-        const StoredRecipe& stored = recipes[recipe_index];
-        DrawBatch           batch;
-        batch.recipe  = publicRecipe(stored, layouts.layouts[stored.key.layout_index]);
-        batch.records = std::span<const DrawBatchRecord>(payload->records.data() + begin, raw_indices.size());
-        payload->batches.push_back(std::move(batch));
+        pending_batches.push_back(PendingBatch{ recipe_index, begin, raw_indices.size() });
+    };
+    const auto finish_batches = [&]() {
+        // Permute the records into derived batch order in place; final_order[position] names the walk-order record
+        // that belongs at that position. Moving the records once replaces the old second record array and copy.
+        for (std::size_t start = 0U; start < count; ++start) {
+            if (final_order[start] == start) {
+                continue;
+            }
+            DrawBatchRecord held   = payload->records[start];
+            std::size_t     cursor = start;
+            while (final_order[cursor] != start) {
+                const std::size_t source = final_order[cursor];
+                payload->records[cursor] = std::move(payload->records[source]);
+                final_order[cursor]      = static_cast<std::uint32_t>(cursor);
+                cursor                   = source;
+            }
+            final_order[cursor]      = static_cast<std::uint32_t>(cursor);
+            payload->records[cursor] = std::move(held);
+        }
+        payload->batches.reserve(std::min(count, recipes.size()));
+        for (const PendingBatch& pending : pending_batches) {
+            const StoredRecipe& stored = recipes[pending.recipe];
+            DrawBatch           batch;
+            batch.recipe  = publicRecipe(stored, layouts.layouts[stored.key.layout_index]);
+            batch.records = std::span<const DrawBatchRecord>(payload->records.data() + pending.begin, pending.count);
+            payload->batches.push_back(std::move(batch));
+        }
     };
     if (count == 1U) {
         // A single draw needs no sort and no indirect-run split: emit its one batch directly.
         const std::uint32_t one = 0U;
         emit_batch(recipe_of.front(), std::span<const std::uint32_t>(&one, 1U));
+        finish_batches();
         return payload;
     }
 
@@ -495,6 +532,7 @@ std::shared_ptr<const DrawBatchPayload> buildDrawBatchPayload(const SceneSnapsho
         position = segment_end;
     }
 
+    finish_batches();
     return payload;
 }
 

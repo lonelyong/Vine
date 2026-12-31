@@ -133,6 +133,31 @@ class FlatIndex final
         return true;
     }
 
+    /**
+     * @brief Erases every row for which @p predicate answers true.
+     *
+     * @tparam Predicate Callable `bool(const Key&, const Value&)`; must not mutate the table.
+     * @param predicate Predicate over occupied rows.
+     * @return How many rows were erased.
+     */
+    template <class Predicate>
+    std::size_t eraseIf(Predicate&& predicate)
+    {
+        std::size_t removed = 0U;
+        for (Slot& slot : slots_) {
+            if (slot.state != kOccupied || !predicate(slot.key, slot.value)) {
+                continue;
+            }
+            slot.key   = Key{};
+            slot.value = Value{};
+            slot.state = kTombstone;
+            --count_;
+            ++tombstones_;
+            ++removed;
+        }
+        return removed;
+    }
+
     /** @brief Removes every row while keeping the slot vector's capacity. */
     void clear() noexcept
     {

@@ -178,13 +178,7 @@ class GeometryTable final {
   private:
     static std::size_t hashOf(const vn::graphics::ContentRef& key) noexcept
     {
-        std::size_t hash = key.id.bits() ^ (key.revision * 0x9E3779B97F4A7C15ULL);
-        hash ^= hash >> 30U;
-        hash *= 0xbf58476d1ce4e5b9ULL;
-        hash ^= hash >> 27U;
-        hash *= 0x94d049bb133111ebULL;
-        hash ^= hash >> 31U;
-        return hash;
+        return detail::mixHash(detail::mixContentRef(key));
     }
 
     void rehash(const std::size_t capacity)

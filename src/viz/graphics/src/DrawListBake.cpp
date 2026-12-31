@@ -317,13 +317,12 @@ std::uint32_t materialSlot(SceneBake& bake, const MaterialBinding& binding, bool
         return 0U;
     }
     const void* const key = materialSlotKey(binding);
-    const auto        found = bake.material_slots.find(key);
-    if (found != bake.material_slots.end()) {
-        return found->second;
+    if (const std::uint32_t* const found = bake.material_slots.find(key)) {
+        return *found;
     }
     const std::uint32_t slot = static_cast<std::uint32_t>(bake.content.materials.size());
     bake.content.materials.push(MaterialSlot{ binding, binding.description() });
-    bake.material_slots.emplace(key, slot);
+    (void)bake.material_slots.insertOrAssign(key, slot);
     appended = true;
     return slot;
 }
@@ -342,13 +341,12 @@ std::uint32_t programSlot(SceneBake& bake, const sptr<ShaderProgram>& program, b
         return 0U;
     }
     const void* const key = program.get();
-    const auto        found = bake.program_slots.find(key);
-    if (found != bake.program_slots.end()) {
-        return found->second;
+    if (const std::uint32_t* const found = bake.program_slots.find(key)) {
+        return *found;
     }
     const std::uint32_t slot = static_cast<std::uint32_t>(bake.content.programs.size());
     bake.content.programs.push(ProgramSlot{ program, program->description() });
-    bake.program_slots.emplace(key, slot);
+    (void)bake.program_slots.insertOrAssign(key, slot);
     appended = true;
     return slot;
 }
