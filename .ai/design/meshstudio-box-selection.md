@@ -1,0 +1,851 @@
+# Mesh Studio — box selection over the shared selection model
+
+> **Status**: current
+> **Last verified**: 2026-12-31
+> **Scope**: rectangular (box) selection in MeshStudio's 3D viewport: the generic screen-region query in
+> `graphics`, the product-side resolution from geometry hits to the active selection domain, the selection
+> application path, the viewport gesture and its HUD feedback, and the product action that arms it. It excludes
+> lasso or volumetric selection, hover preselection, grow/shrink, selection occlusion filtering and transforms.
+> **Sources**: `Picker.hpp`, `Picker.cpp`, `Camera.hpp`, `CameraSnapshot.hpp`, `Tool.hpp`, `InputRouter.hpp`,
+> `ViewInputRegion.hpp`, `SceneView.hpp`, `PassChain.hpp`, `RenderControl.hpp`, `Selection.hpp`,
+> `MeshRegionTypes.hpp`, `MeshRegionSelection.hpp`, `MeshRegionOverlay.hpp`, `MeshRenderView.hpp`, `MeshSelection.hpp`,
+> `MeshSelectionPopulation.hpp`, `MeshScene.hpp`, `MeshVisibility.hpp`, `MeshPickTool.hpp`, `MeshShortcuts.hpp`,
+> `MeshStudioRibbon.cpp`, `BoxSelectCommand.hpp`, `BoxSelectCommand.cpp`.
+> **Backlog**: selection grow/shrink remains `../backlog/meshstudio.md` (`M20`); no backlog item remains for this
+> feature.
+
+## 1. Overview
+
+### 1.1 Problem and background
+
+MeshStudio selects in two domains, `Node` and `Triangle`, by one of three routes: a click
+(`MeshRenderView::handlePick()` through `MeshPickTool`), the Structure panel's row set, or the explicit commands
+`select_all`, `invert_selection` and `clear_selection`. The viewport also needs a way to select several elements by
+dragging a rectangle, alongside those routes and with the same set-algebra semantics.
+
+The pieces the feature must build on already exist, and each has a stated boundary:
+
+- `appfw::SelectionMode` and `selectionModeFor()` are the shared set algebra and modifier mapping
+  (`none = Replace`, `Shift = Add`, `Control = Toggle`, `Control+Shift = Remove`).
+- `MeshSelection` owns the typed node and triangle sets and the exclusive `Node`/`Triangle` domain layout;
+  `MeshRenderView` applies every change through `applySelectionChange()`, which refreshes highlights, emits the
+  existing signals and updates the selection summary.
+- `MeshSelectionPopulation` already answers the effectively visible population `select_all` and `invert_selection`
+  act on, including hidden subtrees and entries without faces.
+- `graphics::Picker` answers one ray query (`pick`) or one tolerant line query (`pickLine`) from four live facts -
+  camera, scene, pixel extent and presented picture. It had no rectangle query before `pickRegion()`.
+- `graphics::Tool` already supports a press capture (`Claim::OnPress`) with exactly one `onRelease` or
+  `onCancel(reason)`, but the first press-capturing tool owes the product a navigation statement: its claimed button
+  no longer reaches the orbit manipulator while that gesture runs.
+
+The vocabulary is deliberately small and each noun has one owner:
+
+| Term | Meaning | Owner |
+| --- | --- | --- |
+| box selection | the product gesture that drags one screen rectangle | product view/tool |
+| region query | the geometry question for that rectangle (`Picker::pickRegion()`) | `graphics` |
+| region rule | how geometry is matched to the rectangle: `Crossing` touches, `Enclosed` lies wholly inside | product resolver |
+| selection mode | how the matched set changes the selection: the existing `SelectionMode` | `appfw`/`MeshSelection` |
+| armed state | the one-shot state in which the next left press starts a box gesture | `MeshPickTool` |
+| overlay | the HUD rectangle shown while a box gesture runs | product view |
+
+The product words "select", "toggle" and "deselect" describe the four existing `SelectionMode` values, not stored
+concepts or extra enums: replace/add select the matched population, toggle flips its membership, remove deselects
+it. The existing `invert_selection` command is a different operation - the complement of the whole visible
+population - and is not a box mode. The rectangle is screen-space input; the elements it selects are product
+elements addressed by model node index or `(entry, triangle)`. The design therefore separates geometry, product
+selection and presentation instead of teaching one layer the others' vocabulary.
+
+### 1.2 Goals
+
+- Drag a rectangle in the viewport and select elements in the active `Node` or `Triangle` domain, with the existing
+  `SelectionMode` vocabulary covering selecting, adding, toggling and negative (deselect) selection.
+- Support window/crossing semantics (`Enclosed` / `Crossing`) without a second selection state or a second geometry
+  rule per domain.
+- Add one generic screen-region query to `graphics::Picker`, aimed at the same presented picture and visibility rules
+  as `pick()`.
+- Resolve the query into deterministic node or triangle candidates in one headless product module, reusing the
+  visible-population rule and the `MeshScene` placement mapping.
+- Apply the candidates through the existing `MeshSelection` and `applySelectionChange()` path so highlights, signals,
+  status summary, command availability and hiding behave exactly as they do for clicks and selection commands.
+- Keep ordinary left-drag navigation untouched when box selection is not armed, state the armed gesture and its
+  cancellation rules explicitly, and draw a non-picking HUD rectangle only while the gesture exists.
+- Give the action one command-bound product entry (`box_select`, a View tab button and a window shortcut) with live
+  availability and product policy filtering, rather than a second direct key path.
+
+### 1.3 Non-goals
+
+- No lasso, polygon, sphere, volumetric, brush or paint selection; no grow/shrink (`M20` keeps grow/shrink open).
+- No hover preselection, live highlight of candidates during the drag, or candidate count readout. One query runs at
+  release; a later live-preview feature is an explicit extension, not a hidden per-move query (`G8`, `G10`).
+- No occlusion or depth-aware selection: the query matches the visible scene content, including geometry behind
+  another surface, exactly as `pick()` and the explicit selection commands do. A surface-only filter would be a
+  separate product policy.
+- No outside-of-rectangle population ("select everything the rectangle does not touch") in this version: the
+  existing `invert_selection` command already defines complement over the visible population, while box selection
+  expresses select/toggle/deselect application over its matched population. The query and candidate resolver can
+  gain an `Outside` population rule later without changing selection state.
+- No selection flags on `models::Model` or `graphics::Geometry`, no document dirtying, and no undo entry; selection is
+  view state, as `meshstudio-editing.md` §2.2 already requires.
+- No new `SelectionMode`, no `CommandMenu`/command-specific menu type, and no framework box-selection tool. The tool
+  is product-local; only the geometry query is shared in `graphics`.
+
+### 1.4 One-paragraph conclusion
+
+**Box selection is one new geometry query feeding the existing selection path: `Picker::pickRegion()` returns
+per-geometry triangle facts for a screen rectangle, a headless MeshStudio resolver maps those facts to visible node
+or triangle candidates for the requested domain and region rule, and `MeshRenderView::selectInRegion()` applies them
+once through `MeshSelection` with the existing `SelectionMode`. `MeshPickTool` owns a one-shot armed gesture, a
+view-owned HUD overlay shows the rectangle, and the existing command/shortcut/highlight/signal path presents the
+result.**
+
+```mermaid
+flowchart LR
+    G["armed left-drag"] --> T["MeshPickTool<br/>claims the press, ends once"]
+    T -->|release context + request| P["graphics::Picker::pickRegion()<br/>geometry + triangle facts"]
+    P --> R["MeshRegionSelection<br/>visible Node / Triangle candidates"]
+    R --> S["MeshSelection::selectNodes / selectTriangles(mode)"]
+    S --> A["MeshRenderView::applySelectionChange()<br/>highlight + signals + summary"]
+    T -.->|preview value| O["view-owned HUD overlay"]
+```
+
+## 2. Design Points
+
+### 2.1 One pipeline, four separable owners (`G1` `G2` `G3` `G13`)
+
+- **What**: a box selection moves through four stages, each with one owner:
+  1. `MeshPickTool` records one gesture and computes its preview/request value;
+  2. `graphics::Picker::pickRegion()` answers which scene triangles intersect the rectangle and which lie wholly
+     inside it;
+  3. the headless `MeshRegionSelection.hpp` resolver maps those geometry facts to visible node or triangle
+     candidates using the model, built scene and visibility;
+  4. `MeshRenderView` applies the candidate set through `MeshSelection` and `applySelectionChange()`.
+  The HUD overlay observes the gesture only and never participates in the result.
+- **Why**: each stage changes for its own reason - projection and scene traversal belong to `graphics`; model
+  identities, domains and visibility belong to the product; set algebra belongs to `appfw`/`MeshSelection`; drawing
+  belongs to the view. Composing them keeps clicks, Select All, Invert Selection, box selection and future selection
+  producers on one state owner and one presentation path (`G1`).
+- **Boundary**: `graphics` knows no `Node`, `Triangle`, `SelectionDomain` or `SelectionMode`; the product never walks
+  raw GPU buffers to project triangles; `appfw` gains no region-selection type. A future BrepStudio box selection
+  composes `Picker::pickRegion()` with its own product resolver and the same shared selection mechanics.
+
+### 2.2 Box actions are `SelectionMode`; the region rule is geometry only (`G1` `G4` `G6`)
+
+- **What**: box selection has two independent axes:
+  - the **region rule** (`Crossing` or `Enclosed`), a product-side geometric predicate applied to the triangle facts;
+  - the **selection mode** (`Replace`, `Add`, `Toggle`, `Remove`), the existing `appfw::SelectionMode` applied by
+    `MeshSelection` to the resolved candidate set.
+
+  | Box action | `SelectionMode` | Effect on the matched population | Target domain |
+  | --- | --- | --- | --- |
+  | replace / select | `Replace` | becomes the complete selection of the target domain | requested domain |
+  | add | `Add` | is added to the current set | requested domain |
+  | toggle | `Toggle` | flips membership element by element | requested domain |
+  | deselect | `Remove` | is removed from the current set | unchanged |
+
+  `SelectionMode::Remove` is a pure deletion: it never switches the active domain and never clears the other domain.
+  All four modes, including `Replace` with an empty candidate set, go through `MeshSelection`'s existing
+  `SelectionMode` and exclusive-group rules; box selection does not invent an empty-set clearing rule. In particular
+  a `Replace` on one domain also drops the other exclusive group (for example a Node-mode triangle chord selection)
+  and makes the target domain active; an empty `Remove` changes nothing.
+- **Why**: `G6` - the box's set operation is the same `SelectionMode` algebra the ribbon and clicks use; `G1` - a
+  separate `BoxSelectionOperation { Select, Toggle, Deselect }` enum would duplicate the four modes and force every
+  selection producer to translate between two algebras. `G4` - the mapping from modifier flags is already
+  `selectionModeFor()`.
+- **Boundary**: no box-specific mode enum is added. An outside-of-rectangle population is a different geometric
+  predicate, not a fifth `SelectionMode`, and is deferred (`1.3`, `D8`). The target domain is a separate fact:
+  Node-mode modified click still has its product-only triangle chord, while a box always uses the domain in its
+  request and modifiers choose only the mode (`2.5`, `P6`).
+
+### 2.3 The region query returns geometry facts, not product selections (`G1` `G2` `G4` `G13`)
+
+- **What**: `graphics::Picker` gains one query beside `pick()` and `pickLine()`:
+  `pickRegion(const vn::math::Rect2d& rect, std::uint32_t layer_mask = kAllLayers)`. The rectangle is in the events'
+  own pixel coordinate unit, normalized once by the product request builder (`2.5`); `pickRegion()` does not
+  re-normalize it and applies no device-pixel-ratio conversion. A point at event coordinate `x` names pixel index
+  `x`; the query maps a rectangle corner through the same `(x + 0.5) / extent` sample mapping `pick()` uses, so
+  `pick(x, y)` is the point case of the same picture coordinate convention. Boundaries are inclusive. A finite
+  rectangle with a zero axis is a closed line: `Crossing` can hit triangles on it, while `Enclosed` cannot contain a
+  non-degenerate triangle. Results are keyed by geometry leaf like `RayIntersectionResult::geometry`:
+  - `RegionTriangleResult { primitiveIndex, instanceIndex, triangleIndex, contained }` for every drawn triangle
+    whose projection intersects the rectangle;
+  - `RegionGeometryResult { geometry, fullyContained, triangles }` for every visible geometry leaf with at least one
+    such triangle. `fullyContained` is true only when at least one triangle exists and every drawn triangle of that
+    leaf (across its triangle primitives and active instances) is `contained`.
+
+  `pickRegion()` builds its projection from the same four facts as `pick()`: the live camera or the presented
+  `CameraSnapshot`, the scene, the pixel extent and the caller's layer mask. It reads the same live scene rows and
+  derived bounds cache as `pick()`, reuses the scene's visibility, layer and world-transform rules and its cached
+  bounds for subtree pruning; it does not test back faces, depth occlusion or line primitives. Triangles crossing the near plane are clipped in homogeneous clip space before perspective
+  division; a triangle not wholly in front of the near plane can never be `contained`. Pixels are area samples, not
+  rays through pixel centres: the rectangle is a screen-space region, so a tiny triangle between two sampled centre
+  rays is still a `Crossing` hit.
+- **Why**: `G2`/`G13` - the renderer owns projection, clipping and scene traversal; `G1` - one query answers the one
+  geometric question both the `Node` and `Triangle` mappings need. Returning both the triangle list and the
+  containment summary avoids a second traversal for `Enclosed` and keeps a node's "all triangles inside" answer tied
+  to the same triangles a triangle selection sees. `G10` - one traversal on release, with world-bound pruning, rather
+  than one ray per pixel or one pick per triangle from the product.
+- **Boundary**: no selection state, no domain identity, no visibility policy beyond scene visibility, no highlight
+  and no policy filter. A geometry with no intersecting triangle produces no result; a geometry with no triangle
+  primitive cannot be selected. A future lasso query adds another Picker verb over the same four facts, not a
+  parallel projection implementation.
+
+### 2.4 One headless resolver owns model-domain mapping (`G1` `G5` `G11` `G13`)
+
+- **What**: the value vocabulary lives in `MeshRegionTypes.hpp` (`MeshRegionRule { Crossing, Enclosed }`,
+  `MeshRegionRequest`, `MeshBoxPreview`); the product-local headless resolver lives in `MeshRegionSelection.hpp`
+  (`regionselection::regionNodeCandidates`, `regionTriangleCandidates`, shared `placementForHit`) and answers one
+  typed candidate set for one requested `SelectionDomain` from `Picker::pickRegion()` hits against
+  `vn::models::Model`, `MeshScene` and `MeshVisibility`. It mutates nothing and returns a sorted, unique result in
+  the model's own address type - `std::vector<std::uint32_t>` for `Node`, `std::vector<kit::TriangleRef>` for
+  `Triangle`. Both domains are computed over the same **visible triangle-bearing placement population**:
+  - **A placement is a drawn geometry leaf, not a model node.** A model node may have several placements (several
+    entries, or several placements of a shared node under different parents). The built scene table must answer,
+    per placement, whether that placement's scene node is effectively visible and whether its geometry carries
+    triangles. Visibility is evaluated per placement; a shared node with one visible and one hidden parent
+    contributes only its visible placement. A placement with no triangle primitive (line-only or face-less entry)
+    is outside the selectable population and never blocks `Node` membership.
+  - **Triangle domain**: map each `RegionGeometryResult` through `MeshScene::placementOf()` to its `(node, entry)`;
+    translate each hit's `triangleIndex` to `kit::TriangleRef { entry, triangle }` under the MeshStudio placement
+    contract: `SceneBuild` creates one triangle primitive without an instance stream per model placement, so the
+    primitive-local `triangleIndex` is the model mesh's triangle ordinal (the same assumption `handlePick()` and
+    `MeshHighlight` already use). The generic query still reports `primitiveIndex` and `instanceIndex`; the
+    resolver must reject a result whose placement shape violates that mapping rather than treat a primitive-local
+    ordinal as a model ordinal. `Crossing` keeps every intersecting hit; `Enclosed` keeps only hits with
+    `contained == true`. Shared entries hit through several placements collapse to one `TriangleRef`; a triangle is
+    a candidate when any visible placement of its entry matches, because the selection address is the entry's
+    triangle (existing highlight behavior then shows every placement).
+  - **Node domain**: for each effectively visible model node, consider its visible triangle-bearing placements
+    enumerated by the built scene/visibility query:
+    - `Crossing`: the node is a candidate when any of those placements has at least one intersecting triangle;
+    - `Enclosed`: the node is a candidate only when every one of those placements has a `RegionGeometryResult` with
+      `fullyContained == true` (and therefore at least one triangle).
+
+    A node with no visible triangle-bearing placement is not selectable by a box, and a node with one placement
+    inside and another outside is not enclosed. Node and Triangle results derive from the same triangle facts but
+    address different subjects: a shared entry can be a Triangle candidate through one contained placement while
+    its other placement's node fails `Enclosed`; the resolver does not claim identical sets for the two domains.
+- **Why**: `G1`/`G13` - a node result is derived from the same drawn triangles as a triangle result, not from a
+  second world-box projection that would disagree with the picture, while the domain address determines
+  any-placement versus every-placement aggregation. `G5`/`G11` - this is the only place that knows
+  `(entry, triangle)` and node placement mapping, so it is testable without a render view, Qt or a GPU.
+  `MeshSelectionPopulation` keeps hidden subtrees and face-less entries from acquiring a second definition across
+  select-all, invert and box selection.
+- **Boundary**: no camera, render control, scene mutation or selection mutation. The resolver relies on
+  `MeshScene`'s one-geometry-leaf-per-placement settlement (`SceneBuild` shares buffers but clones leaf objects),
+  and on the placement-level visibility query owned by `MeshScene`/`MeshSelectionPopulation`; it must not
+  reconstruct visibility from model-node indices because a shared node has no single scene node. Box selection
+  addresses the node that owns a placement, not its ancestors or descendants: a child is selected only when its
+  own visible geometry matches, matching click selection.
+
+### 2.5 One selection application path and one presentation path (`G3` `G4` `G11` `G14`)
+
+- **What**: `MeshRenderView::selectInRegion(const vn::graphics::ToolContext& context,
+  const MeshRegionRequest& request, SelectionMode mode)` resolves the candidates for `request.domain` through the
+  typed resolver and feeds the resulting set to `selection_.selectNodes(candidates, mode)` or
+  `selection_.selectTriangles(candidates, mode)`, then calls `applySelectionChange()`. `MeshRegionRequest` is:
+  `{ math::Rect2d rect (normalized, event pixel coordinates); MeshRegionRule rule; SelectionDomain domain; }`.
+  The tool passes the live `ToolContext` it received in `onRelease` and the view calls
+  `context.picker().pickRegion(request.rect, mask)` exactly once, then the resolver; the view does not assemble a
+  second `Picker` from camera/scene/size fields. It does not clear, add or touch sets itself. For a gesture the
+  domain was captured at press; a direct call names its domain in the request. Modifiers choose only the
+  `SelectionMode`. Box selection does not inherit the Node-mode modified-click triangle chord: a box in `Node` mode
+  always resolves `Node` candidates, and a box in `Triangle` mode always resolves triangle candidates. Switching the
+  active domain from the keyboard while a box gesture is captured is ignored by the tool so the captured domain
+  stays consistent from press to release.
+- **Why**: `G3`/`G4` - "what changed" stays the return value of one `MeshSelection` call; highlight refresh, node and
+  triangle signals, summary text, redraw and any selection pruning run once through `applySelectionChange()`. `G14` -
+  selection content remains view state, and the same box uses the same Picker/resolver/mode path whether it comes
+  from a drag or a direct view call.
+- **Boundary**: no document mutation, no dirty flag, no undo entry, no direct material or overlay manipulation from
+  the resolver. Existing `select_all`, `invert_selection`, `clear_selection`, click picking and hiding remain the
+  only other callers of the same state path. The request's explicit `domain` and the view's active domain are
+  separate inputs; `SelectionMode::Remove` never changes either.
+
+### 2.6 One pick tool owns click and box; arming is a one-shot gesture (`G1` `G3` `G4` `G8`)
+
+- **What**: the view keeps one tool instance in the router's single tool slot. `MeshPickTool` grows a one-shot box
+  gesture beside click picking and the product view chords; its name stays `MeshPickTool` because it reports
+  gestures and still owns no selection state (`graphics-interaction.md` §9.1). The tool owns the armed bit, the
+  in-flight gesture and the preview/request value; `MeshRenderView` exposes the arming facade
+  (`armRegionSelection()`, `cancelRegionSelection()`, `isRegionSelectionArmed()`, `regionSelectionArmedChanged`)
+  and forwards the gesture callbacks. `box_select` arms the active view's tool; the action does not select
+  anything itself.
+- **Gesture value**: one pure predicate `resolveBoxPreview(press, current, modifiers)` returns
+  `MeshBoxPreview { rect, rule, mode }`: the normalized rectangle, the rule (`current.x > press.x`: `Enclosed`;
+  otherwise, including a vertical drag: `Crossing`) and `selectionModeFor(modifiers)`. `onMove` and modifier-key
+  updates recompute the preview; `onRelease` recomputes the identical value from the release point and modifiers,
+  so the overlay preview and the committed result cannot disagree. Preview is hidden until the click slop is
+  exceeded; after that the tool sends the preview value to the view's overlay.
+- **Transitions**:
+  - Unarmed: left press is the existing `Claim::OnRelease` click; a release within
+    `InputRouter::kClickSlopPixels` picks, and travel beyond the slop cancels the click and replays the drag to the
+    orbit manipulator.
+  - Armed: left press returns `Claim::OnPress` and captures the pointer, recording the press point and the target
+    domain. Movement updates only the preview; no scene query runs. A release within the click slop runs ordinary
+    click selection and ends the gesture; a release beyond the slop calls `selectInRegion(context, request, mode)`
+    once and disarms. `onCancel(reason)` drops the preview, changes no selection and disarms.
+  - Escape while a gesture is captured is not consumed by the tool; the router terminates it through
+    `onCancel(Escape)`. Escape while armed without a gesture is consumed by the tool to disarm before the existing
+    Escape-clears-selection rule runs.
+  - `armRegionSelection()` is idempotent while already armed and ignored while a box gesture is running;
+    `cancelRegionSelection()` is called by the view on deactivation and document content replacement and is
+    available to the host's own focus-loss hook. A running gesture is additionally invalidated (cancelled through
+    `ContentChanged`, no selection change) when a view API mutates selection, domain, visibility or scene outside
+    the box commit; the tool consumes all non-Escape key events while captured so view chords cannot mutate
+    underneath it. Product window shortcuts that call view methods therefore cancel the gesture before changing
+    view state. An idle armed state is cleared by deactivation, content replacement and those external view
+    mutations; host window focus loss without a running gesture has no tool callback and leaves it armed unless the
+    host calls `cancelRegionSelection()`.
+  - While a box gesture is captured, a press of another button belongs to nobody, but a navigation drag already in
+    flight on another button continues by the router's per-button rule. The box gesture itself never moves the
+    camera; if the other button does, the release query uses the live `ToolContext` picture at release (the
+    presented snapshot still wins), so it selects what the screen shows then.
+- **Why**: `G3`/`G4` - one tool and one gesture state machine keep click and rectangle from disagreeing about the
+  slop, cancellation and the target domain; `G8` - a permanent "box mode" would replace left-drag orbit forever and
+  force a second navigation statement, while a one-shot armed gesture preserves the default orbit and still makes
+  the temporary ownership of the left button explicit. The rule-by-direction policy and modifier mapping live only
+  in the tool; the query, resolver and selection layers receive values and do not know how they were chosen.
+- **Boundary**: no second tool slot, no framework box-selection tool (`Tool` stays domain-agnostic), no host-side
+  event filter, and no direct `B` key handling in `MeshRenderView::handleKey()`. A future persistent tool mode is a
+  change to the arming policy only; the gesture, query and selection path stay the same.
+
+### 2.7 The HUD overlay consumes a preview value and holds no selection (`G4` `G8` `G10` `G13`)
+
+- **What**: `MeshRegionOverlay` is a product-local HUD content object owned by `MeshRenderView`; the view owns the
+  overlay declaration but not the render chain. `Viewer` owns the `PassChain` and rebuilds it from its recipe;
+  `MeshRenderView` is the only `RenderControl::setRecipe` caller in MeshStudio and re-declares its overlay row on the
+  live chain after every chain install/rebuild it causes (initial activation and scene rebuilds): `PassChain::addOverlay`
+  with a leaf `PassStage::Overlay` pass, draw-over attachments and depth disabled, then `apply()`. The row stays
+  enabled for the chain's lifetime; inactive state is an empty outline (no pixels), not `setPassEnabled`/apply per
+  gesture. The overlay content is a view member borrowed by the chain; the view clears the row's content before
+  destroying or replacing it (callback-lifetime rule). If a host takes the chain over through `setChain`/`release`
+  (not used by MeshStudio), the product overlay is dropped with the product picture and belongs to the new picture's
+  owner; it is not silently preserved.
+- **Preview contract**: `MeshRegionOverlay::setPreview(const MeshBoxPreview&)` and `clearPreview()` receive the
+  tool's preview value (not callbacks and not tool pointers). The overlay draws the normalized rectangle in logical
+  surface pixels through the `PassChain` layout's single logical-to-device pixel conversion, clipped to the view;
+  solid border means `Enclosed`, dashed border means `Crossing`; tint distinguishes select/add, toggle and deselect.
+  `MeshRenderView` forwards preview changes to the overlay and calls `RenderControl::requestFrame()`; the overlay
+  does no scene query and never feeds the resolver or `MeshSelection`. `MeshRenderView` clears the preview on every
+  terminal/cancel and destruction.
+- **Why**: `G13`/`G4` - the rectangle is feedback about a running gesture, not selectable scene content; a HUD pass
+  keeps it out of depth, lighting and pick queries and lets it follow the surface's logical coordinates. `G10` - it
+  redraws only one outline and does no scene query; keeping the pass declared and drawing nothing when idle avoids a
+  pass-table commit per gesture. `G8` - it has no candidate preview or label until a consumer asks for live preview.
+- **Boundary**: overlay state never feeds the resolver or `MeshSelection`; closing or cancelling the gesture clears
+  its preview immediately. If a future host exposes a generic view-owned overlay slot, this object can move onto it
+  without changing the selection pipeline.
+
+### 2.8 The product entry is a command-bound action, not a viewport key branch (`G4` `G6` `G12`)
+
+- **What**: a `box_select` command (group `Selection`, `mesh` document type, `needs_view`, no undo, view-only) arms
+  region selection on the target `MeshRenderView`. Its availability is the same kind as `select_all`/`invert_selection`:
+  a view with at least one **box-selectable** element - the visible triangle-bearing placement population used by the
+  resolver, not `hasVisiblePopulation()`'s broader node count (a structural or line-only node cannot be box-selected).
+  The View tab's `Selection` group gains a `Box Select` button with a product icon; `installMeshStudioShortcuts()`
+  adds a product `MeshShortcut` for `B` through the same `MeshShortcut`/`RibbonAction`/`CommandBinding` mechanism,
+  so policy withholding, live availability and the user's disabled-command preference gate the button and the key
+  identically. `MeshAvailabilityRefresh` already refreshes on view, selection, domain and visibility changes;
+  arming itself changes no availability fact. The view's `regionSelectionArmedChanged` signal lets the product
+  present the armed state (hint/cursor) without making the one-shot action a checkable mode. Translations follow the
+  existing `translate("meshstudio", ...)` pattern. The tooltip states the drag and modifier meanings.
+- **Why**: `G6`/`G12` - a view-state action has the same policy, availability and presentation contract as every
+  other View tab action; `G4` - a shortcut that can be disabled or hidden by product policy cannot be a direct key
+  branch in `MeshRenderView::handleKey()`. `G8` - no new command category or menu type is needed: `box_select` is
+  an ordinary command that changes view tool state, just as the existing view commands change selection,
+  visibility or framing.
+- **Boundary**: the command never creates a second selection path; it calls `armRegionSelection()` and returns. The
+  action is presented as the View tab button and the `B` shortcut; right-click menu entries remain the selection
+  follow-up actions in `MeshSelectionMenu.hpp`, because the viewport drag is the pointer entry for box selection. The
+  command is only an optional `RibbonAction` binding: no command-specific menu or shortcut type is added to `appfw`.
+  The existing direct view chords (`Ctrl+A`, `Ctrl+I`, `Escape`, `1`/`2`) remain where they are for an unarmed tool;
+  while a box gesture is captured the tool owns those keys as stated in §2.6, and `B` is never added there.
+
+### 2.9 Future point-cloud and batch selection plug into the four extension seams (`G1` `G5` `G9` `G13`)
+
+- **What**: the pipeline is already split at the four places a new selectable element type needs, without changing
+  the gesture or the selection algebra:
+  1. **Selection domain and typed state**: a point-cloud domain is a product domain beside `Node` and `Triangle` in
+     the product's `SelectionDomain` layout and typed selection state (and its `SelectionDomains` option table),
+     with the same `SelectionMode` and `SelectionChange` mechanics - not a new box mode and not a per-element-type
+     toggle rule.
+  2. **Visible placement population**: the same placement-level visibility and "has selectable geometry" queries
+     extend to point-bearing placements (a point cloud is a placement whose geometry draws points rather than
+     triangles). The command availability and resolver derive from that population, so a point-cloud-only model
+     is not greyed out as "nothing visible" once such a domain exists.
+  3. **Resolver**: a typed product resolver maps `Picker::pickRegion()` geometry facts to the new domain's
+     addresses; `MeshRegionRequest` already carries the target `SelectionDomain` and `MeshRegionRule`, and
+     `MeshRenderView::selectInRegion()` dispatches to the typed resolver and the existing batch selection method
+     for that domain.
+  4. **Picker geometry facts**: the region query's result is geometry-indexed (`RegionGeometryResult` with
+     per-geometry triangle facts today). A point-cloud query uses the same camera/snapshot, extent, layer,
+     visibility and instance rules to answer which points or point-bearing leaves fall in the rectangle, returning
+     geometry facts - never the domain or selection state.
+  Modifiers stay `selectionModeFor()` (Replace/Add/Toggle/Remove), the preview value keeps `{rect, rule, mode}`, the
+  command remains one View tab action, and a batch selection remains one candidate set applied once through the
+  domain's batch selection method.
+- **Why**: `G9`/`G5` - a new element type should change its own domain, population query, resolver and geometry
+  fact without rewriting the gesture, modifier mapping, command availability or selection presentation;
+  `G1`/`G13` - geometry facts stay in `graphics`, model identities and domains stay in the product, and set algebra
+  stays in `appfw`/`MeshSelection`. Keeping the resolver typed per domain also avoids a universal element type or
+  `std::any` selection key.
+- **Boundary**: no point-cloud domain, point-region Picker verb, point geometry or point-selection UI is added now
+  (`G8`: there is no consumer yet). The extension is a seam stated by the current ownership, not an abstraction built
+  ahead of a consumer; lasso, volumetric, outside-of-rectangle and occlusion-aware rules remain deferred for the
+  same reason (`1.3`).
+
+## 3. Features
+
+### 3.1 Feature Index
+
+| # | Feature | Behaviour | Status |
+| --- | --- | --- | --- |
+| F1 | Region pick query | `Picker::pickRegion()` returns intersecting triangles, per-triangle containment and per-geometry full containment for a screen rectangle | in place |
+| F2 | Domain candidate resolution | `MeshRegionSelection.hpp` maps hit geometry to sorted unique visible `Node` or `Triangle` candidates for `Crossing` / `Enclosed` | in place |
+| F3 | Selection application | `MeshRenderView::selectInRegion()` applies candidates through `MeshSelection` and `applySelectionChange()` for all four `SelectionMode`s | in place |
+| F4 | Pick tool box gesture | One `MeshPickTool` owns click and one-shot box gestures, preview value, capture, slop, modifiers and cancellation | in place |
+| F5 | Region selection overlay | View-owned HUD rectangle receives the preview value, shows rule and mode, hides on every terminal, never picks | in place |
+| F6 | Box Select action | Command-bound View tab action and `B` shortcut arm region selection with policy and live box availability | in place |
+
+### 3.1.1 F1 Region pick query
+
+- **Behaviour**: `Picker::pickRegion(rect, mask)` projects and clips every visible triangle primitive and active
+  instance under the mask, returning one `RegionGeometryResult` per geometry leaf with any intersecting triangle.
+  Each `RegionTriangleResult` carries the same primitive/instance/triangle identity as `pick()` and a `contained`
+  flag; `fullyContained` is true only when the leaf has at least one triangle and all are contained. The query uses
+  the presented camera snapshot when present and the live camera otherwise; it handles perspective and orthographic
+  projections and clips against the near plane before dividing by `w`.
+- **Constraints**: `C2`, `C6`.
+- **Requirements**: `R1`, `R2`.
+- **Acceptance**: `T1`, `T2`.
+- **Caveats**: `P1`, `P2`.
+
+### 3.1.2 F2 Domain candidate resolution
+
+- **Behaviour**: the typed resolver functions in `MeshRegionSelection.hpp` read `Model`, `MeshScene`,
+  `MeshVisibility` and the query hits, restrict to the visible triangle-bearing placement population, and return a sorted unique result
+  for the requested domain and `MeshRegionRule`. `Triangle` maps hits under the MeshStudio placement contract and
+  filters `contained` for `Enclosed`; `Node` returns nodes with any intersecting visible placement for `Crossing` and
+  nodes whose every visible triangle-bearing placement is `fullyContained` for `Enclosed`. Shared entries, multiple
+  placements, hidden subtrees, face-less/line-only entries and model-address mapping follow the existing population
+  and model-address rules.
+- **Constraints**: `C1`, `C3`, `C4`.
+- **Requirements**: `R2`, `R3`, `R7`.
+- **Acceptance**: `T3`, `T4`, `T5`.
+- **Caveats**: `P3`, `P4`, `P5`.
+
+### 3.1.3 F3 Selection application
+
+- **Behaviour**: `MeshRenderView::selectInRegion(context, request, mode)` computes the candidate set for
+  `request.domain` using `context.picker().pickRegion(request.rect, mask)` once and the typed resolver, then applies
+  the requested `SelectionMode` through `MeshSelection`'s existing batch methods and calls
+  `applySelectionChange()`. Replace/add select, toggle flips, remove deselects; `Remove` keeps the active domain and
+  the other domain; all four modes use `MeshSelection`'s exclusive-group rule, including `Replace` with an empty
+  candidate set. The call changes view state only and refreshes highlights, signals, summary and one frame through
+  the existing path.
+- **Constraints**: `C1`, `C4`, `C7`.
+- **Requirements**: `R3`, `R4`.
+- **Acceptance**: `T6`, `T7`.
+- **Caveats**: `P6`.
+
+### 3.1.4 F4 Pick tool box gesture
+
+- **Behaviour**: the view's single `MeshPickTool` handles unchanged click selection when not armed. `box_select`
+  arms one gesture and `regionSelectionArmedChanged` announces the state; the next left press captures the pointer,
+  records the press point and target domain, and a release beyond `InputRouter::kClickSlopPixels` commits one
+  `MeshRegionRequest`. One pure predicate resolves `(rect, rule, mode)` from press, current pointer and modifiers, so
+  the overlay preview and release commit use the same value; the rule is `Enclosed` when `release.x > press.x`,
+  otherwise `Crossing`, and the mode is `selectionModeFor(release modifiers)`. A release inside the slop performs
+  click selection instead. Escape/focus loss/content replacement/deactivation/tool replacement cancel with no
+  selection change, clear the preview and disarm; external selection, domain or visibility mutations through view
+  APIs cancel a running gesture before applying; the tool consumes non-Escape key events while captured.
+- **Constraints**: `C5`, `C7`, `C8`.
+- **Requirements**: `R4`, `R5`, `R8`.
+- **Acceptance**: `T8`, `T9`, `T10`.
+- **Caveats**: `P7`, `P8`.
+
+### 3.1.5 F5 Region selection overlay
+
+- **Behaviour**: a view-owned `MeshRegionOverlay` is declared as a leaf HUD overlay on the view's live chain after
+  every chain install/rebuild the view causes, and stays declared with empty geometry when idle. It receives
+  `MeshBoxPreview` values through `setPreview()`/`clearPreview()`, draws the normalized rectangle in logical pixels
+  via the chain layout's pixel-ratio conversion, clipped to the view; solid border means `Enclosed`, dashed means
+  `Crossing`, and tint distinguishes select/add, toggle and deselect. It is cleared on every terminal/cancel and view
+  destruction; if a host takes the chain over, the overlay drops with the product picture. Preview changes request a
+  frame through the view; the overlay never queries or mutates selection.
+- **Constraints**: `C8`, `C9`.
+- **Requirements**: `R6`, `R9`.
+- **Acceptance**: `T11`, `T12`.
+- **Caveats**: `P9`, `P10`.
+
+### 3.1.6 F6 Box Select action
+
+- **Behaviour**: the `box_select` command arms region selection on the active `MeshRenderView`; it requires the
+  `mesh` document type and a view, is unavailable when the view has no visible triangle-bearing placement, and
+  never dirties the document or records history. It is a View tab `Selection` group button with a
+  product icon and a `B` shortcut installed through `MeshShortcuts`; both follow product policy, command disabled
+  state and live availability, and the shortcut never falls through to a view key handler when unavailable. Arming
+  while already armed is idempotent; arming while a gesture is captured is ignored.
+- **Constraints**: `C10`, `C11`.
+- **Requirements**: `R6`, `R10`.
+- **Acceptance**: `T13`, `T14`.
+- **Caveats**: `P11`.
+
+## 4. Public Interface
+
+### 4.1 Existing contracts this design builds on
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `Picker` | `pick` / `pickLine` from camera, scene, extent and presented snapshot | `Picker.hpp`; extended with the region verb in §4.2 |
+| `SelectionMode` / `selectionModeFor` | four set-algebra verbs and the shared modifier chord mapping | `Selection.hpp`; unchanged |
+| `MeshSelection` | typed node/triangle sets and exclusive domain layout, returning `SelectionChange` | `MeshSelection.hpp`; unchanged |
+| `MeshSelectionPopulation` | effectively visible node/entry/triangle population and hidden-selection pruning | `MeshSelectionPopulation.hpp`; extended with the box-selectable placement queries in §4.2 |
+| `MeshScene` / `MeshPlacement` | built scene tables and leaf-to-`(node, entry)` mapping | `MeshScene.hpp`; extended with placement-level scene-node identity and visibility in §4.2 |
+| `MeshPickTool` | view click/key tool | `MeshPickTool.hpp`; extended with the one-shot box gesture and armed state |
+| `MeshRenderView` | view selection state, signals, highlight refresh and `applySelectionChange()` | `MeshRenderView.hpp`; additive methods and `regionSelectionArmedChanged` in §4.2 |
+| `MeshShortcuts` | product-installed window shortcut over a command-bound `RibbonAction` | `MeshShortcuts.hpp`; gains the `B` entry |
+
+### 4.2 Interfaces added by this design
+
+| Interface | Contract | Notes |
+| --- | --- | --- |
+| `RegionTriangleResult` / `RegionGeometryResult` / `Picker::pickRegion` | returns intersecting triangle hits and full-containment fact for one normalized `math::Rect2d` and layer mask; same four facts and visibility rules as `pick()` | `Picker.hpp`; geometry facts only, deterministic order (`2.3`, `F1`) |
+| `MeshRegionRule` / `MeshRegionRequest` / `MeshBoxPreview` | value vocabulary: geometric rule (`Crossing` / `Enclosed`), normalized request `{ rect, rule, domain }`, preview `{ rect, rule, mode }` | `MeshRegionTypes.hpp`; no resolver or model dependency; `MeshRegionOverlay.hpp` consumes the values and graphics only |
+| `regionNodeCandidates` / `regionTriangleCandidates` | typed headless resolvers from `Picker::pickRegion()` hits plus `Model`/`MeshScene`/`MeshVisibility` to sorted unique visible node or triangle candidates; `placementForHit` is the shared placement-contract gate | `MeshRegionSelection.hpp`, `namespace meshstudio::regionselection` (`2.4`, `F2`) |
+| `MeshPickTool::Callbacks` / `resolveBoxPreview` / `armRegionSelection` / `cancelRegionSelection` / `isRegionSelectionArmed` / `isRegionGestureActive` | one pure predicate produces `{ rect, rule, mode }`; preview callback sends that value to the view, commit callback sends the live `ToolContext`, `MeshRegionRequest` and mode; one-shot armed state and cancellation | `MeshPickTool.hpp`; existing tool evolves, no second tool type (`2.6`, `F4`) |
+| `MeshRenderView::hasBoxSelectablePlacement` / `selectInRegion` / `armRegionSelection` / `cancelRegionSelection` / `isRegionSelectionArmed` / `regionSelectionArmedChanged` | apply one region request with an existing `SelectionMode` using the context's one `picker()`; delegate arm/cancel/read of the tool-owned gesture state and notify its changes | `MeshRenderView.hpp`; selection still flows through `applySelectionChange()` (`2.5`, `2.8`, `F3`, `F6`) |
+| `MeshRegionOverlay` / `setPreview` / `clearPreview` / `kRegionOverlayRole` | view-owned HUD content for the gesture preview; display only, no selection or picking; owns its content scene, camera and outline geometry | `MeshRegionOverlay.hpp`; declared on the live chain with `PassChain::addOverlay()` (`2.7`, `F5`) |
+| `MeshScene::setNodeVisible` / `isPlacementVisible` / `placementHasTriangles` / `MeshPlacement::scene_node` | placement-level scene-node identity, effective visibility and triangle-bearing query; `setNodeVisible` applies to every scene-node occurrence of a shared model node | `MeshScene.hpp`; used by both Node resolver and box availability (`2.4`) |
+| `MeshSelectionPopulation::placementIsBoxSelectable` / `boxSelectablePlacements` / `hasBoxSelectablePlacement` | visible triangle-bearing placement population used by the resolver and command availability | `MeshSelectionPopulation.hpp`; same population definition (`2.4`, `2.8`) |
+| `BoxSelectCommand` | view-only `box_select` command that arms region selection; product policy and live availability are the command binding | `commands/BoxSelectCommand.{hpp,cpp}`; View tab `Box Select` button and `B` shortcut through existing command/shortcut machinery (`2.8`, `F6`) |
+
+## 5. Constraints, Requirements and Invariants
+
+### 5.1 Constraints (C#)
+
+- `C1` Selection remains view state addressed by model node index or `(entry, triangle)`; box selection never mutates
+  the document, dirty state or undo history.
+- `C2` `graphics::Picker` and `graphics::Tool` know no product selection domain, element identity, `SelectionMode` or
+  highlight; the region query returns geometry/triangle facts only.
+- `C3` Candidate resolution is restricted to the effectively visible triangle-bearing placement population owned by
+  `MeshSelectionPopulation`/`MeshScene`; hidden placements, hidden subtrees and face-less or line-only entries cannot
+  be selected and never block `Node` `Enclosed`.
+- `C4` `MeshSelection` is the only selection state owner; `MeshRenderView::applySelectionChange()` is the only
+  presentation/signal path, and `MeshSelection`'s existing batch methods are the only mutation path.
+- `C5` The pick tool is the single `graphics::Tool` in the view's router slot; one gesture has one owner and exactly
+  one terminal (`onRelease` or `onCancel(reason)`), and a cancel mutates no selection.
+- `C6` Region coordinates use the events' own pixel unit and the same camera snapshot, pixel extent, visibility and
+  layer mask as `pick()`; the request is normalized once at the product boundary, boundaries are inclusive, and the
+  projection clips the near plane before perspective division.
+- `C7` The target selection domain is captured at press and an explicit field of `MeshRegionRequest`; modifiers
+  select only `SelectionMode`, box selection never applies the Node-mode modified-click triangle chord, and digit
+  domain chords do not change the captured domain.
+- `C8` The overlay is display-only HUD content outside the content scene, excluded from picking, receives only a
+  preview value, is cleared on every terminal/cancel/destruction, and is dropped with the product picture on host
+  chain takeover.
+- `C9` When a box gesture is not in flight the left-drag navigation route is unchanged; while a box gesture is
+  captured it owns the left pointer until its terminal call but does not own other buttons' already-running
+  navigation drags (router per-button rule).
+- `C10` A box gesture never adds a selection mode, command category, menu type or framework shortcut type; the
+  product action is an ordinary view-state `Command` and a `MeshShortcut`.
+- `C11` `box_select` requires a view with a visible box-selectable placement, follows product command policy and user
+  disabled state, and is not duplicated as a direct view key handler.
+
+### 5.2 Requirements (R#)
+
+- `R1` A region query classifies intersecting and contained triangles for perspective and orthographic cameras,
+  clips triangles crossing the near plane, and never emits a contained triangle from behind the camera.
+- `R2` The region query gives the same answer for the picture the user saw when a presented snapshot exists, uses
+  the event extent and respects scene visibility and the layer mask (including excluding the highlight layer).
+- `R3` The typed resolvers in `MeshRegionSelection.hpp` produce uniquely sorted node or triangle candidates for both rules
+  and both domains, with shared entries deduplicated, multiple placements handled per the node rule, and no scene or
+  model mutation.
+- `R4` All four `SelectionMode` values apply with the existing semantics and exclusive-group rules; `Remove`
+  preserves the active domain and does not clear another domain; `Replace` with an empty set leaves the target
+  domain empty through the existing rule.
+- `R5` Application through `applySelectionChange()` once refreshes highlights, emits the existing selection/domain
+  signals, updates the summary, leaves the document clean and produces no undo entry.
+- `R6` Arming a box selection exposes the gesture and its result through the same command policy and live
+  availability as other View tab actions; an unavailable action does not arm or fall through to a view key.
+- `R7` Scene traversal returns deterministic geometry order and the product resolver returns deterministic
+  candidates independent of traversal order, so repeated box selections yield identical sets.
+- `R8` A click inside the armed gesture's slop performs ordinary click selection; a drag beyond the slop selects a
+  region once at release; no selection changes on press or on cancel; the box gesture itself does not move the camera
+  (concurrent navigation on another button follows the router's per-button rule).
+- `R9` Overlay state changes only with the gesture preview value: hidden before slop, visible during the drag with
+  the current rectangle/rule/mode, hidden on release/cancel, and restored/declared again after a chain rebuild the
+  view causes.
+- `R10` The `box_select` command and its `B` shortcut reach the same arm operation, obey policy filtering and live
+  box availability, and add no direct `B` handling in the view's key tool.
+
+### 5.3 Invariants (N#)
+
+- `N1` One box selection is one candidate set filtered by one requested domain, applied once with one `SelectionMode`;
+  there is no second per-element mutation loop.
+- `N2` A node's box membership is derived from the same projected triangle facts as a triangle's membership, not from
+  a separate bounding-box projection; the domain address determines aggregation (Triangle any matching visible
+  placement of an entry, Node every visible triangle-bearing placement for `Enclosed` / any for `Crossing`).
+- `N3` A cancelled or abandoned gesture changes no selection and leaves no armed state or visible overlay preview
+  behind; an idle armed state has no silent transition across deactivation, content replacement or external view
+  mutation.
+- `N4` `Picker::pickRegion()` uses the presented snapshot when one is present; it never mixes a live camera with a
+  previously presented extent.
+- `N5` The overlay never enters the content scene, pick mask, model or selection state; it is invisible outside a
+  running box gesture.
+- `N6` `SelectionMode::Remove` never changes the active domain or clears another domain, on a click or a box; all
+  other modes keep `MeshSelection`'s existing exclusive-group semantics.
+
+## 6. Caveats and Traps
+
+### 6.1 P1 Triangles behind the camera project mirrored
+
+- **How it fails**: projecting vertices with a perspective divide without clipping against the near plane produces
+  false screen positions for geometry behind the eye and can select unrelated triangles or mark a backward triangle
+  as contained.
+- **How to detect it**: place the camera inside or just behind a mesh and drag a rectangle; compare query hits with
+  the rendered picture. A triangle with a vertex at or behind the near plane shows the defect.
+- **How to prevent it**: clip the triangle polygon against clip-space near (`z + w >= 0`) before the divide, reject
+  non-positive `w`, and define `contained` only when all original vertices are in front of the near plane and inside
+  the rectangle; cover both perspective and orthographic cases in `T2`.
+
+### 6.2 P2 The query aims at a different frame than the picture
+
+- **How it fails**: using the live camera while the picture shows a presented snapshot selects geometry shifted
+  from where the rectangle was drawn, just as a ray pick aimed with a stale camera does.
+- **How to detect it**: run a query in a test whose live camera differs from the presented snapshot and compare
+  which triangle is hit under the rectangle.
+- **How to prevent it**: build the region projection from `ToolContext::picker()`'s same snapshot source and reuse
+  the `CameraSnapshot` present/live rule; `PickerTest.APickUsesThePresentedPicture` is the precedent, `T2` repeats
+  it for regions.
+
+### 6.3 P3 Node containment computed from a bounding box or only one placement
+
+- **How it fails**: a node with a mesh entry referenced twice, or several entries, is reported enclosed when one
+  visible placement is outside the rectangle, or placements under hidden and visible parents are conflated by model
+  node index; the node result then disagrees with a triangle box over the same rectangle without an address reason.
+- **How to detect it**: build a fixture with a node that has two entries or two placements, one inside and one
+  outside (or one hidden and one visible), and compare Node `Enclosed` with the per-placement triangle hits.
+- **How to prevent it**: resolve Node `Enclosed` only when every visible triangle-bearing placement has a
+  `RegionGeometryResult` with `fullyContained == true` and at least one triangle; never project a node box
+  separately and never derive placement visibility from a model-node index; test multi-placement, multi-entry,
+  shared-node and parent/child fixtures in `T4`.
+
+### 6.4 P4 Shared entries duplicate candidates or miss a hidden node
+
+- **How it fails**: two nodes draw the same mesh entry; a naive loop pushes the same `TriangleRef` twice, a node's
+  placement visibility is misread from the first scene node, or a hidden subtree contributes a candidate.
+- **How to detect it**: box-select a shared entry drawn by two nodes and assert the triangle set has one
+  `(entry, triangle)` row; hide one parent and assert the hidden placement contributes nothing and cannot be
+  confused with an outside-rectangle placement.
+- **How to prevent it**: map geometry through `MeshScene::placementOf()`, use the placement-level visibility query
+  shared with `MeshSelectionPopulation`, then sort and unique in the typed resolver; test both in `T3` and `T5`.
+
+### 6.5 P5 The gesture rectangle leaks into selection state or the overlay outlives cancels
+
+- **How it fails**: updating selection during `onPress`/`onMove`, or leaving the overlay preview visible after
+  Escape, focus loss, content replacement, deactivation or a tool swap, makes a cancelled gesture look committed
+  and can leave a stale rectangle over a rebuilt scene.
+- **How to detect it**: start a drag, cancel through each `Tool::CancelReason`, assert selection is unchanged and
+  the overlay is hidden; replace the document during a drag and assert no selection change or overlay remains.
+- **How to prevent it**: press changes nothing, `onMove` changes only the preview value, only `onRelease` beyond
+  the slop calls `selectInRegion()` once, and every cancel path clears the preview and disarms; a running gesture is
+  cancelled before any other view mutation; test `T9` and `T10`.
+
+### 6.6 P6 Box selection accidentally inherits the Node-mode triangle chord
+
+- **How it fails**: a Ctrl-drag in `Node` domain is routed through the click chord path and selects triangles while
+  the UI says Node, or pressing `1`/`2` during the drag changes the domain between press and release.
+- **How to detect it**: in Node domain, Ctrl-drag a rectangle over triangles and assert node selection changes, not
+  triangle selection; send a domain digit while captured and assert the captured target remains.
+- **How to prevent it**: the tool captures the target domain at press and the request carries it explicitly;
+  modifiers map only through `selectionModeFor()`, the tool consumes all non-Escape keys while captured, and the
+  resolver never runs the click chord; test `T8`.
+
+### 6.7 P7 A persistent box mode steals the default orbit drag
+
+- **How it fails**: making left-drag always box selection removes the existing left-drag orbit without telling the
+  user which gesture replaced it; a single click can also be swallowed by a mode that never disarms.
+- **How to detect it**: after commit or cancel, drag with no arming and verify the camera moves; after a box commit,
+  verify the next left-drag orbits and no overlay preview remains.
+- **How to prevent it**: arming is one-shot and only the captured gesture claims the left press; outside a captured
+  gesture the tool returns `Claim::OnRelease` as before; test `T9` and `T10`. A persistent mode requires a separate
+  navigation statement and is not part of this design (`D5`). Concurrent navigation on another button is governed
+  by the router's per-button rule (`R8`), not by this gesture.
+
+### 6.8 P8 The overlay becomes pickable or is lost when the chain is rebuilt
+
+- **How it fails**: drawing the rectangle in the content scene lets `pick()` hit it or the highlight layer mask miss
+  it; adding it to a viewer chain outside the product's rebuild path leaves it stale or drops it when the viewer
+  replaces the chain; calling `setPassEnabled`/apply per gesture costs frame-interval commits; or destroying the
+  overlay content leaves the borrowed chain row dangling.
+- **How to detect it**: pick through the rectangle region while a gesture runs; rebuild the viewer chain (document
+  reload/edit) and start another box gesture, then inspect overlay visibility and pass row lifetime.
+- **How to prevent it**: keep the overlay on a `PassStage::Overlay` pass with draw-over attachments and depth
+  disabled, outside the content scene and pick mask; have the view re-declare it after every chain install/rebuild
+  it causes, keep the pass declared with empty geometry when idle, clear the row's borrowed content before
+  destroying/replacing the overlay, and treat host chain takeover as dropping the product overlay; test `T11` and
+  `T12`.
+
+### 6.9 P9 Querying every move makes a drag scale with scene size
+
+- **How it fails**: calling `pickRegion()` in `onMove` to paint live candidate highlights makes a large mesh's drag
+  cost O(triangles) per pointer event, freezing the UI on a frame the user did not release.
+- **How to detect it**: measure move-event frame time with a large mesh and a visible drag; any query calls during
+  move are visible in a counter/perf trace.
+- **How to prevent it**: run the query only in `onRelease` after the slop; the overlay reads the preview value only.
+  Live preview is deferred (`D7`) and would need throttling and a separate cost decision.
+
+### 6.10 P10 Pixel-unit drift or a degenerate rectangle selects wrong elements
+
+- **How it fails**: converting the rectangle with a device-pixel ratio twice, using window coordinates while the
+  picker expects the event extent, or passing an inverted or non-finite rectangle produces a shifted or accidental
+  selection; a vertical drag can silently become an empty selection.
+- **How to detect it**: drag in both directions and at a non-unit DPI; a vertical/horizontal drag must not silently
+  become an empty selection, and a tiny drag inside the slop must behave as a click.
+- **How to prevent it**: construct and normalize the rectangle once from `MouseEvent` event-unit coordinates at the
+  product request boundary, reject non-finite rectangles, keep the query free of DPR conversion, define a zero-axis
+  rectangle as a closed line for `Crossing` (never `Enclosed`), draw the overlay from the same normalized value
+  through the chain's one logical-to-device layout conversion, and share `kClickSlopPixels` for click/drag
+  separation; test `T1`, `T8` and `T10`.
+
+### 6.11 P11 The action is enabled when no box can select anything
+
+- **How it fails**: reusing `hasVisiblePopulation()` enables `Box Select` for structural group nodes or line-only
+  entries that have no triangle-bearing placement, so a box gesture can only produce an empty `Replace`.
+- **How to detect it**: open a model with only empty/line geometry or only structural nodes and inspect the
+  `box_select` availability; compare it with the resolver's actual selectable placement set.
+- **How to prevent it**: ask the same box-selectable placement query the resolver uses (visible triangle-bearing
+  placements in the active domain) from the command availability; test `T13`.
+
+## 7. Rejected Options
+
+| # | Option | Why not | ADR |
+| --- | --- | --- | --- |
+| D1 | Add `BoxSelectionOperation { Select, Toggle, Deselect }` or new `SelectionMode` values | Duplicates the four-verb set algebra and splits click/box semantics (`G1`, `G6`); box application must be the existing mode | this page §2.2 |
+| D2 | Let `graphics::Picker::pickRegion()` return model nodes/triangles or accept `SelectionDomain` | Gives the renderer product identity and selection vocabulary, inverting the layering (`G2`, `G13`); return geometry facts and map in the product | this page §2.3 |
+| D3 | Sample a grid of rays or call `pick()` per element | Cost scales with pixels or elements, can miss triangles between samples, and duplicates projection/clipping logic (`G10`, `G1`); use one region query | this page §2.3 |
+| D4 | Select nodes by projecting their world bounding boxes | Bounding boxes include empty space and disagree with triangle selection, creating two geometric answers (`G4`, `N2`); derive nodes from the same triangle facts | this page §2.4 |
+| D5 | Make left-drag always box selection, or add a persistent box tool replacing orbit | Removes the established left-drag orbit and forces a second navigation binding (`G3`, `G6`); use a one-shot armed gesture with explicit capture | this page §2.6 |
+| D6 | Intercept mouse events in a Qt widget/filter and paint a child widget overlay | Creates a second input route and projection owner, and native surface stacking is not a reliable child-widget canvas (`G1`, `G2`, `G7`); use the tool router and a HUD overlay pass | this page §2.6, §2.7 |
+| D7 | Query and preview candidates on every move | Per-move scene cost with no current consumer (`G8`, `G10`); release-only query, overlay shows geometry only | this page §2.7, §6.9 |
+| D8 | Add an outside-of-rectangle complement population now | No consumer yet (`G8`); existing `invert_selection` covers whole-selection complement, and an `Outside` population can be added to the resolver later without changing selection state | this page §1.3 |
+| D9 | Store box-selected flags on the model or record box selection in undo | Selection is view state by the product boundary; model flags would dirty content and duplicate selection ownership (`G13`, `G14`) | this page §2.5 |
+| D10 | Declare the product overlay as a `PipelineRecipe`/`ViewStyle` field | Makes the generic viewer know a product selection feature (`G2`, `G13`); keep the recipe generic and let the product view declare its overlay row on the chain it owns in MeshStudio | this page §2.7 |
+| D11 | Rename `MeshPickTool` to `MeshSelectionTool` | Reverses the recorded "tool is named for what it does (reports a pick); selection stays the view's word" decision and creates a second selection owner (`G1`, `G4`, `G12`); keep the tool and let it report the gesture | this page §2.6 |
+
+## 8. Tests and Acceptance
+
+All criteria are covered by the cases below.
+
+| # | Criterion | Test case / command |
+| --- | --- | --- |
+| T1 | Region query returns intersecting triangles with correct `contained` flags for a pixel rectangle, treats boundary contact and zero-axis lines consistently, and rejects non-finite rectangles. | `RegionPickerTest.ReportsIntersectingAndContainedTrianglesInDeterministicOrder` |
+| T2 | Perspective, orthographic, near-plane crossing, behind-camera, presented-snapshot, logical-extent, hidden-node and layer-mask cases agree with `pick()`. | `RegionPickerTest.ClipsTheNearPlaneAndNeverContainsABehindCameraTriangle`, `RegionPickerTest.SupportsOrthographicAndPerspectiveContainedTriangles`, `RegionPickerTest.UsesPresentedSnapshotExtentLayersVisibilityAndInstances` |
+| T3 | Triangle candidates match Crossing/Enclosed hits, shared-entry deduplication, placement-contract triangle ordinals and visible-population filtering; hidden subtrees contribute nothing. | `MeshRegionSelectionTest.TriangleCandidatesFilterRuleDeduplicateSharedEntriesAndRespectThePlacementContract` |
+| T4 | Node candidates follow any/all visible triangle-bearing placements, hidden/visible shared-node placements, multi-entry nodes, parent/child independence and empty/line-only nodes; all results sorted/unique. | `MeshRegionSelectionTest.NodeCandidatesAggregateAnyOrAllVisibleTriangleBearingPlacements` |
+| T5 | Resolver returns identical sets for reordered/duplicate scene traversal inputs and never mutates model, scene or visibility. | `MeshRegionSelectionTest.ResolutionIsDeterministicAndNeverMutatesItsInputs` |
+| T6 | Replace/Add/Toggle/Remove on Node and Triangle domains follow the shared semantics including exclusive-group clearing and Node-mode chord state; Remove keeps the domain, empty Replace leaves the target empty. | `MeshBoxSelectionTest.SelectInRegionAppliesAllModesAndTheSharedExclusiveDomainRules` |
+| T7 | `selectInRegion()` routes through one `context.picker()` query and `applySelectionChange()`: highlights, signals, summary, frame request, clean document and no undo entry. | `MeshBoxSelectionTest.SelectInRegionRefreshesHighlightsSignalsAndLeavesTheDocumentClean` |
+| T8 | Armed click within slop behaves as click; drag beyond slop selects once; modifiers map to modes; Node mode Ctrl-drag selects nodes; digits do not switch the captured domain; preview value matches commit and `resolveBoxPreview()` is the shared pure predicate. | `MeshBoxSelectionTest.GestureClaimsReleaseSlopModifiersDomainAndPreviewAgree` |
+| T9 | Unarmed left-drag still orbits; armed box drag itself does not move the camera; a concurrent right/middle navigation drag follows router per-button rules and the release query uses the picture at release. | `MeshBoxSelectionTest.NavigationStaysTheDefaultAndACapturedBoxDragDoesNotMoveTheCamera`, `MeshBoxSelectionTest.ABoxGestureRunsBesideAnInFlightNavigationDrag` |
+| T10 | Escape, focus loss, content change, external selection/domain/visibility mutation, deactivation and tool replacement cancel without selection mutation, clear the overlay and disarm, including an idle armed state where the host calls cancel; second Escape clears selection as before. | `MeshBoxSelectionTest.EveryCancelPathClearsThePreviewDisarmsAndChangesNoSelection` |
+| T11 | Overlay shows the normalized rectangle only beyond slop, encodes rule by border style and mode by tint, is hidden after every terminal, is not pickable and does not need a pass commit per gesture. | `MeshBoxSelectionTest.OverlayTracksRuleModeAndSurfaceLifetime` |
+| T12 | Overlay is declared again after the viewer chain is rebuilt by the view, is cleared before content destruction and is dropped with the product picture on host chain takeover without a dangling borrowed row. | `MeshBoxSelectionTest.OverlaySurvivesContentRebuildAndDropsWithTheProductPicture` |
+| T13 | `box_select` is unavailable with no box-selectable placement (including structural/line-only models), withheld by product policy with no button or shortcut, and the `B` shortcut never falls through when unavailable. | `MeshBoxSelectionTest.BoxSelectCommandArmsWithLiveAvailabilityAndNoDocumentMutation`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
+| T14 | `Box Select` ribbon button and `B` shortcut invoke the same arm operation, arming is idempotent/ignored during gesture, and live box availability refreshes with selection/visibility/view changes. | `MeshBoxSelectionTest.ShortcutsAndRibbonBindTheOneBoxSelectAction`, `MeshStudioRibbonTest.AddsTheEditAndViewTabsAfterTheShellsRenderTab`, `MeshShortcutTest.MeshStudioInstallsTheProductShortcutsOnTheWindow` |
+
+Commands used for verification:
+
+- `./build/bin/test_graphics --gtest_filter='RegionPickerTest.*:PickerTest.*'`
+- `QT_QPA_PLATFORM=offscreen ./build/bin/test_gui --gtest_filter='MeshBoxSelectionTest.*:MeshRegionSelectionTest.*:MeshSceneTest.*:MeshShortcutTest.*:MeshStudioRibbonTest.*'`
+
+## 9. Status and Evolution
+
+### 9.1 Current status
+
+Implemented. F1-F6 are in the tree: `Picker::pickRegion()` and its geometry facts; the headless
+`MeshRegionSelection.hpp` resolvers over the visible triangle-bearing placement population; `MeshRenderView`'s
+selection application, cancellation paths and arming facade; `MeshPickTool`'s one-shot armed gesture; the
+`MeshRegionOverlay` HUD row on the product chain; and the command-bound `box_select` action with its View tab button,
+`B` shortcut, icon and translation. The click, navigation, selection commands, highlights and context menus keep
+their existing paths and tests.
+
+### 9.2 Known gaps and backlog
+
+- `M20` remains open only for selection grow/shrink (which needs derived adjacency `M10`); box selection has no
+  open backlog item.
+- No backlog item remains for this feature: `MeshPickTool` is the first press-claiming tool, `Picker::pickRegion()`
+  is the region query, and the navigation statement is the one-shot armed gesture (unarmed left-drag still orbits; a
+  claimed box gesture owns left until its terminal; another button's navigation drag continues per the router's
+  per-button rule). `graphics-interaction.md` records the same settled facts.
+- Deferred extensions named above: live candidate preview, lasso/volume selection, outside-of-rectangle population,
+  occlusion-aware selection, persistent tool modes, and the point-cloud/batch seams in §2.9. None gets an API or a
+  command before its trigger.
+
+### 9.3 Compatibility and migration
+
+- All additions are additive for callers: `Picker::pickRegion()` is a new query with new result types;
+  `MeshRegionTypes.hpp`, `MeshRegionSelection.hpp` and `MeshRegionOverlay.hpp` are new product-local headers;
+  `MeshRenderView` gains new methods and one signal without changing existing selection methods or signals;
+  `MeshScene`/`MeshSelectionPopulation` gain placement-level visibility and population queries.
+- `MeshPickTool` keeps its name and file; its original two-argument constructor remains, callbacks are additive, and
+  it gains the one-shot box gesture and armed state without changing the tool protocol or becoming a selection owner.
+  Existing click tests remain the compatibility net.
+- No document format, undo, serialization or selection-address change is involved. Existing selection commands,
+  their availability and their bindings remain unchanged; `box_select` is an additive command and `B` is an
+  additive product shortcut.
+- A future host with a different 3D view can reuse `Picker::pickRegion()` directly; it does not need MeshStudio's
+  tool, resolver or overlay because those are product policy.
+
+## 10. References
+
+### 10.1 Code
+
+- `src/viz/graphics/sdk/vine/graphics/Picker.hpp`, `src/viz/graphics/src/Picker.cpp` - ray and line pointer queries
+  and the region query (`RegionTriangleResult`, `RegionGeometryResult`, `pickRegion()`).
+- `src/viz/graphics/sdk/vine/graphics/CameraSnapshot.hpp` - presented picture and `screenRay()`.
+- `src/viz/graphics/sdk/vine/graphics/Tool.hpp` and `InputRouter.hpp` - press claims, per-button ownership, slop,
+  capture and cancel reasons.
+- `src/viz/graphics/sdk/vine/graphics/SceneView.hpp` - active tool slot and live `ToolContext`.
+- `src/viz/graphics/sdk/vine/graphics/PassChain.hpp` - `addOverlay()` and HUD pass declarations.
+- `src/fw/appfw/sdk/vine/appfw/Selection.hpp` - `SelectionMode`, `selectionModeFor()` and change values.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp` - view selection state, `handlePick()`,
+  `applySelectionChange()` and signals.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp` - domain sets and batch selection methods.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshSelectionPopulation.hpp` - visible population and hidden pruning.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp` - placed geometry and leaf mapping.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshVisibility.hpp` - hidden-node state and visible traversal.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshPickTool.hpp`, `MeshShortcuts.hpp` - pick tool with the one-shot
+  box gesture and product shortcut mechanism.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshRegionTypes.hpp`, `MeshRegionSelection.hpp`,
+  `MeshRegionOverlay.hpp` - value vocabulary, typed resolver and HUD overlay.
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/BoxSelectCommand.{hpp,cpp}`,
+  `MeshStudioRibbon.cpp`, `res/icons/box_select.svg` - the product action and its ribbon entry.
+- `tests/test_graphics/RegionPickerTest.cpp`, `tests/test_gui/MeshRegionSelectionTest.cpp`,
+  `tests/test_gui/MeshBoxSelectionTest.cpp` - the feature's headless and view acceptance cases.
+
+### 10.2 Documents and ADRs
+
+- `graphics-interaction.md` §2.3 / §2.5 / §3.1.3 / §9.4 - press claims, per-button routing, the `Picker` queries,
+  tool-owned presentation and the first press-capturing tool.
+- `appfw-selection.md` §2.1-§2.5 - selection mechanics, visible population and the framework/product boundary.
+- `appfw-render-view.md` §2.4 / §2.5 / §2.8 / §3.1.5 / §3.1.11 - input route, chain/recipe lifetime, overlays and
+  business selection.
+- `appfw-command-binding.md` §2.13 - generic GUI menu entries and command-bound actions.
+- `meshstudio-workbench.md` §2.4 / §2.5 / F5 / F12 / F13 / F17 - View tab selection commands, availability,
+  selection menus and window shortcuts.
+- `meshstudio-editing.md` §2.2 - element selection, box selection and the Node-mode triangle chord.
+- `appfw-selection.md` §1.3 / §9.2 - selection mechanics and the picking boundary.
+- `appfw-render-view.md` §2.4 / §3.1.5 - input routing and the product-owned HUD overlay path.
+- `../backlog/meshstudio.md` `M20` (remaining grow/shrink only).
+
+### 10.3 External Sources
+
+- AutoCAD window/crossing selection convention: drag direction distinguishes enclosed (window) and touching
+  (crossing) selection, with solid versus dashed visual feedback.
+- Blender box select: a modal rectangle gesture with confirm/cancel and modifier variants; the one-shot product
+  gesture follows the same capture-and-cancel shape.
+- Maya and MeshLab marquee selection: rectangle selection over a 3D viewport is a screen-space query plus product
+  element mapping, not a renderer selection state.

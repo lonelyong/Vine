@@ -126,10 +126,11 @@ TEST(MeshStudioRibbonTest, AddsTheEditAndViewTabsAfterTheShellsRenderTab)
     EXPECT_EQ(view_tab->groupAt(0), selection_group) << "the working set leads the view-state tab";
     EXPECT_EQ(selection_group->title(), vn::appfw::translate("meshstudio", "Selection"));
     const auto select_buttons = selection_group->impl<QWidget>()->findChildren<QToolButton*>();
-    ASSERT_EQ(select_buttons.size(), 3);
+    ASSERT_EQ(select_buttons.size(), 4);
     EXPECT_EQ(select_buttons[0]->text().toStdString(), vn::appfw::translate("meshstudio", "Select All").as_std_str());
-    EXPECT_EQ(select_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Invert Selection").as_std_str());
-    EXPECT_EQ(select_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Clear Selection").as_std_str());
+    EXPECT_EQ(select_buttons[1]->text().toStdString(), vn::appfw::translate("meshstudio", "Box Select").as_std_str());
+    EXPECT_EQ(select_buttons[2]->text().toStdString(), vn::appfw::translate("meshstudio", "Invert Selection").as_std_str());
+    EXPECT_EQ(select_buttons[3]->text().toStdString(), vn::appfw::translate("meshstudio", "Clear Selection").as_std_str());
 
     auto* visibility_group = view_tab->findGroup(u8"meshstudio.visibility");
     ASSERT_NE(visibility_group, nullptr);
@@ -321,7 +322,7 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     ASSERT_NE(bar_select_hidden, nullptr);
 
     vn::appfw::CommandPolicy select_hidden;
-    select_hidden.hidden = { vn::String(u8"select_all"), vn::String(u8"invert_selection"),
+    select_hidden.hidden = { vn::String(u8"select_all"), vn::String(u8"box_select"), vn::String(u8"invert_selection"),
                              vn::String(u8"clear_selection") };
     meshstudio::installMeshStudioRibbon(*wnd_select_hidden, select_hidden);
 
@@ -340,8 +341,9 @@ TEST(MeshStudioRibbonTest, ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDro
     vn::appfw::CommandPolicy all_hidden;
     all_hidden.hidden = { vn::String(u8"simplify"), vn::String(u8"generate_normals"), vn::String(u8"weld_vertices"),
                           vn::String(u8"compact_vertices"), vn::String(u8"flip_normals"), vn::String(u8"delete_triangles"),
-                          vn::String(u8"merge"), vn::String(u8"select_all"), vn::String(u8"invert_selection"),
-                          vn::String(u8"clear_selection"), vn::String(u8"undo_edit"), vn::String(u8"redo_edit"),
+                          vn::String(u8"merge"), vn::String(u8"select_all"), vn::String(u8"box_select"),
+                          vn::String(u8"invert_selection"), vn::String(u8"clear_selection"), vn::String(u8"undo_edit"),
+                          vn::String(u8"redo_edit"),
                           vn::String(u8"reload_document"), vn::String(u8"frame_selection"), vn::String(u8"hide_selected"),
                           vn::String(u8"hide_unselected"), vn::String(u8"show_all") };
     meshstudio::installMeshStudioRibbon(*wnd_all_hidden, all_hidden);

@@ -74,8 +74,10 @@ When the host takes over, `surface()->present(pass)` declares its main pass and 
 and falls back to the manipulator (`CameraManipulator`) - the protocol is `graphics-interaction.md`. A host or plugin
 that only navigates swaps the manipulator; a host that adds a mode activates a `Tool` on the view. There is still no
 second route through `setInputRouter` / `focusedView`, and no host-side event filter.
-Picking is a mechanism (`Picker`, built from the camera and the scene); selection, highlighting and rubber-banding
-are business logic.
+Picking is a mechanism (`Picker`, built from the camera, scene, extent and presented picture: ray/line picks and the
+screen-region query); selection, highlighting, rubber-banding and product HUD content are business logic. A product
+HUD rectangle is a view-owned leaf `PassStage::Overlay` row declared through the generic `PassChain::addOverlay()`,
+which the framework already provides for its own overlays; no framework selection or HUD-rectangle type is added.
 
 ### 2.5 One display request, two owners
 
@@ -229,7 +231,7 @@ are business logic.
 
 ### 3.1.5 F5 Input and picking
 
-- **Behaviour**: the `RenderControl` container translates Qt events into view input, and `SceneView` pushes them to the router, which gives an active tool the first claim and falls back to the manipulator (`graphics-interaction.md`). Picking is one `Picker` (`Camera::screenToWorldRay` / `CameraSnapshot::screenRay` + `RayIntersection`); selection, highlighting and rubber-banding are business logic.
+- **Behaviour**: the `RenderControl` container translates Qt events into view input, and `SceneView` pushes them to the router, which gives an active tool the first claim and falls back to the manipulator (`graphics-interaction.md`). Picking is one `Picker` (`Camera::screenToWorldRay` / `CameraSnapshot::screenRay` + `RayIntersection` for ray/line queries, `pickRegion()` for a screen rectangle); selection, highlighting, rubber-banding and product HUD content are business logic. MeshStudio's box-selection overlay is a view-owned product content object declared on the live chain as a leaf `PassStage::Overlay` row through the generic `PassChain::addOverlay()`; the framework owns the overlay row mechanism, not the product's gesture, resolver or HUD content (`meshstudio-box-selection.md`).
 - **Constraints** (C5): input cannot bypass the router; the handler is chosen on press and captured until release; a drag end is not a click (the slop lives in the router, `graphics-interaction.md` 2.3).
 - **Requirements** (R5): navigation behaviour does not change when a tool is active or the manipulator is swapped: a tool claims only the buttons it handles, and an unclaimed press reaches the manipulator unchanged.
 - **Acceptance** (T5): `TheViewReceivesInputAndADragKeepsSteeringIt`, `MeshStudioTest.AClickSelectsTheGeometryUnderTheCursorAndHighlightsIt`.

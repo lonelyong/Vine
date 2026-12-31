@@ -105,8 +105,8 @@ class MeshShortcut {
  *
  * @details
  * - `F` frames the selection (`frame_selection`), `H` hides selected nodes (`hide_selected`), `Shift+H` hides
- *   unselected nodes (`hide_unselected`) and `Alt+H` shows all hidden nodes (`show_all`). A command the product policy
- *   withholds gets no shortcut.
+ *   unselected nodes (`hide_unselected`), `Alt+H` shows all hidden nodes (`show_all`) and `B` arms box selection
+ *   (`box_select`). A command the product policy withholds gets no shortcut.
  * - The view's own tool handler no longer interprets these keys, so a disabled or withheld command cannot run through
  *   a viewport fallback; the view keeps only its direct chords (`Ctrl+A`, `Ctrl+I`, `Escape`, `1`/`2`).
  *
@@ -125,6 +125,7 @@ inline std::vector<std::unique_ptr<MeshShortcut>> installMeshStudioShortcuts(vn:
         shortcuts.push_back(std::make_unique<MeshShortcut>(window, vn::String(command), vn::String(key)));
     };
     add(u8"frame_selection", u8"F");
+    add(u8"box_select", u8"B");
     add(u8"hide_selected", u8"H");
     add(u8"hide_unselected", u8"Shift+H");
     add(u8"show_all", u8"Alt+H");

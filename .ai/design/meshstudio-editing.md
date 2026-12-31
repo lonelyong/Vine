@@ -2,7 +2,7 @@
 
 > **Status**: current (the editing commands are implemented; the operation layer, the view selection and the
 > delete/merge commands are in place)
-> **Last verified**: 2026-12-30
+> **Last verified**: 2026-12-31
 > **Scope**: how the product addresses and changes the CURRENT model's parts and triangles: the element
 > address, triangle selection and its highlight, triangle deletion, and flattening selected parts into one
 > part. It also states the two lower-layer adaptations those need (a leaf-to-entry row in `SceneBuild`, and
@@ -105,9 +105,13 @@ adopt published vertex channels.**
   Ctrl rather than Alt for the chord: the common Linux desktops bind Alt+left to moving the window, so an Alt chord
   is not reliably delivered to the application. The pick tool receives the click's `ModifierKey` from the input event
   (the router interprets no modifier, `graphics-interaction.md` 2.8); the view maps it with the shared
-  `appfw::selectionModeFor()` (none=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). The domain layout makes
-  `Node` and `Triangle` two exclusive groups, so selecting in one clears the other and `Remove` only deletes from its
-  domain. The view has active domain `SelectionDomain` (`Node` or `Triangle`, keys `1`-`2`): in Triangle domain a
+  `appfw::selectionModeFor()` (none=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). Rectangular (box)
+  selection feeds the same two domain sets: the headless `MeshRegionSelection.hpp` resolver maps
+  `Picker::pickRegion()` geometry facts to `Node` or `Triangle` candidates over the visible triangle-bearing
+  placement population and `MeshRenderView::selectInRegion()` applies them through `MeshSelection`'s batch methods
+  and the same `selectionModeFor()` modes; its query, gesture and overlay are stated in
+  `meshstudio-box-selection.md`. The domain layout makes `Node` and `Triangle` two exclusive groups, so selecting in
+  one clears the other and `Remove` only deletes from its domain. The view has active domain `SelectionDomain` (`Node` or `Triangle`, keys `1`-`2`): in Triangle domain a
   plain click replaces the triangle set and modified clicks apply the mode; Node domain keeps the explicit triangle
   chord. The selection commands (`select_all`, `invert_selection`, `clear_selection`; `meshstudio-workbench.md` F12)
   work on the active domain's effectively visible population — visible nodes, or every triangle of the entries drawn
@@ -483,9 +487,10 @@ channel-adopt setters on `Mesh`.
 - Multi-node selection is implemented (`MeshSelection` holds an ordered node set, the structure panel mirrors it with
   extended selection, and merge/hide/frame/selected-export act on every selected node), and the select-all, invert
   and clear selection commands operate on the visible active-domain population (`meshstudio-workbench.md` F12).
-  Still open: rubber-band/box selection and grow/shrink selection (`M20`, the latter needs derived adjacency `M10`),
-  vertex/edge editing, hole filling, transforms (`M15`), material editing (`M23`), stable element ids (`M13`), and
-  importing another document (`M12`) — all remain trigger-gated in `../backlog/meshstudio.md`.
+  Box selection is implemented over the same selection state and modes (`meshstudio-box-selection.md`); still open:
+  grow/shrink selection (`M20`, which needs derived adjacency `M10`), vertex/edge editing, hole filling, transforms
+  (`M15`), material editing (`M23`), stable element ids (`M13`), and importing another document (`M12`) — all remain
+  trigger-gated in `../backlog/meshstudio.md`.
 
 ### 9.3 Compatibility and migration
 
@@ -511,7 +516,8 @@ and `MeshRenderView::selectAll()` / `invertSelection()` are additive selection A
 - Product design: `meshstudio.md` (2.12, 2.14, 9.2); workbench mechanisms: `meshstudio-workbench.md`; workbench and
   undo direction: `../decisions/ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` (4).
 - Decision: `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
-- Open work: `../backlog/meshstudio.md` (derived adjacency, box selection, importing another document,
+- Box selection: `meshstudio-box-selection.md` (implemented over the same selection state and modes).
+- Open work: `../backlog/meshstudio.md` (derived adjacency/grow-shrink `M20`, importing another document,
   stable element ids and reload confirmation).
 - External practice: MeshLab's face selection plus filter plugins and layer flattening; Blender's operators
   with `poll()` and a session undo stack; vcglib's half-edge mesh (read as an architecture, rejected as a

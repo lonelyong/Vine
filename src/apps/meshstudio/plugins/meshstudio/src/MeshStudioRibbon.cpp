@@ -96,6 +96,7 @@ installMeshStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw::Com
         vn::appfw::translate("meshstudio", "Selection"),
         {
             { vn::appfw::translate("meshstudio", "Select All"), u8":/meshstudio/icons/select_all.svg", u8"select_all" },
+            { vn::appfw::translate("meshstudio", "Box Select"), u8":/meshstudio/icons/box_select.svg", u8"box_select" },
             { vn::appfw::translate("meshstudio", "Invert Selection"), u8":/meshstudio/icons/invert_selection.svg",
               u8"invert_selection" },
             { vn::appfw::translate("meshstudio", "Clear Selection"), u8":/meshstudio/icons/clear_selection.svg",

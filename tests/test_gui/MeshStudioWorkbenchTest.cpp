@@ -590,7 +590,7 @@ TEST(MeshStudioWorkbenchTest, ViewChordsFrameHideShowAndInvertWithoutTouchingThe
 
     meshstudio::MeshAvailabilityRefresh availability_refresh(*commands, *host.host);
     auto shortcuts = meshstudio::installMeshStudioShortcuts(host.window, app->commandPolicy());
-    ASSERT_EQ(shortcuts.size(), 4u);
+    ASSERT_EQ(shortcuts.size(), 5u) << "the product shortcuts include B for box_select";
     QWidget* const window_widget = host.window.impl<QWidget>();
     ASSERT_NE(window_widget, nullptr);
     const auto press_shortcut = [&](const char8_t* key) {
@@ -619,7 +619,7 @@ TEST(MeshStudioWorkbenchTest, ViewChordsFrameHideShowAndInvertWithoutTouchingThe
         scene_view->pushEvent(key);
     };
 
-    // The four view chords are window-level command shortcuts: F frames the selection (the right node sits at x = 1).
+    // The view-state chords are window-level command shortcuts: F frames the selection (the right node sits at x = 1).
     host.view->selectNode(2u);
     ASSERT_TRUE(press_shortcut(u8"F"));
     EXPECT_NEAR(camera->target().x, 1.0, 1.0e-5);

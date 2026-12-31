@@ -1,13 +1,14 @@
 # graphics interaction: one press owner, one picker, and a text channel that is not this one
 
 > **Status**: living (P1 landed: `Tool` / `ToolContext` / `Picker`, the router's press arbitration, the view-attached
-> `ViewInputRegion` rectangle precedence, and the product's selection tool; P2-P3 stay in the backlog)
-> **Last verified**: 2026-12-27
+> `ViewInputRegion` rectangle precedence, and the product's selection tool; P2's first press-claiming tool and region
+> query landed with MeshStudio box selection; P3 stays in the backlog)
+> **Last verified**: 2026-12-31
 > **Scope**: How window input reaches a view-attached `ViewInputRegion` or the active interaction tool - which press
 > belongs to whom, the capture that follows it, the activation and cancellation lifecycle, and the one
 > pointer-to-element query. It also fixes the boundary between this protocol and `appfw::UserIO`. It does not design a
 > keymap, a command binding, selection state, undo, navigation-chrome commands, or any concrete tool.
-> **Sources**: `src/viz/graphics/sdk/vine/graphics/Tool.hpp`, `src/viz/graphics/sdk/vine/graphics/ViewInputRegion.hpp`, `src/viz/graphics/sdk/vine/graphics/Picker.hpp`,
+> **Sources**: `src/viz/graphics/sdk/vine/graphics/Tool.hpp`, `src/viz/graphics/sdk/vine/graphics/ViewInputRegion.hpp`, `src/viz/graphics/sdk/vine/graphics/Picker.hpp`, `src/viz/graphics/src/Picker.cpp`,
 > `src/viz/graphics/sdk/vine/graphics/InputRouter.hpp`, `src/viz/graphics/sdk/vine/graphics/CameraManipulator.hpp`,
 > `src/viz/graphics/sdk/vine/graphics/SceneView.hpp`, `src/viz/graphics/sdk/vine/graphics/ResizeParticipant.hpp`,
 > `src/viz/graphics/sdk/vine/graphics/RayIntersection.hpp`, `src/viz/graphics/src/InputRouter.cpp`,
@@ -15,7 +16,7 @@
 > `src/base/windowing/sdk/vine/windowing/InputEvent.hpp`, `src/fw/appfw/sdk/vine/appfw/UserIO.hpp`,
 > `src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`,
 > `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp`
-> **Backlog**: `../backlog/graphics.md` (`T93`-`T94`)
+> **Backlog**: `../backlog/graphics.md` (`T94`)
 
 ## 1. Overview
 
@@ -50,7 +51,7 @@ it for scene picks - a request its console backend cannot answer.
 
 - One answer to "which handler receives this press", with capture until the release.
 - A tool lifecycle with a stated end: activate, one gesture, commit or cancel, deactivate.
-- One pointer-to-element query, aimed at the picture the user actually saw.
+- One pointer-to-element query and one screen-region query, aimed at the picture the user actually saw.
 - The text channel and the view channel stated as two channels that share a protocol shape and nothing else.
 - Nothing in the protocol assumes a selection, an outline, a document or an undo stack.
 
@@ -71,9 +72,9 @@ it for scene picks - a request its console backend cannot answer.
 
 > Window input has four owners: `base/window` states the events, `InputRouter` decides which handler a press
 > belongs to and owns the capture until the release, a `Tool` says what a gesture means and ends in exactly one
-> commit or cancel, and `Picker` answers the one question every tool asks - what element is under this pixel,
-> aimed at the picture the user saw. Navigation stays the standing fallback and keeps its own type; selection,
-> results and undo stay with the view that activated the tool.
+> commit or cancel, and `Picker` answers what is under this pixel or which drawn triangles touch this screen
+> rectangle, aimed at the picture the user saw. Navigation stays the standing fallback and keeps its own type;
+> selection, results and undo stay with the view that activated the tool.
 
 ## 2. Design Points
 
@@ -180,14 +181,23 @@ stateDiagram-v2
 ### 2.5 **Picking is one query, aimed at the picture the user saw** (`G1` `G6` `G13`)
 
 - What: `Picker` is a VALUE built from four facts - a camera, a scene, the pixel extent the pointer's coordinates
-  are expressed in, and the presented camera snapshot - with two generic queries: `pick(x, y, layer_mask)` returns the
-  existing `RayIntersectionResult`, and `pickLine(x, y, tolerance_pixels, layer_mask)` returns a
-  `LineIntersectionResult` carrying `(geometry, primitiveIndex, segmentIndex)` from the generic line/segment query.
-  It converts the pixel with the extent, sampling the pixel's centre (`x + 0.5` - the rule
-  `graphics-navigation.md` §2.6 states), and uses `CameraSnapshot::screenRay` when a snapshot is present,
+  are expressed in, and the presented camera snapshot - with three generic queries: `pick(x, y, layer_mask)` returns
+  the existing `RayIntersectionResult`; `pickLine(x, y, tolerance_pixels, layer_mask)` returns a
+  `LineIntersectionResult` carrying `(geometry, primitiveIndex, segmentIndex)` from the generic line/segment query;
+  and `pickRegion(rect, layer_mask)` returns `RegionGeometryResult` values carrying the geometry leaf, its
+  intersecting `RegionTriangleResult` entries `(primitiveIndex, instanceIndex, triangleIndex, contained)` and
+  `fullyContained`. The ray/line queries convert the pixel with the extent, sampling the pixel's centre (`x + 0.5` -
+  the rule `graphics-navigation.md` §2.6 states), and use `CameraSnapshot::screenRay` when a snapshot is present,
   `Camera::screenToWorldRay` otherwise - both are the one implementation `graphics-scene.md` §3.5 states. The line
   query converts the pixel tolerance to a world radius at the closest ray point (angular for perspective, constant
-  for orthographic) and leaves visibility/layers/instances to `RayIntersection::intersectSceneLine`.
+  for orthographic) and leaves visibility/layers/instances to `RayIntersection::intersectSceneLine`. The region query
+  takes a normalized rectangle in the events' own pixel unit (no second DPR conversion), maps its corners with the
+  same `(x + 0.5) / extent` sampling convention, clips triangles crossing the near plane in homogeneous clip space,
+  treats boundaries as inclusive and a zero-axis rectangle as a closed line, and matches against the same presented
+  snapshot, scene visibility, layers, transforms and active instances; back faces, depth occlusion and line
+  primitives do not participate. It uses the scene's live rows and derived bounds cache for deterministic subtree
+  pruning and triangle order, and reports per-triangle `contained` (whole original triangle in front of the near
+  plane and inside the rectangle) plus per-leaf `fullyContained` (at least one drawn triangle and all contained).
 - Why: the product writes the same three steps today, and the camera half is the subtle one - a pick aimed with
   the live camera is one frame off whenever the engine half runs elsewhere (`graphics-threading.md` N17;
   `CameraManipulator::setPresentedCamera` exists for the same reason). Building the picker per call from the
@@ -207,7 +217,7 @@ stateDiagram-v2
 - The pick ORDER is the tool's, not the framework's: a tool that draws handles picks them first with its own mask
   and falls back to the content mask. A handle is geometry because `RayIntersection` hits triangles only
   (`graphics-scene.md` §3.5); a tool that needs a line/edge pick uses the generic `pickLine` query with its own pixel
-  tolerance instead of a screen-space test beside the picker (`P9` stays for region picks).
+  tolerance (or `pickRegion()` for a rectangle) instead of a screen-space test beside the picker.
 
 ### 2.6 **The text channel and the view channel share a shape, not an interface** (`G1` `G2` `G4`)
 
@@ -346,18 +356,26 @@ stateDiagram-v2
 - **Caveats** (N1, N3, P3): the hit a tool kept is valid only until the content changes; the owner deactivates
   while every participant is whole (the callback-lifetime rule - a destructor never calls client code).
 
-### 3.1.3 F3 One pointer-to-element query
+### 3.1.3 F3 One pointer-to-element query and one screen-region query
 
 - **Behaviour**: `Picker` converts the pixel (in the extent's own unit) with its extent, chooses the presented snapshot when
   one is present, and returns the scene hit plus the triangle index the ray query already reports. `pickLine` does
   the same for line/segment primitives and returns `LineIntersectionResult` with `segmentIndex` and screen-space
-  tolerance; it never reuses `triangleIndex`.
-- **Constraints** (C6): the events' own unit; presented snapshot preferred; the caller's mask is used verbatim.
-- **Requirements** (R5, R6): a pick hits what the picture shows at that pixel; the framework adds no mask bits.
-- **Acceptance** (T8, T9, T10, T19): the triangle under the pixel is hit; the overlay's layer is excluded; a
+  tolerance; it never reuses `triangleIndex`. `pickRegion` answers a normalized screen rectangle in the same event
+  unit and returns geometry-indexed triangle facts (`RegionGeometryResult` / `RegionTriangleResult`): intersecting
+  triangles, per-triangle `contained`, and per-leaf `fullyContained`; it clips the near plane before perspective
+  division, includes boundaries, treats a zero-axis rectangle as a closed line, and never emits a contained triangle
+  from behind the camera.
+- **Constraints** (C6): the events' own unit; presented snapshot preferred; the caller's mask is used verbatim; the
+  region rectangle is normalized once at the product boundary and the query applies no DPR conversion; a region
+  result carries geometry facts, not product selection identities.
+- **Requirements** (R5, R6, R13): a pick hits what the picture shows at that pixel; the framework adds no mask bits; a
+  region query reports deterministic intersecting/contained facts aimed at the presented picture.
+- **Acceptance** (T8, T9, T10, T19, T23): the triangle under the pixel is hit; the overlay's layer is excluded; a
   presented picture and the live camera disagree and the presented one wins; a line pick returns its segment
-  ordinal within pixel tolerance and supports line strips.
-- **Caveats** (P1, P4, N4): the extent must use the event's own unit; a pick is not a selection.
+  ordinal within pixel tolerance and supports line strips; a region query reports the intersecting/contained facts
+  for perspective, orthographic, near-plane, zero-axis and instanced cases.
+- **Caveats** (P1, P4, N4): the extent must use the event's own unit; a pick and a region query are not selections.
 
 ### 3.1.4 F4 A click tool beside navigation
 
@@ -369,7 +387,10 @@ stateDiagram-v2
 - **Requirements** (R2, R7): a click within the slop commits without moving the camera; a drag orbits.
 - **Acceptance** (T2, T5): the click/drag split; Escape leaves the document unchanged.
 - **Caveats** (P5): a tool that needs a real drag claims on the press (`Claim::OnPress`), and its claimed button
-  no longer navigates - the UI has to say so.
+  no longer navigates - the UI has to say so. The first such tool is MeshStudio's one-shot armed box gesture
+  (`meshstudio-box-selection.md` §2.6): while unarmed, left-drag still orbits; while its gesture is captured, the left
+  button belongs to the box and a navigation drag already running on another button continues per the router's
+  per-button rule; arming is one-shot and disarms on every terminal.
 
 ### 3.1.5 F5 A transient pick request
 
@@ -424,7 +445,7 @@ The contract of each type lives in its header; this table is the index a reader 
 |---|---|---|
 | `Tool` | activation, one gesture, one terminal; a `Claim` per press (`None` / `OnPress` / `OnRelease`); no result type | the owner injects the result channel and the redraw; hover arrives on `onMove` with no button |
 | `ToolContext` | live facts: camera, scene, pixel extent, presented picture; `picker()` is the one derived, non-virtual query built from them | answered by `SceneView`'s private adapter; no stored copy |
-| `Picker` | value; `pick(x, y, layer_mask)` to `RayIntersectionResult`, `pickLine(x, y, tolerance_pixels, layer_mask)` to `LineIntersectionResult` | built per call; the presented snapshot wins when present; line tolerance converts from picture pixels |
+| `Picker` | value; `pick(x, y, layer_mask)` to `RayIntersectionResult`, `pickLine(x, y, tolerance_pixels, layer_mask)` to `LineIntersectionResult`, `pickRegion(rect, layer_mask)` to `std::vector<RegionGeometryResult>` (`RegionTriangleResult` hits with `contained` and per-leaf `fullyContained`) | built per call; the presented snapshot wins when present; line tolerance converts from picture pixels; region rectangle is normalized event pixels and returns geometry facts only |
 | `ViewInputRegion` | input-only persistent region: `contains`, press/move/release/cancel, `onHoverLeave` | no context, attachment, navigation or document semantics (`ViewNavigationChrome` adds attachment/command in `graphics-view-cube.md` §4.2) |
 | `InputRouter::pushEvent(event, region)` | offers the view's region as the transient candidate of one mouse event | no registration or context; the router stores a region only as hover target or in-flight gesture owner |
 | `InputRouter::withdrawRegion` / `isRegionGestureRunning` | forget runtime hover/gesture state naming a withdrawn region; query region gesture state | called by `SceneView` before detach; clears with `Deactivated` |
@@ -452,7 +473,7 @@ the types above.
 | C3 | Under `Claim::OnRelease`, the gesture becomes navigation's at the first move beyond the slop; the tool is cancelled first. |
 | C4 | A gesture has exactly one terminal call; `onCancel` never mutates the document. |
 | C5 | Activation and deactivation are reported once per activation; deactivation without a gesture is not a cancel. |
-| C6 | `Picker` takes the pixel in the unit the events are stated in - the extent the manipulator is given - and uses the presented snapshot when one is present; a line pick tolerance is stated in those same picture pixels. |
+| C6 | `Picker` takes the pixel in the unit the events are stated in - the extent the manipulator is given - and uses the presented snapshot when one is present; a line pick tolerance and a region rectangle are stated in those same picture pixels; the region query adds no DPR conversion and returns geometry facts, not product selections. |
 | C7 | The protocol carries no selection, no document and no undo. |
 | C8 | A view request has one outstanding answer; cancellation is a value (`nullopt`), never an exception. |
 | C9 | The router interprets no modifier; an unconsumed Escape cancels the gesture. |
@@ -470,7 +491,7 @@ the types above.
 | R2 | A press-claiming tool's capture leaves navigation untouched for the whole gesture. |
 | R3 | A view with no active tool navigates exactly as it does today. |
 | R4 | A tool is not called after its terminal call, and not called during view teardown. |
-| R5 | A pick at a pixel hits the element the picture shows at that pixel. |
+| R5 | A pick at a pixel hits the element the picture shows at that pixel; a region query at a rectangle reports the triangles the presented picture shows intersecting and contained in it. |
 | R6 | A pick's layer mask is the caller's; the framework adds no bits. |
 | R7 | A release-claiming tool that commits within the slop does not move the camera. |
 | R8 | A cancelled request answers `nullopt` and leaves the command's state unchanged. |
@@ -478,6 +499,7 @@ the types above.
 | R10 | A tool and a command never write the document concurrently: a commit ends the gesture before its command runs. |
 | R11 | Hover and presses inside an attached view input region never reach the active tool; outside the area the active tool and manipulator behave as if no region existed; the router keeps no region reference after its hover/gesture ends. |
 | R12 | A region release-claimed press that travels beyond the slop becomes navigation's drag only; attaching/detaching navigation chrome calls `onAttach`/`onDetach` once and the router clears hover/gesture state before detach. |
+| R13 | A region query returns deterministic `RegionGeometryResult` facts with per-triangle `contained` and per-leaf `fullyContained`, clips the near plane before perspective division, honors zero-axis rectangles as closed lines, and never marks a triangle behind the camera contained. |
 
 ### 5.3 Invariants (N#)
 
@@ -558,6 +580,7 @@ the types above.
 | T20 | A view input region owns hover and presses inside its area; outside and right-button routes are unchanged | `InputRouterViewRegionTest.HoverAndPressInsideTheRegionNeverReachTheToolOrNavigation` |
 | T21 | A release-claimed region drag becomes navigation's, never the active tool's | `InputRouterViewRegionTest.ADragFromTheRegionBecomesNavigationNotTheTool`, `ViewCubeSceneTest.ClickThroughSceneViewOrientsTheCurrentManipulator` |
 | T22 | SceneView owns navigation-chrome attachment (`onAttach`/`onDetach`) and withdraws it on chain replacement; withdrawal clears hover, cancels its region gesture once and drops its release | `InputRouterViewRegionTest.WithdrawingRegionClearsHoverAndCancelsItsGesture`, `ViewNavigationChromeSceneTest.SceneViewOwnsAttachmentAndChainReplacementWithdrawsChrome` |
+| T23 | A region query reports intersecting/contained triangle facts in deterministic order, clips the near plane, supports perspective/orthographic pictures, and follows the presented snapshot, event extent, layer mask, visibility and instances | `RegionPickerTest.*` |
 
 ## 9. Status and Evolution
 
@@ -571,20 +594,30 @@ that carries the only viewpoint command, `CameraManipulator::orientTo()`. The ro
 rather than keeping a second registry; `SceneView::setChain` withdraws the navigation chrome and the composer
 re-attaches after a rebuild. No tool protocol or selection semantics changed.
 
+2026-12-31: MeshStudio box selection landed the first press-claiming tool and the screen-region query
+(`meshstudio-box-selection.md`). `Picker::pickRegion()` answers geometry-indexed triangle facts from the same four
+facts and snapshot/visibility/layer/instance rules as `pick()`, and `MeshPickTool` keeps its one tool slot while
+adding a one-shot armed box gesture beside its release-claiming click: unarmed left-drag still orbits, a captured box
+claims only the left button for its one gesture, and a navigation drag on another button continues beside it (`2.3`).
+No protocol type was added for box selection.
+
 Living, 2026-12-04. P1 is in the tree: `Tool` / `ToolContext` (`Tool.hpp`), `Picker` (`Picker.hpp`), the router's
 arbitration state and activation lifecycle (`InputRouter`), the view's tool slot and live adapter (`SceneView`), and
-MeshStudio's selection rebuilt as one release-claiming tool (`MeshPickTool`) on the shared `Picker` - its behaviour
-unchanged (a click still selects, Ctrl+click still toggles a triangle, left-drag still orbits). The one product-side
-simplification: the part and triangle behaviours are ONE tool that reads the Ctrl chord (`2.8`), not two objects,
-because a router holds one active tool and the product has no mode switch. The tool is named for what it DOES (it
-reports a pick); "selection" stays the view's word (`selectedNode` / `selectionChanged` / the "selection tool" of the
-UI in `meshstudio-editing.md`), because one word with two owners is two concepts.
+MeshStudio's selection rebuilt as one release-claiming tool (`MeshPickTool`) on the shared `Picker` - its click
+behaviour unchanged (a click still selects, Ctrl+click still toggles a triangle, left-drag still orbits). The one
+product-side simplification: the part and triangle behaviours are ONE tool that reads the Ctrl chord (`2.8`), not two
+objects, because a router holds one active tool and the product has no mode switch. The tool is named for what it
+DOES (it reports a pick); "selection" stays the view's word (`selectedNode` / `selectionChanged` / the "selection
+tool" of the UI in `meshstudio-editing.md`), because one word with two owners is two concepts.
 
 ### 9.2 Known Gaps and Backlog
 
-- P2 (the first `Drag` tool, and the statement that its claimed button no longer navigates): `../backlog/graphics.md` `T93`.
-- P3 (the transient request as a view ability, once a command or a shell needs it): `T94`.
-- Selection content stays product-owned and domain-agnostic selection mechanics live in `appfw` (`appfw-selection.md`); box selection remains a picker/tool query (`T93`) and a keymap stays absent by `1.3`.
+- P2 (the first `Drag` tool and the navigation statement for its claimed button) is answered by MeshStudio's one-shot
+  armed box selection (`meshstudio-box-selection.md` §2.6) and removed from the graphics backlog.
+- P3 (the transient request as a view ability, once a command or a shell needs it): `../backlog/graphics.md` `T94`.
+- Selection content stays product-owned and domain-agnostic selection mechanics live in `appfw` (`appfw-selection.md`);
+  MeshStudio's box selection composes `Picker::pickRegion()` with a product resolver and gesture
+  (`meshstudio-box-selection.md`), and a keymap stays absent by `1.3`.
 - The first transform tool and the first cut are sized in `9.4`: `../backlog/meshstudio.md` `M15` / `M16`.
 
 ### 9.3 Compatibility and Migration
@@ -618,9 +651,11 @@ it, and neither adds a protocol type.
 What this protocol deliberately does not add for them: no gizmo type, no handle hit-test mode, no clip plane, no
 preview scene. Each has an owner outside it, which is what keeps the protocol one screen of vocabulary.
 
-A box selection is a different QUERY, not a different protocol: it is a press-claiming tool whose answer needs a
-REGION test (a frustum, or N rays on release), which the ray `Picker` does not provide - a later `Picker` verb,
-trigger-gated when the first box tool lands (`T93`).
+A box selection is a different QUERY, not a different protocol: MeshStudio's box selection is the first
+press-claiming product tool (`meshstudio-box-selection.md` §2.6) and its region test is `Picker::pickRegion()`: the
+tool claims the left button only for its one-shot gesture, routes the release through the live `ToolContext` picker to
+the product resolver and selection owner, and keeps default left-drag orbit while unarmed and other-button navigation
+beside the gesture. No protocol type was needed for the region query or the gesture.
 
 The owner also supplies what the protocol deliberately does not name: the tool's settings (snap, constraint) from
 the product's UI, the cursor and status prompt, the preview content, the selection it acts on, and the command
@@ -634,8 +669,10 @@ its commit runs. Each differs per product, so each stays outside the SDK (`G8`).
 - `src/viz/graphics/sdk/vine/graphics/ViewInputRegion.hpp` - the input-only interactive-region protocol.
 - `src/viz/graphics/sdk/vine/graphics/ViewNavigationChrome.hpp` - the view-attached navigation chrome subtype (detailed in `graphics-view-cube.md`).
 - `src/viz/graphics/sdk/vine/graphics/ViewCube.hpp` - the shipped navigation chrome and its HUD content.
-- `src/viz/graphics/sdk/vine/graphics/Picker.hpp` - the pointer-to-element value.
+- `src/viz/graphics/sdk/vine/graphics/Picker.hpp`, `src/viz/graphics/src/Picker.cpp` - the pointer-to-element and
+  screen-region value.
 - `tests/test_graphics/ViewCubeTest.cpp` - the view-region routing and ViewCube acceptance cases.
+- `tests/test_graphics/RegionPickerTest.cpp` - the screen-region query acceptance cases.
 - `src/viz/graphics/sdk/vine/graphics/InputRouter.hpp` - the arbitration, the capture and the standing fallback.
 - `src/viz/graphics/sdk/vine/graphics/CameraManipulator.hpp` - the standing fallback, `Mode` / `DragAction`,
   `setPresentedCamera`.
@@ -661,6 +698,7 @@ its commit runs. Each differs per product, so each stays outside the SDK (`G8`).
 - `appfw-render-view.md` §2.4 - the view's input route, updated to the tool slot.
 - `appfw-userio.md` §2.3 - one interactive wait, cancellable.
 - `meshstudio-editing.md` §2.2 - selection chords and the Linux Alt trap.
+- `meshstudio-box-selection.md` - MeshStudio's box gesture, region query use, selection path and HUD overlay.
 - `brep-operations.md` - booleans are a later operation; the backend switch is `BOOLEANS`.
 - `../backlog/brep.md` - the boolean trigger; `../backlog/graphics.md` `T88` - the clip-plane gap.
 - `ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` - the decision and its rejected options.

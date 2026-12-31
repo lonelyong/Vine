@@ -1,8 +1,12 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <vector>
 
+#include <vine/math/Rect2.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/Ptr.hpp>
 
@@ -13,6 +17,47 @@ VN_GRAPHICS_NS_BEGIN
 
 class Camera;
 class Scene;
+
+/**
+ * @brief One triangle fact reported by Picker::pickRegion().
+ *
+ * @details
+ * - The identity fields are the same ones RayIntersectionResult reports: the geometry leaf is carried by the
+ *   enclosing RegionGeometryResult, `primitiveIndex`/`instanceIndex` name the drawn primitive/instance, and
+ *   `triangleIndex` is the ordinal inside that primitive's triangle stream.
+ * - `contained` is true only when every original vertex of the triangle is in front of the near plane and projects
+ *   inside the rectangle; a triangle crossing the near plane or touching the rectangle from outside is a crossing
+ *   hit only.
+ */
+struct VN_GRAPHICS_API RegionTriangleResult {
+    /// Which triangle primitive of the geometry leaf produced the hit.
+    std::uint32_t primitiveIndex{ 0 };
+    /// Which active instance of that primitive produced the hit; max() for a primitive without instances.
+    std::uint32_t instanceIndex{ std::numeric_limits<std::uint32_t>::max() };
+    /// Triangle ordinal inside the primitive's triangle stream.
+    std::size_t triangleIndex{ std::numeric_limits<std::size_t>::max() };
+    /// True when the whole original triangle is in front of the near plane and inside the rectangle.
+    bool contained{ false };
+};
+
+/**
+ * @brief The triangles of one visible geometry leaf that intersect a screen rectangle.
+ *
+ * @details
+ * - A leaf appears only when at least one of its drawn triangles intersects the rectangle.
+ * - `fullyContained` is true only when the leaf has at least one drawn triangle and every drawn triangle across its
+ *   triangle primitives and active instances is `contained`.
+ * - The result shares ownership of the geometry like RayIntersectionResult, because the picker borrows the scene
+ *   and a caller resolves the hit through its own tables after the scene may be replaced.
+ */
+struct VN_GRAPHICS_API RegionGeometryResult {
+    /// Hit geometry leaf (shared ownership, matching RayIntersectionResult::geometry).
+    sptr<Geometry> geometry;
+    /// True only when every drawn triangle of this leaf is contained in the rectangle.
+    bool fullyContained{ false };
+    /// The intersecting triangle hits, in deterministic primitive/instance/triangle order.
+    std::vector<RegionTriangleResult> triangles;
+};
 
 /**
  * @brief Answers one question - what element of the scene is under this pixel - as a value built from live facts.
@@ -89,6 +134,27 @@ class VN_GRAPHICS_API Picker {
      * @return The nearest line hit within tolerance, or a result whose `hit` is false.
      */
     LineIntersectionResult pickLine(double x, double y, double tolerance_pixels, std::uint32_t layer_mask = kAllLayers) const;
+
+    /**
+     * @brief Tests which drawn triangles of the picture intersect a screen-space rectangle.
+     *
+     * @details
+     * - The rectangle is in the events' own pixel unit and must already be normalized (min <= max); the query maps
+     *   its corners through the same `(x + 0.5) / extent` sample convention `pick()` uses. Boundaries are inclusive;
+     *   a finite rectangle with a zero axis is a closed line.
+     * - The presented snapshot wins over the live camera, and visibility, opacity, layer masks, transforms and
+     *   active instances obey the same rules as `pick()`. Only triangle primitives participate.
+     * - Triangles crossing the near plane are clipped in homogeneous clip space before perspective division; only
+     *   triangles wholly in front of the near plane and inside the rectangle can be `contained`.
+     * - Results are in deterministic scene-walk and triangle order. A non-finite or inverted rectangle, a dead
+     *   picture, or a scene with nothing under the rectangle answers an empty list.
+     *
+     * @param rect       Normalized finite rectangle in the events' pixel coordinates.
+     * @param layer_mask Layers this query picks; the caller's mask is used verbatim.
+     * @return One result per visible geometry leaf with at least one intersecting triangle.
+     */
+    std::vector<RegionGeometryResult> pickRegion(const vn::math::Rect2d& rect,
+                                                 std::uint32_t layer_mask = kAllLayers) const;
 
   private:
     /// The camera a pick aims with when no presented picture is given; borrowed.

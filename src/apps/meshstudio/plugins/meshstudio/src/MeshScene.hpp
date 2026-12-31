@@ -12,11 +12,15 @@
 #include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/SceneBuild.hpp>
+#include <vine/graphics/Topology.hpp>
 #include <vine/models/Model.hpp>
+
+#include "MeshVisibility.hpp"
 
 namespace meshstudio
 {
@@ -30,9 +34,10 @@ namespace meshstudio
  *   model's own `(node, entry)` address without a scene-pointer selection.
  */
 struct MeshPlacement {
-    vn::sptr<vn::graphics::Geometry> geometry; ///< Drawn geometry leaf.
-    std::uint32_t                    node{ 0 }; ///< Model node that placed the entry.
-    std::uint32_t                    entry{ 0 }; ///< Model entry index the leaf draws.
+    vn::sptr<vn::graphics::Geometry> geometry;   ///< Drawn geometry leaf.
+    std::uint32_t                    node{ 0 };   ///< Model node that placed the entry.
+    std::uint32_t                    entry{ 0 };  ///< Model entry index the leaf draws.
+    vn::sptr<vn::graphics::Node>     scene_node;  ///< Model-node scene occurrence that owns the leaf.
 };
 
 /**
@@ -126,12 +131,39 @@ class MeshScene {
     bool hasNode(std::uint32_t index) const noexcept;
 
     /**
-     * @brief Applies one node's visibility to its scene node.
+     * @brief Applies one node's visibility to every scene-node occurrence of that model node.
      *
      * @param index   Model node index.
      * @param visible false hides the node's subtree.
      */
     void setNodeVisible(std::uint32_t index, bool visible);
+
+    /**
+     * @brief Reports whether one placement's scene leaf and every enclosing scene node are visible.
+     *
+     * @details
+     * - Visibility is evaluated per placement, not from a model-node index: a shared model node has one scene-node
+     *   occurrence per parent path, and hiding one parent hides only the placements under that occurrence.
+     * - Every model-node index on this placement's occurrence path must also be visible in @p visibility, so a caller
+     *   that has not mirrored the state into the scene tree still gets the same population.
+     *
+     * @param placement  Placement from this scene's placement table.
+     * @param visibility Model visibility state; borrowed and must outlive the call.
+     * @return true when @p placement belongs to this scene and is effectively visible.
+     */
+    bool isPlacementVisible(const MeshPlacement& placement, const MeshVisibility& visibility) const noexcept;
+
+    /**
+     * @brief Reports whether @p placement's geometry draws at least one triangle.
+     *
+     * @details
+     * - Line-only, point-only and face-less placements are outside the box-selectable population and never block a
+     *   node's enclosed membership.
+     *
+     * @param placement Placement from this scene's placement table.
+     * @return true when the placement owns a triangle primitive with at least one triangle.
+     */
+    bool placementHasTriangles(const MeshPlacement& placement) const noexcept;
 
     /**
      * @brief Returns the scene node the camera should frame for @p index.
@@ -154,6 +186,10 @@ class MeshScene {
     std::unordered_set<const vn::graphics::Node*> model_nodes_;
     std::vector<MeshPlacement>                    placements_;
     std::unordered_map<const vn::graphics::Geometry*, std::size_t> placement_index_;
+    /// Model-node index path (root..placement node) for each placement, parallel to placements_.
+    std::vector<std::vector<std::uint32_t>>       placement_paths_;
+    /// Every scene-node occurrence of one model-node index (a shared node has one per parent path).
+    std::unordered_map<std::uint32_t, std::vector<vn::rptr<vn::graphics::Node>>> node_occurrences_;
     vn::sptr<vn::graphics::Material>              default_material_;
 };
 
@@ -178,6 +214,8 @@ inline void MeshScene::applyDefaultMaterials(const std::span<const vn::sptr<vn::
 
 inline void MeshScene::clear()
 {
+    node_occurrences_.clear();
+    placement_paths_.clear();
     root_.reset();
     nodes_.clear();
     model_nodes_.clear();
@@ -215,7 +253,84 @@ inline void MeshScene::build(const vn::models::Model& model)
         placement_index_.emplace(placement.geometry.get(), placements_.size());
         placements_.push_back(std::move(placement));
     }
+
+    // The model traversal emits leaf rows in the same order SceneBuild does; recording the occurrence path beside
+    // each row lets visibility evaluate a shared model node per parent path rather than per model-node index.
+    std::vector<std::vector<std::uint32_t>> placement_paths;
+    placement_paths.reserve(row_count);
+    if (!model.nodes().empty() && model.root() < model.nodes().size()) {
+        std::vector<bool>          on_path(model.nodes().size(), false);
+        std::vector<std::uint32_t> path;
+        std::size_t                leaf_row = 0u;
+        const auto                 visit = [&](auto&& self, const std::uint32_t index) -> void {
+            if (index >= model.nodes().size() || on_path[index]) {
+                return;
+            }
+            on_path[index] = true;
+            path.push_back(index);
+            const vn::models::Model::Node& node = model.nodes()[index];
+            for (const std::uint32_t entry_index : node.meshes) {
+                if (leaf_row < build.leaf_entries.size() && build.leaf_entries[leaf_row].node == index &&
+                    build.leaf_entries[leaf_row].entry == entry_index) {
+                    placement_paths.push_back(path);
+                    ++leaf_row;
+                }
+            }
+            for (const std::uint32_t child : node.children) {
+                self(self, child);
+            }
+            path.pop_back();
+            on_path[index] = false;
+        };
+        visit(visit, model.root());
+    }
+    placement_paths.resize(row_count);
+    placement_paths_ = std::move(placement_paths);
+
     root_ = std::move(build.root);
+
+    // The scene tree is the placement identity: find each leaf's immediate model-node occurrence, then pair that
+    // occurrence with its model-node index and every enclosing occurrence along the occurrence path.
+    std::unordered_map<const vn::graphics::Geometry*, vn::sptr<vn::graphics::Node>> placement_parents;
+    const auto                     record_parents = [&](auto&& self, const vn::sptr<vn::graphics::Node>& node,
+                                                       const vn::sptr<vn::graphics::Node>& parent) -> void {
+        if (node == nullptr) {
+            return;
+        }
+        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
+            if (parent != nullptr) {
+                placement_parents.emplace(geometry.get(), parent);
+            }
+            return;
+        }
+        const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get());
+        if (group == nullptr) {
+            return;
+        }
+        for (const auto& child : group->children()) {
+            self(self, child, node);
+        }
+    };
+    record_parents(record_parents, root_, vn::sptr<vn::graphics::Node>{});
+    for (std::size_t row = 0u; row < placements_.size(); ++row) {
+        MeshPlacement& placement = placements_[row];
+        if (const auto found = placement_parents.find(placement.geometry.get()); found != placement_parents.end()) {
+            placement.scene_node = found->second;
+        }
+        if (placement.scene_node == nullptr || row >= placement_paths_.size()) {
+            continue;
+        }
+        vn::rptr<vn::graphics::Node> occurrence = placement.scene_node.get();
+        const std::vector<std::uint32_t>& row_path = placement_paths_[row];
+        for (std::size_t depth = row_path.size(); depth > 0u && occurrence != nullptr; --depth) {
+            const std::uint32_t node_index = row_path[depth - 1u];
+            std::vector<vn::rptr<vn::graphics::Node>>& occurrences = node_occurrences_[node_index];
+            if (std::find(occurrences.begin(), occurrences.end(), occurrence) == occurrences.end()) {
+                occurrences.push_back(occurrence);
+            }
+            occurrence = occurrence->parent();
+        }
+    }
 }
 
 inline const vn::sptr<vn::graphics::Node>& MeshScene::nodeAt(const std::uint32_t index) const noexcept
@@ -240,9 +355,69 @@ inline bool MeshScene::hasNode(const std::uint32_t index) const noexcept
 
 inline void MeshScene::setNodeVisible(const std::uint32_t index, const bool visible)
 {
-    if (hasNode(index)) {
-        nodes_[index]->setVisible(visible);
+    if (!hasNode(index)) {
+        return;
     }
+    nodes_[index]->setVisible(visible);
+    if (const auto found = node_occurrences_.find(index); found != node_occurrences_.end()) {
+        for (const vn::rptr<vn::graphics::Node> occurrence : found->second) {
+            if (occurrence != nodes_[index].get()) {
+                occurrence->setVisible(visible);
+            }
+        }
+    }
+}
+
+inline bool MeshScene::isPlacementVisible(const MeshPlacement& placement, const MeshVisibility& visibility) const noexcept
+{
+    if (root_ == nullptr || root_->parent() != nullptr || placement.geometry == nullptr) {
+        return false;
+    }
+    const auto found = placement_index_.find(placement.geometry.get());
+    if (found == placement_index_.end()) {
+        return false;
+    }
+    const std::size_t row = found->second;
+    const MeshPlacement& stored = placements_[row];
+    const vn::graphics::Node* node = stored.geometry.get();
+    bool                      reached_root = false;
+    for (const vn::graphics::Node* current = node; current != nullptr; current = current->parent()) {
+        if (!current->isVisible()) {
+            return false;
+        }
+        if (current == root_.get()) {
+            reached_root = true;
+            break;
+        }
+    }
+    if (!reached_root) {
+        return false;
+    }
+    if (row >= placement_paths_.size() || placement_paths_[row].empty()) {
+        return false;
+    }
+    for (const std::uint32_t model_node : placement_paths_[row]) {
+        if (!visibility.isVisible(model_node)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool MeshScene::placementHasTriangles(const MeshPlacement& placement) const noexcept
+{
+    if (placement.geometry == nullptr) {
+        return false;
+    }
+    const vn::sptr<vn::graphics::Geometry>& geometry = placement.geometry;
+    for (std::size_t index = 0u; index < geometry->primitiveCount(); ++index) {
+        const vn::rptr<const vn::graphics::Primitive> primitive = geometry->primitive(index);
+        if (primitive != nullptr && vn::graphics::isTriangleTopology(primitive->topology) &&
+            geometry->triangleCount(index) > 0u) {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline vn::sptr<vn::graphics::Node> MeshScene::nodeForFrame(const std::uint32_t index) const

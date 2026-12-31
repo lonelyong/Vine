@@ -142,11 +142,11 @@ TEST(MeshShortcutTest, ScopeDestroyedFirstLeavesTheOwnerSafeToDestroy)
     SUCCEED();
 }
 
-TEST(MeshShortcutTest, MeshStudioInstallsTheFourViewShortcutsOnTheWindow)
+TEST(MeshShortcutTest, MeshStudioInstallsTheProductShortcutsOnTheWindow)
 {
     auto window = std::make_unique<guifw::MainWindow>();
     auto shortcuts = meshstudio::installMeshStudioShortcuts(*window, vn::appfw::CommandPolicy{});
-    ASSERT_EQ(shortcuts.size(), 4u);
+    ASSERT_EQ(shortcuts.size(), 5u);
     for (const auto& shortcut : shortcuts) {
         EXPECT_TRUE(shortcut->isValid());
     }
@@ -158,7 +158,8 @@ TEST(MeshShortcutTest, MeshStudioInstallsTheFourViewShortcutsOnTheWindow)
         }
     }
     keys.sort();
-    QStringList expected{ QStringLiteral("Alt+H"), QStringLiteral("F"), QStringLiteral("H"), QStringLiteral("Shift+H") };
+    QStringList expected{ QStringLiteral("Alt+H"), QStringLiteral("B"), QStringLiteral("F"), QStringLiteral("H"),
+                          QStringLiteral("Shift+H") };
     expected.sort();
     EXPECT_EQ(keys, expected);
 
@@ -170,7 +171,7 @@ TEST(MeshShortcutTest, MeshStudioInstallsTheFourViewShortcutsOnTheWindow)
     vn::appfw::CommandPolicy hidden_policy;
     hidden_policy.hidden = { vn::String(u8"hide_selected") };
     auto hidden_shortcuts = meshstudio::installMeshStudioShortcuts(*hidden_window, hidden_policy);
-    EXPECT_EQ(hidden_shortcuts.size(), 3u);
+    EXPECT_EQ(hidden_shortcuts.size(), 4u);
     for (QAction* action : hidden_window->impl<QWidget>()->actions()) {
         EXPECT_NE(action->shortcut(), QKeySequence::fromString(QStringLiteral("H")));
     }

@@ -1,7 +1,8 @@
 # meshstudio
 
 > Current design and decisions: `../design/meshstudio.md`, `../design/meshstudio-editing.md`,
-> `../design/meshstudio-workbench.md`, `../design/meshstudio-reload.md`, `../design/base-progress.md`,
+> `../design/meshstudio-workbench.md`, `../design/meshstudio-reload.md`, `../design/meshstudio-box-selection.md`,
+> `../design/base-progress.md`,
 > `../decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md`,
 > `../decisions/ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`,
 > `../decisions/ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`,
@@ -15,8 +16,9 @@
 - **One document, one payload, one opener** (`ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`):
   `MeshDocument` (`kTypeId = u8"mesh"`) owns one mutable `models::Model`; its types carry the `Mesh*` subject prefix
   (`MeshDocument`, `MeshScene`, `MeshSelection`, `MeshSelectionPopulation`, `MeshHighlight`, `MeshPickTool`,
-  `MeshRenderView`, `MeshInfoPanel`, `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`,
-  `MeshEditSupport`, `MeshViewSupport`). `MeshDocumentPayload`
+  `MeshRegionTypes`, `MeshRegionSelection`, `MeshRegionOverlay`, `MeshRenderView`, `MeshInfoPanel`,
+  `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`, `MeshEditSupport`,
+  `MeshViewSupport`). `MeshDocumentPayload`
   (`display_name` + `model`) is the kit SDK's one value for open, content and format hand-over; the plugin registers
   ONE opener (`openMeshDocumentPayload` -> `openMeshDocument`) and the meshio formats. The retired
   `MeshPayload`/`MeshFilePayload`/`LoadedModelPayload` types and `open_test_model` command are gone; test mesh
@@ -137,7 +139,7 @@
   right: `Document` (Undo/Redo, divider, Reload), `Modify` (Delete Triangles/Merge Nodes), `Refine`
   (Simplify/Generate Normals), `Cleanup` (Weld Vertices/Compact Vertices/Flip Normals). View is the single
   view-state tab (selection is view state): groups left to right `Selection` (`meshstudio.selection`: Select
-  All/Invert Selection/Clear Selection), `Visibility` (`meshstudio.visibility`: Hide Selected/Hide Unselected/Show
+  All/Box Select/Invert Selection/Clear Selection), `Visibility` (`meshstudio.visibility`: Hide Selected/Hide Unselected/Show
   All), `Navigate` (`meshstudio.navigate`: Frame Selection), `Panels` (`meshstudio.panels`). Tab order after the
   shell's Render tab is Edit (`meshstudio.tab.mesh`), View (`meshstudio.tab.view`); there is no Select tab
   (`meshstudio.tab.select` retired). `hide_unselected` (Shift+H) keeps selected nodes' subtrees and their ancestor
@@ -148,11 +150,11 @@
   `RibbonAction`s; the viewport reaches it through `RenderControl::setContextMenuProvider()` (framework appends
   `Fit to window` through a divider) and `MeshStructurePanel::showContextMenuAt()` uses it directly with
   `setCommandPolicy` (right-click on an unselected row selects it first). `MeshSelectionMenu.hpp` is header-only;
-  `isolate.svg` is the new icon. View-state shortcuts are product-local `MeshShortcut` owners from
-  `MeshShortcuts.hpp` (window-level `QAction`s over command-bound `RibbonAction`s, `F`/`H`/`Shift+H`/`Alt+H` ->
-  `frame_selection`/`hide_selected`/`hide_unselected`/`show_all`), filtered by `CommandPolicy::isShown`, owned by
-  the plugin and cleared on unload; `MeshRenderView::handleKey` no longer handles those four chords (it keeps
-  `Ctrl+A`/`Ctrl+I`/`Escape` and `1`/`2`). Structure docks LEFT (navigation), Information and Properties RIGHT
+  `isolate.svg` and `box_select.svg` are the new icons. View-state shortcuts are product-local `MeshShortcut`
+  owners from `MeshShortcuts.hpp` (window-level `QAction`s over command-bound `RibbonAction`s,
+  `F`/`H`/`Shift+H`/`Alt+H`/`B` -> `frame_selection`/`hide_selected`/`hide_unselected`/`show_all`/`box_select`),
+  filtered by `CommandPolicy::isShown`, owned by the plugin and cleared on unload; `MeshRenderView::handleKey` no
+  longer handles those command chords (it keeps `Ctrl+A`/`Ctrl+I`/`Escape` and `1`/`2`). Structure docks LEFT (navigation), Information and Properties RIGHT
   (readout/properties); panels vector order Structure, Information, Properties. `MeshPanelStyle.hpp` holds the
   shared palette-driven panel margins, section labels, muted captions, selectable wrapping values and dividers.
   Info panel shows `Document` (bold title, type) and `Geometry` (right-aligned vertices/triangles/meshes) sections;
@@ -184,9 +186,9 @@
   (`MeshShortcuts.hpp`) over command-bound `RibbonAction`s dispatching
   `frame_selection`/`hide_selected`/`hide_unselected`/`show_all` and are no longer in
   `MeshRenderView::handleKey`. Command descriptions name the matching shortcuts. New view helpers
-  `hasVisiblePopulation()` and `hasHiddenNodes()` feed dynamic
-  `Command::availability()` overrides on `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`,
-  `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected` and `show_all` (same
+  `hasVisiblePopulation()`, `hasBoxSelectablePlacement()` and `hasHiddenNodes()` feed dynamic
+  `Command::availability()` overrides on `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `box_select`,
+  `invert_selection`, `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `hide_unselected` and `show_all` (same
   `NotApplicable` detail as the body; `show_all` execute refuses when nothing is hidden). `MeshAvailabilityRefresh`
   (plugin-owned, reset on unload, `MeshAvailabilityRefresh.hpp`; its host is the window's adopted host or the
   `GuiApplication` central host while the first document has not adopted it yet) binds the current view's
@@ -278,10 +280,30 @@
   `MeshStudioPlugin.cpp` separates `registerMeshType`/`registerMeshOpener`/`registerMeshFormats`.
   `MeshStudioWorkbenchTest.VisibleSelectionPopulationCountsASharedEntryOnceAndPrunesOnlyWhenNoVisibleNodeDrawsIt`
   covers a shared entry and hidden-selection pruning.
-- **Plugin layering (2026-12-27, extended 2026-12-30)**: `MeshSelection`, `MeshSelectionPopulation`, `MeshVisibility`,
+- **Box selection (2026-12-31, `../design/meshstudio-box-selection.md`)**: `Picker::pickRegion(rect, mask)` returns
+  geometry-indexed `RegionGeometryResult` facts (`RegionTriangleResult` with `contained`, per-leaf `fullyContained`)
+  using the same presented snapshot/extent/visibility/layer/instance rules as `pick()`, near-plane clipping before
+  perspective division, inclusive boundaries, zero-axis closed line, live scene rows and derived bounds cache.
+  `MeshRegionTypes.hpp` holds `MeshRegionRule`/`MeshRegionRequest`/`MeshBoxPreview`; `MeshRegionSelection.hpp`
+  (`regionselection::regionNodeCandidates`/`regionTriangleCandidates`) maps hits to sorted candidates over visible
+  triangle-bearing placements (`MeshSelectionPopulation::boxSelectablePlacements`), enforcing the single
+  instance-free triangle primitive placement contract; Node Crossing is any placement, Node Enclosed is every visible
+  triangle-bearing placement `fullyContained`. `MeshRenderView::selectInRegion()` calls `context.picker().pickRegion`
+  once with the highlight-excluded mask and applies through `MeshSelection`/`applySelectionChange()` with the existing
+  `SelectionMode` (`selectionModeFor`: no=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). `MeshPickTool` owns the
+  one-shot armed left-drag (`resolveBoxPreview`: rightward=Enclosed, otherwise Crossing; shared click slop; preview
+  and release agree; Escape/focus/content/external view mutation cancel), `MeshRegionOverlay` owns the HUD content
+  (solid Enclosed/dashed Crossing, mode tint) declared as `kRegionOverlayRole` leaf `PassStage::Overlay` on the live
+  chain after every install/rebuild and cleared before destruction; `box_select` command / Box Select button / `B`
+  shortcut arm the view. Traps: shared model nodes need `MeshScene` placement occurrence paths (`isPlacementVisible`
+  checks both scene tree and `MeshVisibility`); box availability is not active-domain-specific; `MeshScene` must
+  record every model-node occurrence for `setNodeVisible`. Tests: `RegionPickerTest.*` (4),
+  `MeshRegionSelectionTest.*` (3), `MeshBoxSelectionTest.*` (10), `MeshSceneTest` shared-node visibility.
+- **Plugin layering (2026-12-27, extended 2026-12-31)**: `MeshSelection`, `MeshSelectionPopulation`, `MeshVisibility`,
   `MeshFraming` and `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility`
-  no graphics);
-  `MeshPickTool` owns click/key routing; `MeshScene` builds one generic scene root from
+  no graphics); `MeshRegionTypes`/`MeshRegionSelection` own box-region values and resolver, `MeshRegionOverlay` owns
+  the HUD content;
+  `MeshPickTool` owns click/key and one-shot box routing; `MeshScene` builds one generic scene root from
   `graphics::sceneFromModel()`, its node table and `{geometry, node, entry}` placements and applies the neutral
   material; `MeshHighlight` owns node material bindings (all selected nodes), triangle overlays and restore;
   `MeshPanelStyle.hpp` is the shared panel presentation vocabulary; `MeshRenderView` is the thin adapter wiring

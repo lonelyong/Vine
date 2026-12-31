@@ -131,6 +131,62 @@ inline bool hasVisiblePopulation(const MeshSelection& selection, const vn::model
 }
 
 /**
+ * @brief Tests whether one placement belongs to the visible triangle-bearing box-selection population.
+ *
+ * @param scene      Built scene tables; borrowed.
+ * @param placement  Placement to test; borrowed from @p scene.
+ * @param visibility Hidden-node state; borrowed.
+ * @return true when the placement is effectively visible and draws at least one triangle.
+ */
+inline bool placementIsBoxSelectable(const MeshScene& scene, const MeshPlacement& placement,
+                                     const MeshVisibility& visibility) noexcept
+{
+    return scene.isPlacementVisible(placement, visibility) && scene.placementHasTriangles(placement);
+}
+
+/**
+ * @brief Returns the visible triangle-bearing placements box selection and its availability act on.
+ *
+ * @details
+ * - The population is per placement: a shared model node has one placement per parent path, a hidden parent removes
+ *   only the placements under that path, and a placement with no triangle primitive is outside the population.
+ * - Order is the built placement table's deterministic order; callers that address set members sort their result.
+ *
+ * @param scene      Built scene tables; borrowed.
+ * @param visibility Hidden-node state; borrowed.
+ * @return Pointers to the box-selectable placements, borrowed from @p scene.
+ */
+inline std::vector<const MeshPlacement*> boxSelectablePlacements(const MeshScene& scene, const MeshVisibility& visibility)
+{
+    std::vector<const MeshPlacement*> placements;
+    const std::span<const MeshPlacement> all = scene.placements();
+    placements.reserve(all.size());
+    for (const MeshPlacement& placement : all) {
+        if (placementIsBoxSelectable(scene, placement, visibility)) {
+            placements.push_back(&placement);
+        }
+    }
+    return placements;
+}
+
+/**
+ * @brief Tests whether any visible triangle-bearing placement exists without building the pointer list.
+ *
+ * @param scene      Built scene tables; borrowed.
+ * @param visibility Hidden-node state; borrowed.
+ * @return true when box selection has a placement it can address.
+ */
+inline bool hasBoxSelectablePlacement(const MeshScene& scene, const MeshVisibility& visibility)
+{
+    for (const MeshPlacement& placement : scene.placements()) {
+        if (placementIsBoxSelectable(scene, placement, visibility)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
  * @brief Removes selected nodes and triangles that visibility and the scene no longer show.
  *
  * @details

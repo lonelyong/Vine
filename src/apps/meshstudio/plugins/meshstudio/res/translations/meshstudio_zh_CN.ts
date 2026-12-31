@@ -659,5 +659,17 @@
         <source>No 3D view to hide the unselected nodes in</source>
         <translation>没有可隐藏未选节点的 3D 视图</translation>
     </message>
+    <message>
+        <source>Box Select</source>
+        <translation>框选</translation>
+    </message>
+    <message>
+        <source>No 3D view to box select in</source>
+        <translation>没有可用于框选的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Drag to box select visible elements in the active domain (B); Shift adds, Ctrl toggles, Ctrl+Shift removes</source>
+        <translation>拖拽框选当前选择域内的可见元素（B）；Shift 添加，Ctrl 切换，Ctrl+Shift 移除</translation>
+    </message>
 </context>
 </TS>

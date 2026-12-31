@@ -152,8 +152,9 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
   The framework adds no command-shortcut class; a plain shortcut is any `QAction` callback on the window.
 - **Why**: a chord implemented only in a view's tool handler fires while that view holds the keyboard and disappears
   when the user works in another panel; a window-level action reuses the command item binding instead of inventing a
-  second keymap (`G1`, `G7`). The only consumer today is MeshStudio's four view-state shortcuts, so a framework-wide
-  shortcut wrapper has no second consumer (`G8`); its key parsing, owner and cleanup stay product rules.
+  second keymap (`G1`, `G7`). The only consumer today is MeshStudio's product shortcuts (`F`/`H`/`Shift+H`/`Alt+H` and
+  `B` for box select), so a framework-wide shortcut wrapper has no second consumer (`G8`); its key parsing, owner and
+  cleanup stay product rules.
 - **Boundary**: one product owner removes its action from the scope widget; there is no global keymap, no rebinding
   UI, no persistence and no conflict resolution. The shortcut does not decide whether a run is allowed -
   `CommandBinding` does - and it never dispatches on its own. Text editors keep printable keys through Qt's
@@ -296,7 +297,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 - **Acceptance** (`T15`): `MeshShortcutTest.ShortcutFollowsCommandAvailabilityAndDispatches`,
   `MeshShortcutTest.InvalidKeyInstallsNothingAndDestructionRemovesTheAction`,
   `MeshShortcutTest.ScopeDestroyedFirstLeavesTheOwnerSafeToDestroy`,
-  `MeshShortcutTest.MeshStudioInstallsTheFourViewShortcutsOnTheWindow`.
+  `MeshShortcutTest.MeshStudioInstallsTheProductShortcutsOnTheWindow`.
 - **Caveat** (`N9`): Qt consumes a matching key before a focused `QWindow` key handler sees it while the shortcut is
   enabled; an unavailable command's shortcut is disabled and does not consume the key.
 
@@ -497,13 +498,13 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | T10 | a document command greys at slot claim and recovers at release; a view command stays enabled; an item created during the task starts greyed; an item created while the boot host is current recovers when the boot ends | the query half of `GuiTest.CommandManager_DocumentCommandsWaitWhileTheSlotIsHeld` (a document command answers NotApplicable while a document task runs, a command with no document target answers available); `GuiTest.CommandManager_AvailabilityChangedBracketsTheBusyInterval` is the announcement the bound items listen to; `GuiTest.CommandItemsRecoverWhenTheBootHostLeavesTheForeground` is the boot half |
 | T11 | an item in another window follows the same busy fact, and a refresh may arrive from another thread | the busy fact is process-global (`CommandManager`), so every binding asks the same manager; the cross-thread path is the existing `GuiTest.RibbonItemStateFromAWorkerThreadIsMarshalled` |
 | T14 | a generic menu runs callback actions, trims dividers and empty submenus, shows tooltips on every level, closes on its lifetime guard, and hosts a command-bound `RibbonAction` that follows availability and dispatches through the GUI entry | `MenuTest.PlainActionsRunCallbacksAndReReadTheirCheckedProvider`, `MenuTest.EmptyMenuIgnoresSeparatorsAndEmptySubmenus`, `MenuTest.ExecPrunesDividersAndEmptySubmenusAndShowsTooltipsOnEveryLevel`, `MenuTest.CommandBoundRibbonActionKeepsItsCommandStateInsideTheMenu`, `MenuTest.ExecOpensAtTheAnchorAndCloses`, `MenuTest.DestroyingTheLifetimeGuardClosesTheOpenMenu` |
-| T15 | a product command shortcut is installed on the scope widget, follows command availability and user enablement, dispatches on trigger, installs nothing for an invalid key and is removed on destruction | `MeshShortcutTest.ShortcutFollowsCommandAvailabilityAndDispatches`, `MeshShortcutTest.InvalidKeyInstallsNothingAndDestructionRemovesTheAction`, `MeshShortcutTest.ScopeDestroyedFirstLeavesTheOwnerSafeToDestroy`, `MeshShortcutTest.MeshStudioInstallsTheFourViewShortcutsOnTheWindow` |
+| T15 | a product command shortcut is installed on the scope widget, follows command availability and user enablement, dispatches on trigger, installs nothing for an invalid key and is removed on destruction | `MeshShortcutTest.ShortcutFollowsCommandAvailabilityAndDispatches`, `MeshShortcutTest.InvalidKeyInstallsNothingAndDestructionRemovesTheAction`, `MeshShortcutTest.ScopeDestroyedFirstLeavesTheOwnerSafeToDestroy`, `MeshShortcutTest.MeshStudioInstallsTheProductShortcutsOnTheWindow` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
-F1–F8 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item. F8 landed 2026-12-05: `CommandManager::commandAvailability()` answers the busy fact for a document-target command (never for an `Exclusive` one), and the manager fires `availabilityChanged` at claim and at release, which is what makes every bound item re-ask in the same instant the gate closes or opens. The decision is `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`. F10 adds the generic GUI menu `Menu`: actions/submenus/dividers with visible tooltips and host-teardown closure, with command entries still `RibbonAction`s bound through `CommandBinding` and policy applied by the product catalogue; `RenderControl::setContextMenuProvider` lets a product populate it (`appfw-render-view.md` §2.13). F11 records the shortcut rule: a product installs its command-bound `RibbonAction` as a window-level `QAction`; MeshStudio's `MeshShortcut` owns its four view-state shortcuts, and appfw exposes no command-shortcut class.
+F1–F8 are in place; `test_gui` is green; all nine of app_shell's display buttons carry a checked provider. F7 adds the surface rule: a command the product does not show gets no generated item. F8 landed 2026-12-05: `CommandManager::commandAvailability()` answers the busy fact for a document-target command (never for an `Exclusive` one), and the manager fires `availabilityChanged` at claim and at release, which is what makes every bound item re-ask in the same instant the gate closes or opens. The decision is `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`. F10 adds the generic GUI menu `Menu`: actions/submenus/dividers with visible tooltips and host-teardown closure, with command entries still `RibbonAction`s bound through `CommandBinding` and policy applied by the product catalogue; `RenderControl::setContextMenuProvider` lets a product populate it (`appfw-render-view.md` §2.13). F11 records the shortcut rule: a product installs its command-bound `RibbonAction` as a window-level `QAction`; MeshStudio's `MeshShortcut` owns its five product shortcuts (including `B` for `box_select`), and appfw exposes no command-shortcut class.
 
 ### 9.2 Known gaps / backlog
 

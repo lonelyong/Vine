@@ -4,7 +4,7 @@
 > RobotStudio compose the shared modes, domain layout/state machine, deterministic sets and change delta; the
 > selection-domain view ability, its selection-summary ability and the shared status presenter in 2.10-2.11 are landed
 > and all three views implement them; RobotStudio's multi-selection interaction remains `RS2`, see 9.1/9.3)
-> **Last verified**: 2026-12-30
+> **Last verified**: 2026-12-31
 > **Scope**: the domain-agnostic selection vocabulary and mechanics in `vn::appfw`: `SelectionMode` and modifier
 > mapping, selection domains and retention groups, the active-domain state machine, deterministic sparse/dense
 > selection sets, the generic change delta, the view ability that offers a view's selectable domains, its shared
@@ -73,8 +73,9 @@ identities and views.
 
 ### 1.3 Non-goals
 
-- No picking, raycast or box/window query in this layer (`graphics-interaction.md` 2.5; box selection is a picking
-  query and remains product/backlog work).
+- No picking, raycast or box/window query in this layer (`graphics-interaction.md` 2.5): MeshStudio's box selection
+  composes `graphics::Picker::pickRegion()` with a product resolver and this layer's shared `SelectionMode` mechanics
+  (`meshstudio-box-selection.md`), so no selection query or gesture type enters `appfw`.
 - No highlight rendering, overlay geometry, material switch or scene construction (product-owned; see
   `brepstudio.md` 2.4 and `meshstudio-editing.md` 2.3).
 - No product identities, domains, stable-id maps, visibility rules or edit retargeting; those stay in `brep`,
@@ -830,8 +831,9 @@ ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain
 - Multi-selection interaction, multi-subject panels and a transform gizmo for RobotStudio wait for `RS2`
   (`robotstudio.md` 2.9; `.ai/backlog/robotstudio.md`); its selection mechanics and `Object`/`Link` domains are
   already shared.
-- Box/window selection and hover preselection remain a picking/product query (`graphics-interaction.md`; `BS7` for
-  BrepStudio), not a framework selection state.
+- Box/window selection is a product query/gesture over the shared selection mechanics (`graphics-interaction.md`;
+  MeshStudio's implementation is `meshstudio-box-selection.md`); hover preselection remains an open product/picking
+  query (`BS7` for BrepStudio), not a framework selection state.
 - B-rep selection/display lives in BrepStudio over its source addresses; there is no second B-rep product viewer to
   extract a shared abstraction for (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 - A selection-domain command/CLI entry and a persisted per-user domain preference wait for their triggers in
@@ -855,7 +857,9 @@ ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain
   toggles, Ctrl+Shift removes) while plain click still replaces and the Node-mode Ctrl triangle chord still keeps
   Node active. MeshStudio's B-rep element domains and topology pairing were removed with its B-rep support
   (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
-- `graphics::Picker`, `models::Model`, `brep` source types and document/undo contracts are unchanged.
+- `graphics::Picker` gained the additive `pickRegion()` query and result types for MeshStudio's box selection
+  (`meshstudio-box-selection.md`); its ray/line queries are unchanged. `models::Model`, `brep` source types and
+  document/undo contracts are unchanged.
 - Landed migration (F8/F9, plugin ABI 53u): both product views derive `SelectionDomains` with their one ordered
   option table and fire the ability event after every active-domain change; product typed getters/setters are
   renamed `activeDomain()` / `setActiveDomain(SelectionDomain)` to leave the ability's string-id names free;
