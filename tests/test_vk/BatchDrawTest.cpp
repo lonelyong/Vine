@@ -99,7 +99,6 @@ sptr<Geometry> smallTriangle()
     primitive.topology = Topology::Triangles;
     primitive.indices  = Primitive::IndexSpan::whole(indices);
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -135,7 +134,6 @@ sptr<Geometry> ownTriangle()
     primitive.topology = Topology::Triangles;
     primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -935,7 +933,6 @@ TEST(VkBatchDrawTest, BatchRecordsShareOneGeometryResolutionLookup)
         primitive.indices  = Primitive::IndexSpan::whole(indices);
         geometry->addPrimitive(primitive);
     }
-    geometry->bumpRevision();
     geometry->setProgram(unlitProgram());
     geometry->setMaterial(solidMaterial(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F)));
 

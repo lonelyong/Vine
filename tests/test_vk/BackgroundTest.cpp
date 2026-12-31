@@ -179,7 +179,6 @@ CameraSnapshot perspectiveCamera()
     draw.indices = Primitive::IndexSpan::whole(vn::graphics::packIndices(box.indices));
     // setPositions states a non-indexed default draw; the indexed one replaces it (see Geometry::setPositions).
     geometry->setPrimitive(0U, std::move(draw));
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -199,7 +198,6 @@ CameraSnapshot perspectiveCamera()
         kHalf,  kHalf,  kDepth,
         -kHalf, kHalf,  kDepth,
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 

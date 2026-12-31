@@ -146,7 +146,6 @@ CameraSnapshot identityCamera()
     primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -557,7 +556,6 @@ TEST(VkUniformRingTest, DistinctTopologiesResolveSeparatePipelinesInOneHead)
         primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
         lines->clearPrimitives();
         lines->addPrimitive(primitive);
-        lines->bumpRevision();
     }
 
     std::vector<DrawItem> commands;
@@ -608,7 +606,6 @@ TEST(VkUniformRingTest, AlternatingVertexLayoutsResolveOnePipelineEachPerHead)
     const auto geometry_with_channel = [](const std::uint32_t components) {
         auto geometry = makeTriangle();
         geometry->addBuffer(4U, vn::graphics::AttributeChannel::packed(std::vector<float>(3U * components, 0.0F), components));
-        geometry->bumpRevision();
         return geometry;
     };
     const sptr<Geometry> first_layout  = geometry_with_channel(2U);

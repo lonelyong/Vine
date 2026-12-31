@@ -247,7 +247,6 @@ sptr<Geometry> makeGridGeometry(std::size_t side)
     primitive.topology = Topology::Triangles;
     primitive.indices  = Primitive::IndexSpan::whole(std::move(arena));
     geometry->addPrimitive(std::move(primitive));
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -2643,7 +2642,6 @@ TEST(RayIntersectionTest, AStripAndAFanAreSurfacesToo)
         primitive.topology = topology;
         primitive.indices  = Primitive::IndexSpan::slice(arena, 0U, arena->size());
         geometry->addPrimitive(primitive);
-        geometry->bumpRevision();
         return geometry;
     };
 
@@ -4534,7 +4532,6 @@ TEST(GeometryTest, CountsStayDataStatsUnderPointsTopology)
     Primitive points = *commands[0].primitive();
     points.topology  = Topology::Points;
     commands[0].geometry->setPrimitive(0U, std::move(points));
-    commands[0].geometry->bumpRevision();
     commands = (*scene.collectDrawItems(&cam));
     ASSERT_EQ(commands.size(), 1u);
     ASSERT_NE(commands[0].primitive(), nullptr);
@@ -12880,48 +12877,112 @@ TEST(GeometryTest, RawPositionsDriveCountsAndBounds)
 
 TEST(GeometryTest, NormalsChannelAndRevision)
 {
-    // A data change is ANNOUNCED, never inferred: the setters change what the geometry holds and leave the
-    // revision alone, so a renderer only rebuilds on what the caller reported (see setRevision()).
+    // Shape setters announce themselves: adding, replacing or removing a channel bumps the revision once; a
+    // call that states the same channel again is a no-op and announces nothing.
     Geometry geom;
     EXPECT_FALSE(geom.hasNormals());
     EXPECT_EQ(geom.revision(), 0u);
 
     vn::models::Vec3fArray points = { vn::math::Vec3f(0, 0, 0), vn::math::Vec3f(1, 0, 0), vn::math::Vec3f(0, 1, 0) };
     geom.setPositions(packAttribute(points));
-    EXPECT_EQ(geom.revision(), 0u) << "setting a channel is not an announcement";
+    EXPECT_EQ(geom.revision(), 1u) << "installing positions adds the channel and its default draw";
 
-    vn::models::Vec3fArray normals = { vn::math::Vec3f(0, 0, 1), vn::math::Vec3f(0, 0, 1), vn::math::Vec3f(0, 0, 1) };
-    geom.setNormals(packAttribute(normals));
+    const auto normals = packAttribute(vn::models::Vec3fArray{ vn::math::Vec3f(0, 0, 1), vn::math::Vec3f(0, 0, 1), vn::math::Vec3f(0, 0, 1) });
+    geom.setNormals(normals);
     EXPECT_TRUE(geom.hasNormals());
     EXPECT_EQ(geom.normalCount(), 3u);
-    EXPECT_EQ(geom.revision(), 0u);
+    EXPECT_EQ(geom.revision(), 2u) << "adding a channel is a shape change";
 
-    // The announcement is the only thing that moves it — for adding and removing alike.
-    geom.setRevision(1u);
-    EXPECT_EQ(geom.revision(), 1u);
+    // Re-stating exactly the same channel does not describe another shape.
+    geom.setNormals(normals);
+    EXPECT_EQ(geom.revision(), 2u);
+
+    // Removing an existing channel announces the change; removing it again does not.
     geom.removeBuffer(1);
     EXPECT_FALSE(geom.hasNormals());
-    EXPECT_EQ(geom.revision(), 1u) << "removing a channel is not an announcement either";
+    EXPECT_EQ(geom.revision(), 3u);
+    geom.removeBuffer(1);
+    EXPECT_EQ(geom.revision(), 3u);
 }
 
 TEST(GeometryTest, RevisionCanBeReportedByHand)
 {
-    // The geometry BORROWS the model's buffers, so a model rebuilt underneath it changes the bytes this
-    // geometry reads without calling any setter here. Reporting that is the ONLY way a retained render
-    // node can hear about it — and it is a value, not a bump, so it can mirror the model's version.
+    // The shape setters announce themselves, but a host may still report a version of its own (a model mirror).
+    // A later shape setter bumps from whatever value the report left, so an edit cannot be swallowed by the report.
     Geometry               geom;
     vn::models::Vec3fArray points = { vn::math::Vec3f(0, 0, 0) };
     geom.setPositions(packAttribute(points));
+    EXPECT_EQ(geom.revision(), 1u);
 
     geom.setRevision(41u);
     EXPECT_EQ(geom.revision(), 41u);
 
-    // A setter afterwards does NOT move it: the announcement belongs to the caller, so a stale report
-    // cannot quietly become fresh again (nor is a fresh one lost).
     setPrimitiveIndices(geom, 0U, packIndices(std::vector<std::uint32_t>{ 0u }));
     ASSERT_EQ(geom.primitiveCount(), 1u);
     EXPECT_TRUE(geom.primitive(0)->isIndexed());
-    EXPECT_EQ(geom.revision(), 41u);
+    EXPECT_EQ(geom.revision(), 42u);
+}
+
+TEST(GeometryTest, PrimitiveAndInstanceEditsAnnounceTheShapeChange)
+{
+    Geometry geom;
+    const auto positions = packAttribute(vn::models::Vec3fArray{ vn::math::Vec3f(0, 0, 0), vn::math::Vec3f(1, 0, 0), vn::math::Vec3f(0, 1, 0) });
+    geom.setPositions(positions);
+    ASSERT_EQ(geom.primitiveCount(), 1u);
+    ASSERT_EQ(geom.revision(), 1u);
+
+    const Primitive original = *geom.primitive(0);
+
+    // Assigning the same draw changes nothing.
+    geom.setPrimitive(0U, original);
+    EXPECT_EQ(geom.revision(), 1u);
+
+    // Replacing one part's topology is a shape change.
+    Primitive lines = original;
+    lines.topology  = Topology::Lines;
+    geom.setPrimitive(0U, lines);
+    EXPECT_EQ(geom.revision(), 2u);
+
+    // Appending another draw is a shape change; assigning it again is not.
+    geom.addPrimitive(original);
+    EXPECT_EQ(geom.revision(), 3u);
+    geom.setPrimitive(1U, original);
+    EXPECT_EQ(geom.revision(), 3u);
+
+    // Clearing the list is a shape change; clearing it again is not.
+    geom.clearPrimitives();
+    EXPECT_EQ(geom.revision(), 4u);
+    geom.clearPrimitives();
+    EXPECT_EQ(geom.revision(), 4u);
+
+    // Installing positions on the primitive-less geometry states the default draw again.
+    geom.setPositions(positions);
+    ASSERT_EQ(geom.primitiveCount(), 1u);
+    EXPECT_EQ(geom.revision(), 5u);
+
+    // The instance stream is part of the shape description; an unchanged slice re-announces the content only.
+    const auto                       storage = vn::make_shared<vn::Buffer<float>>(std::vector<float>(16U, 0.0F));
+    const vn::BufferSlice<float>     stream  = vn::BufferSlice<float>::whole(storage);
+    ASSERT_TRUE(geom.setInstanceTransforms(0U, stream));
+    EXPECT_EQ(geom.revision(), 6u) << "replacing the instance stream changes the draw's description";
+    const std::uint64_t epoch = geom.contentEpoch();
+    ASSERT_TRUE(geom.setInstanceTransforms(0U, stream));
+    EXPECT_EQ(geom.revision(), 6u) << "the same slice does not describe another shape";
+    EXPECT_GT(geom.contentEpoch(), epoch) << "an accepted call still re-announces the draw";
+
+    // The count is part of the Primitive value the description carries; re-stating it is a no-op.
+    ASSERT_TRUE(geom.setInstanceCount(0U, 1U));
+    EXPECT_EQ(geom.revision(), 7u);
+    ASSERT_TRUE(geom.setInstanceCount(0U, 1U));
+    EXPECT_EQ(geom.revision(), 7u);
+    ASSERT_TRUE(geom.clearInstanceCount(0U));
+    EXPECT_EQ(geom.revision(), 8u);
+
+    // Clearing the stream that carries the count resets both as one accepted edit.
+    ASSERT_TRUE(geom.clearInstanceTransforms(0U));
+    EXPECT_EQ(geom.revision(), 9u);
+    ASSERT_TRUE(geom.clearInstanceTransforms(0U));
+    EXPECT_EQ(geom.revision(), 9u);
 }
 
 TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
@@ -12930,41 +12991,49 @@ TEST(GeometryTest, MaterialAndProgramAreGeometryDefaultsNotBatchWrites)
     auto     default_material = vn::make_shared<Material>();
     auto     default_program  = vn::make_shared<ShaderProgram>();
 
-    // Shading a leaf is not a draw: a geometry with no primitives keeps drawing nothing.
+    // Shading a leaf is not a draw: a geometry with no primitives keeps drawing nothing. These defaults are not
+    // part of the shape description either, so they do not move the shape revision.
     EXPECT_EQ(geom.primitiveCount(), 0u);
     geom.setMaterial(default_material);
     geom.setProgram(default_program);
     EXPECT_EQ(geom.material().asset().get(), default_material.get());
     EXPECT_EQ(geom.program(), default_program.get());
     EXPECT_EQ(geom.primitiveCount(), 0u) << "a default is not a primitive";
+    EXPECT_EQ(geom.revision(), 0u) << "geometry-level defaults are not shape";
 
     vn::models::Vec3fArray points = { vn::math::Vec3f(0, 0, 0), vn::math::Vec3f(1, 0, 0), vn::math::Vec3f(0, 1, 0) };
     geom.setPositions(packAttribute(points));
     ASSERT_EQ(geom.primitiveCount(), 1u);
+    EXPECT_EQ(geom.revision(), 1u);
     EXPECT_TRUE(geom.primitive(0)->material.empty()) << "the installed draw states no override yet";
     EXPECT_EQ(geom.primitive(0)->program, nullptr);
 
-    // A primitive's own choice wins, and a later geometry-default write leaves it alone.
+    // A primitive's own choice wins, and a later geometry-default write leaves it alone. The primitive itself is
+    // part of the shape description, so changing it through setPrimitive moves the revision.
     auto      own_material = vn::make_shared<Material>();
     auto      own_program  = vn::make_shared<ShaderProgram>();
     Primitive draw         = *geom.primitive(0);
     draw.material          = own_material;
     draw.program           = own_program;
     geom.setPrimitive(0, std::move(draw));
+    EXPECT_EQ(geom.revision(), 2u);
 
     geom.setMaterial(default_material);
     geom.setProgram(default_program);
+    EXPECT_EQ(geom.revision(), 2u);
     EXPECT_EQ(geom.primitive(0)->material.asset().get(), own_material.get()) << "setMaterial is not a batch write";
     EXPECT_EQ(geom.primitive(0)->program.get(), own_program.get());
 
-    // The same pointer is not an announcement; a real change is.
+    // The same pointer is not an announcement; a real change is, and still only in the content epoch.
     const std::uint64_t epoch = geom.contentEpoch();
     geom.setMaterial(default_material);
     geom.setProgram(default_program);
     EXPECT_EQ(geom.contentEpoch(), epoch);
     geom.setMaterial(nullptr);
     EXPECT_GT(geom.contentEpoch(), epoch);
+    EXPECT_EQ(geom.revision(), 2u);
     geom.setProgram(nullptr);
+    EXPECT_EQ(geom.revision(), 2u);
     EXPECT_TRUE(geom.material().empty());
     EXPECT_EQ(geom.program(), nullptr);
 }
@@ -13245,7 +13314,7 @@ TEST(GeometryTest, TexcoordChannelUsesTheCanonicalLocation)
 
     EXPECT_TRUE(geom.hasTexcoords());
     EXPECT_EQ(geom.texcoordCount(), 3u);
-    EXPECT_EQ(geom.revision(), before) << "a channel write is not an announcement (see setRevision())";
+    EXPECT_EQ(geom.revision(), before + 1u) << "a channel write is a shape change and announces itself";
 
     const AttributeChannel* channel = geom.buffer(Geometry::kTexCoordLocation);
     ASSERT_NE(channel, nullptr);
@@ -13323,17 +13392,18 @@ TEST(GeometryTest, OpenAttributeChannelList)
     EXPECT_EQ(geom.buffer(4)->components, 1u);
     EXPECT_EQ(geom.buffer(4)->floatCount(), 3u);
     EXPECT_EQ(geom.bufferLocations(), (std::vector<std::uint32_t>{ 2, 4 }));
-    EXPECT_EQ(geom.revision(), base) << "adding channels is not an announcement";
+    EXPECT_EQ(geom.revision(), base + 2u) << "each added channel is one shape change";
 
-    // Replacing a location keeps the count stable — and, like every setter, reports nothing.
+    // Re-stating a location with the same channel changes nothing.
     AttributeChannel replaced = colour;
     geom.addBuffer(2, replaced);
     EXPECT_EQ(geom.bufferCount(), 2u);
-    EXPECT_EQ(geom.revision(), base);
+    EXPECT_EQ(geom.revision(), base + 2u);
 
     geom.removeBuffer(4);
     EXPECT_FALSE(geom.hasBuffer(4));
     EXPECT_EQ(geom.bufferLocations(), (std::vector<std::uint32_t>{ 2 }));
+    EXPECT_EQ(geom.revision(), base + 3u);
 }
 
 // ============ Attribute stride (components) ============
@@ -13983,11 +14053,11 @@ TEST(SceneTest, AnEditedGeometryAnnouncesItsBoundsThroughItsSetters)
     scene.setContentFrame(1);
     EXPECT_TRUE(scene.collectDrawItems(&camera)->empty()) << "x in [0, 1] is out of view";
 
-    // The host replaces the data: the triangle moves +5 on X in the geometry's own frame, and the
-    // revision announcement is what tells every cached box above the leaf to let go.
+    // The host replaces the data: the triangle moves +5 on X in the geometry's own frame. setPositions() bumps the
+    // shape revision and invalidates bounds itself, and that announcement is what tells every cached box above the
+    // leaf to let go.
     leaf->setPositions(
         vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 5.0F, 0.0F, 0.0F, 6.0F, 0.0F, 0.0F, 5.0F, 1.0F, 0.0F }));
-    leaf->bumpRevision();
     scene.setContentFrame(2);
     EXPECT_EQ(scene.collectDrawItems(&camera)->size(), 1u) << "the data edit must reach the boxes above: an unannounced edit would hide the object";
 }
@@ -13996,7 +14066,7 @@ TEST(SceneTest, ACustomPlacementAnnouncesThroughInvalidateBounds)
 {
     // A node whose local matrix comes from its own state is outside every built-in setter: the
     // documented hook is Node::invalidateBounds(), called after the change - the same announce pattern
-    // the rest of the SDK follows (Geometry::bumpRevision for data). The hook is what makes the custom
+    // the rest of the SDK follows (a Geometry shape setter bumps its revision and bounds). The hook is what makes the custom
     // case part of the contract instead of a silent stale box.
     Scene scene;
     auto  root   = setIdentityRoot(scene);
@@ -14109,19 +14179,20 @@ TEST(SceneTest, TheLocalDataBoxIsComputedOnceAndRecomputedWhenTheDataChanges)
     EXPECT_EQ(geometry->localBoundsComputationCount(), 1u) << "a translation is not a data change";
     EXPECT_NEAR(local.center().x, moved.center().x - 0.1, 1e-9) << "and the world box did move";
 
-    // An edit announced at the GEOMETRY level (the "I changed the data" call every writer makes).
-    geometry->setRevision(geometry->revision() + 1);
+    // A different SEGMENT of the same buffer is a different stream, so it is a different box: an arena
+    // holds several geometries' vertices, and sharing one cached box between them would cull them together.
+    // The shape setter bumps the geometry revision itself and the shared stream cache misses on the new slice.
+    geometry->setPositions(positions, 0u, 2u);
     ASSERT_EQ(scene.collectDrawItems(&cam)->size(), 1u);
-    EXPECT_EQ(geometry->localBoundsComputationCount(), 2u) << "an announced edit re-derives the box";
+    EXPECT_EQ(geometry->localBoundsComputationCount(), 2u) << "a changed stream segment re-derives the box";
 
-    // ...and one announced on the STREAM, which is how a buffer edited in place is announced.
+    // A byte edit announced on the STREAM (`Buffer::edit` / `setRevision`) is a new buffer revision: another miss.
     positions->setRevision(positions->revision() + 1);
     ASSERT_EQ(scene.collectDrawItems(&cam)->size(), 1u);
     EXPECT_EQ(geometry->localBoundsComputationCount(), 3u);
 
-    // A different SEGMENT of the same buffer is a different stream, so it is a different box: an arena
-    // holds several geometries' vertices, and sharing one cached box between them would cull them together.
-    geometry->setPositions(positions, 0u, 2u);
+    // A replaced positions buffer is a new stream identity: the shape setter moves the revision and the box.
+    geometry->setPositions(packAttribute(vn::models::Vec3fArray{ vn::math::Vec3f(0, 0, 0), vn::math::Vec3f(2, 0, 0), vn::math::Vec3f(0, 1, 0) }));
     ASSERT_EQ(scene.collectDrawItems(&cam)->size(), 1u);
     EXPECT_EQ(geometry->localBoundsComputationCount(), 4u);
 }
@@ -16796,7 +16867,6 @@ TEST(RenderEngineTest, AFrameUpdateRunsAtFrameStartOnTheContentThreadAndItsEditR
     auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.5F, 1.0F, 0.0F, 0.5F, 0.0F, 1.0F, 0.5F });
     auto geometry  = vn::make_shared<Geometry>();
     geometry->setPositions(positions);
-    geometry->bumpRevision();
     auto node = vn::make_shared<MatrixTransform>();
     node->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -3.0)));
     node->addChild(geometry);

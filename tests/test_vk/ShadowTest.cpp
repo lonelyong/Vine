@@ -171,7 +171,6 @@ makeQuad(float x0, float x1, float z)
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -267,7 +266,6 @@ DrawPacket sceneDraw(std::shared_ptr<const std::vector<DrawItem>> commands,
       0.0F,
       1.0F,
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 

@@ -1080,8 +1080,8 @@ and every cache has a witness a test can read.**
   from the scene graph would put a second answer beside the host's own reference count (`G1`). The pin ADR
   (`ADR-2026-11-10-gpu-residency-pinned-by-content`) already says residency follows live content; this is that sentence
   implemented rather than approximated.
-- **Why the sweep had to become a rule, not a case**: a shape revision is a NEW IDENTITY (`Geometry::bumpRevision` builds the
-  next description, `DescriptionCache` keeps one), so `releaseContent(Geometry)` can only ever name the CURRENT revision - a
+- **Why the sweep had to become a rule, not a case**: a shape revision is a NEW IDENTITY (`Geometry::revision()` moves
+  with a shape setter -> the next `description()` builds the next value, `DescriptionCache` keeps one), so `releaseContent(Geometry)` can only ever name the CURRENT revision - a
   superseded one is unreachable from the host, and a DROPPED geometry has no object left to hand the verb at all. Ending them
   by holdings is the only spelling that a host does not have to participate in; without it, a host that regenerates a shape
   (the in-tree one is `FpsOverlay::writePattern`) keeps one entry's streams and its own `Buffer<float>` per regeneration for the

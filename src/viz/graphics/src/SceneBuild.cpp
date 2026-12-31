@@ -48,8 +48,8 @@ float roughnessFromShininess(float shininess) noexcept
  * - A scene graph is a strict tree, so one entry placed by several nodes needs several Geometry leaves; the DATA is
  *   shared, not copied: every attribute channel and primitive is copied as a value that keeps the same buffers.
  * - Reusing the entry's first leaf as a template is what keeps `SceneBuild` from validating a shared mesh (and
- *   triangulating a polygon mesh) once per placement: one conversion, N leaves. The derived caches (local bounds,
- *   pick tree) start fresh per leaf because each Geometry owns its own revision and lifetime.
+ *   triangulating a polygon mesh) once per placement: one conversion, N leaves. Per-leaf caches start fresh; the
+ *   scene's `DerivedStreamCache` shares bounds and pick trees across the placements by exact stream identity.
  *
  * @param prototype Configured leaf of the entry (name, material, program, opacity and streams already set).
  * @return A new leaf reading the same streams.

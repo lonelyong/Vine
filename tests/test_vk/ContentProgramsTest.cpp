@@ -181,7 +181,6 @@ void main()
 {
     auto geometry = vn::make_shared<Geometry>();
     geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F, 0.0F }));
-    geometry->bumpRevision();
     return geometry;
 }
 

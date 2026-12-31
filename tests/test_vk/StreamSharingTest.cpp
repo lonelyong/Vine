@@ -7,7 +7,7 @@
  *   - TWO CHANNELS SLICING ONE ARENA SHARE ONE UPLOAD and bind at their own offsets - the picture is each geometry's
  *     own vertices, which is what keeps sharing from being a wrong read;
  *   - A SHAPE EDIT REPLACES ONE BUFFER AND PAYS FOR ONE UPLOAD: the in-tree host that does this is
- *     `FpsOverlay::writePattern` (a fresh positions buffer plus `bumpRevision()` per published rate), and the case below
+ *     `FpsOverlay::writePattern` (a fresh positions buffer whose `setPositions()` bumps the shape revision per published rate), and the case below
  *     measures exactly its cost.
  *
  * The device cases skip on a machine with no Vulkan device, like every device case in this repository.
@@ -150,7 +150,6 @@ void main()
     primitive.indices  = Primitive::IndexSpan::whole(indices);
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -421,8 +420,9 @@ TEST(VkResidencyTest, AnArenaSlicesOneUpload)
 TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
 {
     // T74's measured case, modelled on `FpsOverlay::writePattern` (the in-tree host that regenerates a positions buffer
-    // and bumps the geometry revision per published rate): 504 vertices of positions (6048 B), the same again of
-    // normals, 756 indices (3024 B). A rate change used to upload all 15120 B; it must now upload the 6048 B that moved.
+    // through setPositions(), which bumps the shape revision, per published rate): 504 vertices of positions (6048 B),
+    // the same again of normals, 756 indices (3024 B). A rate change used to upload all 15120 B; it must now upload the
+    // 6048 B that moved.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
@@ -456,7 +456,6 @@ TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
     primitive.indices  = Primitive::IndexSpan::whole(indices);
     readout->clearPrimitives();
     readout->addPrimitive(primitive);
-    readout->bumpRevision();
 
     const sptr<ShaderProgram> program = makeProgram();
     const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
@@ -468,10 +467,9 @@ TEST(VkResidencyTest, AShapeEditPaysOnlyForTheBufferThatChanged)
     EXPECT_EQ(opened.uploads->stream_uploads, 3U) << "positions, normals and indices are three buffers";
     EXPECT_EQ(opened.uploads->stream_bytes, 6048U + 6048U + 3024U);
 
-    // THE RATE CHANGES: a FRESH positions buffer (a regenerated mesh may not keep its vertex count) and the shape
-    // announcement that goes with it. Nothing else is touched.
+    // THE RATE CHANGES: a FRESH positions buffer (a regenerated mesh may not keep its vertex count); setPositions()
+    // announces the shape change itself. Nothing else is touched.
     readout->setPositions(makePositions(-0.25F));
-    readout->bumpRevision();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket({ readout }, program, material))), PresentOutcome::Skipped);
     const FrameReport changed = backend->frameReport();
     ASSERT_TRUE(changed.uploads.has_value());
@@ -528,7 +526,6 @@ TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
         Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
 
     // ONE INSTANCE MATRIX, and the command that reads it. `first_instance` / `instance_count` are draw arguments, so the
     // upload serves every draw that names the buffer.
@@ -715,7 +712,6 @@ TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
     primitive.topology = Topology::Triangles;
     shape->clearPrimitives();
     shape->addPrimitive(primitive);
-    shape->bumpRevision();
     const sptr<const vn::graphics::GeometryDescription> description = shape->description();
     ASSERT_NE(description, nullptr);
 
@@ -794,7 +790,6 @@ TEST(VkResidencyTest, AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne)
         primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
         shape->clearPrimitives();
         shape->addPrimitive(primitive);
-        shape->bumpRevision();
         (void)id;
         return shape;
     };
@@ -859,7 +854,6 @@ TEST(VkResidencyTest, ReleasingABufferCancelsItsPendingStreamCopy)
     primitive.topology = Topology::Triangles;
     shape->clearPrimitives();
     shape->addPrimitive(primitive);
-    shape->bumpRevision();
     const sptr<const vn::graphics::GeometryDescription> description = shape->description();
     ASSERT_NE(description, nullptr);
 
@@ -916,7 +910,6 @@ TEST(VkResidencyTest, AStreamBatchBookIsReusedAcrossFramesAndDroppedByCloseBatch
     const auto make_shape = [] {
         auto shape = vn::make_shared<Geometry>();
         shape->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F }));
-        shape->bumpRevision();
         return shape;
     };
     const sptr<Geometry> shapes[3]{ make_shape(), make_shape(), make_shape() };

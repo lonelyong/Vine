@@ -178,11 +178,25 @@ sptr<Geometry> geometryFromShapeMesh(const vn::models::Mesh& mesh)
     return {};
 }
 
+/**
+ * @brief Whether two attribute channels name the same slice of the same buffer.
+ */
+bool sameChannel(const AttributeChannel& left, const AttributeChannel& right) noexcept
+{
+    return left.values.get() == right.values.get() && left.components == right.components && left.offset == right.offset &&
+           left.scalarCount == right.scalarCount;
+}
+
 } // namespace
 
 void Geometry::addBuffer(std::uint32_t location, const AttributeChannel& buffer)
 {
-    attributes_[location] = buffer;
+    bool       changed  = false;
+    const auto existing = attributes_.find(location);
+    if (existing == attributes_.end() || !sameChannel(existing->second, buffer)) {
+        attributes_[location] = buffer;
+        changed               = true;
+    }
     // DATA IMPLIES A DRAW, and this is the ONE door every channel comes through (setPositions and the other
     // convenience setters are addBuffer with a stated location): positions are the one required channel, so
     // installing them states the default draw (triangles, non-indexed) - which is what a single-part geometry
@@ -193,16 +207,18 @@ void Geometry::addBuffer(std::uint32_t location, const AttributeChannel& buffer)
         // The tree slots follow the primitive list one for one (see prepareBvh): a draw added anywhere is a stream
         // that may cache a tree.
         triangle_trees_.emplace_back();
+        changed = true;
     }
-    // The data box may have changed: the cached boxes above this leaf are stale (see
-    // Node::invalidateBounds).
-    invalidateBounds();
+    if (changed) {
+        bumpRevision(); // the shape description changed: one announcement, and the content change with it
+    }
 }
 
 void Geometry::removeBuffer(std::uint32_t location)
 {
-    attributes_.erase(location);
-    invalidateBounds();
+    if (attributes_.erase(location) != 0U) {
+        bumpRevision();
+    }
 }
 
 bool Geometry::hasBuffer(std::uint32_t location) const
@@ -339,9 +355,9 @@ void Geometry::addPrimitive(Primitive primitive)
     primitives_.push_back(std::move(primitive));
     // The tree slots follow the primitive list one for one (see prepareBvh).
     triangle_trees_.emplace_back();
-    // A new draw of the same data is a different picture (and possibly a different extent): invalidateBounds()
-    // announces the content change as well, so the frame memo cannot answer from the list it built before this call.
-    invalidateBounds();
+    // A new draw is a shape change (and maybe a different extent): bumpRevision() announces the description and the
+    // content change together, so the frame memo cannot answer from the list it built before this call.
+    bumpRevision();
 }
 
 void Geometry::setPrimitive(std::size_t index, Primitive primitive)
@@ -354,7 +370,7 @@ void Geometry::setPrimitive(std::size_t index, Primitive primitive)
         return; // an assignment that changes nothing must not cost the frame's collection
     }
     primitives_[index] = std::move(primitive);
-    invalidateBounds();
+    bumpRevision();
 }
 
 void Geometry::clearPrimitives()
@@ -364,7 +380,7 @@ void Geometry::clearPrimitives()
     }
     primitives_.clear();
     triangle_trees_.clear();
-    invalidateBounds();
+    bumpRevision();
 }
 
 const Primitive* Geometry::primitive(std::size_t index) const
@@ -400,14 +416,23 @@ std::uint64_t Geometry::ignoredPrimitiveEdits() const noexcept
 
 bool Geometry::setInstanceTransforms(std::size_t index, BufferSlice<float> transforms)
 {
-    const bool applied = updatePrimitive(index, [&transforms](Primitive& primitive) { return primitive.setInstanceTransforms(std::move(transforms)); });
-    if (!applied) {
+    if (index >= primitives_.size()) {
+        ++ignored_primitive_edits_;
         return false;
     }
-    // An accepted instance edit is an edit even when the slice identity is unchanged: the bytes behind the
-    // same buffer may have moved (the slice re-reads its buffer). The setter is the caller's announcement,
-    // so do not let setPrimitive's no-op check swallow it.
-    invalidateBounds();
+    Primitive updated = primitives_[index];
+    if (!updated.setInstanceTransforms(std::move(transforms))) {
+        return false;
+    }
+    if (samePrimitive(primitives_[index], updated)) {
+        // The slice is the same, so the shape description did not move; an accepted call still re-announces the
+        // content epoch because the bytes behind that slice may have changed. Bytes stay the buffer's own
+        // announcement (Buffer::setRevision): this call does not move the shape revision.
+        invalidateBounds();
+        return true;
+    }
+    primitives_[index] = std::move(updated);
+    bumpRevision();
     return true;
 }
 
@@ -474,10 +499,9 @@ sptr<const GeometryDescription> Geometry::description() const
 {
     // ONE VALUE PER REVISION, BUILT ONCE (see detail::DescriptionCache): two engines may describe one geometry at the
     // same time and both get the same object, which is what lets a backend key its rows by the value's own identity
-    // (`ref()`) and rebuild nothing on a steady frame. The cache key IS revision_ - the shape setters deliberately do
-    // not move it (a host reports where its edit ended), so a description built here stays the current one for as long
-    // as the host says so. SHAPE EDITS ARE STILL THE OWNING THREAD'S ACT: the cache makes readers safe, not a
-    // concurrent edit (C22).
+    // (`ref()`) and rebuild nothing on a steady frame. The cache key IS revision_ - every shape setter that changes
+    // the authored value bumps it, so a description built here stays the current one until the next accepted edit.
+    // SHAPE EDITS ARE STILL THE OWNING THREAD'S ACT: the cache makes readers safe, not a concurrent edit (C22).
     return description_.get(
         [this] { return revision_; },
         [this](const std::uint64_t revision) {

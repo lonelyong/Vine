@@ -306,9 +306,9 @@ class VN_GRAPHICS_API Node : public Object {
      *   frame (see subtreeBounds).
      * - One walk up the chain does both of this node's announcements: the bounds stamps above and the content epoch
      *   (see announceContentChange), because a moved subtree changes the cached boxes AND what a command would say.
-     * - Every built-in mutation announces through it; code the engine cannot see that changes a local
-     *   matrix or an extent must call it, exactly like a raw data writer announces through
-     *   Geometry::bumpRevision().
+     * - Every built-in mutation announces through it; a `Geometry` shape setter reaches it through its
+     *   `bumpRevision()` (which also moves the shape revision). Code the engine cannot see that changes a local
+     *   matrix or an extent must call it; a raw data writer announces bytes through `Buffer::setRevision()`.
      */
     void invalidateBounds() noexcept;
 
@@ -323,8 +323,9 @@ class VN_GRAPHICS_API Node : public Object {
      *   below me changed". A Scene reads its own root's value (see Scene), so the announcement is scoped to the tree
      *   that owns the edited node - editing one scene does NOT throw away another scene's collected lists.
      * - Every built-in mutator that changes what a command would say announces through it - `invalidateBounds()`
-     *   does too, since a moved subtree changes the commands. A CUSTOM node whose state reaches its commands must
-     *   call it, exactly like a raw data writer announces through Geometry::setRevision().
+     *   does too, since a moved subtree changes the commands, and a `Geometry` shape setter reaches it through
+     *   `bumpRevision()`. A CUSTOM node whose state reaches its commands must call it; a raw data writer announces
+     *   bytes through `Buffer::setRevision()`.
      * - The cost is one increment per ancestor: it is not a per-frame call, it is a per-EDIT call, and the mutators
      *   that move or resize content already pay the same walk in invalidateBounds().
      */

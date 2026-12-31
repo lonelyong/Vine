@@ -191,7 +191,6 @@ Content makeContent()
     primitive.indices  = Primitive::IndexSpan::whole(content.indices);
     content.geometry->clearPrimitives();
     content.geometry->addPrimitive(primitive);
-    content.geometry->bumpRevision();
     return content;
 }
 
@@ -1161,11 +1160,11 @@ TEST(VkResidencyTest, WhatThisDeviceDidNotMeasureItDoesNotClaim)
 
 TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
 {
-    // A HOST THAT REGENERATES ITS DATA IS THE ORDINARY DYNAMIC SCENE, and the shape announcement is how it says so
-    // (FpsOverlay::writePattern is the in-tree one: a fresh positions buffer plus `bumpRevision()`). A shape revision is a
-    // NEW identity, so the entry built for the previous one is nobody's once the geometry has moved on - if the cache
-    // keeps it, every regeneration leaks one entry's streams, the description and the host's own bytes, for the
-    // session's life.
+    // A HOST THAT REGENERATES ITS DATA IS THE ORDINARY DYNAMIC SCENE, and swapping its positions buffer is how it says
+    // so (FpsOverlay::writePattern is the in-tree one: setPositions() bumps the shape revision itself). A shape
+    // revision is a NEW identity, so the entry built for the previous one is nobody's once the geometry has moved on -
+    // if the cache keeps it, every regeneration leaks one entry's streams, the description and the host's own bytes,
+    // for the session's life.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
@@ -1186,9 +1185,8 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     DrawPacket held = sceneDraw(content, material);
 
     // THE SHAPE MOVES: a NEW buffer (a regenerated mesh may not keep its vertex count, so the bytes cannot be edited in
-    // place) and the announcement that goes with it.
+    // place). setPositions() bumps the shape revision as part of the edit.
     content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
-    content.geometry->bumpRevision();
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     const FrameReport replaced = backend->frameReport();
@@ -1335,7 +1333,6 @@ TEST(VkResidencyTest, AReleaseReadsTheCachedValueAndNeverDescribesTheContent)
     // A SHAPE THE HOST EDITS WITHOUT DRAWING HAS NOTHING RESIDENT OF ITS OWN: the current revision was never described,
     // so the release finds no value to name - and it must not describe one to find out.
     content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
-    content.geometry->bumpRevision();
     EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the revision moved past the cached value";
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
     EXPECT_EQ(content.geometry->cachedDescription(), nullptr) << "the release described the revision the object moved to";
@@ -1367,7 +1364,6 @@ TEST(VkResidencyTest, AReleaseOfAnEditedShapeLeavesTheSupersededEntryToTheFrameE
     // regenerates its vertices does: an upload is resident while a reader binds it OR the host still holds its bytes
     // (`F9`), so the replaced bytes have to leave the host's hands for the frame end to collect them.
     content.geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.5F, -0.5F, 0.5F, 0.5F, -0.5F, 0.5F, 0.0F, 0.5F, 0.5F }));
-    content.geometry->bumpRevision();
     content.positions = nullptr;
 
     const std::uint64_t released_before = backend->frameReport().retention->released_nodes;
@@ -1483,7 +1479,6 @@ TEST(VkResidencyTest, AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce)
     // THE BYTES ARE THIS CASE'S OWN HANDLE (the geometry borrows them), which is what lets it edit them in place.
     auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
     content.geometry->setPositions(positions);
-    content.geometry->bumpRevision();
     content.positions = positions;
 
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
@@ -1545,7 +1540,6 @@ TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclar
     primitive.instance_count      = 1U;
     content.geometry->clearPrimitives();
     content.geometry->addPrimitive(primitive);
-    content.geometry->bumpRevision();
 
     // THE DRAW CARRIES THE SHAPE'S SLICE, as `DrawListBake` copies it, so the upload is the shape's and nobody else's.
     DrawPacket draw = sceneDraw(content, material);

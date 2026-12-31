@@ -193,10 +193,10 @@ class VN_GRAPHICS_API Material final {
     /** @brief Gets the revision, which moves whenever a shading value of this material changes.
      *
      * @details
-     * - THE MATERIAL MOVES ITS OWN REVISION. The other content types are announced by their WRITER instead
-     *   (`Geometry::setRevision()`), because their bytes sit in buffers a caller can refill behind the SDK's
-     *   back - a material has no such hole: every one of its shading values travels through a setter, so the
-     *   setter can report the change itself and nobody has to remember to.
+     * - THE MATERIAL MOVES ITS OWN REVISION. Geometry's shape setters do the same for the shape description,
+     *   while bytes stay with the buffer that holds them (`Buffer::setRevision()`) - a material has no such byte
+     *   hole: every one of its shading values travels through a setter, so the setter can report the change
+     *   itself and nobody has to remember to.
      * - WHAT MOVES IT: the base colour, emissive, metallic, roughness, occlusion, normal scale, occlusion
      *   strength, alpha mode, alpha cutoff, two-sided statement and every texture slot (its map and its sampler) -
      *   each only when the value actually DIFFERS (assigning what a material already holds is not a change, so a

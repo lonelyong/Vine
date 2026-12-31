@@ -126,7 +126,6 @@ constexpr int kTargetSize = 64;
             0.5F, 1.0F,
         }));
     }
-    geometry->bumpRevision();
     return geometry;
 }
 

@@ -246,18 +246,21 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
   To give residency back early while keeping the object, use explicit `releaseContent()`;
   do not add a time window / capacity cap (`G8`: that guesses on the host's behalf).
 
-### 6.5 Swapping the instance stream is a **description** change, and the geometry must report the revision itself
+### 6.5 Swapping the instance stream is a **description** change - and the setter must announce it
 
-- How it fails: the host swaps the instance slice of a primitive (`Geometry::setInstanceTransforms`)
-  without then reporting `Geometry::bumpRevision()`. That setter only advances the content epoch (`Node::invalidateBounds`) and
-  does **not** touch `revision()`; the backend's geometry entry is keyed by the description identity, which only moves with the
-  revision, while the commands the frame draws are built from the live primitives - so each frame names an instance buffer no entry
-  has seen: it is uploaded, used for one frame, and swept at that frame's end. The picture is right; the cost is silent.
+- How it fails: a mutation that changes a primitive's description (for example replacing its instance slice) is made without
+  moving `Geometry::revision()` - a raw write that bypasses `Geometry`'s setters, or a setter that forgets its announcement. The
+  backend's geometry entry is keyed by the description identity, which only moves with the revision, while the commands the frame
+  draws are built from the live primitives - so each frame names an instance buffer no entry has seen: it is uploaded, used for one
+  frame, and swept at that frame's end. The picture is right; the cost is silent.
 - How to detect it: in a steady state where nothing changed and only the frame is redrawn, `stream_builds` and `stream_releases` both rise per frame,
   while `streams_live` does not (only all three together rule out "the content really changes every frame"); the replaced buffer never becomes live.
-- How to prevent it: swapping the slice is "this description changed", so call `bumpRevision()` right after. Hiding/culling does **not** trigger this
-  (the row is still there ⇒ the declaration is still there, see 6.4), so it only has consequences when the buffer **really is** swapped —
-  the "cull 100 frames, zero retransmission" case does not pin it down; T10 does (before the report only the old stream is declared, after it both generations are, and once the old row leaves only the new stream is).
+- How to prevent it: every shape mutation goes through `Geometry`'s channel / primitive / instance setters, which bump `revision()`
+  themselves when they change what `description()` builds (an unchanged slice re-announces the content epoch only). `setRevision()` /
+  `bumpRevision()` remain only for an out-of-band report. Hiding/culling does **not** trigger this (the row is still there ⇒ the
+  declaration is still there, see 6.4), so it only has consequences when the buffer **really is** swapped - the "cull 100 frames,
+  zero retransmission" case does not pin it down; T10 does (before the report only the old stream is declared, after it both
+  generations are, and once the old row leaves only the new stream is).
 
 ## 7. Rejected Options
 
@@ -293,7 +296,7 @@ Upload staging **has no entry point**: it reclaims itself at the frame boundary 
 | T7 | `VkResidencyTest.ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItAgain`: after the residency is released and wanted again, the next frame uploads it again — the first upload's staging is gone, the data is not. |
 | T8 | `HeadlessBackendTest`: the device side no longer has a staging entry point (the verb is gone from the SDK, and `RenderDevice` has one virtual function fewer). |
 | T9 | The six "no longer drawn" situations (§2.9 / F23–F28): leaving the tree and explicit release (`VkResidencyTest.ReleasingAGeometryLowersResidencyAndTheNextFrameUploadsItAgain`, `VkResidenceWireTest.AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAgain`), one buffer of a shared set (`VkResidencyTest.ReleasingOneBufferLowersOnlyTheStreamsThatReadIt`), a program (`ReleasingAProgramLowersTheCompiledHalvesAndKeepsTheStreams`), a texture (`ReleasingATextureLowersTheImageResidency`), a target (`ReleasingATargetFreesItsAttachmentsAndTheNextFrameBuildsThemAgain`), and the park (`AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCouldNameIt`). Hidden / culled content is engine-side: it is absent from the frame, so no residency question is asked (`SceneTest.CollectCommandsCullsOutOfView`). |
-| T10 | The instance stream is a **declaration** too (§2.5 / §6.5): `PrimitiveInstancingTest.EachPrimitiveOwnsItsInstanceStream` (the primitive owns the slice) and `VkResidenceWireTest.AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain` (a revision is part of the key, so a row declares the bytes of the revision it names). |
+| T10 | The instance stream is a **declaration** too (§2.5 / §6.5): `PrimitiveInstancingTest.EachPrimitiveOwnsItsInstanceStream` (the primitive owns the slice), `GeometryTest.PrimitiveAndInstanceEditsAnnounceTheShapeChange` (a replaced slice bumps the shape revision; the same slice only re-announces the content epoch) and `VkResidenceWireTest.AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain` (a revision is part of the key, so a row declares the bytes of the revision it names). |
 | T11 | Per-frame uploads/releases are an **increment** in the report (T25/T29): `VkResidencyTest.TheSecondFrameOfTheSameContentBuildsNothing` (the first frame reports `stream_uploads == 2` with bytes > 0; the second reports 0) and `VkPrepareUploadTest.APreparedTexturedFrameUploadsNothingWhenItRuns` (no frame has run ⇒ no numbers; the prepared frame's uploads are reused). |
 | T12 | Content that is **superseded or dropped** leaves residency by itself (`vk-backend.md` 2.25): `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced` (a command list that still names the old shape keeps it resident; dropped, the next frame's end releases the entry and its bytes go), `VkResidencyTest.ContentTheHostNoLongerHoldsLeavesResidencyBehind` (a closed document's geometry, texture and pipeline leave, the open document's stay and still draw) and `VkResidencyTest.ARecycledTextureAddressDoesNotServeThePreviousPixels` (a texture allocated at a withdrawn row's address is uploaded, never served the predecessor's image). |
 | T13 | A frame end **beside another driver's recording body** does not end what that body names (`vk-backend.md` 2.25): `VkMultiSessionTest.AFrameEndBesideARecordingDriverKeepsTheContentThatDriverNames` (driver B is held inside its record by a refused packet while the host drops the shape and driver A's frames end; the geometry row stays at 2 live for the whole recording and goes to 0 - bytes down - at the first frame end after B finished; withdrawing regardless of the share reddens the first half, skipping the geometry sweep reddens the second). |

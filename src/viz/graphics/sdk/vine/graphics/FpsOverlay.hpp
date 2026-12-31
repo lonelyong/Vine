@@ -57,9 +57,10 @@ class Scene;
  *   commands (and as many material blocks) for what is at most 21 flat bars. A bar its digit does not
  *   light is collapsed onto a single point instead of being drawn: it covers no pixels, so the picture
  *   is the one the previous per-segment visibility gate produced (no dark "8" behind the number),
- *   while the vertex count never changes — which is what lets a change be served as ONE in-place
- *   stream refresh (Geometry::bumpRevision) rather than a geometry rebuild. A change therefore costs
- *   one packed position buffer and one revision bump, whatever the digits are.
+ *   while the vertex count never changes — which is what lets a change be served as ONE stream
+ *   refresh (`Geometry::setPositions()` installs the fresh buffer and moves the shape revision itself)
+ *   rather than a geometry rebuild. A change therefore costs one packed position buffer and one shape
+ *   announcement, whatever the digits are.
  * - The overlay needs no source camera: it uses its own static framing camera, so the digits stay
  *   pinned to the corner while the scene camera orbits. Surface layout is creator-managed — report the
  *   surface size on every resize by calling onSurfaceResized(w, h) (e.g. via a PassChain::resize() /

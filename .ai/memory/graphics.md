@@ -156,9 +156,10 @@
 - **Triangle pick bounds gate the lazy tree (2026-12-28)**: `RayIntersection` checks `Geometry::localBounds()` transformed
   by each placement before `prepareBvh()`, so a pick builds only the draw trees its ray can reach, and the non-tree walk
   reuses the cached box instead of rescanning positions. Witness: `PickerTest.APickBoundsRejectsALargeDrawBeforeBuildingItsTree`.
-- **Scene-derived geometry is shared per validated stream (2026-12-29, F11)**: `detail::DerivedStreamCache` (owned behind
+- **Scene-derived geometry is shared per validated stream (2026-12-29, F11; key refined 2026-12-31)**: `detail::DerivedStreamCache` (owned behind
   `ScenePublisher`) keys local bounds and lazy triangle/segment BVHs by a live `wptr` source lease + buffer revision +
-  slice/offset/count/components + primitive topology/index slice + geometry revision; recycled buffer addresses with
+  slice/offset/count/components + primitive topology/index slice (no geometry revision: leaf edit count is not stream
+  identity and blocked sharing between cloned placements); recycled buffer addresses with
   restarted revisions miss and drop the stale entry. Scene bounds bake (`buildRows`/`refreshBoxes`), `Scene::boundingBox`,
   container pick bounds and scene picks consult it, while direct `Geometry::localBounds()` / `prepareBvh()` / `bvh()`
   stay per-object and the public Geometry/Scene headers are unchanged. Line primitives at or above 512 segments use a
@@ -182,8 +183,8 @@
 - Indices and the instance stream are written only on `Primitive`; `Geometry::material` / `program` are **geometry-level defaults** (the primitive's own value wins, otherwise the nearest `StateNode`).
 - A channel = `BufferSlice<float>` + components. `setPositions` / `setNormals` / `setTexcoords2` / `setTexcoords3` share a buffer; an arena uses slices.
 - Instance stream: 16 floats per instance (column-major mat4); `instance_count` is a draw parameter and is not re-uploaded; `instanceCapacity()` is the slice's capacity; `VN_INSTANCED` decides binding 4 and the vertex layout.
-- Every per-primitive mutator goes through the private `Geometry::updatePrimitive` (range guard that counts an ignored edit, copy, `setPrimitive`); `setInstanceTransforms` additionally announces its bounds because the same slice may hold new bytes.
-- revision: **shape belongs to geometry** (`Geometry::setRevision` / `bumpRevision`), **bytes belong to the buffer** (`Buffer::setRevision`). The upload cache keys on the buffer revision only; the geometry revision only drives fact-row rebuilds.
+- Per-primitive mutators share the private `Geometry::updatePrimitive` (range guard that counts an ignored edit, copy, `setPrimitive`); `setInstanceTransforms` does that guard inline so an accepted call with an unchanged slice re-announces the content epoch (`invalidateBounds`) without moving revision.
+- revision: **shape belongs to geometry** (`Geometry::revision()`: the shape setters bump it themselves once per accepted change; `setRevision()` / `bumpRevision()` are the explicit out-of-band report), **bytes belong to the buffer** (`Buffer::Edit` / `Buffer::setRevision()`). Geometry-level `setMaterial` / `setProgram` defaults and Node properties move only `contentEpoch()`. The upload cache keys on the buffer revision only; the geometry revision only drives fact-row rebuilds; `ContentRef{id, revision}` keys `GeometryDescription`.
 - Identity: `vn::graphics::Handle` (gen24/domain8/index32) + `ContentRef{id, revision}`, public header `sdk/vine/graphics/ContentId.hpp`. `Node::id()` / `MaterialBase::id()` are allocated at construction and released at destruction; `Row::identity`, `RenderWorld::RowId`, delta, `RenderCommand::node`, `CompiledCommand::geometry`, `GeometryFacts::geometry` and the material table all key on it. **A table builds rows by `(id, revision)`**, and a row of an old revision keeps answering inside the parking window. An address is no longer an identity (`ADR-2026-11-11-content-identity-is-a-handle`); `Buffer`/stream upload still is an address + `ADR-2026-11-09`'s “holding is identity” (content objects, plans and compiled halves have all moved to `ContentRef`).
 - Picking tree: `Geometry::prepareBvh(draw, builder)` defaults to `pickTreeBuilder()` (`kPickTreeLeafSize = 64`), and the built tree is **sealed** (`Bvh::seal()`) — a 14M-triangle tree with a self-chosen leaf capacity of 4 went from 1.36 GB down to 88 MB. A sealed tree's query callback gets the leaf box as its second argument, which picking never uses anyway.
 - Collection: `Scene::collectRenderCommands` emits one command per primitive, snapshotting world / state / material / program / instance; sorted by `drawOrder`, opaque front-to-back and transparent back-to-front.
@@ -6878,3 +6879,26 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `HostWindowReadTest.*` 440 cases / 61 suites, 438 passed / 2 environment skips in the recorded run), focused 24/24
   (`VkBatchDrawTest` / `VkContentPlannerTest` / `VkContentImagesTest`); `test_graphics` 934/934; all doc/static/ABI
   gates green.
+
+## 2026-12-31 — Geometry shape setters announce their own revision
+
+- **Change**: `Geometry`'s shape setters now bump `revision()` themselves once per accepted change of what `description()`
+  builds — `addBuffer` / `removeBuffer` (and the canonical channel setters through them), `addPrimitive` / `setPrimitive` /
+  `clearPrimitives`, `setInstanceTransforms` (only when the slice changes) and the instance-count setters. No-op calls
+  (same channel, same primitive, absent channel, same slice/count, empty clear) announce nothing. Geometry-level
+  `setMaterial` / `setProgram` defaults and Node properties still move only `Node::contentEpoch()`; bytes stay on
+  `Buffer::revision()`. `Geometry::setRevision()` / `bumpRevision()` remain the explicit out-of-band report
+  (`GeometryTest.RevisionCanBeReportedByHand`, `GeometryTest.BumpRevisionMovesForwardFromWhereverItIs`).
+- **No new abstraction**: a common `IRevision` interface and a unified `EditScope` were rejected (`G1` / `G4` / `G8` /
+  `G10`): revision means different things per type and no generic consumer exists; `Buffer::Edit` stays because raw writes
+  are unobservable; `Scene::Edit` stays the publication batch. See
+  `../decisions/ADR-2026-12-31-geometry-shape-setters-announce-their-revision.md`.
+- **Derived cache**: `detail::DerivedStreamCache` dropped `geometry_revision` from its bounds and tree keys. It counted
+  edits of one leaf, so cloned placements with identical streams (same buffers/slices/topology) missed each other once
+  their construction sequences differed; the key is exact stream identity now. Witnesses:
+  `GraphicsDerivedCacheTest.SharedBoundsAndTriangleTreeAcrossModelPlacements` /
+  `SegmentTreeBuildsOnceAcrossClonedPlacements`.
+- **Tests**: `GeometryTest.NormalsChannelAndRevision`, `GeometryTest.PrimitiveAndInstanceEditsAnnounceTheShapeChange`,
+  `GeometryTest.MaterialAndProgramAreGeometryDefaultsNotBatchWrites`, `GeometryTest.TexcoordChannelUsesTheCanonicalLocation`,
+  `GeometryTest.OpenAttributeChannelList` updated; vk test helpers no longer call `Geometry::bumpRevision()` after setters.
+  `FpsOverlay::writePattern` relies on `setPositions()`; its explicit bump is gone.

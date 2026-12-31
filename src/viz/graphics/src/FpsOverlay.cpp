@@ -280,10 +280,10 @@ void FpsOverlay::writePattern(std::uint32_t pattern)
     // The vertex count is unchanged; what changes is WHERE the positions live (a fresh buffer every update).
     // Two facts travel together and they are different announcements: the new buffer is a new stream by
     // IDENTITY (nothing to say about it - a stream nobody has uploaded yet is simply uploaded), and the
-    // geometry's channel set now names that buffer, which is a SHAPE change the geometry announces. Bytes
-    // are announced on the buffer, and this path never edits one in place, so it has none to announce.
+    // geometry's channel set now names that buffer, which is a SHAPE change setPositions() announces itself
+    // (it bumps revision()). Bytes are announced on the buffer, and this path never edits one in place, so it
+    // has none to announce.
     readout_->setPositions(packAttribute(positions));
-    readout_->bumpRevision();
     // Nothing is drawn while the row is hidden, and the first measurement is what un-hides it (the row
     // starts blank rather than showing a dark three-eights behind the number).
     readout_->setVisible(true);

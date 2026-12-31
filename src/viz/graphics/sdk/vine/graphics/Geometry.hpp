@@ -435,9 +435,10 @@ class VN_GRAPHICS_API Geometry : public Node {
      * - The list is OPEN and keyed by shader location: any number of custom channels can be added (only the
      *   backend's max-attribute limit applies). Convention: location 0 holds positions (three components per
      *   vertex) and drives vertex counts and the bounding box; location 1 may hold normals.
-     * - Replacing or adding a buffer announces the geometry's content change (a collected-command memo
-     *   cannot answer from the old data), but it does NOT move revision(): report the new description with
-     *   setRevision() (see revision()).
+     * - A channel that changes the shape announces it: the call bumps revision() and announces the geometry's
+     *   content change, so a collected-command memo cannot answer from the old data and a backend re-describes it.
+     *   Re-stating the channel already at @p location is a no-op; the exception is a POSITION channel on a
+     *   geometry with no primitives, which also installs the default draw (see the constructor).
      *
      * @param location Shader attribute location (0 = positions).
      * @param buffer   Packed per-vertex data.
@@ -447,8 +448,8 @@ class VN_GRAPHICS_API Geometry : public Node {
     /** @brief Removes the attribute buffer at @p location (if present).
      *
      * @details
-     * - Like addBuffer(), removing one announces the geometry's content change but leaves revision() for the
-     *   caller to report with setRevision().
+     * - A removal that finds a channel changes the shape and bumps revision() itself (see revision()); removing a
+     *   location that holds no channel is a no-op.
      *
      * @param location Shader attribute location to clear.
      */
@@ -642,9 +643,8 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   the whole vertex stream - four of a box's eight triangles mix corners of different faces, which is a
      *   picture nobody can grep for (measured 2026-10-24: a direction box smeared its cube map across the
      *   scene). Appending is for a geometry of SEVERAL parts.
-     * - A new draw changes the picture, so the call announces the geometry's content change: a scene memo
-     *   cannot answer from the list it built before this call. It does NOT move @ref revision - that stays
-     *   the caller's separate announcement for the shape (see setRevision).
+     * - A new draw changes the shape (and the picture), so the call bumps revision() itself and announces the
+     *   geometry's content change: a scene memo cannot answer from the list it built before this call.
      * - Order is the draw order of this geometry's parts (the collection sorts the commands it produces
      *   with everything else, so an opaque part is not drawn after a transparent one by accident).
      *
@@ -656,7 +656,8 @@ class VN_GRAPHICS_API Geometry : public Node {
      *
      * @details
      * - The way to change one part's topology, index span, material or program while a scene runs. A real
-     *   change announces the geometry's content change; assigning the same draw is a no-op.
+     *   change bumps revision() itself (the primitives are part of the shape description) and announces the
+     *   geometry's content change; assigning the same draw is a no-op.
      * - An index at or past primitiveCount() is ignored (and counted, see ignoredPrimitiveEdits) rather
      *   than growing the list: appending is what addPrimitive is for, and a silent append from a typo'd
      *   index is a draw nobody asked for.
@@ -719,12 +720,13 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   several primitives may point at the same buffer through different slices.
      * - A stream that does not cover whole matrices is rejected and leaves the primitive unchanged; a
      *   null slice clears it. The stream's start is the draw's firstInstance.
-     * - Adding/replacing a stream announces the geometry's content change (bounds and collected commands),
-     *   but it does NOT move revision(): a different stream is a different DESCRIPTION of that draw.
-     *   Report the new description with setRevision() or bumpRevision() (see revision()).
-     * - The report is what a backend rebuilds its fact row on, and that row is where a stream is DECLARED:
-     *   without it the row keeps naming the stream the draw used before while the command names the new one,
-     *   so the drawn stream is uploaded again on every frame - the picture stays right, only the cost is wrong.
+     * - Adding or replacing a stream changes the draw's shape description, so the call bumps revision() itself
+     *   and announces the geometry's content change (bounds and collected commands).
+     * - An accepted call with an UNCHANGED slice re-announces the content epoch only: the description did not
+     *   move, so revision() stays where it is. The bytes behind that slice are the buffer's own announcement
+     *   (Buffer::setRevision), not this call's.
+     * - The shape revision is what a backend rebuilds its geometry row on, and that row is where the stream is
+     *   DECLARED: a replaced slice moves the description, so the row follows without a separate call.
      *
      * @param index      Primitive to edit; must exist.
      * @param transforms Instance matrices, or a null slice to clear.
@@ -734,6 +736,10 @@ class VN_GRAPHICS_API Geometry : public Node {
 
     /** @brief Limits how many instances one primitive draws from its stream.
      *
+     * @details
+     * - The count is a draw parameter (nothing is uploaded), but it is part of the primitive the shape description
+     *   carries: an accepted change bumps revision() itself, and re-stating the current count is a no-op.
+     *
      * @param index Primitive to edit; must exist.
      * @param count Instances to draw (clamped to the stream's capacity at read time).
      * @return true when applied; false when @p index is out of range.
@@ -741,6 +747,11 @@ class VN_GRAPHICS_API Geometry : public Node {
     bool setInstanceCount(std::size_t index, std::size_t count);
 
     /** @brief Draws every instance one primitive's stream holds again.
+     *
+     * @details
+     * - Accepted and a change to the primitive value: bumps revision() itself; clearing a count that is not set is a
+     *   no-op.
+     *
      * @param index Primitive to edit.
      * @return true when applied; false when @p index is out of range.
      */
@@ -770,7 +781,8 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   To change one draw, copy its primitive and call setPrimitive; to shade every draw, set this default
      *   and clear the per-primitive overrides that should follow it.
      * - The change announces the geometry's content, so a scene memo cannot serve commands shaded with the
-     *   old value.
+     *   old value. It does NOT move revision(): a geometry-level default is not part of the shape description
+     *   (a primitive's own material is, and setPrimitive moves it).
      *
      * @param material Material to use as the default, or an empty binding to inherit from the nearest StateNode again.
      */
@@ -787,24 +799,33 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @details
      * - This is NOT a batch write over the primitives: a primitive that states its own program keeps it.
      *   The change announces the geometry's content, so a scene memo cannot serve commands compiled with the
-     *   old program.
+     *   old program. It does NOT move revision(): a geometry-level default is not part of the shape description.
      *
      * @param program Program to use as the default, or nullptr to inherit again.
      */
     void setProgram(sptr<ShaderProgram> program);
 
-    /** @brief Gets the revision of this geometry's DESCRIPTION (which channels it feeds, and where each reads).
+    /** @brief Gets the revision of this geometry's SHAPE (the value description() builds).
      *
      * @details
-     * - Moved ONLY by setRevision() / bumpRevision(): a change to the shape is announced by the caller,
-     *   never inferred here. The setters state a new channel set or a new slice without touching this
-     *   counter, because a host often changes several of them in one edit and only it knows where that
-     *   edit ends.
+     * - MOVED BY THE SHAPE SETTERS THEMSELVES: `addBuffer` / `removeBuffer`, the canonical channel setters
+     *   (`setPositions` / `setNormals` / `setTexcoords2` / `setTexcoords3` / `setColors`), `addPrimitive` /
+     *   `setPrimitive` / `clearPrimitives`, and the per-primitive instance setters move it once when they change
+     *   what @ref description() would build. A call that changes nothing (re-stating the same channel, assigning
+     *   the same primitive, removing an absent channel, clearing an unset count or slice) leaves it alone.
+     *   `setMaterial()` / `setProgram()` state geometry-level DEFAULTS that the shape description does not
+     *   contain: they announce the content change and leave this number alone. A primitive's own material,
+     *   program and instance parameters ARE part of the description, so `setPrimitive` moves it for them.
+     * - `setRevision()` / `bumpRevision()` remain as the explicit escape hatch for an out-of-band shape report
+     *   (for example a host mirroring a model's version). A setter afterwards bumps from whatever value that
+     *   report left.
      * - This number is NOT about bytes, and it is NOT a fallback for a buffer that was never announced:
      *   the renderer re-uploads a stream when the STREAM's own buffer announces (Buffer::setRevision), and
-     *   treats bytes nobody announced as unchanged (an upload's identity includes that revision). What this number drives is
-     *   the DESCRIPTION: a backend rebuilds the geometry's fact row (layout, channel set, counts) when it
-     *   moves - and by doing so picks up a replaced buffer, a new slice or an added channel.
+     *   treats bytes nobody announced as unchanged (an upload's identity includes that revision). What this
+     *   number drives is the DESCRIPTION: a backend rebuilds the geometry's fact row (layout, channel set,
+     *   counts) when it moves, and by doing so picks up a replaced buffer, a new slice or an added channel.
+     * - The counter is only ever COMPARED, so one bump per setter is all a consumer needs: several edits between
+     *   two frames need no batching, because the frame reads the value the last one left.
      *
      * @return Revision counter (starts at 0).
      */
@@ -857,23 +878,16 @@ class VN_GRAPHICS_API Geometry : public Node {
      */
     sptr<const GeometryDescription> cachedDescription() const noexcept;
 
-    /** @brief Announces a change to this geometry's SHAPE by reporting the revision.
+    /** @brief Reports an explicit shape revision (the escape hatch; the shape setters already announce themselves).
      *
      * @details
-     * - The ONLY way this counter moves, and the gate a retained render node re-describes itself on: a
-     *   caller that added, removed or replaced a channel, re-sliced one, or changed which indices are drawn
-     *   reports the new revision afterwards. The renderer then rebuilds what it knows about this geometry
-     *   (layout, channel set, counts) - and the streams a replacement introduced are new by IDENTITY, so
-     *   they are uploaded without any revision being involved.
+     * - The shape setters bump the revision themselves (see revision()); this call is for a shape report made
+     *   outside them, for example a host mirroring an external model version. It moves the counter and announces
+     *   the geometry's content change in one call.
      * - IT IS NOT HOW BYTES ARE ANNOUNCED. An edit in place is announced on the buffer that holds the
      *   bytes (Buffer::setRevision), and that is the only announcement the upload cache listens to; a host
      *   that edits bytes and calls this instead will keep drawing the bytes it uploaded first, because the
      *   renderer never compares bytes itself and has no fallback from this number.
-     * - ONE ANNOUNCEMENT PER BATCH, NOT ONE PER SETTER, which is why the shape setters never move THIS
-     *   number - not even a replaced buffer: a host editing a model changes several things in one go (swap the
-     *   positions, refill the normals, re-slice the indices) and may still be filling the buffer it just
-     *   installed. They do announce the content epoch (via invalidateBounds), so a stale command memo is not
-     *   served; the re-description gate is still this revision.
      * - The counter is only ever COMPARED, so nothing breaks if it jumps.
      *
      * @warning
@@ -884,12 +898,13 @@ class VN_GRAPHICS_API Geometry : public Node {
      */
     void setRevision(std::uint64_t revision) noexcept;
 
-    /** @brief Announces a data change by moving the revision one step forward.
+    /** @brief Advances the shape revision by one and announces the content change (the explicit shape report).
      *
      * @details
-     * - The safe spelling of `setRevision(revision() + 1)` for the ordinary "I edited this geometry's
-     *   data" case: one call reports the edit, and the counter cannot be LOWERED by arithmetic, so the
-     *   "treat it as monotonic" rule needs no remembering (see setRevision).
+     * - The safe spelling of `setRevision(revision() + 1)` for an out-of-band shape report: one call reports the
+     *   edit, and the counter cannot be LOWERED by arithmetic, so the "treat it as monotonic" rule needs no
+     *   remembering (see setRevision). The shape setters already do this when they change what description()
+     *   builds, so a caller needs it only for a change they could not see (see revision()).
      */
     void bumpRevision() noexcept;
 
@@ -1155,9 +1170,10 @@ class VN_GRAPHICS_API Geometry : public Node {
      * @brief Applies @p mutate to a COPY of primitive @p index, then stores it through setPrimitive().
      *
      * @details
-     * - The shared frame of every per-primitive mutator: the range guard (which counts an ignored edit, see
-     *   ignoredPrimitiveEdits), the copy-modify-write-back shape, and setPrimitive()'s no-op rule. Stating it once is
-     *   what keeps a mutator from forgetting the counter or the announcement.
+     * - The shared frame of the per-primitive mutators that write back through setPrimitive() (the instance-count
+     *   setters and clearInstanceTransforms): the range guard (which counts an ignored edit, see
+     *   ignoredPrimitiveEdits), the copy-modify-write-back shape, and setPrimitive()'s no-op rule. setInstanceTransforms()
+     *   keeps its own body because an unchanged slice must still re-announce the content epoch without moving revision().
      * - @p mutate answers whether it accepted the value; a rejection leaves the primitive untouched.
      *
      * @param index  Primitive to edit.

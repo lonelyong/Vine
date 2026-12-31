@@ -381,8 +381,8 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   holds whatever its commands were built with, and a collection memo or a host-held command list holds whatever
      *   it may draw again - so when the value ends, nothing can ever name its key again. The row does NOT hold the
      *   value (see `GeometryEntry`), which is what makes the end observable at all.
-     * - A shape revision is a NEW IDENTITY (`Geometry::bumpRevision` builds the next description, `DescriptionCache`
-     *   keeps one), so `releaseContent(Geometry)` can only ever name the CURRENT revision - a superseded one is
+     * - A shape revision is a NEW IDENTITY (`Geometry::revision()` moves, the next `description()` builds the next
+     *   value, `DescriptionCache` keeps one), so `releaseContent(Geometry)` can only ever name the CURRENT revision - a superseded one is
      *   unreachable from the host, and a dropped geometry has no object left to hand the verb at all. Ending them by
      *   holdings is the only spelling that a host does not have to participate in; without it, a host that regenerates
      *   a shape (`FpsOverlay::writePattern`) keeps one entry's streams and its own buffers per regeneration for the

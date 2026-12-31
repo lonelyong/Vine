@@ -173,7 +173,6 @@ void main()
         3.0F,  -1.0F, 0.5F, // bottom right, beyond the right edge
         -1.0F, 3.0F,  0.5F, // top, beyond the top edge
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -188,7 +187,6 @@ void main()
         0.5F,  -0.5F, 0.5F, // bottom right
         0.0F,  0.5F,  0.5F, // top
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 

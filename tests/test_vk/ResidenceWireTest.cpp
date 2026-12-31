@@ -103,7 +103,6 @@ constexpr int kTargetSize = 32;
         vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -502,9 +501,9 @@ TEST(VkResidenceWireTest, AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAg
 
 TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
 {
-    // THE ANNOUNCEMENT THAT DECIDES A RE-UPLOAD IS THE BUFFER'S, not the geometry's: `Geometry::setRevision` is about the
+    // THE ANNOUNCEMENT THAT DECIDES A RE-UPLOAD IS THE BUFFER'S, not the geometry's: `Geometry::revision()` is about the
     // SHAPE (which channels, where each reads) and `Buffer::setRevision` - the `Edit` scope's own announcement - is about
-    // the BYTES (see Geometry.hpp's setRevision, GeometryDescription's note, and Buffer's class comment). A host that
+    // the BYTES (see Geometry.hpp's revision(), GeometryDescription's note, and Buffer's class comment). A host that
     // animates vertices edits the buffer and announces there; the geometry's revision does not move at all.
     //
     // WHAT THIS PINS: the frame after that edit draws the NEW bytes. The cache keys a geometry entry by its DESCRIPTION
@@ -529,7 +528,6 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
         vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U }));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision(); // the SHAPE announcement, once, before any frame
 
     const sptr<ShaderProgram> program = redProgram();
     const sptr<RenderTarget>  target  = makeTarget(u8"residence_revision");

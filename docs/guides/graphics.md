@@ -58,7 +58,7 @@ engine->setDevice(backend);
 | `PositionAttitudeTransform` | `Group` + **TRS 形式**的变换节点（`position()` / `attitude()` / `scale()` / `pivot()`） | 矩阵按 `T * R * S * T(-pivot)` 自动合成；`setTransform()` 直接吃 `Isometry3d` |
 | `AutoTransform` | `Group` + **面向屏幕/相机**的 billboard（OSG 同名） | `RotateToScreen` / `RotateToCamera` / `RotateToAxis`；`setAutoScaleToScreen` 保持恒定像素大小 |
 | `StateNode` | 给子树施加渲染状态，并可覆盖 material / program | 越深的节点优先；**拓扑不在状态里**（它随 `Primitive` 走） |
-| `Geometry` | 叶子：**借用**的属性缓冲 + 图元列表（每条图元是一次 draw） | `setPositions/setNormals/setTexcoords2`、`addBuffer` 加自定义通道、`addPrimitive` / `setPrimitive`、`setRevision()`；索引片段、实例流都写在 **Primitive** 上；`setMaterial()` / `setProgram()` 是这份资产的**几何级默认**，图元自己的值优先 |
+| `Geometry` | 叶子：**借用**的属性缓冲 + 图元列表（每条图元是一次 draw） | `setPositions/setNormals/setTexcoords2`、`addBuffer` 加自定义通道、`addPrimitive` / `setPrimitive`（形状 setter 自己推进 `revision()`；`setRevision()` / `bumpRevision()` 只用于外部报告）；索引片段、实例流都写在 **Primitive** 上；`setMaterial()` / `setProgram()` 是这份资产的**几何级默认**，图元自己的值优先 |
 | `Scene` | 根 + 灯光 + 每帧命令收集 | `setRoot()`、`addLight()`、`collectDrawItems(camera)`（**共享不可变表**：一次遍历，多个 pass 共用；要改写就自己 `*list` 复制一份） |
 
 ### 2.2 属性沿树折叠的规则
@@ -278,9 +278,14 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
   geometry 持有。
 - `DrawItem` 是**每帧的值**：它借用 geometry、material、program、camera。后端想留什么，就自己
   取一份引用（见 `RenderBackend.hpp` 的 "WHAT MAY BE RETAINED"）。
-- geometry **借用**别人交给它的顶点字节（mesh 把自己的 buffer 交过来），所以：**先建模型、再接线**，
-  之后每次改数据都要用 `Geometry::setRevision()` 公告。revision 是渲染侧唯一的重建闸门 ——
-  **写 setter 不会推进它**，因为 geometry 分不出"还没读过的新字节"和"上次读过的旧字节"。
+- geometry **借用**别人交给它的顶点字节（mesh 把自己的 buffer 交过来），所以：**先建模型、再接线**。
+  之后的变化按“谁看得见”各自公告：
+  - **形状变化**（通道增删换、图元 / 索引 / 实例流改动）：`Geometry` 的形状 setter 自己推进
+    `Geometry::revision()`（`setPositions()`、`addPrimitive()` 等）；重复赋同一个值不推进。
+    `setMaterial()` / `setProgram()` 的几何级默认和 Node 属性不属于形状描述，只推进 `contentEpoch()`。
+  - **字节变化**（`Buffer::edit()` 填已有缓冲）：由 `Buffer::revision()` 公告，geometry revision 不动；
+    渲染侧按 geometry revision 重建描述 / 事实行，按 buffer revision 重传字节。
+  - `Geometry::setRevision()` / `bumpRevision()` 只作为“外部报告”的逃生口（例如版本号由外部模型决定）。
 - **显式放掉 GPU 驻留**：`RenderEngine::releaseContent(object)`（或设备上的同名入口）接受
   `Geometry` / `ShaderProgram` / `Texture`（材质没有 per-material GPU 表，所以没有 material 重载），
   释放的是后端手里的 GPU 副本，**不是对象**：
@@ -315,7 +320,8 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
 - **一份顶点也可以有多条 draw**：顶点通道挂在 `Geometry` 上，一次 draw 挂在 `Primitive` 上，所以"一个对象、
   几段索引"是一条几何体 + 几条图元（见 §3.21），不需要拆成多个几何体。
 - **改这一段要公告**：`auto edit = buffer->edit();` 填字节（**作用域结束即公告**，一次编辑一次公告，无需再手工
-  `setRevision`）+ `geometry->setRevision(...)`（渲染侧才知道要重建）。只挪 `offset`（同缓冲换一段）同样要公告。
+  `setRevision`）；只挪 `offset`（同缓冲换一段）走 `addBuffer` / `setPositions(..., first, count)`，形状 setter 自己推进
+  `Geometry::revision()`。
 - **边界**：`offset` 越过缓冲末尾、或段长超过剩余长度 ⇒ 访问器一律当**空**处理（不会读越界）。
 
 ## 3. 使用
@@ -449,12 +455,15 @@ auto box = vn::make_shared<vn::models::Box>(2.0f, 2.0f, 2.0f);
 const sptr<Geometry> box_geometry = geometryFromShape(*box);
 ```
 
-### 3.2 改数据（唯一需要公告的地方）
+### 3.2 改数据
 
 ```cpp
-geometry->setPositions(packAttribute(new_positions));   // 换掉 geometry 读的那块 buffer
-geometry->setRevision(geometry->revision() + 1);        // 公告：重建数据节点 + 重新上传
+geometry->setPositions(packAttribute(new_positions));   // 换掉 geometry 读的那块 buffer；setPositions 自己推进 revision
 ```
+
+- 形状变化（通道 / 图元 / 索引 / 实例流）由形状 setter 自己推进 `Geometry::revision()`，重复赋同一个值不推进。
+- 只改已有缓冲里的字节：`auto edit = buffer->edit(); ...`，作用域结束自动推进 `Buffer::revision()`，geometry revision 不变。
+- 只有“外部版本号”（例如镜像模型自己的版本）才需要手工 `setRevision()` / `bumpRevision()`。
 
 首次渲染不受影响（那是从零建）。材质颜色**不需要**公告（动态）；重新填过的 `Texture` 自己会通过
 `Texture::revision()` 公告。
@@ -1476,8 +1485,7 @@ points.program  = vertex_marker_program;
 
 mesh->setPrimitive(0u, std::move(triangles));      // 第 0 条：setPositions 建的那条
 mesh->addPrimitive(std::move(edges));
-mesh->addPrimitive(std::move(points));
-mesh->bumpRevision();                              // 形状变了：公告一次
+mesh->addPrimitive(std::move(points));             // setPrimitive / addPrimitive 已各自推进形状 revision
 root->addChild(mesh);                              // 一个对象、一次挂载
 ```
 

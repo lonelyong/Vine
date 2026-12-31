@@ -55,11 +55,12 @@ struct SegmentBvh {
  *
  * @details
  * - ENTRIES ARE KEYED BY EXACT STREAM IDENTITY. The key is the source buffer's address plus revision, the slice
- *   offset/count/components (raw and resolved), the primitive's index slice and topology, and the geometry revision.
- *   Each entry also holds a WEAK lease of the source buffer(s); a lookup validates that every lease still locks to
- *   the key's buffer and revision before answering from it. A buffer destroyed and replaced by a new one at the same
- *   address with a restarted revision therefore cannot hit the old bounds or tree: the old lease is expired and the
- *   entry is dropped.
+ *   offset/count/components (raw and resolved), the primitive's index slice and topology. A geometry's own revision
+ *   is deliberately NOT part of it: it counts edits on one leaf, not what the stream is, so two placements cloned
+ *   from one immutable stream must share the entry whatever their edit histories were. Each entry also holds a WEAK
+ *   lease of the source buffer(s); a lookup validates that every lease still locks to the key's buffer and revision
+ *   before answering from it. A buffer destroyed and replaced by a new one at the same address with a restarted
+ *   revision therefore cannot hit the old bounds or tree: the old lease is expired and the entry is dropped.
  * - OWNED BY THE SCENE PUBLISHER. Scene traversal, scene bounds baking and scene picks consult this cache through the
  *   internal scene context; public `Geometry::localBounds()` / `Geometry::bvh()` keep their per-object behaviour and
  *   the public Geometry/Scene layouts do not change.

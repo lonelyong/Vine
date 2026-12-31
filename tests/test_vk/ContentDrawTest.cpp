@@ -369,7 +369,6 @@ void main()
     primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -458,7 +457,6 @@ void main()
       0.0F,
       nz,
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -478,7 +476,6 @@ void main()
     auto geometry = makeFillingQuad(false);
     geometry->setNormals(vn::make_shared<vn::Buffer<float>>(
         std::vector<float>{ nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz }));
-    geometry->bumpRevision();
     return geometry;
 }
 

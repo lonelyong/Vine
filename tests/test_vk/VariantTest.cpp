@@ -85,7 +85,6 @@ namespace
             0.5F, 1.0F,
         }));
     }
-    geometry->bumpRevision();
     return geometry;
 }
 

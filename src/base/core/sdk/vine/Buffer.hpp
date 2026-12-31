@@ -52,10 +52,10 @@ VN_CORE_NS_BEGIN
  * THIS IS THE ANNOUNCEMENT THAT DECIDES RE-UPLOADS. The renderer keys every stream it uploads on
  * (this buffer, this revision, the slice), so moving this number re-sends exactly the streams that read this
  * buffer - one channel of one geometry, or every geometry sharing an arena, because the bytes are shared.
- * Geometry::setRevision() is a different announcement: it is about the geometry's SHAPE (which channels it
- * feeds, where each reads) and says nothing about bytes; a host that edits bytes and announces only on the
- * geometry keeps drawing the bytes it uploaded first - there is no fallback, by design.
- * Freezing the length instead would have made the model side unexpressible.
+ * Geometry's shape setters move Geometry::revision() themselves; that is a different announcement - it is about
+ * the geometry's SHAPE (which channels it feeds, where each reads) and says nothing about bytes. A host that edits
+ * bytes and announces only on the geometry keeps drawing the bytes it uploaded first - there is no fallback, by
+ * design. Freezing the length instead would have made the model side unexpressible.
  *
  * @tparam T Element type. Must be trivially copyable for `bytes()` to be meaningful.
  */

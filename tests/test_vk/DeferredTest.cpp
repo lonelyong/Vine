@@ -126,7 +126,6 @@ CameraSnapshot identityCamera()
         0.0F, 0.0F, 1.0F,
         0.0F, 0.0F, 1.0F,
     }));
-    geometry->bumpRevision();
     return geometry;
 }
 
@@ -371,7 +370,6 @@ void main() { out_color = vec4(0.0, 0.0, 0.0, 1.0); }
     primitive.indices  = Primitive::IndexSpan::whole(vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices)));
     geometry->clearPrimitives();
     geometry->addPrimitive(primitive);
-    geometry->bumpRevision();
     return geometry;
 }
 

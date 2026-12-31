@@ -735,11 +735,11 @@ struct ContentGeometry::Impl {
      *   whatever its commands were built with, and a collection memo or a host-held command list holds whatever it may
      *   draw again - so when the value ends, nothing can ever name its key again. The row does NOT hold the value (see
      *   `GeometryEntry`), which is what makes the end observable at all.
-     * - WHY THE TABLE HAS TO ASK. A SHAPE REVISION IS A NEW IDENTITY (`Geometry::bumpRevision` -> a new description),
+     * - WHY THE TABLE HAS TO ASK. A SHAPE REVISION IS A NEW IDENTITY (`Geometry::revision()` moves -> a new description),
      *   and `releaseContent(Geometry)` can only name the CURRENT one - the superseded description is unreachable from
      *   the host, so without this sweep every regeneration keeps one entry's streams for the session's life. The in-tree
-     *   host that does this is `FpsOverlay::writePattern` (a fresh positions buffer plus `bumpRevision()` per published
-     *   rate).
+     *   host that does this is `FpsOverlay::writePattern` (a fresh positions buffer whose `setPositions()` bumps the
+     *   shape revision per published rate).
      * - WHAT IT DOES NOT COVER: culling or hiding. Those do not move the revision, so the geometry still holds its
      *   description and the entry stays - which is F27 / F28's promise (becoming visible again retransmits nothing).
      * - WHERE: a frame's end, once, BEFORE the stream sweep (`ContentCaches::endFrame`): dropping this entry drops its
