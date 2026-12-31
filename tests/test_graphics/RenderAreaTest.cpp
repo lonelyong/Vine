@@ -172,18 +172,20 @@ TEST(RenderAreaTest, PresentingAViewDeclaresWhatItDraws)
     EXPECT_EQ(surface->presentedView(), nullptr);
     auto pipeline = buildFor(view, engine);
     ASSERT_NE(pipeline, nullptr);
-    EXPECT_TRUE(surface->present(*view));
+    EXPECT_TRUE(surface->present(*view).declared());
     EXPECT_TRUE(surface->hasPresentation());
     EXPECT_EQ(engine->passCount(), 1u) << "one pass: the window pass of the pipeline that was adopted";
     EXPECT_EQ(surface->presentingPass(), pipeline->presentingPass());
     EXPECT_EQ(surface->presentedView(), view.get());
 
-    // Declaring the same view twice is ONE presentation.
-    EXPECT_FALSE(surface->present(*view));
+    // Declaring the same view twice is ONE presentation, and the answer says so instead of calling it a refusal.
+    const PresentationOutcome repeat = surface->present(*view);
+    EXPECT_TRUE(repeat.alreadyPresented());
+    EXPECT_FALSE(repeat.declared());
     EXPECT_EQ(surface->presentingPass(), pipeline->presentingPass());
 
     // Naming the very pass that presents the area is the same picture again - not a second presentation.
-    EXPECT_FALSE(surface->present(pipeline->presentingPass()));
+    EXPECT_TRUE(surface->present(pipeline->presentingPass()).alreadyPresented());
     EXPECT_EQ(surface->presentedView(), view.get()) << "declaring the pass again must not turn the view's presentation into a host pass";
 
     // Dismissing it empties the area and leaves the view alone: the pipeline is the view's, not the surface's.
@@ -270,11 +272,11 @@ TEST(RenderAreaTest, AHostDeclaredPassIsTheSurfacesPresentation)
     main_desc.name = vn::String(u8"deferred_lighting");
     const auto main = vn::test::applyPassForTest(engine, std::move(main_desc), 0);
 
-    EXPECT_TRUE(surface->present(main));
+    EXPECT_TRUE(surface->present(main).declared());
     EXPECT_TRUE(surface->hasPresentation());
     EXPECT_EQ(surface->presentingPass(), main.get());
     EXPECT_EQ(surface->presentedView(), nullptr) << "a host's own pass has no view";
-    EXPECT_FALSE(surface->present(main)) << "the same pass twice is one presentation";
+    EXPECT_TRUE(surface->present(main).alreadyPresented()) << "the same pass twice is one presentation";
     EXPECT_TRUE(surface->dismiss(main));
     EXPECT_FALSE(surface->hasPresentation());
 }
@@ -287,7 +289,7 @@ TEST(RenderAreaTest, ThePassFollowsARebuiltPipeline)
     auto engine  = vn::make_shared<RenderEngine>();
     auto view    = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     const sptr<RenderPass> first = surface->presentingPass();
     ASSERT_NE(first, nullptr);
 
@@ -313,9 +315,41 @@ TEST(RenderAreaTest, AViewWithNoPipelineIsRefusedOutLoud)
     auto surface = engine->createArea(engine);
 
     EXPECT_EQ(view->chain(), nullptr);
-    EXPECT_FALSE(surface->present(*view));
+    const PresentationOutcome refused = surface->present(*view);
+    EXPECT_TRUE(refused.refused());
+    EXPECT_EQ(refused.refusal, PresentationOutcome::Refusal::NoChain);
     EXPECT_FALSE(surface->hasPresentation());
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u);
+}
+
+TEST(RenderAreaTest, AViewWhoseChainNamesNoWindowPassIsRefusedOutLoud)
+{
+    // A chain can exist without naming a window pass; then there is no concrete pass to resolve through the view,
+    // so declaring it would claim a picture that draws nothing. The outcome names the cause and the refusal is
+    // reported once, like the missing-chain case beside it.
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    auto chain = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+    PassDesc overlay;
+    overlay.name        = u8"overlay";
+    overlay.stage       = PassStage::Overlay;
+    overlay.kind        = DrawKind::Scene;
+    overlay.attachments = AttachmentPolicy::drawOver();
+    ASSERT_TRUE(chain->addPass(overlay));
+    ASSERT_TRUE(chain->apply().applied());
+    view->setChain(chain);
+    auto surface = engine->createArea(engine);
+
+    const PresentationOutcome refused = surface->present(*view);
+    EXPECT_TRUE(refused.refused());
+    EXPECT_EQ(refused.refusal, PresentationOutcome::Refusal::NoPresentingPass);
+    EXPECT_FALSE(surface->hasPresentation());
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u);
+
+    EXPECT_TRUE(surface->present(*view).refused());
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u)
+        << "the same missing-window-pass condition is one episode";
 }
 
 TEST(RenderAreaTest, AViewOnAnotherEngineIsRefusedOutLoud)
@@ -328,7 +362,9 @@ TEST(RenderAreaTest, AViewOnAnotherEngineIsRefusedOutLoud)
     auto surface = engine->createArea(engine);
 
     ASSERT_NE(view->chain(), nullptr);
-    EXPECT_FALSE(surface->present(*view));
+    const PresentationOutcome refused = surface->present(*view);
+    EXPECT_TRUE(refused.refused());
+    EXPECT_EQ(refused.refusal, PresentationOutcome::Refusal::ForeignView);
     EXPECT_FALSE(surface->hasPresentation());
     EXPECT_EQ(engine->passCount(), 0u) << "nothing of that view was ever registered on this surface's engine";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u);
@@ -355,7 +391,7 @@ TEST(RenderAreaTest, ASecondAreaIsAConstructionFailureNotASecondObject)
     // The area the engine drives is untouched by the refusals: it still decides what this engine presents.
     auto view = viewOn(engine);
     ASSERT_NE(view->chain(), nullptr);
-    EXPECT_TRUE(first->present(*view));
+    EXPECT_TRUE(first->present(*view).declared());
     EXPECT_TRUE(first->hasPresentation());
 }
 
@@ -395,20 +431,24 @@ TEST(RenderAreaTest, APassThatIsNotInTheFrameCannotPresentTheArea)
     // A null handle asks for nothing: refused before any pass is read, and not a wiring report (see the bug
     // graphics-renderengine-addpass-null-pass-crash: the old registration entry point dereferenced an empty pass).
     const sptr<RenderPass> no_pass;
-    EXPECT_FALSE(surface->present(no_pass));
+    const PresentationOutcome no_handle = surface->present(no_pass);
+    EXPECT_TRUE(no_handle.refused());
+    EXPECT_EQ(no_handle.refusal, PresentationOutcome::Refusal::NoPass);
     EXPECT_FALSE(surface->dismiss(no_pass));
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "a null handle is not a pass that is missing from the frame";
 
-    EXPECT_FALSE(surface->present(pass)) << "a pass the engine never registered draws nothing here";
-    EXPECT_FALSE(surface->hasPresentation());
+    const PresentationOutcome unregistered = surface->present(pass);
+    EXPECT_TRUE(unregistered.refused());
+    EXPECT_EQ(unregistered.refusal, PresentationOutcome::Refusal::UnregisteredPass);
+    EXPECT_FALSE(surface->hasPresentation()) << "a pass the engine never registered draws nothing here";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
-    EXPECT_FALSE(surface->present(pass)) << "and trying again is not a second report";
+    EXPECT_TRUE(surface->present(pass).refused()) << "and trying again is not a second report";
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Registering the declaration builds the engine's node: THAT is the pass a picture is declared on.
     const auto registered = vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
-    EXPECT_TRUE(surface->present(registered)) << "registered first, declared second - the host order";
+    EXPECT_TRUE(surface->present(registered).declared()) << "registered first, declared second - the host order";
     EXPECT_TRUE(surface->hasPresentation());
     EXPECT_EQ(surface->presentingPass(), registered.get());
 }
@@ -421,12 +461,16 @@ TEST(RenderAreaTest, APresentationWhosePassLeavesTheFrameStopsPresenting)
     auto engine  = vn::make_shared<RenderEngine>();
     auto surface = engine->createArea(engine);
     const auto pass = vn::test::applyPassForTest(engine, vn::graphics::PassDesc{}, 0);
-    ASSERT_TRUE(surface->present(pass));
+    ASSERT_TRUE(surface->present(pass).declared());
     EXPECT_TRUE(surface->hasPresentation());
 
     vn::test::removePassForTest(engine, pass.get());
     EXPECT_FALSE(surface->hasPresentation()) << "a pass that is not in the frame presents nothing";
     EXPECT_EQ(surface->presentingPass(), nullptr);
+    const PresentationOutcome stale = surface->present(pass);
+    EXPECT_TRUE(stale.refused());
+    EXPECT_EQ(stale.refusal, PresentationOutcome::Refusal::UnregisteredPass)
+        << "a same-pointer declaration is not 'already presented' when its pass left the frame";
     EXPECT_TRUE(surface->dismiss(pass)) << "and the declaration can still be taken back";
 }
 
@@ -438,21 +482,25 @@ TEST(RenderAreaTest, OneAreaDrawsOnePicture)
     auto first   = viewOn(engine);
     auto second  = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*first));
+    ASSERT_TRUE(surface->present(*first).declared());
 
-    EXPECT_FALSE(surface->present(*second)) << "a second view is not a split - it is a second picture";
+    const PresentationOutcome second_view = surface->present(*second);
+    EXPECT_TRUE(second_view.refused()) << "a second view is not a split - it is a second picture";
+    EXPECT_EQ(second_view.refusal, PresentationOutcome::Refusal::AnotherPresentation);
     EXPECT_EQ(surface->presentedView(), first.get());
     EXPECT_EQ(surface->presentingPass(), first->chain()->presentingPass());
 
     const auto host_pass = vn::test::applyPassForTest(engine, vn::graphics::PassDesc{}, 40);
-    EXPECT_FALSE(surface->present(host_pass));
+    const PresentationOutcome second_pass = surface->present(host_pass);
+    EXPECT_TRUE(second_pass.refused());
+    EXPECT_EQ(second_pass.refusal, PresentationOutcome::Refusal::AnotherPresentation);
     EXPECT_EQ(surface->presentedView(), first.get());
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1u) << "one condition, one report - not one per attempt";
 
     // Taking the first picture away arms the next report: a host that fixes it hears about a NEW conflict.
     ASSERT_TRUE(surface->dismiss(first));
-    ASSERT_TRUE(surface->present(host_pass));
-    EXPECT_FALSE(surface->present(*second));
+    ASSERT_TRUE(surface->present(host_pass).declared());
+    EXPECT_TRUE(surface->present(*second).refused());
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 2u);
 }
 
@@ -464,7 +512,7 @@ TEST(RenderAreaTest, TheAreaOwnsTheSizeAndTheViewReadsIt)
     auto engine  = vn::make_shared<RenderEngine>();
     auto view    = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
 
     surface->resize(800, 600, 2.0);
     EXPECT_EQ(surface->pixelRatio(), 2.0);
@@ -481,7 +529,7 @@ TEST(RenderAreaTest, TheAreaOwnsTheSizeAndTheViewReadsIt)
     auto other        = other_engine->createArea(other_engine);
     auto later        = viewOn(other_engine);
     other->resize(400, 400, 1.0);
-    ASSERT_TRUE(other->present(*later));
+    ASSERT_TRUE(other->present(*later).declared());
     EXPECT_EQ(later->areaWidth(), 400);
     EXPECT_EQ(later->areaHeight(), 400);
     EXPECT_NEAR(later->camera()->aspect(), 1.0, 1e-9);
@@ -499,7 +547,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     ASSERT_NE(window, nullptr);
     EXPECT_TRUE(window->isClearEnabled());
 
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     EXPECT_TRUE(window->isClearEnabled()) << "the presentation's own ask is untouched";
     EXPECT_EQ(window->clearColor(), Color(51, 51, 51, 255).toLinear()) << "the window's grey is the linear light that displays as #333333";
 
@@ -525,7 +573,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     deferred.path      = ShadingPath::Deferred;
     auto deferred_view = viewOn(deferred_engine, deferred);
     auto deferred_area = deferred_engine->createArea(deferred_engine);
-    ASSERT_TRUE(deferred_area->present(*deferred_view));
+    ASSERT_TRUE(deferred_area->present(*deferred_view).declared());
     ASSERT_NE(deferred_view->chain()->presentingPass(), nullptr);
     EXPECT_TRUE(deferred_view->chain()->presentingPass()->isClearEnabled())
         << "the deferred picture owns its background through its own clear ";
@@ -538,7 +586,7 @@ TEST(RenderAreaTest, APresentedViewThatDiesLeavesTheSurface)
     auto engine  = vn::make_shared<RenderEngine>();
     auto view    = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     const sptr<RenderPass> window = surface->presentingPass();
 
     view = nullptr;
@@ -555,7 +603,7 @@ TEST(RenderAreaTest, AViewThatOutlivesItsSurfaceDoesNotCallIntoIt)
     auto engine  = vn::make_shared<RenderEngine>();
     auto view    = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     surface->resize(320, 240, 1.0);
     ASSERT_EQ(view->areaWidth(), 320);
 
@@ -577,7 +625,7 @@ TEST(RenderAreaTest, ADroppedChainStopsPresentingAndTakesItsRowsBack)
     auto engine  = vn::make_shared<RenderEngine>();
     auto view    = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     EXPECT_TRUE(surface->hasPresentation());
     EXPECT_EQ(engine->passCount(), 1u);
 
@@ -630,7 +678,7 @@ TEST(RenderAreaTest, DismissingAViewStopsFeedingItTheSize)
     auto engine  = vn::make_shared<RenderEngine>();
     auto view    = viewOn(engine);
     auto surface = engine->createArea(engine);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     surface->resize(640, 480, 1.0);
     ASSERT_EQ(view->areaWidth(), 640);
 
@@ -640,7 +688,7 @@ TEST(RenderAreaTest, DismissingAViewStopsFeedingItTheSize)
     EXPECT_EQ(view->areaHeight(), 480);
 
     // Presented again, it follows the area's current size (one owner, no second copy to keep in step).
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     EXPECT_EQ(view->areaWidth(), 1280);
     EXPECT_EQ(view->areaHeight(), 720);
 }
@@ -673,5 +721,7 @@ TEST(RenderAreaTest, AnAreaOutlivingItsEngineAnswersNothingInsteadOfCallingIntoI
 
     // And no picture can be declared into a frame that is gone.
     auto view = vn::make_shared<SceneView>();
-    EXPECT_FALSE(surface->present(*view));
+    const PresentationOutcome gone = surface->present(*view);
+    EXPECT_TRUE(gone.refused());
+    EXPECT_EQ(gone.refusal, PresentationOutcome::Refusal::EngineGone);
 }

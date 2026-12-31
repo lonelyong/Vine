@@ -1467,7 +1467,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn:
     // passes would draw over each other. Declared here rather than in the control because the demo - not the
     // control - owns this pipeline.
     if (const auto surface = render_control->area(); surface != nullptr) {
-        surface->present(pipeline->presentingPass());
+        (void)surface->present(pipeline->presentingPass());
     }
 
     // Deferred preset: the builder's G-buffer pass published its MRT target

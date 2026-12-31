@@ -7404,7 +7404,7 @@ TEST(SceneViewViewportTest, TheAreaSizeHasOneOwnerAndTheViewReadsIt)
     // 2) Presented: the area's number wins (800x400 = 2:1), the view's own 100x100 stops being read.
     ASSERT_NE(buildFor(*view, engine), nullptr);
     surface->resize(800, 400, 1.0);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     EXPECT_DOUBLE_EQ(view->camera()->aspect(), 2.0);
     EXPECT_EQ(view->areaWidth(), 800);
     EXPECT_EQ(view->areaHeight(), 400);
@@ -7437,7 +7437,7 @@ TEST(SceneViewViewportTest, TheAreaSizeHasOneOwnerAndTheViewReadsIt)
         later_w = w;
         later_h = h;
     });
-    ASSERT_TRUE(surface->present(*later));
+    ASSERT_TRUE(surface->present(*later).declared());
     EXPECT_EQ(later_w, 1280) << "the layout step receives the area's size at the moment the view is presented";
     EXPECT_EQ(later_h, 720);
 }
@@ -7508,15 +7508,17 @@ TEST(SceneViewViewportTest, AnApplicationWindowPassLeavesTheViewWithNothingToDec
     PassDesc main_desc;
     main_desc.camera = sptr<Camera>(view->camera());
     const auto main  = vn::test::applyPassForTest(engine, std::move(main_desc), 0);
-    ASSERT_TRUE(surface->present(main));
+    ASSERT_TRUE(surface->present(main).declared());
     ASSERT_TRUE(surface->hasPresentation());
 
     // The view adopted nothing, so nothing was built for it and there is no picture of its own.
     EXPECT_EQ(engine->passCount(), 1u);
     EXPECT_EQ(view->chain(), nullptr);
 
-    const std::size_t diagnostics = engine->diagnosticCount();
-    EXPECT_FALSE(surface->present(*view)) << "a declaration has to point at a pass of the pipeline the view adopted";
+    const std::size_t         diagnostics = engine->diagnosticCount();
+    const PresentationOutcome refused     = surface->present(*view);
+    EXPECT_TRUE(refused.refused()) << "a declaration has to point at a pass of the pipeline the view adopted";
+    EXPECT_EQ(refused.refusal, PresentationOutcome::Refusal::NoChain);
     EXPECT_GT(engine->diagnosticCount(), diagnostics) << "and it says so instead of silently accepting";
 }
 
@@ -15690,7 +15692,7 @@ TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
     // A view's picture is a CHAIN (a view with none presents nowhere), so this asks for the default one before the area
     // can declare it - the same path a host takes in its first attach. The chain's passes draw THIS view's camera.
     ASSERT_NE(buildFor(*view, engine), nullptr);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
     const Camera& picture_camera = *view->camera();
 
     EXPECT_FALSE(engine->presentedCamera().has_value()) << "no frame has been answered yet";
@@ -15738,7 +15740,7 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     view->setEngine(engine);
     ASSERT_TRUE(view->setScene(scene).bound()); // the view's picture is THIS scene: publishContent publishes what the chain draws
     ASSERT_NE(buildFor(*view, engine), nullptr);
-    ASSERT_TRUE(surface->present(*view));
+    ASSERT_TRUE(surface->present(*view).declared());
 
     // THE HOST VERB: a frame draws a PUBLICATION, so the content thread publishes before asking for the frame.
     view->publishContent();

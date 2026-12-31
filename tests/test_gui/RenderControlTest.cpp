@@ -524,7 +524,9 @@ TEST(RenderControlTest, TheControlsSurfacePresentsItsOwnViewByDefault)
     // 一块区只画一幅画：再挂一个视图是**被拒**的（而且说出来 —— 以前第二条会静默丢掉自己那个 clearColor，或者
     // 悄悄擦掉第一条画的东西）。
     auto right = secondPane(control->engine());
-    EXPECT_FALSE(surface->present(*right));
+    const vn::graphics::PresentationOutcome refused = surface->present(*right);
+    EXPECT_TRUE(refused.refused());
+    EXPECT_EQ(refused.refusal, vn::graphics::PresentationOutcome::Refusal::AnotherPresentation);
     EXPECT_EQ(surface->presentedView(), control->view());
     EXPECT_TRUE(surface->presentingPass()->isClearEnabled());
     control->renderFrame();
@@ -1078,9 +1080,12 @@ TEST(RenderControlTest, TheViewerDrawsTheAreaFromItsRequest)
     // 一条链、一个设备：换请求是**同一个引擎**上重建，不是再来一份设备/会话。
     EXPECT_EQ(host.stub()->initialize_calls, sessions_before);
 
-    // 一块区只画一幅画：再挂一个视图是被拒的（查看器不替它去抢这块区的呈现）。
+    // 一块区只画一幅画：这个没有链的视图被拒（NoChain 先于"已有呈现"答，因为它根本指不出要放的 pass），
+    // 查看器的呈现保持不变。
     auto second = barePane(control->engine());
-    EXPECT_FALSE(surface->present(*second));
+    const vn::graphics::PresentationOutcome refused = surface->present(*second);
+    EXPECT_TRUE(refused.refused());
+    EXPECT_EQ(refused.refusal, vn::graphics::PresentationOutcome::Refusal::NoChain);
     EXPECT_EQ(surface->presentedView(), control->view());
     control->renderFrame();
 }
@@ -1166,7 +1171,7 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     options.content    = view->scene();
     auto host_pipeline = vn::graphics::BuiltinPipeline::build(control->engine(), options);
     ASSERT_NE(host_pipeline, nullptr);
-    ASSERT_TRUE(surface->present(host_pipeline->presentingPass()));
+    ASSERT_TRUE(surface->present(host_pipeline->presentingPass()).declared());
 
     host.show();
     ASSERT_TRUE(pumpUntil([&] { return control->state() == RenderControl::SurfaceState::Presenting; }, 3000));
@@ -1188,9 +1193,11 @@ TEST(RenderControlTest, AHostPassTakesTheAreaAndTheViewerStandsDown)
     live_options.content = live_view->scene();
     auto taken_over      = vn::graphics::BuiltinPipeline::build(live.control()->engine(), live_options);
     ASSERT_NE(taken_over, nullptr);
-    EXPECT_FALSE(live.control()->area()->present(taken_over->presentingPass())) << "查看器还在呈现这块区：第二条呈现是被拒的";
+    const vn::graphics::PresentationOutcome refused = live.control()->area()->present(taken_over->presentingPass());
+    EXPECT_TRUE(refused.refused()) << "查看器还在呈现这块区：第二条呈现是被拒的";
+    EXPECT_EQ(refused.refusal, vn::graphics::PresentationOutcome::Refusal::AnotherPresentation);
     ASSERT_TRUE(live.control()->viewer()->release(live_view)) << "查看器放手";
-    ASSERT_TRUE(live.control()->area()->present(taken_over->presentingPass()));
+    ASSERT_TRUE(live.control()->area()->present(taken_over->presentingPass()).declared());
     EXPECT_FALSE(live.control()->viewer()->isActive()) << "接管之后：呈现者是宿主自建的 pass";
     EXPECT_EQ(live.control()->area()->presentedView(), nullptr);
     EXPECT_EQ(live.control()->area()->presentingPass(), taken_over->presentingPass());

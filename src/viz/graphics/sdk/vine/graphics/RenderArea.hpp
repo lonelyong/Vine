@@ -22,6 +22,96 @@ class SurfaceLedger; // the ONE creator (createArea), which owns the result (see
 }
 
 /**
+ * @brief What one RenderArea::present() call answered: a new declaration, the same picture already declared, or a refusal.
+ *
+ * @details
+ * - THREE MUTUALLY EXCLUSIVE ANSWERS (`G4`): #Status::Declared means this call made the requested view/pass the
+ *   area's presentation; #Status::AlreadyPresented means the requested picture was already the area's presentation
+ *   (the same view/pass, or a view whose window pass is the presented pass) and nothing changed; #Status::Refused
+ *   means nothing changed and #refusal names the precondition that failed.
+ * - `AlreadyPresented` is NOT a refusal: the requested picture presents the area after the call. A caller can treat
+ *   `declared() || alreadyPresented()` as "the area now presents this picture" and branch only on `refused()` for a
+ *   move (dismiss the standing presentation, register the pass, bind the view to this engine, adopt a chain, ...).
+ */
+struct VN_GRAPHICS_API PresentationOutcome {
+    /// The answer (see the struct's own note for what each one means).
+    enum class Status : std::uint8_t
+    {
+        Declared,         // This call made the requested picture the area's presentation.
+        AlreadyPresented, // The requested picture already presented this area; nothing changed.
+        Refused,          // Nothing changed; see refusal.
+    };
+
+    /// Why a presentation was refused (meaningful only when #status is #Status::Refused).
+    enum class Refusal : std::uint8_t
+    {
+        None,                // Not refused.
+        EngineGone,          // The area outlived its engine.
+        ForeignArea,         // This area is not the one its engine drives.
+        ForeignView,         // The view is bound to another engine.
+        NoChain,             // The view adopted no chain.
+        NoPresentingPass,    // The view's chain names no window pass to present.
+        UnregisteredPass,    // The pass is not registered on this area's engine.
+        NoPass,              // The pass handle is empty.
+        AnotherPresentation, // A different view or pass already presents this area.
+    };
+
+    /**
+     * @brief Builds one explicit answer (there is no default-constructed answer).
+     *
+     * @param answer What the call did.
+     * @param why    The failed precondition when @p answer is Refused.
+     */
+    PresentationOutcome(Status answer, Refusal why = Refusal::None) noexcept
+      : status(answer)
+      , refusal(why)
+    {}
+
+    Status  status;                  ///< Which answer this is.
+    Refusal refusal{ Refusal::None }; ///< The failed precondition when #status is Refused.
+
+    /**
+     * @brief Gets whether this call made the requested picture the area's presentation.
+     *
+     * @return true when @ref status is #Status::Declared.
+     */
+    bool declared() const noexcept
+    {
+        return status == Status::Declared;
+    }
+
+    /**
+     * @brief Gets whether the requested picture already presented the area.
+     *
+     * @return true when @ref status is #Status::AlreadyPresented.
+     */
+    bool alreadyPresented() const noexcept
+    {
+        return status == Status::AlreadyPresented;
+    }
+
+    /**
+     * @brief Gets whether the call changed nothing because a precondition failed.
+     *
+     * @return true when @ref status is #Status::Refused (see @ref refusal).
+     */
+    bool refused() const noexcept
+    {
+        return status == Status::Refused;
+    }
+
+    /**
+     * @brief Gets whether this call newly declared the presentation.
+     *
+     * @return true when @ref status is #Status::Declared (the spelling the old `bool` answered true for).
+     */
+    explicit operator bool() const noexcept
+    {
+        return declared();
+    }
+};
+
+/**
  * @brief One render area: the ONE pass that draws this host window, how big the window is, and which window it is.
  *
  * @details
@@ -93,12 +183,12 @@ class VN_GRAPHICS_API RenderArea {
      * - A view presenting another area needs no rule of its own: a view can only present the area of its own
      *   engine (an engine drives one area - RenderEngine::createArea).
      *
-     * @param view View to present; must have adopted a chain, be bound to this area's engine, present no
-     *             other area, and be the area's only presentation.
-     * @return true when this declared the area's presentation; false when @p view already presented this area,
-     *         or could not.
+     * @param view View to present; must have adopted a chain with a presenting pass, be bound to this area's
+     *             engine, present no other area, and be the area's only presentation.
+     * @return What the call did (see PresentationOutcome): `Declared`, `AlreadyPresented` for the same picture,
+     *         or `Refused` with the failed precondition in `refusal`.
      */
-    bool present(SceneView& view);
+    [[nodiscard]] PresentationOutcome present(SceneView& view);
 
     /** @brief Declares that @p pass presents this area (the declaration for a host-built main pass).
      *
@@ -111,12 +201,12 @@ class VN_GRAPHICS_API RenderArea {
      *   (RenderEngine::applyPlan - a pipeline registers its own when built); a pass outside the frame is the same
      *   silence present(SceneView&) refuses.
      *
-     * @param pass Pass that presents this area; an empty handle is a no-op, and a pass that is not registered on
-     *             this area's engine is refused.
-     * @return true when this declared the area's presentation; false when @p pass already presented this area,
-     *         was not the engine's, or a presentation was already there.
+     * @param pass Pass that presents this area; a pass that is not registered on this area's engine is refused and
+     *             reported once, and an empty handle answers `Refused` / `NoPass` without a report.
+     * @return What the call did (see PresentationOutcome): `Declared`, `AlreadyPresented` for the same picture, or
+     *         `Refused` with the failed precondition in `refusal`.
      */
-    bool present(sptr<RenderPass> pass);
+    [[nodiscard]] PresentationOutcome present(sptr<RenderPass> pass);
 
     /** @brief Drops the presentation @p view declared: the view keeps its pipeline (that is the view's) and the
      * pass stays registered - what leaves is the statement that this area is theirs.
@@ -296,6 +386,7 @@ class VN_GRAPHICS_API RenderArea {
     double                       pixel_ratio_ = 1.0;
     ReportOnce                   picture_declared_{};
     ReportOnce                   no_chain_{};
+    ReportOnce                   no_window_pass_{};
     ReportOnce                   view_foreign_{};
     ReportOnce                   unregistered_{};
     ReportOnce                   not_the_engines_{};

@@ -56,18 +56,13 @@ void RenderArea::reportSecondPresentation()
     }
 }
 
-bool RenderArea::present(SceneView& view)
+PresentationOutcome RenderArea::present(SceneView& view)
 {
     const sptr<RenderEngine> engine = engine_.lock();
     if (engine == nullptr) {
         // An area that outlived its engine has no frame to put a picture in; there is also nobody left to report
-        // it to (the route went with the engine), so this is a plain "no".
-        return false;
-    }
-    // Idempotent: declaring the same view twice is one presentation, and it is NOT the "already draws a picture"
-    // refusal below (the host said nothing new).
-    if (view_ == &view) {
-        return false;
+        // it to (the route went with the engine), so this is the refusal code alone.
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::EngineGone };
     }
     // An area this engine does not drive is not a place a picture can end up in: the frame resolves its default
     // framebuffer through the area the engine registered, so this one would present nothing at all. Refused out
@@ -81,7 +76,7 @@ bool RenderArea::present(SceneView& view)
                                       u8"see RenderEngine::createArea), so nothing it declares would reach the frame: give this window its "
                                       u8"own engine"));
         }
-        return false;
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::ForeignArea };
     }
     // A presentation is a statement about THIS engine's frame: the pass is registered there, and the order comes
     // from there. A view bound to another engine (or to none) could present this area never, and "declared, but
@@ -94,67 +89,85 @@ bool RenderArea::present(SceneView& view)
                                                               u8"is registered on another frame and will never present this area; bind the view to the same "
                                                               u8"engine first (SceneView::setEngine)"));
         }
-        return false;
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::ForeignView };
     }
-    if (view_ != nullptr || pass_ != nullptr) {
-        // The same picture declared again is not a second one: a host that names the very pass this area already
-        // draws through (its view's window pass) has said nothing new.
-        if (passOf(&view) == presentingPass()) {
-            return false;
-        }
-        reportSecondPresentation();
-        return false;
-    }
-    view_ = &view;
-    // The view and the area name each other while the presentation stands: the area resolves the view's window pass
-    // from it, and the view reads this area's size and reports back when its chain is rebuilt.
-    view.setSurface(this);
     // DECLARING A VIEW IS DECLARING ITS CHAIN. What presents this area is the pass of the chain the view
     // ADOPTED (SceneView::setChain - built by BuiltinPipeline::build), and this area reads it back through the
     // view, so it never has to know a recipe, a chain or an overlay: a view with no chain has nothing to
     // resolve, and a declaration without one would leave a host believing a window is being drawn into.
     if (view.chain() == nullptr) {
-        view_ = nullptr;
-        view.setSurface(nullptr);
         if (no_chain_.shouldReport()) {
             engine->reportDiagnostic(detail::engineProblem(u8"engine.present.no_chain",
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view has no pipeline to draw with, so nothing could declare this "
                                                               u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"));
         }
-        return false;
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::NoChain };
     }
+    const sptr<RenderPass> requested = passOf(&view);
+    if (requested == nullptr) {
+        if (no_window_pass_.shouldReport()) {
+            engine->reportDiagnostic(detail::engineProblem(u8"engine.present.no_window_pass",
+                                                              DiagnosticCategory::PassProtocolViolation,
+                                                              u8"RenderArea::present: this view's chain names no window pass, so it has nothing to "
+                                                              u8"present this area with; state one with PassChain::setWindowPass (or build through "
+                                                              u8"BuiltinPipeline::build) first"));
+        }
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::NoPresentingPass };
+    }
+    if (view_ == &view) {
+        // The same view (and therefore its live window pass) is already the picture: nothing to do, not a refusal.
+        return PresentationOutcome{ PresentationOutcome::Status::AlreadyPresented };
+    }
+    if (view_ != nullptr || pass_ != nullptr) {
+        // The same picture declared again is not a second one: a host that names the very pass this area already
+        // draws through (its view's window pass) has said nothing new.
+        if (requested == presentingPass()) {
+            return PresentationOutcome{ PresentationOutcome::Status::AlreadyPresented };
+        }
+        reportSecondPresentation();
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::AnotherPresentation };
+    }
+    view_ = &view;
+    // The view and the area name each other while the presentation stands: the area resolves the view's window pass
+    // from it, and the view reads this area's size and reports back when its chain is rebuilt.
+    view.setSurface(this);
     // The declaration is valid, so every refusal condition this entry can state is over: a later break is a new
     // episode. Each cause owns its own ReportOnce, so one refusal cannot hide another distinct one.
     picture_declared_.rearm();
     no_chain_.rearm();
+    no_window_pass_.rearm();
     view_foreign_.rearm();
     unregistered_.rearm();
+    not_the_engines_.rearm();
     // The size this area last saw reaches the new presentation AT ONCE (the view reads it from here): a view
     // added to a running surface is sized without the host feeding it (that is what makes the surface the ONE owner
     // of the size), and its geometry follows from it - its window pass keeps no viewport of its own, so a full-area
     // view costs nothing extra.
     view.applySurfaceGeometry();
-    return true;
+    return PresentationOutcome{ PresentationOutcome::Status::Declared };
 }
 
-bool RenderArea::present(sptr<RenderPass> pass)
+PresentationOutcome RenderArea::present(sptr<RenderPass> pass)
 {
     if (pass == nullptr) {
-        return false;
+        // A null handle asks for nothing: no diagnostic, but the outcome still says why no picture was declared.
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::NoPass };
     }
     const sptr<RenderEngine> engine = engine_.lock();
     if (engine == nullptr) {
-        return false; // see present(SceneView&): no frame, no picture
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::EngineGone };
     }
-    if (pass_ == pass) {
-        return false;
-    }
-    if (view_ != nullptr) {
-        // The view's window pass IS this pass: the same picture, already declared (see the note above).
-        if (passOf(view_) == pass) {
-            return false;
+    if (!engine->drivesArea(this)) {
+        if (not_the_engines_.shouldReport()) {
+            engine->reportDiagnostic(
+                detail::engineProblem(u8"engine.area.foreign",
+                                      DiagnosticCategory::UnsupportedRequest,
+                                      u8"RenderArea::present: this area is not the one its engine drives (an engine drives one area, "
+                                      u8"see RenderEngine::createArea), so nothing it declares would reach the frame: give this window its "
+                                      u8"own engine"));
         }
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::ForeignArea };
     }
     // A pass that the engine does not run draws nothing here, whatever it is named: the same silence the view form
     // refuses (see the class note). A pipeline's passes are registered when it is built, so a host declaring its own
@@ -168,18 +181,29 @@ bool RenderArea::present(sptr<RenderPass> pass)
                                       u8"nothing here; state it first (RenderEngine::applyPlan - a chain states its own when it is "
                                       u8"built) and declare it again"));
         }
-        return false;
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::UnregisteredPass };
+    }
+    if (pass_ == pass) {
+        return PresentationOutcome{ PresentationOutcome::Status::AlreadyPresented };
+    }
+    if (view_ != nullptr) {
+        // The view's window pass IS this pass: the same picture, already declared (see the note above).
+        if (passOf(view_) == pass) {
+            return PresentationOutcome{ PresentationOutcome::Status::AlreadyPresented };
+        }
     }
     if (view_ != nullptr || pass_ != nullptr) {
         reportSecondPresentation();
-        return false;
+        return PresentationOutcome{ PresentationOutcome::Status::Refused, PresentationOutcome::Refusal::AnotherPresentation };
     }
     pass_ = std::move(pass);
     picture_declared_.rearm();
     no_chain_.rearm();
+    no_window_pass_.rearm();
     view_foreign_.rearm();
     unregistered_.rearm();
-    return true;
+    not_the_engines_.rearm();
+    return PresentationOutcome{ PresentationOutcome::Status::Declared };
 }
 
 bool RenderArea::dismiss(const sptr<SceneView>& view)
