@@ -73,7 +73,8 @@ inline constexpr bool hasTriangleSelectionChange(const SelectionChange& change) 
  * - `Replace`/`Add`/`Toggle` address a domain and clear the other group; `Remove` is a pure deletion from its
  *   domain and never switches the active domain. The `Node`-mode triangle chord (`selectTriangleChord`) is a
  *   product shortcut: it clears the node selection but deliberately keeps the active domain unchanged so a
- *   following plain click still selects a node.
+ *   following plain click still selects a node; switching the active domain to `Triangle` later keeps those
+ *   triangles as the active triangle selection (the target group's set is retained, the node group is cleared).
  * - Every mutating method returns a `SelectionChange` whose domain bits name exactly which sets changed; the view
  *   maps that value to its public signals, highlight refresh and frame request. Nothing else writes the state.
  */
@@ -207,8 +208,9 @@ class MeshSelection {
      * @details
      * - This is the product's `Node`-mode Control-click shortcut: the triangle set is edited and the node selection
      *   is cleared, but the active domain stays whatever the user had selected. A following plain click therefore
-     *   still selects a node. Switching the active domain later clears the chord selection through the normal
-     *   group rule; `Remove` on the chord does not clear other domains.
+     *   still selects a node. An ordinary selection in the `Node` domain clears the chord through the normal group
+     *   rule, while switching the active domain to `Triangle` keeps these triangles (they live in the target
+     *   group) and makes the triangle selection active; `Remove` on the chord does not clear other domains.
      *
      * @param entry    Entry index into the model's meshes.
      * @param triangle Triangle ordinal inside that entry.

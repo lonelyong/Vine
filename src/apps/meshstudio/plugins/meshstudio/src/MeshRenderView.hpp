@@ -487,7 +487,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @brief Hides every selected model node through the same visibility path as `setNodeVisible()`.
      *
      * @details
-     * - Snapshots the selected node set before hiding prunes it, so a multi-node selection hides completely.
+     * - Snapshots the selected node set before hiding prunes it, so a multi-node selection hides completely. The
+     *   snapshot is applied as one batch through the same path `hideUnselectedNodes()` uses: one prune, one selection
+     *   change, one `visibilityChanged` and one frame, never one per node.
      * - Called by the `hide_selected` command and its window-level `H` shortcut.
      *
      * @return true when at least one node was selected and hidden; false when nothing was selected.
@@ -549,6 +551,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
 
     /// Aims the camera at one world-space box; false when no view or an invalid box is available.
     bool frameBox(const vn::geom::spatial::Aabbd& box);
+
+    /// Applies one hidden-node batch: sets flags, prunes hidden selection once and announces one visibility change.
+    bool applyHiddenNodes(std::span<const std::uint32_t> indices);
 
     /// Document content changed: cancel gestures, drop old highlight state, rebuild and redraw.
     void onDocumentChanged();
@@ -1123,29 +1128,7 @@ inline bool MeshRenderView::hideUnselectedNodes()
     }
     cancelRegionGesture(vn::graphics::Tool::CancelReason::ContentChanged);
     const std::vector<std::uint32_t> to_hide = MeshVisibility::unselectedNodesToHide(*model, selected);
-    bool                             changed = false;
-    for (const std::uint32_t index : to_hide) {
-        if (index >= scene_.nodeCount() || !scene_.hasNode(index) || !visibility_.isVisible(index)) {
-            continue;
-        }
-        visibility_.setVisible(index, false);
-        scene_.setNodeVisible(index, false);
-        changed = true;
-    }
-    if (!changed) {
-        return true;
-    }
-    const SelectionChange pruned = selectionpopulation::pruneHiddenSelection(selection_, *model, scene_, visibility_);
-    if (pruned.any()) {
-        applySelectionChange(pruned, false);
-    }
-    else {
-        refreshHighlights();
-    }
-    if (control_ != nullptr) {
-        control_->renderFrame();
-    }
-    visibilityChanged.trigger(*this);
+    (void)applyHiddenNodes(to_hide);
     return true;
 }
 
@@ -1156,9 +1139,39 @@ inline bool MeshRenderView::hideSelectedNodes()
         return false;
     }
     cancelRegionGesture(vn::graphics::Tool::CancelReason::ContentChanged);
-    for (const std::uint32_t index : nodes) {
-        setNodeVisible(index, false);
+    (void)applyHiddenNodes(nodes);
+    return true;
+}
+
+inline bool MeshRenderView::applyHiddenNodes(const std::span<const std::uint32_t> indices)
+{
+    bool changed = false;
+    for (const std::uint32_t index : indices) {
+        if (index >= scene_.nodeCount() || !scene_.hasNode(index) || !visibility_.isVisible(index)) {
+            continue;
+        }
+        visibility_.setVisible(index, false);
+        scene_.setNodeVisible(index, false);
+        changed = true;
     }
+    if (!changed) {
+        return false;
+    }
+    // ONE PRUNE, ONE ANNOUNCEMENT, ONE FRAME for the whole batch (the rule hideUnselectedNodes() states): hiding N
+    // selected nodes is one visibility change, not N announcements and N synchronous frames.
+    const vn::models::Model* model  = document_ != nullptr ? document_->model() : nullptr;
+    const SelectionChange    pruned =
+      model != nullptr ? selectionpopulation::pruneHiddenSelection(selection_, *model, scene_, visibility_) : SelectionChange{};
+    if (pruned.any()) {
+        applySelectionChange(pruned, false);
+    }
+    else {
+        refreshHighlights();
+    }
+    if (control_ != nullptr) {
+        control_->renderFrame();
+    }
+    visibilityChanged.trigger(*this);
     return true;
 }
 

@@ -295,10 +295,15 @@
   no=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). `MeshSelectionTool.hpp` holds `SelectionTool { Click, Box }`
   and `kSelectionToolOptions` (id/tool/icon/label: one table for the ribbon and the status menu); the view owns the
   tool as persistent view state (`selectionTool()/setSelectionTool()/selectionToolChanged`, default `Click`), and
-  `MeshPickTool` reads it on every left press: `Click` claims `OnRelease` (drag orbits), `Box` claims `OnPress`
-  unless Alt is held (Alt+left reaches the manipulator orbit), previews via `resolveBoxPreview`
-  (rightward=Enclosed, otherwise Crossing; shared click slop; preview and release agree) and stays `Box` after the
-  gesture; cancels (Escape/focus/content/external view mutation/deactivation) end the gesture only.
+  `MeshPickTool` reads it on every left press: `Click` claims `OnRelease` (drag orbits; the armed press is tracked as
+  `click_armed_` because the router reports it as a running gesture, so `onKey` leaves Escape to the router's
+  `onCancel(Escape)` and consumes every other key like a captured box drag - view chords must not fire between press
+  and release), `Box` claims `OnPress` unless Alt is held (Alt+left reaches the manipulator orbit), previews via
+  `resolveBoxPreview` (rightward=Enclosed, otherwise Crossing; shared click slop; preview and release agree) and stays
+  `Box` after the gesture; cancels (Escape/focus/content/external view mutation/deactivation) end the gesture only.
+  `kSelectionToolOptions` drives the status-bar menu; the View tab Select group names `click_select`/`box_select`
+  itself. `hide_selected` and `hide_unselected` both apply their hidden set in one batch through
+  `MeshRenderView::applyHiddenNodes()` (one prune, one `visibilityChanged`, one frame).
   Tests:
   `RegionPickerTest.*`, `MeshRegionSelectionTest.*` (including zero-opacity and placement-mapping gates),
   `MeshBoxSelectionTest.*` (including shared-node and shared-child highlight, quad triangulation ordinals, overlay

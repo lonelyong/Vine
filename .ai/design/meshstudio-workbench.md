@@ -401,8 +401,9 @@ selection, visibility or history is empty.
   the union world box of the selected triangles; it refuses with `NotApplicable` when nothing is selected or the
   selection names no valid geometry. `Escape` clears a non-empty node or triangle selection and keeps the active
   domain. `hide_selected` hides every selected node through the view's `hideSelectedNodes()` (called by the command and
-  its `H` window shortcut); hiding prunes every selected node that is no longer effectively visible and every selected
-  triangle whose entry no visible node draws, keeping the active domain, and fires `visibilityChanged`.
+  its `H` window shortcut), applying the snapshotted set as one batch; hiding prunes every selected node that is no
+  longer effectively visible and every selected triangle whose entry no visible node draws, keeping the active domain,
+  and fires `visibilityChanged` once.
   `hide_unselected` isolates the selected nodes through `hideUnselectedNodes()`: every selected node keeps its whole
   subtree (the unit `hide_selected` addresses), the ancestors leading to it stay visible, and every other branch is
   hidden at its topmost unselected node; all new flags are applied before one pruning pass and one
@@ -625,7 +626,7 @@ selection, visibility or history is empty.
 | `MeshRenderView::frameSelection()` | Frames the selected nodes' union world box or the selected triangles' world box; false when nothing valid to frame | `MeshRenderView.hpp` |
 | `MeshRenderView::setNodeVisible(index, visible)` / `isNodeVisible` / `hasHiddenNodes` / `visibilityChanged` | Sets a node's own flag, hides/shows its scene subtree, prunes hidden selection through `SelectionMode::Remove` (active domain retained), fires `visibilityChanged` once after the final state | `MeshRenderView.hpp`; `showAll()` also fires the signal when it clears a non-empty hidden set |
 | `MeshRenderView::showAll()` / `visibleNodes()` | Clears hidden set and shows every scene node; returns effectively visible model node indices (delegates to `MeshVisibility`) | view state only; hidden subtrees excluded |
-| `MeshRenderView::hideSelectedNodes()` / `hideUnselectedNodes()` | Snapshot the selected node set and hide it (`hideSelectedNodes`) or hide every branch outside the selected subtrees and ancestor paths (`hideUnselectedNodes`); false when nothing is selected | shared by `hide_selected` / `hide_unselected`, their `H` / `Shift+H` window shortcuts and Structure visibility actions |
+| `MeshRenderView::hideSelectedNodes()` / `hideUnselectedNodes()` | Snapshot the selected node set and hide it (`hideSelectedNodes`) or hide every branch outside the selected subtrees and ancestor paths (`hideUnselectedNodes`); both apply the hidden set in one batch (one prune, one `visibilityChanged`, one frame); false when nothing is selected | shared by `hide_selected` / `hide_unselected`, their `H` / `Shift+H` window shortcuts and Structure visibility actions |
 | `MeshRenderView::hasVisiblePopulation()` | Tests whether the active domain has any effectively visible node/triangle without building the triangle list | delegates to `MeshSelectionPopulation`; used by `select_all`/`invert_selection` availability |
 | `MeshRenderView` box-selection facade | `hasBoxSelectablePlacement()`, `selectionTool()`, `setSelectionTool()`, `selectionToolChanged`, `cancelRegionGesture()`, `selectInRegion()`; view state only, applies through `MeshSelection`/`applySelectionChange()` | `MeshRenderView.hpp`; gesture, query, resolver and overlay are `meshstudio-box-selection.md` §2.5-§2.7 |
 | `MeshRenderView::selectAll()` / `invertSelection()` | Replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty | view state only; delegates populations to `MeshSelectionPopulation` |
@@ -756,7 +757,8 @@ selection, visibility or history is empty.
 - `R22` Hiding a node prunes it (and its selected descendants, and selected triangles on entries no visible node draws)
   from the selection without changing the active domain, fires `visibilityChanged`, and the Structure panel's
   checkboxes follow both Hide/Show All commands and direct view calls; `hide_selected` snapshots the selected node
-  list before hiding mutates it; `hide_unselected` keeps each selected node's subtree and its ancestor path visible,
+  list before hiding mutates it and applies it in one batch (one prune, one announcement, one frame);
+  `hide_unselected` keeps each selected node's subtree and its ancestor path visible,
   hides every other branch at its topmost unselected node, prunes once and announces once (a no-op re-run announces
   nothing).
 - `R23` `simplify`, `generate_normals`, `delete_triangles`, `merge`, `weld_vertices`, `compact_vertices` and

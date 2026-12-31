@@ -825,6 +825,50 @@ TEST(MeshBoxSelectionTest, EveryCancelPathClearsThePreviewKeepsTheToolAndChanges
       << "content replacement cancels without applying the box";
 }
 
+TEST(MeshBoxSelectionTest, EscapeCancelsAnArmedClickPressAndViewChordsWaitForTheRelease)
+{
+    BoxHost host;
+    ASSERT_TRUE(host.open(makeTwoNodeModel()));
+    const auto scene_view = host.view->renderControl()->view();
+    ASSERT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
+
+    vn::windowing::KeyEvent escape;
+    escape.pressed = true;
+    escape.code    = vn::windowing::KeyCode::Escape;
+
+    // The default Click tool arms its press with Claim::OnRelease; the router holds that as a running gesture, so
+    // Escape cancels the press instead of running the view's clear-selection chord.
+    host.view->selectNode(2u);
+    scene_view->pushEvent(pressEvent(299.5, 199.5));
+    ASSERT_TRUE(scene_view->inputRouter().isGestureRunning());
+    scene_view->pushEvent(escape);
+    EXPECT_FALSE(scene_view->inputRouter().isGestureRunning()) << "Escape ends the armed click press";
+    EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 2u }))
+      << "the armed press committed nothing and Escape did not clear the selection";
+    scene_view->pushEvent(releaseEvent(299.5, 199.5));
+    EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 2u }))
+      << "the release of a cancelled press belongs to nobody and selects nothing";
+
+    // A view domain chord pressed while the click is armed is consumed by the running press too: the release still
+    // runs the click in the domain the press started in.
+    host.view->selectNode(1u);
+    scene_view->pushEvent(pressEvent(299.5, 199.5));
+    vn::windowing::KeyEvent two;
+    two.pressed = true;
+    two.code    = vn::windowing::KeyCode::D2;
+    scene_view->pushEvent(two);
+    EXPECT_EQ(host.view->activeDomain(), meshstudio::SelectionDomain::Node)
+      << "a digit pressed while the click is armed does not switch the target domain";
+    scene_view->pushEvent(releaseEvent(299.5, 199.5));
+    EXPECT_EQ(host.view->activeDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 2u })) << "the click selects the right node";
+
+    // With no press armed, Escape is the view's clear-selection chord again.
+    scene_view->pushEvent(escape);
+    EXPECT_TRUE(host.view->selectedNodes().empty());
+    EXPECT_EQ(host.view->selectionTool(), meshstudio::SelectionTool::Click);
+}
+
 TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
 {
     BoxHost host;

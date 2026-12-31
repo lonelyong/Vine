@@ -53,6 +53,10 @@ inline MeshBoxPreview resolveBoxPreview(const vn::math::Vec2d& press, const vn::
  *   once the pointer travels past the slop the router hands the gesture to navigation, and this tool receives
  *   `onCancel(Abandoned)`. "Orbit the camera" and "pick something" are thus two router rules instead of a distance
  *   check in this class (`InputRouter::kClickSlopPixels` is the one shared slop).
+ * - KEYS BELONG TO THE RUNNING PRESS FIRST: while a click press is armed (`Claim::OnRelease`, which the router
+ *   holds as a running gesture until the release) or a box gesture is captured, this tool leaves Escape to the
+ *   router (which ends the press through `onCancel(Escape)`) and consumes every other key, so view chords (digits,
+ *   `Ctrl+A` / `Ctrl+I`) cannot mutate the selection underneath a press that is about to commit.
  * - THE VIEW'S PERSISTENT SELECTION TOOL (`SelectionTool`) decides every left press: the active tool is read through
  *   the owner's callback when the press arrives. `Click` claims `OnRelease` (the click rule above); `Box` claims
  *   `OnPress`, records the press point and target domain, and previews one rectangle while the pointer moves.
@@ -140,10 +144,11 @@ class MeshPickTool final : public vn::graphics::Tool {
 
     Claim onPress(const vn::windowing::MouseEvent& event) override
     {
-        if (event.button != vn::windowing::MouseButton::Left || gesture_active_) {
+        if (event.button != vn::windowing::MouseButton::Left || gesture_active_ || click_armed_) {
             return Claim::None;
         }
         if (on_active_tool_ == nullptr || on_active_tool_() != SelectionTool::Box) {
+            click_armed_ = true;
             return Claim::OnRelease;
         }
         // ALT LEAVES THE LEFT BUTTON TO NAVIGATION: the box tool owns left-drag, so an Alt press is declined and the
@@ -172,6 +177,7 @@ class MeshPickTool final : public vn::graphics::Tool {
 
     void onRelease(const vn::windowing::MouseEvent& event) override
     {
+        click_armed_ = false;
         if (gesture_active_) {
             current_   = vn::math::Vec2d(event.x, event.y);
             modifiers_ = event.modifiers;
@@ -198,12 +204,17 @@ class MeshPickTool final : public vn::graphics::Tool {
 
     bool onKey(const vn::windowing::KeyEvent& event) override
     {
-        if (gesture_active_) {
+        // AN ARMED CLICK PRESS IS A RUNNING GESTURE TOO (the router holds it as GesturePending): Escape is the
+        // router's cancel and every other key is consumed, so a view chord cannot change the selection between the
+        // press and the release that commits it.
+        if (gesture_active_ || click_armed_) {
             if (event.code == vn::windowing::KeyCode::Escape) {
-                return false; // The router ends a captured gesture through onCancel(Escape).
+                return false; // The router ends the running gesture through onCancel(Escape).
             }
-            modifiers_ = event.modifiers;
-            updatePreview();
+            if (gesture_active_) {
+                modifiers_ = event.modifiers;
+                updatePreview();
+            }
             return true;
         }
         return on_key_ && on_key_(event);
@@ -255,10 +266,11 @@ class MeshPickTool final : public vn::graphics::Tool {
         }
     }
 
-    /// Clears the gesture and its preview, announcing the preview's disappearance to the owner.
+    /// Clears the gesture, the armed click press and its preview, announcing the preview's disappearance.
     void clearState()
     {
         gesture_active_ = false;
+        click_armed_    = false;
         setPreview(std::nullopt);
     }
 
@@ -271,7 +283,10 @@ class MeshPickTool final : public vn::graphics::Tool {
     Commit     on_commit_;
     /// Live view query; valid only while activated (`N7`).
     vn::graphics::ToolContext* context_ = nullptr;
+    /// A box gesture holds the pointer and previews a rectangle.
     bool                       gesture_active_{ false };
+    /// A click press claimed with `Claim::OnRelease` is armed until its release or cancel.
+    bool                       click_armed_{ false };
     vn::math::Vec2d            press_{};
     vn::math::Vec2d            current_{};
     vn::windowing::ModifierKey modifiers_{ vn::windowing::ModifierKey::None };

@@ -643,10 +643,14 @@ TEST(MeshStudioStructureTest, FrameAndHideActOnEverySelectedNode)
     EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success) << framed.message().as_std_str();
     EXPECT_NEAR(camera->target().x, 0.0, 1.0e-6) << "the two child boxes are centred on the model root";
 
+    int  visibility_changes = 0;
+    auto connection = view->visibilityChanged.connect(
+      [&visibility_changes](meshstudio::MeshRenderView&) { ++visibility_changes; });
     const auto hidden = commands.executeCommandAndWait(vn::String(u8"hide_selected"), target);
     EXPECT_EQ(hidden.status(), vn::appfw::CommandStatus::Success);
     EXPECT_FALSE(view->isNodeVisible(1u));
     EXPECT_FALSE(view->isNodeVisible(2u));
+    EXPECT_EQ(visibility_changes, 1) << "a multi-node hide is one batch: one announcement, one frame";
     EXPECT_FALSE(documents.current()->isDirty()) << "framing and hiding are view state";
 }
 
