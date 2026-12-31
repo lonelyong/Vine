@@ -1022,25 +1022,26 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
             const std::size_t                       record_index = begin_index + offset;
             const vn::graphics::DrawBatchRecord&    record       = batch.records[offset];
             FrameHead::RecordPlan&                  record_plan  = packet.recordPlans()[record_index];
-            const vn::graphics::GeometryDescription* const geometry     = batch_admission_.record_geometries[record_index];
-            if (geometry == nullptr) {
+            const std::uint32_t                     unique_index = batch_admission_.record_geometry[record_index];
+            if (unique_index == BatchAdmissionScratch::kNoGeometry) {
                 refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                                contentRefusalCode(ContentRefusalCause::NoGeometry),
                                vn::String(u8"vk: a batch record carried no geometry description"));
                 open_run = std::numeric_limits<std::size_t>::max();
                 continue;
             }
-            const std::span<const vn::graphics::Primitive> primitives = geometry->primitives();
-            if (record.primitive_index >= primitives.size()) {
+            const BatchAdmissionScratch::GeometryResolution& geometry = batch_admission_.resolved[unique_index];
+            if (record.primitive_index >= geometry.primitive_count) {
                 refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                                contentRefusalCode(ContentRefusalCause::PrimitiveAbsent),
                                vn::String(u8"vk: a batch record named a primitive its geometry does not have"));
                 open_run = std::numeric_limits<std::size_t>::max();
                 continue;
             }
-            ContentGeometry::GeometryEntry* const streams = context.admissions.entryOf(geometry->ref());
+            (void)resolvedBatchGeometry(head, context, unique_index);
+            ContentGeometry::GeometryEntry* const streams = geometry.entry;
             if (streams == nullptr) {
-                const vn::String* const remembered = context.admissions.failureOf(geometry->ref());
+                const vn::String* const remembered = geometry.failure;
                 refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                                contentRefusalCode(ContentRefusalCause::GeometryRefused),
                                remembered != nullptr && !remembered->empty()
@@ -1049,7 +1050,7 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
                 open_run = std::numeric_limits<std::size_t>::max();
                 continue;
             }
-            record_plan.geometry_plan = geometryPlanForEntry(head, *streams);
+            record_plan.geometry_plan = geometry.plan;
             record_plan.vertex_count  = streams->vertex_count;
             if (record.primitive_index < streams->indices.size()) {
                 const ContentGeometry::IndexBinding& index = streams->indices[record.primitive_index];
@@ -1096,7 +1097,9 @@ void ContentPlanner::planBatchPacket(const vn::graphics::DrawPacket&            
             }
         }
     }
-    batch_admission_.record_geometries.clear();
+    batch_admission_.record_geometry.clear();
+    batch_admission_.unique_geometry.clear();
+    batch_admission_.resolved.clear();
 }
 
 void ContentPlanner::admitBatchGeometries(const vn::graphics::DrawBatchList&                   batches,
@@ -1106,7 +1109,9 @@ void ContentPlanner::admitBatchGeometries(const vn::graphics::DrawBatchList&    
                                           const ResolveContext&                                context)
 {
     BatchAdmissionScratch& scratch = batch_admission_;
-    scratch.record_geometries.assign(record_span.size(), nullptr);
+    scratch.record_geometry.assign(record_span.size(), BatchAdmissionScratch::kNoGeometry);
+    scratch.resolved.clear();
+    scratch.unique_geometry.clear();
     if (record_span.empty()) {
         return;
     }
@@ -1123,20 +1128,52 @@ void ContentPlanner::admitBatchGeometries(const vn::graphics::DrawBatchList&    
         for (std::size_t offset = 0U; offset < batch.records.size(); ++offset) {
             const vn::graphics::DrawBatchRecord&              record   = batch.records[offset];
             vn::sptr<const vn::graphics::GeometryDescription> geometry = batches.geometryDescription(record.geometry_slot);
-            scratch.record_geometries[begin_index + offset]            = geometry.get();
-            if (geometry == nullptr) {
-                continue;
+            std::uint32_t                                     unique_index = BatchAdmissionScratch::kNoGeometry;
+            if (geometry != nullptr) {
+                const std::uint32_t candidate = static_cast<std::uint32_t>(scratch.unique.size());
+                const auto          inserted  = scratch.seen.tryEmplace(geometry->ref(), candidate);
+                if (inserted.inserted) {
+                    unique_index = candidate;
+                    scratch.unique_geometry.push_back(geometry.get());
+                    scratch.unique.push_back(std::move(geometry));
+                }
+                else {
+                    unique_index = *inserted.value;
+                }
             }
-            if (scratch.seen.tryEmplace(geometry->ref(), std::uint8_t{ 0 }).inserted) {
-                scratch.unique.push_back(std::move(geometry));
-            }
+            scratch.record_geometry[begin_index + offset] = unique_index;
         }
     }
-    if (!scratch.unique.empty()) {
-        geometry_.ensureGeometryBatch(scratch.unique, context.admissions, context.commands, context.batch, context.held, context.tally);
-        // The batch admission only borrows these shares; keeping them alive here would defeat the lease sweep.
-        scratch.unique.clear();
+    if (scratch.unique.empty()) {
+        return;
     }
+    geometry_.ensureGeometryBatch(scratch.unique, context.admissions, context.commands, context.batch, context.held, context.tally);
+    // The batch admission only borrows these shares; keeping them alive here would defeat the lease sweep. The raw
+    // descriptions stay valid for this packet because the packet's list owns the content table through the record loop.
+    scratch.resolved.resize(scratch.unique.size());
+    for (std::size_t index = 0U; index < scratch.unique.size(); ++index) {
+        scratch.resolved[index].primitive_count = scratch.unique[index]->primitives().size();
+    }
+    scratch.unique.clear();
+}
+
+const ContentPlanner::BatchAdmissionScratch::GeometryResolution&
+ContentPlanner::resolvedBatchGeometry(FrameHead& head, const ResolveContext& context, const std::uint32_t unique_index)
+{
+    BatchAdmissionScratch::GeometryResolution& resolution = batch_admission_.resolved[unique_index];
+    if (!resolution.resolved) {
+        const vn::graphics::GeometryDescription& description = *batch_admission_.unique_geometry[unique_index];
+        const vn::graphics::ContentRef           ref         = description.ref();
+        resolution.entry                                     = context.admissions.entryOf(ref);
+        if (resolution.entry == nullptr) {
+            resolution.failure = context.admissions.failureOf(ref);
+        }
+        else {
+            resolution.plan = geometryPlanForEntry(head, *resolution.entry);
+        }
+        resolution.resolved = true;
+    }
+    return resolution;
 }
 
 VN_BACKEND_VK_NS_END

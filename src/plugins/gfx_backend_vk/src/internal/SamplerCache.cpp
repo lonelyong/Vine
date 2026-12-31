@@ -96,8 +96,9 @@ bool SamplerCache::create(const VolkDeviceTable& table, const VkDevice device, c
     device_ = device;
     facts_  = facts;
     tokens_ = &tokens;
-    // The default sampler reads every absent slot; it is also the state a refused sampler leaves the slot on.
-    stand_in_sampler_ = samplerFor(vn::graphics::Sampler{}, nullptr);
+    // The default sampler reads every absent slot; it is also the state a refused sampler leaves the slot on. Its
+    // token is kept beside the handle because this sampler is asked for by value on every frame head.
+    stand_in_sampler_ = samplerFor(vn::graphics::Sampler{}, nullptr, &stand_in_token_);
     if (stand_in_sampler_ == VK_NULL_HANDLE) {
         destroy();
         return false;
@@ -108,17 +109,17 @@ bool SamplerCache::create(const VolkDeviceTable& table, const VkDevice device, c
 void SamplerCache::destroy() noexcept
 {
     if (device_ != VK_NULL_HANDLE && table_ != nullptr) {
-        for (auto& [sampler, handle] : samplers_) {
+        for (auto& [sampler, cached] : samplers_) {
             (void)sampler;
-            if (handle != VK_NULL_HANDLE) {
-                table_->vkDestroySampler(device_, handle, nullptr);
+            if (cached.handle != VK_NULL_HANDLE) {
+                table_->vkDestroySampler(device_, cached.handle, nullptr);
             }
         }
     }
     samplers_.clear();
-    tokens_by_handle_.clear();
     // The stand-in sampler is one of `samplers_` (created through samplerFor), so it was destroyed with them.
     stand_in_sampler_     = VK_NULL_HANDLE;
+    stand_in_token_       = {};
     table_                = nullptr;
     device_               = VK_NULL_HANDLE;
     facts_                = DeviceFacts{};
@@ -146,11 +147,9 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
     }
     if (const auto cached = samplers_.find(sampler); cached != samplers_.end()) {
         if (token != nullptr) {
-            if (const auto found = tokens_by_handle_.find(cached->second); found != tokens_by_handle_.end()) {
-                *token = found->second;
-            }
+            *token = cached->second.token;
         }
-        return cached->second;
+        return cached->second.handle;
     }
 
     // A STATE THE DRIVER CANNOT BE HANDED IS REFUSED BY NAME, never mapped to the nearest legal one (see `Sampler`):
@@ -237,18 +236,10 @@ VkSampler SamplerCache::samplerFor(const vn::graphics::Sampler& sampler, vn::Str
         }
         return VK_NULL_HANDLE;
     }
-    // THE TWO TABLES INSTALL TOGETHER: a failed map insertion must not leak the Vulkan sampler or leave the reverse
-    // token index describing a row that is not there.
+    // ONE ROW INSTALLS THE HANDLE AND ITS TOKEN TOGETHER: a failed map insertion must not leak the Vulkan sampler.
     try {
         const ResourceToken minted = tokens_ != nullptr ? tokens_->mint() : ResourceToken{};
-        const auto inserted = samplers_.emplace(sampler, handle);
-        try {
-            tokens_by_handle_.emplace(handle, minted);
-        }
-        catch (...) {
-            samplers_.erase(inserted.first);
-            throw;
-        }
+        (void)samplers_.emplace(sampler, CachedSampler{ handle, minted });
         if (token != nullptr) {
             *token = minted;
         }
@@ -267,10 +258,9 @@ VkSampler SamplerCache::standIn() const noexcept
     return stand_in_sampler_;
 }
 
-ResourceToken SamplerCache::tokenOf(const VkSampler sampler) const noexcept
+ResourceToken SamplerCache::standInToken() const noexcept
 {
-    const auto found = tokens_by_handle_.find(sampler);
-    return found != tokens_by_handle_.end() ? found->second : ResourceToken{};
+    return stand_in_token_;
 }
 
 std::uint64_t SamplerCache::lookups() const noexcept

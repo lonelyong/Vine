@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **442 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 439 cases / 61 suites, 437 pass and 2 environment skips in the recorded run).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **443 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 440 cases / 61 suites, 438 pass and 2 environment skips in the recorded run).
 
 ### 1.2 Goals
 
@@ -1191,7 +1191,8 @@ and every cache has a witness a test can read.**
   refused (`vk.content.sampler_skipped`, with both numbers in `DiagnosticLimit`) and the slot reads with the default
   sampler. `Capabilities::limits.max_sampler_count` is the same number, so a host animating a sampler field knows the
   bound it is spending. The cache is a hash table keyed by the value, so a session with many distinct
-  states does not pay a linear walk on every textured slot; equal states (including `-0.0F` / `+0.0F`) share one row.
+  states does not pay a linear walk on every textured slot; equal states (including `-0.0F` / `+0.0F`) share one row,
+  and that row carries both the handle and its generation token, so one probe answers both (no reverse handle map).
   The residual cost is stated where it is paid: samplers are NEVER evicted, because a cached
   descriptor set and an in-flight frame may still name one, and an eviction protocol (park the sampler, track its
   readers across drivers) has no consumer today (`G8`). The ceiling is therefore a session-long budget.
@@ -1508,7 +1509,11 @@ and every cache has a witness a test can read.**
   call through a scope-local checked-upload table; a live geometry entry's stream-binding plan is memoized per head
   (`geometryPlanForEntry`) across passes and records, the pipeline key's vertex layout is filled in place into the
   per-head key scratch, and the packet holds raw description pointers only for the duration of planning. The planner's
-  per-packet geometry scan is one helper (`admitBatchGeometries`, backed by `BatchAdmissionScratch`). The recorder
+  per-packet geometry scan is one helper (`admitBatchGeometries`, backed by `BatchAdmissionScratch`): it maps each
+  distinct geometry identity to one unique index, records that index per record, fills each unique row's primitive
+  count once at admission, and fills its admitted entry, refusal and shared geometry plan once on first valid use
+  (`resolvedBatchGeometry`), so a packet with thousands of records of one geometry asks the admissions memo and the
+  geometry-plan memo once, not per record (`RecordingNumbers::geometry_memo_probes` is the probe witness). The recorder
   resolves a material entry's ring slice and content descriptor set through two helpers shared by both recording
   loops (`ensureMaterialSlice` / `ensureContentSet`), backed by the per-frame `MaterialState`, so later runs of a
   batch plan reuse the entry's content set (counted by `content_set_reuses`); vertex/index binds and descriptor
@@ -1538,6 +1543,7 @@ and every cache has a witness a test can read.**
   `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy`,
   `VkBatchDrawTest.SingleRecordBatchUsesLegacyRecording`,
   `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState`,
+  `VkBatchDrawTest.BatchRecordsShareOneGeometryResolutionLookup`,
   `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment`,
   `ResidencyClaimsTest.AdmitManyAnswersInOrderAndMatchesTheSingleKeyProtocol`,
   `VkResidencyTest.AGeometryBatchAdmitsEveryIdentityAndRemembersARefusedOne`,
@@ -2451,7 +2457,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (442 cases / 62 suites on 2026-12-31; excluding `HostWindowReadTest.*` 439 cases / 61 suites, 437 passed / 2 environment skips in the recorded run - the allocator did not hand the withdrawn texture's address back; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (443 cases / 62 suites on 2026-12-31; excluding `HostWindowReadTest.*` 440 cases / 61 suites, 438 passed / 2 environment skips in the recorded run - the allocator did not hand the withdrawn texture's address back; `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2523,6 +2529,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T138 | record chunks stay within the device storage range and alignment; a pre-grouped opaque batch list relying on default `TestAndWrite` depth is refused under another policy; a batch compile failure falls back to the legacy program | `VkBatchDeviceFactsTest.BatchRecordChunksFitStorageRangeAndAlignment` (aligned chunk computation, rounded-down non-multiple range, too-small refusal), `VkBatchDrawTest.PreGroupedOpaqueBatchesAreRefusedUnderAnotherDepthPolicy` (`vk.content.batch_depth_policy`, zero batch/fallback/indirect records), `VkBatchDrawTest.ABatchCompileFailureFallsBackToTheLegacyProgram` (legacy pixels and `fallback_draws`) - §2.35 / F16 |
 | T139 | a one-record recipe records through the legacy path without batch staging, and distinct-stream batch runs bind their descriptor state once | `VkBatchDrawTest.SingleRecordBatchUsesLegacyRecording` (pixels, zero `batch_runs`/`indirect_draws`/`batch_buffer_bytes`, one `fallback_draws`) and `VkBatchDrawTest.DistinctStreamRunsReuseTheBoundDescriptorState` (four runs, one `descriptor_binds`) - §2.19 / §2.35 / F16 |
 | T140 | batch data is written in place when device-local memory is host-writable, otherwise staged with one barrier; packet planning reuses geometry plans and description pointers | `VkBatchDrawTest.BatchBufferIsWrittenInPlaceWhenDeviceMemoryIsHostWritable` (buffers compared against the legacy frame, `batch_buffer_direct` selects whether the copy barrier is expected; `RecordingNumbers::batch_buffer_direct`) - §2.35 / F16 |
+| T141 | batch records sharing one geometry resolve its admission answer and head plan once per packet, not per record | `VkBatchDrawTest.BatchRecordsShareOneGeometryResolutionLookup` (32 records of one geometry; `RecordingNumbers::geometry_memo_probes` delta bounded by the unique geometry count) - §2.35 / F16 |
 
 ## 9. Status and Evolution
 
@@ -2535,7 +2542,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `TargetRequest` / `TargetPolicy`, `ColorAttachments` / `DepthAttachment`, `FrameWorkspace` and one
   `ReportEpisodes<FrameCause>` set. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **442 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 439 cases / 61 suites, 437 passed / 2 environment skips in the recorded run), `test_graphics` **934 / 94** (2026-12-31, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **443 cases / 62 suites** (2026-12-31; excluding `HostWindowReadTest.*` 440 cases / 61 suites, 438 passed / 2 environment skips in the recorded run), `test_graphics` **934 / 94** (2026-12-31, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass. The batch path (§2.35 / F16) is landed: recipe/record/run planning, staged batch data, `VineBatchView`/`VineDrawRecords`, dense geometry table + batch admission, and legacy fallback with order preservation.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

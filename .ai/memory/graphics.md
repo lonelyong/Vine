@@ -6860,3 +6860,20 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `detail::mixContentRef` for its geometry-table hash.
 - **Verified**: Debug `test_graphics` 934/934, `test_vk` 442 cases / 440 passed / 2 skipped; Release `test_vk` excluding
   `HostWindowReadTest.*` 439 cases / 437 passed / 2 skipped, `test_graphics` 934/934; all doc/static/ABI gates green.
+
+## 2026-12-31 — batch geometry mapping and one-row sampler cache
+
+- **Batch packet geometry mapping**: `BatchAdmissionScratch` records a unique-identity index per record
+  (`record_geometry`) using the existing per-packet `seen` identity table; the admission fills each unique row's
+  primitive count, and `resolvedBatchGeometry` fills the admitted entry, refusal and shared head geometry plan once
+  per unique on first valid use. A packet's records no longer call `FrameAdmissions::entryOf` / `failureOf` and
+  `geometryPlanForEntry` per placement. Host-program fallback recipes still pay no plan lookup because they never
+  reach the batch record loop. Witness: `RecordingNumbers::geometry_memo_probes` across a 32-record / one-geometry
+  frame stays within 8 probes (`VkBatchDrawTest.BatchRecordsShareOneGeometryResolutionLookup`).
+- **Sampler cache one row**: `SamplerCache` stores `{VkSampler, ResourceToken}` in its single value-keyed hash table
+  instead of a second reverse handle table; `SamplerCache::tokenOf` is replaced by `standInToken()` for the one
+  stand-in caller, and a sampler hit answers the token in the same probe. Behavior and refusal paths unchanged.
+- **Verified**: Debug `test_vk` 443 cases / 62 suites (full run 441 passed / 2 environment skips this run; excluding
+  `HostWindowReadTest.*` 440 cases / 61 suites, 438 passed / 2 environment skips in the recorded run), focused 24/24
+  (`VkBatchDrawTest` / `VkContentPlannerTest` / `VkContentImagesTest`); `test_graphics` 934/934; all doc/static/ABI
+  gates green.

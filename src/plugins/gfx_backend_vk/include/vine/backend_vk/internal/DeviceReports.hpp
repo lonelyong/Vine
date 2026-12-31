@@ -106,6 +106,7 @@ struct RecordingNumbers {
     std::uint64_t content_set_reuses{ 0 };   ///< Content descriptor sets reused from the frame's material state.
     std::uint64_t program_resolutions{ 0 };  ///< Program lookups that reached `ContentPrograms::ensureProgram`.
     std::uint64_t pipeline_resolutions{ 0 }; ///< Pipeline lookups that reached `ContentPrograms::ensureContentPipeline` / `ensureFullscreenPipeline`.
+    std::uint64_t geometry_memo_probes{ 0 }; ///< Slots inspected by the frame admissions geometry memo (cumulative).
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
     std::uint64_t batches{ 0 };              ///< Batch recipes that issued at least one indirect run.
     std::uint64_t batch_runs{ 0 };           ///< Indirect batch runs recorded.

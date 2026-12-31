@@ -898,6 +898,77 @@ TEST(VkBatchDrawTest, SingleRecordBatchUsesLegacyRecording)
     backend->shutdown();
 }
 
+TEST(VkBatchDrawTest, BatchRecordsShareOneGeometryResolutionLookup)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", vn::graphics::DeviceDesc{ vn::graphics::DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (!backend->capabilities().features.supports(vn::graphics::Features::Feature::BatchedDraws)) {
+        GTEST_SKIP() << "this device does not offer the batch indirect features";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target = vn::make_shared<RenderTarget>();
+    target->setName(vn::String(u8"vk_batch_shared_geometry_target"));
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->attachDepth(RenderTarget::DepthFormat::D24);
+    target->setSize(kTargetSize, kTargetSize);
+
+    constexpr std::uint32_t kPrimitiveCount = 32U;
+    const sptr<vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+      -0.25F, -0.25F, 0.5F, 0.25F, -0.25F, 0.5F, 0.0F, 0.25F, 0.5F,
+    });
+    const sptr<vn::Buffer<float>> normals = vn::make_shared<vn::Buffer<float>>(std::vector<float>{
+      0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F,
+    });
+    const sptr<vn::Buffer<std::uint32_t>> indices = vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->setPositions(positions);
+    geometry->setNormals(normals);
+    geometry->clearPrimitives();
+    for (std::uint32_t primitive_index = 0U; primitive_index < kPrimitiveCount; ++primitive_index) {
+        Primitive primitive;
+        primitive.topology = Topology::Triangles;
+        primitive.indices  = Primitive::IndexSpan::whole(indices);
+        geometry->addPrimitive(primitive);
+    }
+    geometry->bumpRevision();
+    geometry->setProgram(unlitProgram());
+    geometry->setMaterial(solidMaterial(vn::Colorf(1.0F, 0.0F, 0.0F, 1.0F)));
+
+    Scene scene;
+    auto  root = vn::make_shared<Group>();
+    scene.setRoot(root);
+    auto node = vn::make_shared<MatrixTransform>();
+    node->addChild(geometry);
+    root->addChild(node);
+    ASSERT_TRUE(scene.publish().posted());
+    const View                                 view    = identityView();
+    const std::shared_ptr<const DrawBatchList> batches = scene.collectDrawBatches(view);
+    ASSERT_NE(batches, nullptr);
+    ASSERT_EQ(batches->records().size(), kPrimitiveCount);
+    ASSERT_EQ(batches->batches().size(), 1U);
+
+    DrawPacket draw;
+    draw.kind    = DrawKind::Scene;
+    draw.view    = view;
+    draw.batches = batches;
+    (void)backend->executeFrame(targetFrame(target.get(), view, draw));
+    ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
+    (void)backend->executeFrame(targetFrame(target.get(), view, draw));
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
+    EXPECT_EQ(after.batch_records - before.batch_records, kPrimitiveCount);
+    EXPECT_LE(after.geometry_memo_probes - before.geometry_memo_probes, 8U)
+        << "every batch record repeated the admissions/plan lookup for one shared geometry";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
 TEST(VkBatchDrawTest, DistinctStreamRunsReuseTheBoundDescriptorState)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", vn::graphics::DeviceDesc{ vn::graphics::DevicePresentation::None, nullptr });

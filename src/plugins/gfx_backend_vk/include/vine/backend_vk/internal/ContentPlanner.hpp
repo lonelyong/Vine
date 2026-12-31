@@ -305,6 +305,27 @@ class VN_BACKEND_VK_API ContentPlanner final {
                         const ResolveContext&                    context);
 
   private:
+    /// Reusable per-packet batch-admission scratch: one admission per unique geometry and one lookup per record.
+    struct BatchAdmissionScratch {
+        /// The unique-geometry sentinel a record carries when its slot names no description.
+        static constexpr std::uint32_t kNoGeometry = std::numeric_limits<std::uint32_t>::max();
+
+        /// What one unique batch geometry resolved to for this packet (see resolvedBatchGeometry).
+        struct GeometryResolution {
+            ContentGeometry::GeometryEntry* entry{ nullptr };              ///< The admitted entry, or null on refusal.
+            const vn::String*               failure{ nullptr };            ///< The refusal sentence when entry is null.
+            std::uint32_t                   plan{ FrameHead::kNoGeometryPlan }; ///< Shared head geometry plan.
+            std::size_t                     primitive_count{ 0 };          ///< The description's primitive count.
+            bool                            resolved{ false };             ///< Whether this row has been filled.
+        };
+
+        std::vector<std::uint32_t>                                      record_geometry{}; ///< Per record: unique index or kNoGeometry.
+        std::vector<const vn::graphics::GeometryDescription*>           unique_geometry{}; ///< Borrowed unique descriptions (packet lifetime).
+        std::vector<vn::sptr<const vn::graphics::GeometryDescription>>  unique{};          ///< Temporary shares while admitting.
+        std::vector<GeometryResolution>                                 resolved{};        ///< Per-unique resolved facts, filled lazily.
+        detail::EpochTable<vn::graphics::ContentRef, std::uint32_t, detail::ContentRefHash> seen{}; ///< Identity -> unique index.
+    };
+
     struct MaterialLookupKey {
         vn::graphics::ContentRef ref{};
         bool                     has_material{ false };
@@ -449,9 +470,11 @@ class VN_BACKEND_VK_API ContentPlanner final {
      *
      * @details
      * - ONE RESIDENCY ADMISSION PER PACKET: deduplicates the geometry identities of the multi-record, selected
-     *   recipes and admits the missing ones in one `ResidencyClaims::admitMany` table lock. Single-record recipes
-     *   stay out of this book because they record through the legacy launcher below; the scratch table keeps its
-     *   storage and retires by epoch.
+     *   recipes, records each record's unique-identity index, and admits the missing ones in one
+     *   `ResidencyClaims::admitMany` table lock. Single-record recipes stay out of this book because they record
+     *   through the legacy launcher below; the scratch tables keep their storage and retire by epoch. Each record
+     *   then names its unique row, which `resolvedBatchGeometry` fills once on first use instead of every record
+     *   asking the admissions memo and the geometry-plan memo again.
      *
      * @param batches     The packet's batch list (owns the descriptions the raw pointers borrow).
      * @param batch_span  Its batch recipes.
@@ -464,6 +487,24 @@ class VN_BACKEND_VK_API ContentPlanner final {
                               std::span<const vn::graphics::DrawBatchRecord> record_span,
                               const vn::graphics::PassDraw&                  pass,
                               const ResolveContext&                          context);
+
+    /**
+     * @brief Resolves one admitted batch geometry's residency answer and head plan at most once per head.
+     *
+     * @details
+     * - The admission pass already gave every record an index into the packet's unique geometries and filled each
+     *   unique row's primitive count; the first record that names a valid unique row resolves its entry, refusal and
+     *   shared geometry plan, and every later record of the packet reads those facts directly. A host-program recipe
+     *   that falls back to legacy never reaches this path, so a fallback-only geometry pays no plan lookup.
+     *
+     * @param head         The frame head that owns the geometry plan table.
+     * @param context      The frame head's resolution inputs (the admissions book answers the entry and refusal).
+     * @param unique_index Index into this packet's unique geometries (see BatchAdmissionScratch).
+     * @return The resolved facts for @p unique_index.
+     */
+    const BatchAdmissionScratch::GeometryResolution& resolvedBatchGeometry(FrameHead& head,
+                                                                           const ResolveContext& context,
+                                                                           std::uint32_t unique_index);
 
     /**
      * @brief Gets the content pipeline for one recipe, memoized once per head.
@@ -598,13 +639,6 @@ class VN_BACKEND_VK_API ContentPlanner final {
     std::vector<FrameHead::GeometryBinding> geometry_bindings_scratch_{};
     /// Per-head geometry plan memo: one entry's stream bindings resolve once per head, across passes and records.
     detail::EpochTable<const ContentGeometry::GeometryEntry*, std::uint32_t, detail::PointerHash> geometry_plan_memo_{};
-
-    /// Reusable per-packet batch-admission scratch.
-    struct BatchAdmissionScratch {
-        std::vector<const vn::graphics::GeometryDescription*>                              record_geometries{}; ///< Borrowed from the packet's list.
-        std::vector<vn::sptr<const vn::graphics::GeometryDescription>>                     unique{};            ///< Unique descriptions to admit.
-        detail::EpochTable<vn::graphics::ContentRef, std::uint8_t, detail::ContentRefHash> seen{};              ///< Deduplicates unique.
-    };
 
     BatchAdmissionScratch batch_admission_{};
     /// The head generation the memo tables describe (lagging until the first resolution of a new head).

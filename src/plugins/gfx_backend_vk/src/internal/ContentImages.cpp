@@ -1305,7 +1305,7 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler,
 ResourceToken ContentImages::standInSamplerToken(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->sampler_cache.tokenOf(impl->sampler_cache.standIn());
+    return impl->sampler_cache.standInToken();
 }
 
 ContentImages::StandInViews

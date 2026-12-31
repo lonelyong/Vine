@@ -27,7 +27,8 @@ VN_BACKEND_VK_NS_BEGIN
  *   The textures and stand-ins that bind these samplers stay with `ContentImages`; this unit knows none of them.
  * - WHY A HASH TABLE: the device's `maxSamplerAllocationCount` floor is 4000, and `samplerFor` runs for every textured
  *   slot and for the shadow sampler at every frame head, so a linear walk made the per-draw cost grow with the
- *   session's distinct sampler states.
+ *   session's distinct sampler states. Each row carries both the handle and its generation token, so a hit answers
+ *   the token in the same probe instead of asking a second table.
  * - NO EVICTION: a cached descriptor set and an in-flight frame may still name a sampler, so a state is never evicted
  *   and the device's count is a correctness bound refused by name (see `vk-backend.md` §2.27).
  *
@@ -111,8 +112,12 @@ class VN_BACKEND_VK_API SamplerCache final
      */
     VkSampler standIn() const noexcept;
 
-    /** @brief Gets the generation token of @p sampler (`VK_NULL_HANDLE` gives an invalid token). */
-    ResourceToken tokenOf(VkSampler sampler) const noexcept;
+    /**
+     * @brief Gets the generation token of the default stand-in sampler.
+     *
+     * @return The token, or an invalid one before @ref create or after @ref destroy.
+     */
+    ResourceToken standInToken() const noexcept;
 
     /**
      * @brief Gets how many @ref samplerFor calls the cache served over its lifetime.
@@ -122,15 +127,21 @@ class VN_BACKEND_VK_API SamplerCache final
     std::uint64_t lookups() const noexcept;
 
   private:
+    /// One cached sampler row: the device handle and the generation token that names it to descriptor keys.
+    struct CachedSampler {
+        VkSampler     handle{ VK_NULL_HANDLE };
+        ResourceToken token{};
+    };
+
     const VolkDeviceTable* table_{ nullptr };
     VkDevice               device_{ VK_NULL_HANDLE };
     DeviceFacts            facts_{};
     ResourceTokens*        tokens_{ nullptr };
     std::optional<std::uint32_t> max_sampler_count_override_{};
     std::optional<bool>          mirror_clamp_to_edge_override_{};
-    std::unordered_map<vn::graphics::Sampler, VkSampler, Hash> samplers_{};
-    std::unordered_map<VkSampler, ResourceToken>               tokens_by_handle_{};
+    std::unordered_map<vn::graphics::Sampler, CachedSampler, Hash> samplers_{};
     VkSampler              stand_in_sampler_{ VK_NULL_HANDLE };
+    ResourceToken          stand_in_token_{};
     std::uint64_t          lookups_{ 0U };
 };
 

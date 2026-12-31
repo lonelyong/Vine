@@ -383,6 +383,7 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.content_set_reuses   = recorder_.contentSetReuses();
     numbers.program_resolutions  = planner_.programResolutions();
     numbers.pipeline_resolutions = planner_.pipelineResolutions();
+    numbers.geometry_memo_probes = workspace_.admissions.numbers().resolved_probes;
     numbers.debug_labels         = debug_labels_;
     numbers.batches              = recorder_.batchCount();
     numbers.batch_runs           = recorder_.batchRuns();
