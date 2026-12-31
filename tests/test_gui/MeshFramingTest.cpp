@@ -55,6 +55,37 @@ vn::sptr<vn::models::Model> makeTranslatedModel()
     return model;
 }
 
+/**
+ * @brief Root with two parents sharing node 3 at x = -1 and x = +2.
+ *
+ * The shared triangle spans x [0, 1] locally, so its two occurrences span [-1, 0] and [2, 3].
+ */
+vn::sptr<vn::models::Model> makeSharedNodeModel()
+{
+    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+    mesh->setPositions({ vn::math::Vec3f{ 0.0f, 0.0f, 0.0f }, vn::math::Vec3f{ 1.0f, 0.0f, 0.0f },
+                         vn::math::Vec3f{ 0.0f, 1.0f, 0.0f } });
+    mesh->setIndices({ 0u, 1u, 2u });
+
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.children = { 1u, 2u };
+    vn::models::Model::Node left;
+    left.transform = translation(-1.0, 0.0, 0.0);
+    left.children  = { 3u };
+    vn::models::Model::Node right;
+    right.transform = translation(2.0, 0.0, 0.0);
+    right.children  = { 3u };
+    vn::models::Model::Node shared;
+    shared.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = mesh;
+    model->setNodes({ root, left, right, shared });
+    model->setMeshes({ entry });
+    model->setRoot(0u);
+    return model;
+}
+
 } // namespace
 
 TEST(MeshFramingTest, FramesEverySelectedNodeAndFallsBackToSelectedTriangles)
@@ -96,4 +127,19 @@ TEST(MeshFramingTest, FramesEverySelectedNodeAndFallsBackToSelectedTriangles)
 
     selection.selectTriangle(0u, 99u, SelectionMode::Replace);
     EXPECT_FALSE(selectionFrameBox(*model, scene, selection).has_value());
+}
+
+TEST(MeshFramingTest, SharedNodeSelectionFramesEverySceneOccurrence)
+{
+    const auto model = makeSharedNodeModel();
+    MeshScene  scene;
+    scene.build(*model);
+    ASSERT_EQ(scene.nodeOccurrences(3u).size(), 2u);
+
+    MeshSelection selection;
+    selection.selectNode(3u);
+    const auto box = selectionFrameBox(*model, scene, selection);
+    ASSERT_TRUE(box.has_value());
+    EXPECT_NEAR(box->min().x, -1.0, 1.0e-6);
+    EXPECT_NEAR(box->max().x, 3.0, 1.0e-6) << "framing a shared node covers both occurrence subtrees";
 }

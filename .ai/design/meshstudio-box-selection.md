@@ -9,8 +9,8 @@
 > **Sources**: `Picker.hpp`, `Picker.cpp`, `Camera.hpp`, `CameraSnapshot.hpp`, `Tool.hpp`, `InputRouter.hpp`,
 > `ViewInputRegion.hpp`, `SceneView.hpp`, `PassChain.hpp`, `RenderControl.hpp`, `Selection.hpp`,
 > `MeshRegionTypes.hpp`, `MeshRegionSelection.hpp`, `MeshRegionOverlay.hpp`, `MeshRenderView.hpp`, `MeshSelection.hpp`,
-> `MeshSelectionPopulation.hpp`, `MeshScene.hpp`, `MeshVisibility.hpp`, `MeshPickTool.hpp`, `MeshShortcuts.hpp`,
-> `MeshStudioRibbon.cpp`, `BoxSelectCommand.hpp`, `BoxSelectCommand.cpp`.
+> `MeshSelectionPopulation.hpp`, `MeshScene.hpp`, `MeshHighlight.hpp`, `MeshFraming.hpp`, `MeshVisibility.hpp`,
+> `MeshPickTool.hpp`, `MeshShortcuts.hpp`, `MeshStudioRibbon.cpp`, `BoxSelectCommand.hpp`, `BoxSelectCommand.cpp`.
 > **Backlog**: selection grow/shrink remains `../backlog/meshstudio.md` (`M20`); no backlog item remains for this
 > feature.
 
@@ -198,13 +198,17 @@ flowchart LR
   typed candidate set for one requested `SelectionDomain` from `Picker::pickRegion()` hits against
   `vn::models::Model`, `MeshScene` and `MeshVisibility`. It mutates nothing and returns a sorted, unique result in
   the model's own address type - `std::vector<std::uint32_t>` for `Node`, `std::vector<kit::TriangleRef>` for
-  `Triangle`. Both domains are computed over the same **visible triangle-bearing placement population**:
+  `Triangle`. Both domains are computed over the same **visible, addressable triangle-bearing placement population**,
+  defined once by `MeshSelectionPopulation::placementIsBoxSelectable`:
   - **A placement is a drawn geometry leaf, not a model node.** A model node may have several placements (several
     entries, or several placements of a shared node under different parents). The built scene table must answer,
-    per placement, whether that placement's scene node is effectively visible and whether its geometry carries
-    triangles. Visibility is evaluated per placement; a shared node with one visible and one hidden parent
-    contributes only its visible placement. A placement with no triangle primitive (line-only or face-less entry)
-    is outside the selectable population and never blocks `Node` membership.
+    per placement, whether the leaf and every enclosing scene node are visible and non-zero folded opacity, whether
+    its geometry carries triangles, and whether it holds the single instance-free triangle primitive the MeshStudio
+    triangle address assumes (`MeshScene::placementMappingValid`). Visibility is evaluated per placement; a shared
+    node with one visible and one hidden parent contributes only its visible placement. A zero-opacity, line-only or
+    face-less placement, or one whose geometry violates the single-triangle mapping contract, is outside the
+    selectable population and never blocks `Node` membership. Availability and both resolvers ask the same predicate,
+    so a malformed placement cannot enable the action and then resolve to nothing.
   - **Triangle domain**: map each `RegionGeometryResult` through `MeshScene::placementOf()` to its `(node, entry)`;
     translate each hit's `triangleIndex` to `kit::TriangleRef { entry, triangle }` under the MeshStudio placement
     contract: `SceneBuild` creates one triangle primitive without an instance stream per model placement, so the
@@ -215,25 +219,29 @@ flowchart LR
     `contained == true`. Shared entries hit through several placements collapse to one `TriangleRef`; a triangle is
     a candidate when any visible placement of its entry matches, because the selection address is the entry's
     triangle (existing highlight behavior then shows every placement).
-  - **Node domain**: for each effectively visible model node, consider its visible triangle-bearing placements
-    enumerated by the built scene/visibility query:
+  - **Node domain**: for each effectively visible model node, consider its box-selectable placements enumerated by
+    the built scene/visibility query:
     - `Crossing`: the node is a candidate when any of those placements has at least one intersecting triangle;
     - `Enclosed`: the node is a candidate only when every one of those placements has a `RegionGeometryResult` with
       `fullyContained == true` (and therefore at least one triangle).
 
-    A node with no visible triangle-bearing placement is not selectable by a box, and a node with one placement
-    inside and another outside is not enclosed. Node and Triangle results derive from the same triangle facts but
-    address different subjects: a shared entry can be a Triangle candidate through one contained placement while
-    its other placement's node fails `Enclosed`; the resolver does not claim identical sets for the two domains.
+    A node with no box-selectable placement is not selectable by a box, and a node with one placement inside and
+    another outside is not enclosed. Node and Triangle results derive from the same triangle facts but address
+    different subjects: a shared entry can be a Triangle candidate through one contained placement while its other
+    placement's node fails `Enclosed`; the resolver does not claim identical sets for the two domains.
+  - **Shared node occurrences**: a selected node is one model index, but it can own several scene-node occurrences.
+    `MeshScene::nodeOccurrences()` exposes every occurrence, `nodeOccurrenceBounds()` unions their world boxes for
+    framing, and `isModelNode()` recognises every occurrence as a model-node boundary so `MeshHighlight` applies the
+    node highlight to every own leaf of every occurrence without leaking a shared child's leaves into its parent.
 - **Why**: `G1`/`G13` - a node result is derived from the same drawn triangles as a triangle result, not from a
   second world-box projection that would disagree with the picture, while the domain address determines
   any-placement versus every-placement aggregation. `G5`/`G11` - this is the only place that knows
   `(entry, triangle)` and node placement mapping, so it is testable without a render view, Qt or a GPU.
-  `MeshSelectionPopulation` keeps hidden subtrees and face-less entries from acquiring a second definition across
-  select-all, invert and box selection.
+  `MeshSelectionPopulation` keeps the box-selectable predicate in one place across availability and both resolvers;
+  select-all/invert keep their own broader visible node/entry populations.
 - **Boundary**: no camera, render control, scene mutation or selection mutation. The resolver relies on
   `MeshScene`'s one-geometry-leaf-per-placement settlement (`SceneBuild` shares buffers but clones leaf objects),
-  and on the placement-level visibility query owned by `MeshScene`/`MeshSelectionPopulation`; it must not
+  and on the placement-level visibility/mapping query owned by `MeshScene`/`MeshSelectionPopulation`; it must not
   reconstruct visibility from model-node indices because a shared node has no single scene node. Box selection
   addresses the node that owns a placement, not its ancestors or descendants: a child is selected only when its
   own visible geometry matches, matching click selection.
@@ -316,7 +324,12 @@ flowchart LR
   overlay declaration but not the render chain. `Viewer` owns the `PassChain` and rebuilds it from its recipe;
   `MeshRenderView` is the only `RenderControl::setRecipe` caller in MeshStudio and re-declares its overlay row on the
   live chain after every chain install/rebuild it causes (initial activation and scene rebuilds): `PassChain::addOverlay`
-  with a leaf `PassStage::Overlay` pass, draw-over attachments and depth disabled, then `apply()`. The row stays
+  with a leaf `PassStage::Overlay` pass, draw-over attachments and depth disabled, then `apply()`. Because a generic
+  viewer recipe rebuild (path, shadows, anti-aliasing) replaces the view's pass scope, `ensureRegionOverlay()` checks
+  the live chain's role/content before arming, before a preview value, on activation and after a scene rebuild, and
+  re-declares the row only when it is absent; an already-declared row never commits a pass-table change per gesture.
+  Its stacking order `kRegionOverlayOrder` is the top of the HUD band, above the built-in gizmo/ViewCube/readout
+  rows and below `PassStage::Preview`, so the gesture feedback is never hidden by a corner HUD overlay. The row stays
   enabled for the chain's lifetime; inactive state is an empty outline (no pixels), not `setPassEnabled`/apply per
   gesture. The overlay content is a view member borrowed by the chain; the view clears the row's content before
   destroying or replacing it (callback-lifetime rule). If a host takes the chain over through `setChain`/`release`
@@ -325,10 +338,13 @@ flowchart LR
 - **Preview contract**: `MeshRegionOverlay::setPreview(const MeshBoxPreview&)` and `clearPreview()` receive the
   tool's preview value (not callbacks and not tool pointers). The overlay draws the normalized rectangle in logical
   surface pixels through the `PassChain` layout's single logical-to-device pixel conversion, clipped to the view;
-  solid border means `Enclosed`, dashed border means `Crossing`; tint distinguishes select/add, toggle and deselect.
+  solid border means `Enclosed`, dashed border means `Crossing`; tint distinguishes select/add, toggle and deselect,
+  and a degenerate point preview hides the preview and clears the previous outline instead of leaving stale geometry
+  visible.
   `MeshRenderView` forwards preview changes to the overlay and calls `RenderControl::requestFrame()`; the overlay
   does no scene query and never feeds the resolver or `MeshSelection`. `MeshRenderView` clears the preview on every
-  terminal/cancel and destruction.
+  terminal/cancel and destruction; a preview that arrives after a viewer recipe rebuild restores the overlay row
+  first, so the rectangle is not silently invisible.
 - **Why**: `G13`/`G4` - the rectangle is feedback about a running gesture, not selectable scene content; a HUD pass
   keeps it out of depth, lighting and pick queries and lets it follow the surface's logical coordinates. `G10` - it
   redraws only one outline and does no scene query; keeping the pass declared and drawing nothing when idle avoids a
@@ -341,8 +357,9 @@ flowchart LR
 
 - **What**: a `box_select` command (group `Selection`, `mesh` document type, `needs_view`, no undo, view-only) arms
   region selection on the target `MeshRenderView`. Its availability is the same kind as `select_all`/`invert_selection`:
-  a view with at least one **box-selectable** element - the visible triangle-bearing placement population used by the
-  resolver, not `hasVisiblePopulation()`'s broader node count (a structural or line-only node cannot be box-selected).
+  a view with at least one **box-selectable** element - the visible, addressable triangle-bearing placement population
+  used by the resolver, not `hasVisiblePopulation()`'s broader node count (a structural, zero-opacity, line-only or
+  contract-violating node cannot be box-selected).
   The View tab's `Selection` group gains a `Box Select` button with a product icon; `installMeshStudioShortcuts()`
   adds a product `MeshShortcut` for `B` through the same `MeshShortcut`/`RibbonAction`/`CommandBinding` mechanism,
   so policy withholding, live availability and the user's disabled-command preference gate the button and the key
@@ -405,7 +422,7 @@ flowchart LR
 | F2 | Domain candidate resolution | `MeshRegionSelection.hpp` maps hit geometry to sorted unique visible `Node` or `Triangle` candidates for `Crossing` / `Enclosed` | in place |
 | F3 | Selection application | `MeshRenderView::selectInRegion()` applies candidates through `MeshSelection` and `applySelectionChange()` for all four `SelectionMode`s | in place |
 | F4 | Pick tool box gesture | One `MeshPickTool` owns click and one-shot box gestures, preview value, capture, slop, modifiers and cancellation | in place |
-| F5 | Region selection overlay | View-owned HUD rectangle receives the preview value, shows rule and mode, hides on every terminal, never picks | in place |
+| F5 | Region selection overlay | View-owned HUD rectangle receives the preview value, shows rule and mode, hides on every terminal, restores its row after a viewer recipe rebuild and never picks | in place |
 | F6 | Box Select action | Command-bound View tab action and `B` shortcut arm region selection with policy and live box availability | in place |
 
 ### 3.1.1 F1 Region pick query
@@ -426,10 +443,10 @@ flowchart LR
 - **Behaviour**: the typed resolver functions in `MeshRegionSelection.hpp` read `Model`, `MeshScene`,
   `MeshVisibility` and the query hits, restrict to the visible triangle-bearing placement population, and return a sorted unique result
   for the requested domain and `MeshRegionRule`. `Triangle` maps hits under the MeshStudio placement contract and
-  filters `contained` for `Enclosed`; `Node` returns nodes with any intersecting visible placement for `Crossing` and
-  nodes whose every visible triangle-bearing placement is `fullyContained` for `Enclosed`. Shared entries, multiple
-  placements, hidden subtrees, face-less/line-only entries and model-address mapping follow the existing population
-  and model-address rules.
+  filters `contained` for `Enclosed`; `Node` returns nodes with any intersecting box-selectable placement for
+  `Crossing` and nodes whose every box-selectable placement is `fullyContained` for `Enclosed`. Shared entries,
+  multiple placements, hidden subtrees, zero-opacity/face-less/line-only entries, contract-violating placements and
+  model-address mapping follow the single population predicate shared with availability.
 - **Constraints**: `C1`, `C3`, `C4`.
 - **Requirements**: `R2`, `R3`, `R7`.
 - **Acceptance**: `T3`, `T4`, `T5`.
@@ -443,7 +460,8 @@ flowchart LR
   `applySelectionChange()`. Replace/add select, toggle flips, remove deselects; `Remove` keeps the active domain and
   the other domain; all four modes use `MeshSelection`'s exclusive-group rule, including `Replace` with an empty
   candidate set. The call changes view state only and refreshes highlights, signals, summary and one frame through
-  the existing path.
+  the existing path. A selected shared node highlights every own leaf of every scene-node occurrence, and framing it
+  covers the union of those occurrences; triangulated quad/mixed placements use the model mesh's triangle ordinals.
 - **Constraints**: `C1`, `C4`, `C7`.
 - **Requirements**: `R3`, `R4`.
 - **Acceptance**: `T6`, `T7`.
@@ -468,7 +486,8 @@ flowchart LR
 ### 3.1.5 F5 Region selection overlay
 
 - **Behaviour**: a view-owned `MeshRegionOverlay` is declared as a leaf HUD overlay on the view's live chain after
-  every chain install/rebuild the view causes, and stays declared with empty geometry when idle. It receives
+  every chain install/rebuild the view causes, is re-declared lazily by `ensureRegionOverlay()` when a generic viewer
+  recipe rebuild replaced the pass scope, and stays declared with empty geometry when idle. It receives
   `MeshBoxPreview` values through `setPreview()`/`clearPreview()`, draws the normalized rectangle in logical pixels
   via the chain layout's pixel-ratio conversion, clipped to the view; solid border means `Enclosed`, dashed means
   `Crossing`, and tint distinguishes select/add, toggle and deselect. It is cleared on every terminal/cancel and view
@@ -516,9 +535,9 @@ flowchart LR
 | `regionNodeCandidates` / `regionTriangleCandidates` | typed headless resolvers from `Picker::pickRegion()` hits plus `Model`/`MeshScene`/`MeshVisibility` to sorted unique visible node or triangle candidates; `placementForHit` is the shared placement-contract gate | `MeshRegionSelection.hpp`, `namespace meshstudio::regionselection` (`2.4`, `F2`) |
 | `MeshPickTool::Callbacks` / `resolveBoxPreview` / `armRegionSelection` / `cancelRegionSelection` / `isRegionSelectionArmed` / `isRegionGestureActive` | one pure predicate produces `{ rect, rule, mode }`; preview callback sends that value to the view, commit callback sends the live `ToolContext`, `MeshRegionRequest` and mode; one-shot armed state and cancellation | `MeshPickTool.hpp`; existing tool evolves, no second tool type (`2.6`, `F4`) |
 | `MeshRenderView::hasBoxSelectablePlacement` / `selectInRegion` / `armRegionSelection` / `cancelRegionSelection` / `isRegionSelectionArmed` / `regionSelectionArmedChanged` | apply one region request with an existing `SelectionMode` using the context's one `picker()`; delegate arm/cancel/read of the tool-owned gesture state and notify its changes | `MeshRenderView.hpp`; selection still flows through `applySelectionChange()` (`2.5`, `2.8`, `F3`, `F6`) |
-| `MeshRegionOverlay` / `setPreview` / `clearPreview` / `kRegionOverlayRole` | view-owned HUD content for the gesture preview; display only, no selection or picking; owns its content scene, camera and outline geometry | `MeshRegionOverlay.hpp`; declared on the live chain with `PassChain::addOverlay()` (`2.7`, `F5`) |
-| `MeshScene::setNodeVisible` / `isPlacementVisible` / `placementHasTriangles` / `MeshPlacement::scene_node` | placement-level scene-node identity, effective visibility and triangle-bearing query; `setNodeVisible` applies to every scene-node occurrence of a shared model node | `MeshScene.hpp`; used by both Node resolver and box availability (`2.4`) |
-| `MeshSelectionPopulation::placementIsBoxSelectable` / `boxSelectablePlacements` / `hasBoxSelectablePlacement` | visible triangle-bearing placement population used by the resolver and command availability | `MeshSelectionPopulation.hpp`; same population definition (`2.4`, `2.8`) |
+| `MeshRegionOverlay` / `setPreview` / `clearPreview` / `kRegionOverlayRole` / `kRegionOverlayOrder` | view-owned HUD content for the gesture preview; display only, no selection or picking; owns its content scene, camera and outline geometry | `MeshRegionOverlay.hpp`; declared on the live chain with `PassChain::addOverlay()` at the top HUD order (`2.7`, `F5`) |
+| `MeshScene::setNodeVisible` / `isPlacementVisible` / `placementHasTriangles` / `placementMappingValid` / `nodeOccurrences` / `nodeOccurrenceBounds` / `MeshPlacement::scene_node` | placement-level scene-node identity, effective visibility (including folded opacity), triangle-bearing and single-triangle mapping queries; model-node occurrences and their union bounds; `setNodeVisible` applies to every scene-node occurrence of a shared model node | `MeshScene.hpp`; visibility/mapping used by both Node resolver and box availability, occurrences used by highlight/framing (`2.4`) |
+| `MeshSelectionPopulation::placementIsBoxSelectable` / `boxSelectablePlacements` / `hasBoxSelectablePlacement` | visible, addressable triangle-bearing placement population (opacity, scene/model visibility, triangle presence and single-triangle mapping) used by the resolver and command availability | `MeshSelectionPopulation.hpp`; same population definition (`2.4`, `2.8`) |
 | `BoxSelectCommand` | view-only `box_select` command that arms region selection; product policy and live availability are the command binding | `commands/BoxSelectCommand.{hpp,cpp}`; View tab `Box Select` button and `B` shortcut through existing command/shortcut machinery (`2.8`, `F6`) |
 
 ## 5. Constraints, Requirements and Invariants
@@ -529,8 +548,10 @@ flowchart LR
   the document, dirty state or undo history.
 - `C2` `graphics::Picker` and `graphics::Tool` know no product selection domain, element identity, `SelectionMode` or
   highlight; the region query returns geometry/triangle facts only.
-- `C3` Candidate resolution is restricted to the effectively visible triangle-bearing placement population owned by
-  `MeshSelectionPopulation`/`MeshScene`; hidden placements, hidden subtrees and face-less or line-only entries cannot
+- `C3` Candidate resolution is restricted to the effectively visible, addressable triangle-bearing placement
+  population owned by `MeshSelectionPopulation`/`MeshScene`: scene-node and model visibility plus non-zero folded
+  opacity, at least one drawn triangle, and the single instance-free triangle mapping contract. Hidden placements,
+  hidden subtrees, zero-opacity placements, face-less or line-only entries and contract-violating placements cannot
   be selected and never block `Node` `Enclosed`.
 - `C4` `MeshSelection` is the only selection state owner; `MeshRenderView::applySelectionChange()` is the only
   presentation/signal path, and `MeshSelection`'s existing batch methods are the only mutation path.
@@ -560,13 +581,14 @@ flowchart LR
 - `R2` The region query gives the same answer for the picture the user saw when a presented snapshot exists, uses
   the event extent and respects scene visibility and the layer mask (including excluding the highlight layer).
 - `R3` The typed resolvers in `MeshRegionSelection.hpp` produce uniquely sorted node or triangle candidates for both rules
-  and both domains, with shared entries deduplicated, multiple placements handled per the node rule, and no scene or
-  model mutation.
+  and both domains from the shared box-selectable population (including folded-opacity and placement-mapping gates),
+  with shared entries deduplicated, multiple placements handled per the node rule, and no scene or model mutation.
 - `R4` All four `SelectionMode` values apply with the existing semantics and exclusive-group rules; `Remove`
   preserves the active domain and does not clear another domain; `Replace` with an empty set leaves the target
   domain empty through the existing rule.
 - `R5` Application through `applySelectionChange()` once refreshes highlights, emits the existing selection/domain
-  signals, updates the summary, leaves the document clean and produces no undo entry.
+  signals, updates the summary, leaves the document clean and produces no undo entry; a selected shared node
+  highlights every own leaf of every scene-node occurrence, and its framing bounds cover all occurrences.
 - `R6` Arming a box selection exposes the gesture and its result through the same command policy and live
   availability as other View tab actions; an unavailable action does not arm or fall through to a view key.
 - `R7` Scene traversal returns deterministic geometry order and the product resolver returns deterministic
@@ -575,8 +597,9 @@ flowchart LR
   region once at release; no selection changes on press or on cancel; the box gesture itself does not move the camera
   (concurrent navigation on another button follows the router's per-button rule).
 - `R9` Overlay state changes only with the gesture preview value: hidden before slop, visible during the drag with
-  the current rectangle/rule/mode, hidden on release/cancel, and restored/declared again after a chain rebuild the
-  view causes.
+  the current rectangle/rule/mode, hidden on release/cancel and for a degenerate point preview without stale
+  geometry, restored/declared again after a chain rebuild the view causes, and lazily restored on arming/preview after
+  a generic viewer recipe rebuild without a pass commit per gesture.
 - `R10` The `box_select` command and its `B` shortcut reach the same arm operation, obey policy filtering and live
   box availability, and add no direct `B` handling in the view's key tool.
 
@@ -627,7 +650,7 @@ flowchart LR
   node index; the node result then disagrees with a triangle box over the same rectangle without an address reason.
 - **How to detect it**: build a fixture with a node that has two entries or two placements, one inside and one
   outside (or one hidden and one visible), and compare Node `Enclosed` with the per-placement triangle hits.
-- **How to prevent it**: resolve Node `Enclosed` only when every visible triangle-bearing placement has a
+- **How to prevent it**: resolve Node `Enclosed` only when every box-selectable placement has a
   `RegionGeometryResult` with `fullyContained == true` and at least one triangle; never project a node box
   separately and never derive placement visibility from a model-node index; test multi-placement, multi-entry,
   shared-node and parent/child fixtures in `T4`.
@@ -635,12 +658,17 @@ flowchart LR
 ### 6.4 P4 Shared entries duplicate candidates or miss a hidden node
 
 - **How it fails**: two nodes draw the same mesh entry; a naive loop pushes the same `TriangleRef` twice, a node's
-  placement visibility is misread from the first scene node, or a hidden subtree contributes a candidate.
+  placement visibility is misread from the first scene node, or a hidden subtree contributes a candidate; a shared
+  model node selected by index highlights or frames only its first scene-node occurrence, or `isModelNode` misses
+  second occurrences and leaks a shared child's leaves into its parent's highlight.
 - **How to detect it**: box-select a shared entry drawn by two nodes and assert the triangle set has one
   `(entry, triangle)` row; hide one parent and assert the hidden placement contributes nothing and cannot be
-  confused with an outside-rectangle placement.
+  confused with an outside-rectangle placement; select a shared model node and assert every occurrence's own leaves
+  are highlighted and all occurrence bounds are framed.
 - **How to prevent it**: map geometry through `MeshScene::placementOf()`, use the placement-level visibility query
-  shared with `MeshSelectionPopulation`, then sort and unique in the typed resolver; test both in `T3` and `T5`.
+  shared with `MeshSelectionPopulation`, then sort and unique in the typed resolver; use
+  `MeshScene::nodeOccurrences()`/`nodeOccurrenceBounds()` and include every occurrence in `isModelNode()`; test both
+  in `T3`, `T4` and `T7`.
 
 ### 6.5 P5 The gesture rectangle leaks into selection state or the overlay outlives cancels
 
@@ -682,11 +710,11 @@ flowchart LR
   overlay content leaves the borrowed chain row dangling.
 - **How to detect it**: pick through the rectangle region while a gesture runs; rebuild the viewer chain (document
   reload/edit) and start another box gesture, then inspect overlay visibility and pass row lifetime.
-- **How to prevent it**: keep the overlay on a `PassStage::Overlay` pass with draw-over attachments and depth
-  disabled, outside the content scene and pick mask; have the view re-declare it after every chain install/rebuild
-  it causes, keep the pass declared with empty geometry when idle, clear the row's borrowed content before
-  destroying/replacing the overlay, and treat host chain takeover as dropping the product overlay; test `T11` and
-  `T12`.
+- **How to prevent it**: keep the overlay on a `PassStage::Overlay` pass at the top HUD order with draw-over
+  attachments and depth disabled, outside the content scene and pick mask; have the view re-declare it after every
+  chain install/rebuild it causes and lazily restore it when arming/preview sees a viewer-rebuilt chain, keep the pass
+  declared with empty geometry when idle, clear the row's borrowed content before destroying/replacing the overlay,
+  and treat host chain takeover as dropping the product overlay; test `T11` and `T12`.
 
 ### 6.9 P9 Querying every move makes a drag scale with scene size
 
@@ -707,17 +735,20 @@ flowchart LR
 - **How to prevent it**: construct and normalize the rectangle once from `MouseEvent` event-unit coordinates at the
   product request boundary, reject non-finite rectangles, keep the query free of DPR conversion, define a zero-axis
   rectangle as a closed line for `Crossing` (never `Enclosed`), draw the overlay from the same normalized value
-  through the chain's one logical-to-device layout conversion, and share `kClickSlopPixels` for click/drag
-  separation; test `T1`, `T8` and `T10`.
+  through the chain's one logical-to-device layout conversion, clear the outline when a preview has no drawable
+  extent, and share `kClickSlopPixels` for click/drag separation; test `T1`, `T8`, `T10` and `T11`.
 
 ### 6.11 P11 The action is enabled when no box can select anything
 
-- **How it fails**: reusing `hasVisiblePopulation()` enables `Box Select` for structural group nodes or line-only
-  entries that have no triangle-bearing placement, so a box gesture can only produce an empty `Replace`.
-- **How to detect it**: open a model with only empty/line geometry or only structural nodes and inspect the
-  `box_select` availability; compare it with the resolver's actual selectable placement set.
-- **How to prevent it**: ask the same box-selectable placement query the resolver uses (visible triangle-bearing
-  placements in the active domain) from the command availability; test `T13`.
+- **How it fails**: reusing `hasVisiblePopulation()` enables `Box Select` for structural group nodes, line-only
+  entries, zero-opacity geometry or placements whose geometry breaks the single-triangle mapping contract, so a box
+  gesture can only produce an empty `Replace` or the resolver silently rejects every hit.
+- **How to detect it**: open a model with only empty/line/faded geometry, or mutate a placement geometry to have two
+  primitives/instances, and inspect `box_select` availability against `boxSelectablePlacements()`; both must answer
+  the same empty/non-empty fact.
+- **How to prevent it**: ask the same box-selectable placement query the resolver uses - one predicate including
+  folded opacity, visibility, triangle presence and `MeshScene::placementMappingValid` - from command availability;
+  test `T13`.
 
 ## 7. Rejected Options
 
@@ -743,17 +774,17 @@ All criteria are covered by the cases below.
 | --- | --- | --- |
 | T1 | Region query returns intersecting triangles with correct `contained` flags for a pixel rectangle, treats boundary contact and zero-axis lines consistently, and rejects non-finite rectangles. | `RegionPickerTest.ReportsIntersectingAndContainedTrianglesInDeterministicOrder` |
 | T2 | Perspective, orthographic, near-plane crossing, behind-camera, presented-snapshot, logical-extent, hidden-node and layer-mask cases agree with `pick()`. | `RegionPickerTest.ClipsTheNearPlaneAndNeverContainsABehindCameraTriangle`, `RegionPickerTest.SupportsOrthographicAndPerspectiveContainedTriangles`, `RegionPickerTest.UsesPresentedSnapshotExtentLayersVisibilityAndInstances` |
-| T3 | Triangle candidates match Crossing/Enclosed hits, shared-entry deduplication, placement-contract triangle ordinals and visible-population filtering; hidden subtrees contribute nothing. | `MeshRegionSelectionTest.TriangleCandidatesFilterRuleDeduplicateSharedEntriesAndRespectThePlacementContract` |
-| T4 | Node candidates follow any/all visible triangle-bearing placements, hidden/visible shared-node placements, multi-entry nodes, parent/child independence and empty/line-only nodes; all results sorted/unique. | `MeshRegionSelectionTest.NodeCandidatesAggregateAnyOrAllVisibleTriangleBearingPlacements` |
+| T3 | Triangle candidates match Crossing/Enclosed hits, shared-entry deduplication, placement-contract triangle ordinals and visible-population filtering; hidden subtrees, zero-opacity leaves and contract-violating placements contribute nothing; availability uses the same population predicate. | `MeshRegionSelectionTest.TriangleCandidatesFilterRuleDeduplicateSharedEntriesAndRespectThePlacementContract`, `MeshRegionSelectionTest.ZeroOpacityPlacementsLeaveTheBoxSelectablePopulation`, `MeshRegionSelectionTest.PlacementMappingGateIsSharedWithAvailabilityAndResolution` |
+| T4 | Node candidates follow any/all box-selectable placements, hidden/visible shared-node placements, multi-entry nodes, parent/child independence, zero-opacity and empty/line-only nodes; all results sorted/unique. | `MeshRegionSelectionTest.NodeCandidatesAggregateAnyOrAllVisibleTriangleBearingPlacements`, `MeshRegionSelectionTest.ZeroOpacityPlacementsLeaveTheBoxSelectablePopulation` |
 | T5 | Resolver returns identical sets for reordered/duplicate scene traversal inputs and never mutates model, scene or visibility. | `MeshRegionSelectionTest.ResolutionIsDeterministicAndNeverMutatesItsInputs` |
 | T6 | Replace/Add/Toggle/Remove on Node and Triangle domains follow the shared semantics including exclusive-group clearing and Node-mode chord state; Remove keeps the domain, empty Replace leaves the target empty. | `MeshBoxSelectionTest.SelectInRegionAppliesAllModesAndTheSharedExclusiveDomainRules` |
-| T7 | `selectInRegion()` routes through one `context.picker()` query and `applySelectionChange()`: highlights, signals, summary, frame request, clean document and no undo entry. | `MeshBoxSelectionTest.SelectInRegionRefreshesHighlightsSignalsAndLeavesTheDocumentClean` |
+| T7 | `selectInRegion()` routes through one `context.picker()` query and `applySelectionChange()`: highlights, signals, summary, frame request, clean document and no undo entry; shared node selection highlights every occurrence and quad placements map their triangulated ordinals; framing covers every occurrence of a shared node. | `MeshBoxSelectionTest.SelectInRegionRefreshesHighlightsSignalsAndLeavesTheDocumentClean`, `MeshBoxSelectionTest.SharedNodeBoxSelectionHighlightsEveryOccurrence`, `MeshBoxSelectionTest.BoxSelectionUsesTriangulatedQuadOrdinalsAndEnclosesTheNode`, `MeshFramingTest.SharedNodeSelectionFramesEverySceneOccurrence` |
 | T8 | Armed click within slop behaves as click; drag beyond slop selects once; modifiers map to modes; Node mode Ctrl-drag selects nodes; digits do not switch the captured domain; preview value matches commit and `resolveBoxPreview()` is the shared pure predicate. | `MeshBoxSelectionTest.GestureClaimsReleaseSlopModifiersDomainAndPreviewAgree` |
 | T9 | Unarmed left-drag still orbits; armed box drag itself does not move the camera; a concurrent right/middle navigation drag follows router per-button rules and the release query uses the picture at release. | `MeshBoxSelectionTest.NavigationStaysTheDefaultAndACapturedBoxDragDoesNotMoveTheCamera`, `MeshBoxSelectionTest.ABoxGestureRunsBesideAnInFlightNavigationDrag` |
 | T10 | Escape, focus loss, content change, external selection/domain/visibility mutation, deactivation and tool replacement cancel without selection mutation, clear the overlay and disarm, including an idle armed state where the host calls cancel; second Escape clears selection as before. | `MeshBoxSelectionTest.EveryCancelPathClearsThePreviewDisarmsAndChangesNoSelection` |
-| T11 | Overlay shows the normalized rectangle only beyond slop, encodes rule by border style and mode by tint, is hidden after every terminal, is not pickable and does not need a pass commit per gesture. | `MeshBoxSelectionTest.OverlayTracksRuleModeAndSurfaceLifetime` |
-| T12 | Overlay is declared again after the viewer chain is rebuilt by the view, is cleared before content destruction and is dropped with the product picture on host chain takeover without a dangling borrowed row. | `MeshBoxSelectionTest.OverlaySurvivesContentRebuildAndDropsWithTheProductPicture` |
-| T13 | `box_select` is unavailable with no box-selectable placement (including structural/line-only models), withheld by product policy with no button or shortcut, and the `B` shortcut never falls through when unavailable. | `MeshBoxSelectionTest.BoxSelectCommandArmsWithLiveAvailabilityAndNoDocumentMutation`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
+| T11 | Overlay shows the normalized rectangle only beyond slop, encodes rule by border style and mode by tint at the top HUD order, is hidden after every terminal and for a degenerate point preview without stale geometry, is not pickable and does not need a pass commit per gesture. | `MeshBoxSelectionTest.OverlayTracksRuleModeAndSurfaceLifetime` |
+| T12 | Overlay is declared again after the viewer chain is rebuilt by the view, is restored lazily after a generic viewer recipe rebuild on arming or the next preview, is cleared before content destruction and is dropped with the product picture on host chain takeover without a dangling borrowed row. | `MeshBoxSelectionTest.OverlaySurvivesContentRebuildAndDropsWithTheProductPicture`, `MeshBoxSelectionTest.OverlayIsRestoredAfterAViewerRecipeRebuild` |
+| T13 | `box_select` is unavailable with no box-selectable placement (including structural/line-only/zero-opacity models and contract-violating placements), withheld by product policy with no button or shortcut, and the `B` shortcut never falls through when unavailable. | `MeshBoxSelectionTest.BoxSelectCommandArmsWithLiveAvailabilityAndNoDocumentMutation`, `MeshRegionSelectionTest.ZeroOpacityPlacementsLeaveTheBoxSelectablePopulation`, `MeshRegionSelectionTest.PlacementMappingGateIsSharedWithAvailabilityAndResolution`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab` |
 | T14 | `Box Select` ribbon button and `B` shortcut invoke the same arm operation, arming is idempotent/ignored during gesture, and live box availability refreshes with selection/visibility/view changes. | `MeshBoxSelectionTest.ShortcutsAndRibbonBindTheOneBoxSelectAction`, `MeshStudioRibbonTest.AddsTheEditAndViewTabsAfterTheShellsRenderTab`, `MeshShortcutTest.MeshStudioInstallsTheProductShortcutsOnTheWindow` |
 
 Commands used for verification:
@@ -769,8 +800,9 @@ Implemented. F1-F6 are in the tree: `Picker::pickRegion()` and its geometry fact
 `MeshRegionSelection.hpp` resolvers over the visible triangle-bearing placement population; `MeshRenderView`'s
 selection application, cancellation paths and arming facade; `MeshPickTool`'s one-shot armed gesture; the
 `MeshRegionOverlay` HUD row on the product chain; and the command-bound `box_select` action with its View tab button,
-`B` shortcut, icon and translation. The click, navigation, selection commands, highlights and context menus keep
-their existing paths and tests.
+`B` shortcut, icon and translation. Shared-node selection highlights/frames every scene-node occurrence, and the
+box-selectable population predicate includes folded opacity and the single-triangle placement contract. The click,
+navigation, selection commands, highlights and context menus keep their existing paths and tests.
 
 ### 9.2 Known gaps and backlog
 
@@ -789,7 +821,9 @@ their existing paths and tests.
 - All additions are additive for callers: `Picker::pickRegion()` is a new query with new result types;
   `MeshRegionTypes.hpp`, `MeshRegionSelection.hpp` and `MeshRegionOverlay.hpp` are new product-local headers;
   `MeshRenderView` gains new methods and one signal without changing existing selection methods or signals;
-  `MeshScene`/`MeshSelectionPopulation` gain placement-level visibility and population queries.
+  `MeshScene`/`MeshSelectionPopulation` gain placement-level visibility, mapping and population queries plus
+  occurrence accessors for shared-node highlight/framing; the first-occurrence-only framing accessor is removed,
+  and `MeshRenderView::frameNode()` / `selectionFrameBox()` use `nodeOccurrenceBounds()`.
 - `MeshPickTool` keeps its name and file; its original two-argument constructor remains, callbacks are additive, and
   it gains the one-shot box gesture and armed state without changing the tool protocol or becoming a selection owner.
   Existing click tests remain the compatibility net.
@@ -815,7 +849,8 @@ their existing paths and tests.
   `applySelectionChange()` and signals.
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp` - domain sets and batch selection methods.
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshSelectionPopulation.hpp` - visible population and hidden pruning.
-- `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp` - placed geometry and leaf mapping.
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`, `MeshHighlight.hpp`, `MeshFraming.hpp` - placed geometry
+  and leaf mapping, all-occurrence highlight and selection framing.
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshVisibility.hpp` - hidden-node state and visible traversal.
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshPickTool.hpp`, `MeshShortcuts.hpp` - pick tool with the one-shot
   box gesture and product shortcut mechanism.

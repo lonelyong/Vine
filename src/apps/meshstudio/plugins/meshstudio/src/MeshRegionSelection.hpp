@@ -6,10 +6,7 @@
 #include <limits>
 #include <span>
 #include <unordered_map>
-#include <utility>
 #include <vector>
-
-#include <vine/Ptr.hpp>
 
 #include <vine/graphics/Picker.hpp>
 #include <vine/models/Model.hpp>
@@ -28,13 +25,13 @@ namespace regionselection
 {
 
 /**
- * @brief Resolves one geometry hit to its visible, triangle-bearing placement when the MeshStudio placement contract
- *        holds.
+ * @brief Resolves one geometry hit to its visible, addressable triangle-bearing placement.
  *
  * @details
- * - This is the shared gate of both typed resolvers: a hit geometry must be a placement of @p scene, effectively
- *   visible under @p visibility, draw triangles, and expose the single instance-free triangle primitive the
- *   MeshStudio triangle address assumes.
+ * - This is the shared gate of both typed resolvers: a hit geometry must resolve through @p scene to a placement of
+ *   the box-selectable population (@ref selectionpopulation::placementIsBoxSelectable), so visibility, opacity,
+ *   triangle presence and the single instance-free triangle placement contract have one definition shared with
+ *   availability.
  *
  * @param scene      Built scene tables; borrowed.
  * @param visibility Model visibility state; borrowed.
@@ -42,32 +39,13 @@ namespace regionselection
  * @return The matching placement, or null when the hit is not part of the box-selectable population.
  */
 inline const MeshPlacement* placementForHit(const MeshScene& scene, const MeshVisibility& visibility,
-                                            const vn::graphics::RegionGeometryResult& result) noexcept;
-
-/**
- * @brief Returns whether a placement has the single plain triangle primitive MeshStudio's triangle address assumes.
- *
- * @param placement Placement to inspect.
- * @return true when the leaf has one triangle primitive without an instance stream.
- */
-inline bool placementMappingValid(const MeshPlacement& placement) noexcept
-{
-    if (placement.geometry == nullptr || placement.geometry->primitiveCount() != 1u) {
-        return false;
-    }
-    const vn::rptr<const vn::graphics::Primitive> primitive = placement.geometry->primitive(0u);
-    return primitive != nullptr && vn::graphics::isTriangleTopology(primitive->topology) && !primitive->hasInstances();
-}
-
-inline const MeshPlacement* placementForHit(const MeshScene& scene, const MeshVisibility& visibility,
                                             const vn::graphics::RegionGeometryResult& result) noexcept
 {
     if (result.geometry == nullptr) {
         return nullptr;
     }
     const MeshPlacement* const placement = scene.placementOf(result.geometry.get());
-    if (placement == nullptr || !scene.isPlacementVisible(*placement, visibility) ||
-        !scene.placementHasTriangles(*placement) || !placementMappingValid(*placement)) {
+    if (placement == nullptr || !selectionpopulation::placementIsBoxSelectable(scene, *placement, visibility)) {
         return nullptr;
     }
     return placement;
@@ -77,9 +55,10 @@ inline const MeshPlacement* placementForHit(const MeshScene& scene, const MeshVi
  * @brief Maps region geometry hits to sorted unique visible triangle addresses.
  *
  * @details
- * - Each hit geometry must belong to a visible triangle-bearing placement of @p scene, satisfy the one-triangle
- *   placement contract, and name a valid triangle ordinal of its model entry. @p rule decides whether only contained
- *   hits count; shared entries collapse to one `(entry, triangle)` address.
+ * - Each hit geometry must belong to a box-selectable placement of @p scene (visible, non-zero opacity,
+ *   triangle-bearing and satisfying the one-triangle placement contract) and name a valid triangle ordinal of its
+ *   model entry. @p rule decides whether only contained hits count; shared entries collapse to one `(entry, triangle)`
+ *   address.
  *
  * @param model        Model the scene was built from; borrowed and not mutated.
  * @param scene        Built scene tables; borrowed and not mutated.
@@ -124,11 +103,11 @@ inline std::vector<kit::TriangleRef> regionTriangleCandidates(
  * @brief Maps region geometry hits to sorted unique visible model-node indices.
  *
  * @details
- * - The node membership is aggregated over the visible triangle-bearing placements that belong to each node:
+ * - The node membership is aggregated over the box-selectable placements that belong to each node:
  *   `Crossing` matches a node when any placement has an intersecting triangle; `Enclosed` matches only when every
  *   such placement has `fullyContained == true`.
- * - Nodes with no visible triangle-bearing placement are excluded; face-less and line-only placements do not block a
- *   node's enclosed membership because they are outside the population.
+ * - Nodes with no box-selectable placement are excluded; face-less, line-only and zero-opacity placements do not block
+ *   a node's enclosed membership because they are outside the population.
  *
  * @param model        Model the scene was built from; borrowed and not mutated.
  * @param scene        Built scene tables; borrowed and not mutated.

@@ -285,27 +285,35 @@
   using the same presented snapshot/extent/visibility/layer/instance rules as `pick()`, near-plane clipping before
   perspective division, inclusive boundaries, zero-axis closed line, live scene rows and derived bounds cache.
   `MeshRegionTypes.hpp` holds `MeshRegionRule`/`MeshRegionRequest`/`MeshBoxPreview`; `MeshRegionSelection.hpp`
-  (`regionselection::regionNodeCandidates`/`regionTriangleCandidates`) maps hits to sorted candidates over visible
-  triangle-bearing placements (`MeshSelectionPopulation::boxSelectablePlacements`), enforcing the single
-  instance-free triangle primitive placement contract; Node Crossing is any placement, Node Enclosed is every visible
-  triangle-bearing placement `fullyContained`. `MeshRenderView::selectInRegion()` calls `context.picker().pickRegion`
-  once with the highlight-excluded mask and applies through `MeshSelection`/`applySelectionChange()` with the existing
-  `SelectionMode` (`selectionModeFor`: no=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). `MeshPickTool` owns the
-  one-shot armed left-drag (`resolveBoxPreview`: rightward=Enclosed, otherwise Crossing; shared click slop; preview
-  and release agree; Escape/focus/content/external view mutation cancel), `MeshRegionOverlay` owns the HUD content
-  (solid Enclosed/dashed Crossing, mode tint) declared as `kRegionOverlayRole` leaf `PassStage::Overlay` on the live
-  chain after every install/rebuild and cleared before destruction; `box_select` command / Box Select button / `B`
-  shortcut arm the view. Traps: shared model nodes need `MeshScene` placement occurrence paths (`isPlacementVisible`
-  checks both scene tree and `MeshVisibility`); box availability is not active-domain-specific; `MeshScene` must
-  record every model-node occurrence for `setNodeVisible`. Tests: `RegionPickerTest.*` (4),
-  `MeshRegionSelectionTest.*` (3), `MeshBoxSelectionTest.*` (10), `MeshSceneTest` shared-node visibility.
+  (`regionselection::regionNodeCandidates`/`regionTriangleCandidates`) maps hits to sorted candidates over
+  `MeshSelectionPopulation::placementIsBoxSelectable` - one population predicate combining effective visibility
+  (scene/model visibility and non-zero folded opacity), triangle presence and `MeshScene::placementMappingValid`
+  (single instance-free triangle primitive); availability and both resolvers ask the same predicate. Node Crossing
+  is any placement, Node Enclosed is every box-selectable placement `fullyContained`.
+  `MeshRenderView::selectInRegion()` calls `context.picker().pickRegion` once with the highlight-excluded mask and
+  applies through `MeshSelection`/`applySelectionChange()` with the existing `SelectionMode` (`selectionModeFor`:
+  no=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). `MeshPickTool` owns the one-shot armed left-drag
+  (`resolveBoxPreview`: rightward=Enclosed, otherwise Crossing; shared click slop; preview and release agree;
+  Escape/focus/content/external view mutation cancel), `MeshRegionOverlay` owns the HUD content (solid
+  Enclosed/dashed Crossing, mode tint, degenerate point clears stale geometry) declared as `kRegionOverlayRole`
+  leaf `PassStage::Overlay` at top HUD order (`kRegionOverlayOrder`, below Preview) on the live chain after every
+  install/rebuild and lazily restored by `ensureRegionOverlay()` after a generic viewer recipe rebuild (arm, preview,
+  activation, scene rebuild), cleared before destruction; `box_select` command / Box Select button / `B` shortcut
+  arm the view. Traps: shared model nodes need `MeshScene` placement occurrence paths (`isPlacementVisible` checks scene
+  tree, `MeshVisibility` and folded opacity); box availability is not active-domain-specific; `MeshScene` must
+  record every model-node occurrence for `setNodeVisible` and `isModelNode`, and `nodeOccurrences()`/
+  `nodeOccurrenceBounds()` make shared-node highlight/framing cover every occurrence. Tests:
+  `RegionPickerTest.*`, `MeshRegionSelectionTest.*` (including zero-opacity and placement-mapping gates),
+  `MeshBoxSelectionTest.*` (including shared-node highlight, quad triangulation ordinals and overlay restoration
+  after viewer recipe rebuild), `MeshFramingTest.*`, `MeshSceneTest` shared-node visibility.
 - **Plugin layering (2026-12-27, extended 2026-12-31)**: `MeshSelection`, `MeshSelectionPopulation`, `MeshVisibility`,
   `MeshFraming` and `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility`
   no graphics); `MeshRegionTypes`/`MeshRegionSelection` own box-region values and resolver, `MeshRegionOverlay` owns
   the HUD content;
   `MeshPickTool` owns click/key and one-shot box routing; `MeshScene` builds one generic scene root from
-  `graphics::sceneFromModel()`, its node table and `{geometry, node, entry}` placements and applies the neutral
-  material; `MeshHighlight` owns node material bindings (all selected nodes), triangle overlays and restore;
+  `graphics::sceneFromModel()`, its node table, every model-node occurrence and `{geometry, node, entry}` placements,
+  owns placement visibility/mapping queries and applies the neutral material; `MeshHighlight` owns node material
+  bindings (every own leaf of every occurrence of all selected nodes), triangle overlays and restore;
   `MeshPanelStyle.hpp` is the shared panel presentation vocabulary; `MeshRenderView` is the thin adapter wiring
   render control/lifecycle and emitting public signals.
 - **Selected export (2026-12-26; mesh-only scope)**: `export --scope selected` maps the view selection to

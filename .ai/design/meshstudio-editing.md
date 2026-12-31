@@ -138,8 +138,10 @@ adopt published vertex channels.**
   leaf GEOMETRY's position and normal channels (by buffer handle - the mesh's own for a `TriangleMesh`, the
   triangulated copy for a quad or mixed source, so the overlay always matches what is drawn), carries an
   index buffer holding only the selected corners, uses the highlight material, and sits under a `StateNode`
-  beside the leaf that sets both a dedicated layer bit and a polygon offset. Removing or changing the
-  selection rebuilds only those index buffers. A pick query is issued with a mask that excludes the
+  beside the leaf that sets both a dedicated layer bit and a polygon offset. A selected node highlights every own
+  leaf across every scene-node occurrence of that model node (`MeshScene::nodeOccurrences()`), stopping at another
+  model node's occurrence so a shared child's leaves are never folded into its parent's highlight. Removing or
+  changing the selection rebuilds only those index buffers. A pick query is issued with a mask that excludes the
   overlay's layer.
 - **Why**: `G10` - the overlay costs one index list and one command, never a vertex copy or a document
   edit; the existing `Geometry`/`Primitive`/`StateNode` vocabulary already supports shared channels, a

@@ -131,17 +131,24 @@ inline bool hasVisiblePopulation(const MeshSelection& selection, const vn::model
 }
 
 /**
- * @brief Tests whether one placement belongs to the visible triangle-bearing box-selection population.
+ * @brief Tests whether one placement belongs to the visible, addressable triangle-bearing box-selection population.
+ *
+ * @details
+ * - This is the one definition of the box-selectable placement population: effective visibility (including a
+ *   folded opacity of zero), at least one drawn triangle, and the single instance-free triangle primitive that lets a
+ *   hit's triangle ordinal be read as the model mesh's ordinal. Availability and both typed resolvers ask this
+ *   predicate, so a malformed placement cannot enable the action and then resolve to nothing.
  *
  * @param scene      Built scene tables; borrowed.
  * @param placement  Placement to test; borrowed from @p scene.
  * @param visibility Hidden-node state; borrowed.
- * @return true when the placement is effectively visible and draws at least one triangle.
+ * @return true when the placement is effectively visible, draws a triangle, and holds the address contract.
  */
 inline bool placementIsBoxSelectable(const MeshScene& scene, const MeshPlacement& placement,
                                      const MeshVisibility& visibility) noexcept
 {
-    return scene.isPlacementVisible(placement, visibility) && scene.placementHasTriangles(placement);
+    return scene.isPlacementVisible(placement, visibility) && scene.placementHasTriangles(placement) &&
+           scene.placementMappingValid(placement);
 }
 
 /**
@@ -149,7 +156,8 @@ inline bool placementIsBoxSelectable(const MeshScene& scene, const MeshPlacement
  *
  * @details
  * - The population is per placement: a shared model node has one placement per parent path, a hidden parent removes
- *   only the placements under that path, and a placement with no triangle primitive is outside the population.
+ *   only the placements under that path, and a placement with no triangle primitive, zero folded opacity or a broken
+ *   single-triangle address contract is outside the population.
  * - Order is the built placement table's deterministic order; callers that address set members sort their result.
  *
  * @param scene      Built scene tables; borrowed.

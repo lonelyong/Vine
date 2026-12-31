@@ -45,9 +45,10 @@ struct MeshHighlightContext {
  * @brief Applies the current node and triangle selection to the scene and owns all highlight scene resources.
  *
  * @details
- * - One display rule for node and triangle selection: every selected node switches each of its geometry leaves to
- *   a cached `MaterialInstance` over its base material (preserving culling and alpha); selected triangles get one
- *   overlay `Geometry` per placement sharing the leaf's vertex channels.
+ * - One display rule for node and triangle selection: every selected node switches each of its geometry leaves
+ *   across every scene-node occurrence of that model node to a cached `MaterialInstance` over its base material
+ *   (preserving culling and alpha); selected triangles get one overlay `Geometry` per placement sharing the leaf's
+ *   vertex channels.
  * - The class owns every scene mutation the highlight needs: base-binding restoration, overlay nodes, the per-leaf
  *   binding cache and the shared highlight material. The view only supplies the scene facts and calls `apply()`;
  *   on content replacement it calls `clearScene()` before dropping the old root.
@@ -96,7 +97,7 @@ class MeshHighlight {
     void applyHighlight(const MeshHighlightContext& context, std::uint32_t node);
 
     /// Collects this model node's own leaves (stopping at another model node's scene node).
-    static void collectOwnLeaves(vn::graphics::Node& node,
+    static void collectOwnLeaves(const vn::graphics::Node& node,
                                  const MeshScene* scene,
                                  const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
                                  std::vector<vn::sptr<vn::graphics::Geometry>>& out);
@@ -192,12 +193,12 @@ inline void MeshHighlight::removeOverlays()
     overlay_leaves_.clear();
 }
 
-inline void MeshHighlight::collectOwnLeaves(vn::graphics::Node& node,
+inline void MeshHighlight::collectOwnLeaves(const vn::graphics::Node& node,
                                              const MeshScene* scene,
                                              const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
                                              std::vector<vn::sptr<vn::graphics::Geometry>>& out)
 {
-    auto* group = dynamic_cast<vn::graphics::Group*>(&node);
+    const auto* group = dynamic_cast<const vn::graphics::Group*>(&node);
     if (group == nullptr) {
         return;
     }
@@ -220,17 +221,18 @@ inline void MeshHighlight::collectOwnLeaves(vn::graphics::Node& node,
 
 inline void MeshHighlight::applyHighlight(const MeshHighlightContext& context, const std::uint32_t node)
 {
-    const vn::sptr<vn::graphics::Node>& scene_node = context.scene->nodeAt(node);
-    if (scene_node == nullptr) {
-        return;
-    }
-
     std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
-    collectOwnLeaves(*scene_node, context.scene, overlay_leaves_, leaves);
-    // One highlight rule for node and triangle selection: a per-leaf instance preserves the base material's culling
-    // and alpha instead of replacing them with a bare highlight asset.
-    for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
-        setLeafHighlighted(leaf, highlightBinding(*leaf));
+    for (const vn::graphics::Node* occurrence : context.scene->nodeOccurrences(node)) {
+        if (occurrence == nullptr) {
+            continue;
+        }
+        leaves.clear();
+        collectOwnLeaves(*occurrence, context.scene, overlay_leaves_, leaves);
+        // One highlight rule for node and triangle selection: a per-leaf instance preserves the base material's
+        // culling and alpha instead of replacing them with a bare highlight asset.
+        for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
+            setLeafHighlighted(leaf, highlightBinding(*leaf));
+        }
     }
 }
 

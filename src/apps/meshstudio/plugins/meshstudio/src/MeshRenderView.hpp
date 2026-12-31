@@ -452,7 +452,7 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @brief Aims the camera at one model node's world box.
      *
      * @param index Model node index.
-     * @return true when the node exists and the camera was reframed.
+     * @return true when the node has bounds across its scene occurrences and the camera was reframed.
      */
     bool frameNode(std::uint32_t index);
 
@@ -556,6 +556,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
 
     /// Forwards one preview value to the overlay and requests a frame.
     void setRegionPreview(const std::optional<MeshBoxPreview>& preview);
+
+    /// Ensures this view's region overlay row is present on the current product chain.
+    void ensureRegionOverlay();
 
     /// Declares this view's region overlay row on the live product chain after a chain install/rebuild.
     void installRegionOverlay();
@@ -883,6 +886,7 @@ inline bool MeshRenderView::hasBoxSelectablePlacement() const
 
 inline void MeshRenderView::armRegionSelection()
 {
+    ensureRegionOverlay();
     if (pick_tool_ != nullptr) {
         pick_tool_->armRegionSelection();
     }
@@ -913,6 +917,7 @@ inline void MeshRenderView::cancelRegionGesture(const vn::graphics::Tool::Cancel
 inline void MeshRenderView::setRegionPreview(const std::optional<MeshBoxPreview>& preview)
 {
     if (preview.has_value()) {
+        ensureRegionOverlay();
         region_overlay_.setPreview(*preview);
     }
     else {
@@ -949,13 +954,30 @@ inline vn::graphics::PassDesc MeshRenderView::regionOverlayDescription() const
     vn::graphics::PassDesc description;
     description.name        = kRegionOverlayRole;
     description.stage       = vn::graphics::PassStage::Overlay;
-    description.order       = vn::graphics::passStageOrder(vn::graphics::PassStage::Overlay) + 10;
+    description.order       = kRegionOverlayOrder;
     description.camera      = region_overlay_.camera();
     description.content     = region_overlay_.content();
     description.viewport    = region_overlay_.viewport();
     description.attachments = vn::graphics::AttachmentPolicy::drawOver();
     description.state.depth = vn::graphics::DepthPolicy::Disabled;
     return description;
+}
+
+inline void MeshRenderView::ensureRegionOverlay()
+{
+    if (view_ == nullptr || control_ == nullptr) {
+        return;
+    }
+    auto* const                             viewer = control_->viewer();
+    const vn::sptr<vn::graphics::PassChain> chain  = view_->chain();
+    if (viewer == nullptr || !viewer->ownsPicture() || chain == nullptr) {
+        return;
+    }
+    const vn::String role(kRegionOverlayRole);
+    if (overlay_chain_.lock().get() == chain.get() && chain->overlayContent(role) == &region_overlay_) {
+        return;
+    }
+    installRegionOverlay();
 }
 
 inline void MeshRenderView::installRegionOverlay()
@@ -1045,11 +1067,8 @@ inline bool MeshRenderView::frameBox(const vn::geom::spatial::Aabbd& box)
 
 inline bool MeshRenderView::frameNode(std::uint32_t index)
 {
-    const vn::sptr<vn::graphics::Node> node = scene_.nodeForFrame(index);
-    if (node == nullptr) {
-        return false;
-    }
-    return frameBox(node->boundingBox());
+    const vn::geom::spatial::Aabbd box = scene_.nodeOccurrenceBounds(index);
+    return box.isValid() && frameBox(box);
 }
 
 inline bool MeshRenderView::frameSelection()
@@ -1283,7 +1302,7 @@ inline void MeshRenderView::buildScene()
     recipe.stats_overlay                  = true;
     recipe.view_cube_overlay              = true;
     control_->setRecipe(recipe);
-    installRegionOverlay();
+    ensureRegionOverlay();
 
     refreshHighlights();
     emitSelectionChange(pending);
@@ -1324,6 +1343,7 @@ inline void MeshRenderView::activate()
     }
 
     control_->init();
+    ensureRegionOverlay();
     if (!fitted_) {
         control_->fitToScreen();
         fitted_ = true;

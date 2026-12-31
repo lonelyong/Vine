@@ -35,11 +35,13 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/graphics/Tool.hpp>
+#include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Rect2.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
@@ -124,6 +126,54 @@ vn::sptr<vn::models::Model> makeStructuralModel()
     vn::models::Model::Node node;
     node.name = u8"empty";
     model->setNodes({ root, node });
+    model->setRoot(0u);
+    return model;
+}
+
+vn::math::Mat4d translation(double x, double y, double z)
+{
+    // Logical row-major layout: translation sits in the fourth column of the affine matrix.
+    return vn::math::Mat4d(1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z, 0.0, 0.0, 0.0, 1.0);
+}
+
+vn::sptr<vn::models::Model> makeSharedNodeModel()
+{
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.children = { 1u, 2u };
+    vn::models::Model::Node left;
+    left.transform = translation(-1.5, 0.0, 0.0);
+    left.children  = { 3u };
+    vn::models::Model::Node right;
+    right.transform = translation(1.2, 0.0, 0.0);
+    right.children  = { 3u };
+    vn::models::Model::Node shared;
+    shared.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = makeTriangleMesh({ 0.0F, 0.0F, 0.0F }, { 0.4F, 0.0F, 0.0F }, { 0.0F, 0.4F, 0.0F });
+    model->setNodes({ root, left, right, shared });
+    model->setMeshes({ entry });
+    model->setRoot(0u);
+    return model;
+}
+
+vn::sptr<vn::models::Model> makeQuadModel()
+{
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
+    quad->setPositions({ { -0.5F, -0.5F, 0.0F },
+                         { 0.5F, -0.5F, 0.0F },
+                         { -0.5F, 0.5F, 0.0F },
+                         { 0.5F, 0.5F, 0.0F } });
+    quad->setIndices({ 0u, 1u, 3u, 2u });
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.children = { 1u };
+    vn::models::Model::Node node;
+    node.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = quad;
+    model->setNodes({ root, node });
+    model->setMeshes({ entry });
     model->setRoot(0u);
     return model;
 }
@@ -738,6 +788,7 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
     const auto pass = chain->passByRole(vn::String(meshstudio::kRegionOverlayRole));
     ASSERT_NE(pass, nullptr);
     EXPECT_EQ(pass->declaration().stage, vn::graphics::PassStage::Overlay);
+    EXPECT_EQ(pass->declaration().order, meshstudio::kRegionOverlayOrder);
     EXPECT_TRUE(chain->isPassEnabled(vn::String(meshstudio::kRegionOverlayRole)));
     EXPECT_FALSE(overlay->hasPreview());
     EXPECT_FALSE(overlay->outline()->isVisible());
@@ -776,6 +827,18 @@ TEST(MeshBoxSelectionTest, OverlayTracksRuleModeAndSurfaceLifetime)
 
     // The overlay's scene is outside content picking: a query for the overlay geometry is not a content hit.
     EXPECT_EQ(scene_view->scene()->findNode(vn::String(u8"meshstudio_region_overlay")), nullptr);
+
+    // A degenerate point preview must not leave the previous outline visible.
+    meshstudio::MeshBoxPreview point;
+    point.rect = vn::math::Rect2d(120.0, 130.0, 120.0, 130.0);
+    point.rule = meshstudio::MeshRegionRule::Crossing;
+    point.mode = meshstudio::SelectionMode::Replace;
+    overlay->setPreview(point);
+    EXPECT_FALSE(overlay->hasPreview());
+    EXPECT_FALSE(overlay->outline()->isVisible());
+    EXPECT_EQ(overlay->outline()->triangleCount(0u), 0u);
+    overlay->clearPreview();
+    EXPECT_FALSE(overlay->hasPreview());
 }
 
 TEST(MeshBoxSelectionTest, OverlaySurvivesContentRebuildAndDropsWithTheProductPicture)
@@ -805,6 +868,98 @@ TEST(MeshBoxSelectionTest, OverlaySurvivesContentRebuildAndDropsWithTheProductPi
     host.reset();
     EXPECT_EQ(current_chain->overlayContent(vn::String(meshstudio::kRegionOverlayRole)), nullptr)
       << "destroying the view clears the borrowed overlay pointer from the chain it declared";
+}
+
+TEST(MeshBoxSelectionTest, SharedNodeBoxSelectionHighlightsEveryOccurrence)
+{
+    BoxHost host;
+    ASSERT_TRUE(host.open(makeSharedNodeModel()));
+    const auto context = ViewFactsContext(*host.view);
+
+    meshstudio::MeshRegionRequest request;
+    request.rect   = windowRect(-1.6, -0.1, 1.7, 0.5);
+    request.rule   = meshstudio::MeshRegionRule::Enclosed;
+    request.domain = meshstudio::SelectionDomain::Node;
+    host.view->selectInRegion(context, request, meshstudio::SelectionMode::Replace);
+    ASSERT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 3u }));
+
+    const auto root = host.view->renderControl()->view()->scene()->root();
+    ASSERT_NE(root, nullptr);
+    std::vector<vn::sptr<vn::graphics::Geometry>> geometries;
+    const auto collect = [&](auto&& self, const vn::sptr<vn::graphics::Node>& node) -> void {
+        if (node == nullptr) {
+            return;
+        }
+        if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
+            geometries.push_back(geometry);
+            return;
+        }
+        if (const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get()); group != nullptr) {
+            for (const auto& child : group->children()) {
+                self(self, child);
+            }
+        }
+    };
+    collect(collect, root);
+    ASSERT_EQ(geometries.size(), 2u);
+    for (const auto& geometry : geometries) {
+        const auto colour = geometry->material().resolved().base_color;
+        EXPECT_GT(colour.r, colour.b + 0.2F) << "both occurrences of the selected shared node carry the highlight";
+    }
+}
+
+TEST(MeshBoxSelectionTest, BoxSelectionUsesTriangulatedQuadOrdinalsAndEnclosesTheNode)
+{
+    BoxHost host;
+    ASSERT_TRUE(host.open(makeQuadModel()));
+    const auto context = ViewFactsContext(*host.view);
+
+    meshstudio::MeshRegionRequest request;
+    request.rect   = windowRect(-0.75, -0.75, 0.75, 0.75);
+    request.rule   = meshstudio::MeshRegionRule::Enclosed;
+    request.domain = meshstudio::SelectionDomain::Triangle;
+    host.view->selectInRegion(context, request, meshstudio::SelectionMode::Replace);
+    EXPECT_EQ(trianglesOf(*host.view), (std::vector<kit::TriangleRef>{ { 0u, 0u }, { 0u, 1u } }))
+      << "quad triangulation ordinals match the model mesh's triangleAt() layout";
+
+    host.view->setActiveDomain(meshstudio::SelectionDomain::Node);
+    request.domain = meshstudio::SelectionDomain::Node;
+    host.view->selectInRegion(context, request, meshstudio::SelectionMode::Replace);
+    EXPECT_EQ(nodesOf(*host.view), (std::vector<std::uint32_t>{ 1u }));
+}
+
+TEST(MeshBoxSelectionTest, OverlayIsRestoredAfterAViewerRecipeRebuild)
+{
+    auto host = std::make_unique<BoxHost>();
+    ASSERT_TRUE(host->open(makeTwoNodeModel()));
+    auto* const control    = host->view->renderControl();
+    const auto  scene_view = control->view();
+    const vn::String role(meshstudio::kRegionOverlayRole);
+    ASSERT_NE(overlayOf(*host->view), nullptr);
+
+    auto recipe = control->viewerOptions().recipe;
+    recipe.stats_overlay = !recipe.stats_overlay;
+    ASSERT_TRUE(control->setRecipe(recipe));
+    ASSERT_NE(scene_view->chain(), nullptr);
+    EXPECT_EQ(overlayOf(*host->view), nullptr) << "the generic viewer rebuild dropped the product row";
+
+    // Arming restores the row before the gesture starts.
+    host->view->armRegionSelection();
+    auto* const armed_overlay = overlayOf(*host->view);
+    ASSERT_NE(armed_overlay, nullptr);
+    EXPECT_EQ(scene_view->chain()->overlayContent(role), armed_overlay);
+    host->view->cancelRegionSelection();
+
+    // A recipe rebuild between arming and the drag's first preview is repaired by the preview itself.
+    host->view->armRegionSelection();
+    recipe.stats_overlay = !recipe.stats_overlay;
+    ASSERT_TRUE(control->setRecipe(recipe));
+    EXPECT_EQ(overlayOf(*host->view), nullptr);
+    dragBox(*host->view, windowRect(-1.6, -1.1, -0.4, 1.1));
+    ASSERT_NE(overlayOf(*host->view), nullptr);
+    EXPECT_EQ(scene_view->chain()->overlayContent(role), overlayOf(*host->view));
+    EXPECT_FALSE(overlayOf(*host->view)->hasPreview());
+    EXPECT_FALSE(host->view->isRegionSelectionArmed());
 }
 
 TEST(MeshBoxSelectionTest, BoxSelectCommandArmsWithLiveAvailabilityAndNoDocumentMutation)

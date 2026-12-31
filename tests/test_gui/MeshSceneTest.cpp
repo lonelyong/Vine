@@ -82,8 +82,8 @@ TEST(MeshSceneTest, VisibilityAndFramingAddressModelNodesById)
     scene.setNodeVisible(1u, true);
     EXPECT_TRUE(scene.nodeAt(1u)->isVisible());
 
-    EXPECT_NE(scene.nodeForFrame(1u), nullptr);
-    EXPECT_EQ(scene.nodeForFrame(99u), nullptr);
+    EXPECT_TRUE(scene.nodeOccurrenceBounds(1u).isValid());
+    EXPECT_FALSE(scene.nodeOccurrenceBounds(99u).isValid());
 
     scene.clear();
     EXPECT_FALSE(scene.hasRoot());

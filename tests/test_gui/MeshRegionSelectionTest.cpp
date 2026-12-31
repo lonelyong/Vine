@@ -9,6 +9,7 @@
 #include <vine/Ptr.hpp>
 #include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/PbrMaterial.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 #include "MeshRegionSelection.hpp"
@@ -142,6 +143,27 @@ vn::sptr<vn::models::Model> makeSharedNodeParentsModel()
     return model;
 }
 
+/// Root -> node 1 with an opaque triangle entry and/or a zero-opacity triangle entry.
+vn::sptr<vn::models::Model> makeFadedModel(const bool include_opaque_entry)
+{
+    auto model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.children = { 1u };
+    vn::models::Model::Node node;
+    node.meshes = include_opaque_entry ? std::vector<std::uint32_t>{ 0u, 1u } : std::vector<std::uint32_t>{ 1u };
+    vn::models::Model::Entry opaque_entry;
+    opaque_entry.mesh = makeTwoTriangleMesh();
+    vn::models::Model::Entry faded_entry;
+    faded_entry.mesh    = makeTwoTriangleMesh();
+    auto faded_material = vn::make_shared<vn::models::PbrMaterial>();
+    faded_material->setOpacity(0.0F);
+    faded_entry.material = faded_material;
+    model->setNodes({ root, node });
+    model->setMeshes({ opaque_entry, faded_entry });
+    model->setRoot(0u);
+    return model;
+}
+
 /// Root -> node 1 with one triangle entry and one line-only entry.
 vn::sptr<vn::models::Model> makeTriangleAndLineModel()
 {
@@ -241,6 +263,76 @@ TEST(MeshRegionSelectionTest, TriangleCandidatesFilterRuleDeduplicateSharedEntri
     EXPECT_EQ(visible_second, (std::vector<kit::TriangleRef>{ { 0u, 0u } }));
 }
 
+TEST(MeshRegionSelectionTest, ZeroOpacityPlacementsLeaveTheBoxSelectablePopulation)
+{
+    const auto mixed_model = makeFadedModel(true);
+    MeshScene  mixed_scene;
+    mixed_scene.build(*mixed_model);
+    ASSERT_EQ(mixed_scene.placements().size(), 2u);
+    const MeshPlacement* opaque = nullptr;
+    const MeshPlacement* faded  = nullptr;
+    for (const MeshPlacement& placement : mixed_scene.placements()) {
+        (placement.entry == 0u ? opaque : faded) = &placement;
+    }
+    ASSERT_NE(opaque, nullptr);
+    ASSERT_NE(faded, nullptr);
+    MeshVisibility visibility;
+    EXPECT_TRUE(mixed_scene.isPlacementVisible(*opaque, visibility));
+    EXPECT_FALSE(mixed_scene.isPlacementVisible(*faded, visibility))
+      << "folded opacity zero is a visibility gate for picking and selection";
+    EXPECT_TRUE(mixed_scene.placementHasTriangles(*faded)) << "the faded placement still holds a triangle draw";
+    const auto selectable = selectionpopulation::boxSelectablePlacements(mixed_scene, visibility);
+    ASSERT_EQ(selectable.size(), 1u);
+    EXPECT_EQ(selectable.front(), opaque);
+
+    const auto opaque_hit = singleHit(*opaque, true, { triangleHit(0u, true) });
+    EXPECT_EQ(regionselection::regionNodeCandidates(*mixed_model, mixed_scene, visibility, opaque_hit,
+                                                    MeshRegionRule::Enclosed),
+              (std::vector<std::uint32_t>{ 1u }))
+      << "the zero-opacity placement neither contributes nor blocks an enclosed node";
+
+    const auto faded_only_model = makeFadedModel(false);
+    MeshScene  faded_only_scene;
+    faded_only_scene.build(*faded_only_model);
+    ASSERT_EQ(faded_only_scene.placements().size(), 1u);
+    EXPECT_FALSE(selectionpopulation::hasBoxSelectablePlacement(faded_only_scene, visibility));
+    EXPECT_TRUE(selectionpopulation::boxSelectablePlacements(faded_only_scene, visibility).empty());
+}
+
+TEST(MeshRegionSelectionTest, PlacementMappingGateIsSharedWithAvailabilityAndResolution)
+{
+    const auto model = makeSharedEntryModel();
+    MeshScene  scene;
+    scene.build(*model);
+    ASSERT_EQ(scene.placements().size(), 2u);
+    const MeshPlacement& first  = scene.placements()[0];
+    const MeshPlacement& second = scene.placements()[1];
+
+    MeshVisibility visibility;
+    ASSERT_TRUE(scene.placementMappingValid(first));
+    const vn::graphics::Primitive duplicate = *first.geometry->primitive(0u);
+    first.geometry->addPrimitive(duplicate);
+    EXPECT_TRUE(scene.placementHasTriangles(first));
+    EXPECT_FALSE(scene.placementMappingValid(first)) << "two primitives break the single-triangle placement contract";
+    EXPECT_FALSE(selectionpopulation::placementIsBoxSelectable(scene, first, visibility));
+    const auto selectable = selectionpopulation::boxSelectablePlacements(scene, visibility);
+    ASSERT_EQ(selectable.size(), 1u);
+    EXPECT_EQ(selectable.front(), &second) << "availability uses the same population as the resolver";
+    EXPECT_TRUE(selectionpopulation::hasBoxSelectablePlacement(scene, visibility));
+
+    const auto invalid_hit = singleHit(first, true, { triangleHit(0u, true) });
+    EXPECT_TRUE(regionselection::regionTriangleCandidates(*model, scene, visibility, invalid_hit,
+                                                         MeshRegionRule::Crossing)
+                  .empty());
+    EXPECT_TRUE(regionselection::regionNodeCandidates(*model, scene, visibility, invalid_hit,
+                                                      MeshRegionRule::Enclosed)
+                  .empty());
+
+    const vn::graphics::Primitive duplicate_second = *second.geometry->primitive(0u);
+    second.geometry->addPrimitive(duplicate_second);
+    EXPECT_FALSE(selectionpopulation::hasBoxSelectablePlacement(scene, visibility));
+}
+
 TEST(MeshRegionSelectionTest, NodeCandidatesAggregateAnyOrAllVisibleTriangleBearingPlacements)
 {
     const auto multi_entry_model = makeMultiEntryNodeModel();
@@ -302,6 +394,10 @@ TEST(MeshRegionSelectionTest, NodeCandidatesAggregateAnyOrAllVisibleTriangleBear
     ASSERT_EQ(shared_first.node, 3u);
     ASSERT_EQ(shared_second.node, 3u);
     EXPECT_NE(shared_first.scene_node.get(), shared_second.scene_node.get());
+    EXPECT_EQ(shared_node_scene.nodeOccurrences(3u).size(), 2u);
+    EXPECT_TRUE(shared_node_scene.isModelNode(shared_first.scene_node.get()));
+    EXPECT_TRUE(shared_node_scene.isModelNode(shared_second.scene_node.get()))
+      << "every occurrence is a model-node boundary, not only the first table entry";
     MeshVisibility fresh_shared_visibility;
     shared_node_scene.setNodeVisible(1u, false);
     EXPECT_NE(shared_node_scene.isPlacementVisible(shared_first, fresh_shared_visibility),

@@ -4,9 +4,7 @@
 #include <optional>
 #include <vector>
 
-#include <vine/Ptr.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
-#include <vine/graphics/Node.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/models/Mesh.hpp>
@@ -22,9 +20,9 @@ namespace meshstudio
  * @brief Computes the world-space box a view should frame for the current selection.
  *
  * @details
- * - A non-empty node selection frames the union of the selected model nodes' world boxes (each scene node's
- *   `boundingBox()`); with no node selected, a triangle selection frames the union of its triangles in world space,
- *   applying every placement's accumulated node transform.
+ * - A non-empty node selection frames the union of the selected model nodes' world boxes across every scene-node
+ *   occurrence of each shared node; with no node selected, a triangle selection frames the union of its triangles in
+ *   world space, applying every placement's accumulated node transform.
  * - It reads the headless selection and the built scene tables; it mutates nothing and knows no camera or render
  *   control, so the framing rule is testable without a view.
  *
@@ -40,11 +38,7 @@ inline std::optional<vn::geom::spatial::Aabbd> selectionFrameBox(const vn::model
     if (!nodes.empty()) {
         vn::geom::spatial::Aabbd box = vn::geom::spatial::Aabbd::empty();
         for (const std::uint32_t index : nodes) {
-            const vn::sptr<vn::graphics::Node>& node = scene.nodeAt(index);
-            if (node == nullptr) {
-                continue;
-            }
-            const vn::geom::spatial::Aabbd node_box = node->boundingBox();
+            const vn::geom::spatial::Aabbd node_box = scene.nodeOccurrenceBounds(index);
             if (node_box.isValid()) {
                 box.expandBy(node_box);
             }

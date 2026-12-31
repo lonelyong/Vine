@@ -18,6 +18,7 @@
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Light.hpp>
 #include <vine/graphics/Material.hpp>
+#include <vine/graphics/PassStage.hpp>
 #include <vine/graphics/Primitive.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/Topology.hpp>
@@ -30,6 +31,10 @@ namespace meshstudio
 
 /// Role and pass name of the product's region-selection HUD overlay row.
 inline constexpr const char8_t kRegionOverlayRole[] = u8"meshstudio.region_overlay";
+
+/// Stacking order of the region overlay: the top of the HUD stage, above the built-in gizmo/view-cube/readout
+/// rows and below the Preview stage.
+inline constexpr int kRegionOverlayOrder = vn::graphics::passStageOrder(vn::graphics::PassStage::Preview) - 1;
 
 /**
  * @brief Display-only HUD content for the running box-selection gesture.
@@ -123,6 +128,9 @@ class MeshRegionOverlay final : public vn::Object {
     /// Rebuilds the outline geometry for @p preview in logical surface coordinates.
     void rebuildOutline(const MeshBoxPreview& preview);
 
+    /// Hides the outline and drops its vertex/index buffers while keeping the pass declared.
+    void clearOutlineGeometry();
+
     /// Appends one border segment quad.
     static void appendSegment(std::vector<vn::math::Vec3f>& positions, std::vector<vn::math::Vec3f>& normals,
                               std::vector<std::uint32_t>& indices, const vn::math::Point3f& a, const vn::math::Point3f& b);
@@ -204,9 +212,12 @@ inline void MeshRegionOverlay::setPreview(const MeshBoxPreview& preview)
     if (preview_ == preview) {
         return;
     }
+    if (preview.rect.xmin == preview.rect.xmax && preview.rect.ymin == preview.rect.ymax) {
+        clearPreview();
+        return;
+    }
     preview_ = preview;
     rebuildOutline(preview);
-    outline_->setVisible(true);
 }
 
 inline void MeshRegionOverlay::clearPreview()
@@ -215,6 +226,11 @@ inline void MeshRegionOverlay::clearPreview()
         return;
     }
     preview_.reset();
+    clearOutlineGeometry();
+}
+
+inline void MeshRegionOverlay::clearOutlineGeometry()
+{
     outline_->setVisible(false);
     outline_->clearPrimitives();
     outline_->setPositions(nullptr);
@@ -292,7 +308,9 @@ inline void MeshRegionOverlay::rebuildOutline(const MeshBoxPreview& preview)
     const vn::math::Point3f      top_right(x1, y0, 0.0F);
     const vn::math::Point3f      bottom_right(x1, y1, 0.0F);
     const vn::math::Point3f      bottom_left(x0, y1, 0.0F);
+    material_->setBaseColor(tintForMode(preview.mode));
     if (x0 == x1 && y0 == y1) {
+        clearOutlineGeometry();
         return;
     }
     if (x0 == x1) {
@@ -308,12 +326,8 @@ inline void MeshRegionOverlay::rebuildOutline(const MeshBoxPreview& preview)
         appendSide(positions, normals, indices, bottom_left, top_left, dashed);
     }
 
-    material_->setBaseColor(tintForMode(preview.mode));
-    outline_->setVisible(true);
     if (positions.empty()) {
-        outline_->clearPrimitives();
-        outline_->setPositions(nullptr);
-        outline_->setNormals(nullptr);
+        clearOutlineGeometry();
         return;
     }
     outline_->setPositions(vn::graphics::packAttribute(positions));
@@ -322,6 +336,7 @@ inline void MeshRegionOverlay::rebuildOutline(const MeshBoxPreview& preview)
     primitive.topology = vn::graphics::Topology::Triangles;
     primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(vn::graphics::packIndices(indices));
     outline_->setPrimitive(0u, std::move(primitive));
+    outline_->setVisible(true);
 }
 
 } // namespace meshstudio

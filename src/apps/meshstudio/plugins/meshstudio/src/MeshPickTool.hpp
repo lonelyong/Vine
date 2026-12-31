@@ -129,7 +129,7 @@ class MeshPickTool final : public vn::graphics::Tool {
     {
         // The router cancels a running gesture before deactivation; an idle armed state still reports its transition
         // so a host that replaces or removes the tool never leaves a stale armed hint.
-        clearState(true);
+        clearState();
         context_ = nullptr;
     }
 
@@ -149,7 +149,7 @@ class MeshPickTool final : public vn::graphics::Tool {
         modifiers_      = event.modifiers;
         target_domain_  = on_domain_ ? on_domain_() : SelectionDomain::Node;
         gesture_active_ = true;
-        preview_.reset();
+        setPreview(std::nullopt);
         return Claim::OnPress;
     }
 
@@ -210,7 +210,7 @@ class MeshPickTool final : public vn::graphics::Tool {
     void onCancel(CancelReason reason) override
     {
         (void)reason; // Every cancel drops the gesture without changing selection.
-        clearState(true);
+        clearState();
     }
 
   public:
@@ -226,7 +226,7 @@ class MeshPickTool final : public vn::graphics::Tool {
     /// Drops any running gesture, preview and armed state without changing selection.
     void cancelRegionSelection()
     {
-        clearState(true);
+        clearState();
     }
 
     /// @return Whether the next left press is armed to start a box gesture.
@@ -286,17 +286,12 @@ class MeshPickTool final : public vn::graphics::Tool {
         }
     }
 
-    /// Clears gesture/preview/armed state; @p announce reports preview and armed transitions to the owner.
-    void clearState(const bool announce)
+    /// Clears gesture, preview and armed state, announcing each transition to the owner.
+    void clearState()
     {
         gesture_active_ = false;
-        if (announce) {
-            setPreview(std::nullopt);
-            setArmed(false);
-            return;
-        }
-        preview_.reset();
-        armed_ = false;
+        setPreview(std::nullopt);
+        setArmed(false);
     }
 
   private:
