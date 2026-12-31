@@ -40,6 +40,8 @@ class SimplifyCommand : public vn::appfw::Command
 
     vn::appfw::CommandRequirements requirements() const override;
 
+    vn::appfw::CommandAvailability availability(const vn::appfw::CommandAvailabilityContext& context) const override;
+
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;

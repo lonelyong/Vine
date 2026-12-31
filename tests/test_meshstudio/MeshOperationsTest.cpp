@@ -1372,6 +1372,72 @@ TEST(MeshOperationsContextTest, WeldVerticesReportsAMonotonicFractionThatReaches
     EXPECT_DOUBLE_EQ(positions.back(), 1.0) << "a completed run ends its scale";
 }
 
+TEST(MeshOperationsContextTest, ProgressAwareEditsReportMonotonicFractionsThatReachOne)
+{
+    const auto expect_complete_trace = [](const ProgressTrace& trace, const char* what) {
+        const std::vector<double>& positions = trace.positions();
+        ASSERT_FALSE(positions.empty()) << what;
+        for (std::size_t index = 1; index < positions.size(); ++index) {
+            EXPECT_LE(positions[index - 1], positions[index]) << what << " went backwards at report " << index;
+        }
+        bool saw_interior = false;
+        for (const double position : positions) {
+            EXPECT_GE(position, 0.0) << what;
+            EXPECT_LE(position, 1.0) << what;
+            saw_interior = saw_interior || (position > 0.0 && position < 1.0);
+        }
+        EXPECT_TRUE(saw_interior) << what << " reports between the endpoints";
+        EXPECT_DOUBLE_EQ(positions.back(), 1.0) << what;
+    };
+
+    {
+        auto          model = makeSoupModel(6000);
+        ProgressTrace trace;
+        const auto    result = kit::compactVertices(*model, trace.start());
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        expect_complete_trace(trace, "compactVertices");
+    }
+    {
+        auto          model = makeSoupModel(6000);
+        ProgressTrace trace;
+        const auto    result = kit::flipNormals(*model, trace.start());
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        expect_complete_trace(trace, "flipNormals");
+    }
+    {
+        auto                                model = makeSoupModel(20000);
+        const std::array<kit::TriangleRef, 1> selected{{{ 0u, 100u }}};
+        ProgressTrace                       trace;
+        const auto                          result = kit::deleteTriangles(*model, selected, trace.start());
+        ASSERT_TRUE(result.ok) << result.message.as_std_str();
+        EXPECT_TRUE(result.changed);
+        expect_complete_trace(trace, "deleteTriangles");
+    }
+    {
+        auto                model = vn::make_shared<vn::models::Model>();
+        vn::models::Model::Node root;
+        root.children = { 1u, 2u };
+        vn::models::Model::Node left;
+        left.meshes = { 0u };
+        vn::models::Model::Node right;
+        right.meshes = { 1u };
+        vn::models::Model::Entry first;
+        first.mesh = makeTriangleSoup(3000u);
+        vn::models::Model::Entry second;
+        second.mesh = makeTriangleSoup(3000u);
+        model->setNodes({ root, left, right });
+        model->setMeshes({ first, second });
+        model->setRoot(0u);
+
+        ProgressTrace trace;
+        const kit::MergeResult result =
+          kit::mergeNodes(*model, std::span<const std::uint32_t>{}, kit::MergeOptions{ kit::MergeScope::Model }, trace.start());
+        ASSERT_TRUE(result.result.ok) << result.result.message.as_std_str();
+        ASSERT_TRUE(result.result.changed);
+        expect_complete_trace(trace, "mergeNodes");
+    }
+}
+
 TEST(MeshOperationsContextTest, ProgressAwareEditsCancelWithoutTouchingTheModel)
 {
     const auto wrap = [](vn::sptr<vn::models::Mesh> mesh) {

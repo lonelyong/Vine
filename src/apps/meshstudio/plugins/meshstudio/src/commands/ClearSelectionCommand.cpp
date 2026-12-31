@@ -5,6 +5,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -18,15 +19,12 @@ vn::String ClearSelectionCommand::group() const
 
 vn::String ClearSelectionCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Clear the current selection");
+    return vn::appfw::translate("meshstudio", "Clear the current selection (Esc)");
 }
 
 vn::appfw::CommandRequirements ClearSelectionCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true;
-    return requirements;
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability ClearSelectionCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

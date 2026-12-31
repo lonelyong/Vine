@@ -5,6 +5,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -18,15 +19,12 @@ vn::String ShowAllCommand::group() const
 
 vn::String ShowAllCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Show all hidden nodes");
+    return vn::appfw::translate("meshstudio", "Show all hidden nodes (Alt+H)");
 }
 
 vn::appfw::CommandRequirements ShowAllCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true;
-    return requirements;
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability ShowAllCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

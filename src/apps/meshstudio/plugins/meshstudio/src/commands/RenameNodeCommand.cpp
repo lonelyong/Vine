@@ -26,9 +26,7 @@ vn::String RenameNodeCommand::description() const
 
 vn::appfw::CommandRequirements RenameNodeCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
 }
 
 std::vector<vn::appfw::CommandParameterSet> RenameNodeCommand::parameterSets() const

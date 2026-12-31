@@ -286,6 +286,77 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchNodeAndTriangleDomains)
     EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
 }
 
+TEST(MeshStudioStructureTest, DoubleClickingANodeRowFramesItInTheView)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    const auto scene_view = view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    const auto camera = scene_view->camera();
+    ASSERT_NE(camera, nullptr);
+    camera->lookAt(vn::math::Vec3d(0.0, 0.0, 7.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+    camera->setPerspective(30.0, 0.1, 100.0);
+    camera->setAspect(1.0);
+    scene_view->resize(400, 400, 1.0);
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(panel.rowCount(), 3);
+
+    // Double-clicking the right node selects it and aims the camera at its box without dirtying the document.
+    panel.doubleClickRow(2);
+    ASSERT_EQ(view->selectedNodes().size(), 1u);
+    EXPECT_EQ(view->selectedNodes()[0], 2u);
+    EXPECT_NEAR(camera->target().x, 1.0, 1.0e-6);
+    EXPECT_FALSE(documents.current()->isDirty()) << "framing from the panel is view state";
+}
+
+TEST(MeshStudioStructureTest, CollapsedBranchesSurviveAContentRebuild)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* document = dynamic_cast<meshstudio::MeshDocument*>(documents.current());
+    ASSERT_NE(document, nullptr);
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    ASSERT_EQ(panel.rowCount(), 3);
+    EXPECT_TRUE(panel.rowExpanded(0)) << "a freshly opened model shows its structure";
+
+    panel.setRowExpanded(0, false);
+    ASSERT_FALSE(panel.rowExpanded(0));
+
+    // A content rebuild of the same document re-creates the rows but keeps the branch collapsed.
+    document->commitChange();
+    ASSERT_EQ(panel.rowCount(), 3);
+    EXPECT_FALSE(panel.rowExpanded(0));
+
+    panel.setRowExpanded(0, true);
+    document->commitChange();
+    ASSERT_EQ(panel.rowCount(), 3);
+    EXPECT_TRUE(panel.rowExpanded(0));
+}
+
 TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne)
 {
     vn::appfw::DocumentManager           documents;

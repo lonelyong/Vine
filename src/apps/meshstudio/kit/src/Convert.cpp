@@ -5,14 +5,13 @@
 
 #include <vine/progress/ProgressScope.hpp>
 
+#include "OperationProgress.hpp"
+
 namespace meshstudio::kit
 {
 
 namespace
 {
-
-/// The one sentence a stopped file job reports: the run's stop is the fact, and this is its diagnostic.
-constexpr const char8_t kCancelledMessage[] = u8"the operation was cancelled";
 
 /**
  * @brief Runs one file job: validate the target, load the model, optionally apply one operation and export it.
@@ -61,7 +60,7 @@ OperationResult runFileJob(const MeshFileOptions& options, vn::progress::Progres
         result.ok      = false;
         result.changed = false;
         if (loaded.error() == vn::io::IoError::Cancelled || scope.isCancelled()) {
-            result.message = vn::String(kCancelledMessage);
+            result.message = vn::String(detail::kCancelledMessage);
             return result;
         }
         result.message = vn::String(u8"could not read ") + pathText(options.input) + vn::String(u8" (") +
@@ -75,7 +74,7 @@ OperationResult runFileJob(const MeshFileOptions& options, vn::progress::Progres
             result.ok      = false;
             result.changed = false;
             if (scope.isCancelled()) {
-                result.message = vn::String(kCancelledMessage);
+                result.message = vn::String(detail::kCancelledMessage);
                 return result;
             }
             result.message = vn::String(u8"could not process the model: ") + processed.message;
@@ -90,7 +89,7 @@ OperationResult runFileJob(const MeshFileOptions& options, vn::progress::Progres
     if (scope.isCancelled()) {
         result.ok      = false;
         result.changed = false;
-        result.message = vn::String(kCancelledMessage);
+        result.message = vn::String(detail::kCancelledMessage);
         return result;
     }
 

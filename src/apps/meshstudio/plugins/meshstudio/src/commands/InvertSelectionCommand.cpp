@@ -5,6 +5,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -18,15 +19,12 @@ vn::String InvertSelectionCommand::group() const
 
 vn::String InvertSelectionCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Invert the selection in the active domain");
+    return vn::appfw::translate("meshstudio", "Invert the selection in the active domain (Ctrl+I)");
 }
 
 vn::appfw::CommandRequirements InvertSelectionCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true;
-    return requirements;
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability InvertSelectionCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

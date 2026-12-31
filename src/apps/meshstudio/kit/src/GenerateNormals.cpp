@@ -8,9 +8,9 @@
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
-#include <vine/progress/ProgressScope.hpp>
 
 #include "OperationDetail.hpp"
+#include "OperationProgress.hpp"
 
 namespace meshstudio::kit
 {
@@ -19,7 +19,8 @@ namespace detail
 {
 
 /// Computes the smooth normal channel without writing it back, so a run can stage or cancel atomically.
-inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh, WorkMeter* meter = nullptr, bool* cancelled = nullptr)
+inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh, WorkMeter* meter = nullptr,
+                                                   bool* cancelled = nullptr)
 {
     const auto                   positions = mesh.positions();
     const std::size_t            vertices  = mesh.vertexCount();
@@ -308,10 +309,7 @@ OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsO
         cancelled = true; // A stop requested on the last report still cancels the whole run.
     }
     if (cancelled) {
-        result.ok      = true;
-        result.changed = false;
-        result.message = vn::String(u8"the operation was cancelled");
-        return result;
+        return detail::cancelledResult();
     }
 
     if (changed) {

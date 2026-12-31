@@ -6,7 +6,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -20,14 +19,17 @@ vn::String GenerateNormalsCommand::group() const
 
 vn::String GenerateNormalsCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Generate normals for the current model");
+    return vn::appfw::translate("meshstudio", "Generate smooth or flat normals for the current model");
 }
 
 vn::appfw::CommandRequirements GenerateNormalsCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
+}
+
+vn::appfw::CommandAvailability GenerateNormalsCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    return requireMeshFaces(context, requirements());
 }
 
 std::vector<vn::appfw::CommandParameterSet> GenerateNormalsCommand::parameterSets() const
@@ -45,7 +47,8 @@ std::vector<vn::appfw::CommandParameterSet> GenerateNormalsCommand::parameterSet
     mode.name          = u8"mode";
     mode.kind          = CommandParameterKind::Choice;
     mode.choices       = { u8"smooth", u8"flat" };
-    mode.default_value = CommandValue(u8"smooth");
+    mode.default_value = CommandValue(kit::GenerateNormalsOptions{}.smooth ? u8"smooth" : u8"flat");
+    mode.label         = vn::appfw::translate("meshstudio", "Shading");
     mode.description   = vn::appfw::translate("meshstudio", "Normals across shared vertices (smooth) or per face (flat)");
 
     set.parameters = { mode };
@@ -54,11 +57,6 @@ std::vector<vn::appfw::CommandParameterSet> GenerateNormalsCommand::parameterSet
 
 vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr || document->model() == nullptr) {
-        co_return noMeshDocument();
-    }
-
     kit::GenerateNormalsOptions options;
     if (const auto mode = context->arguments().value<vn::String>(u8"mode"); mode.has_value()) {
         options.smooth = mode->as_std_u8str() != u8"flat";

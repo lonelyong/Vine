@@ -5,6 +5,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -18,15 +19,12 @@ vn::String SelectAllCommand::group() const
 
 vn::String SelectAllCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Select all visible nodes or triangles");
+    return vn::appfw::translate("meshstudio", "Select all visible nodes or triangles (Ctrl+A)");
 }
 
 vn::appfw::CommandRequirements SelectAllCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true;
-    return requirements;
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability SelectAllCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

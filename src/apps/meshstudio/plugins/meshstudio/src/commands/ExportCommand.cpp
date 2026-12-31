@@ -14,6 +14,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -44,6 +45,7 @@ vn::appfw::CommandParameter outputParameter(const vn::meshio::MeshFormatInfo& in
     output.require_existing = false;
     output.position         = 0;
     output.required         = true;
+    output.label            = vn::appfw::translate("meshstudio", "Output file");
     output.description      = vn::appfw::translate("meshstudio", "Output mesh file (created or overwritten)");
     if (info.extension[0] != '\0') {
         output.extensions.push_back(vn::String::fromUtf8(info.extension));
@@ -65,9 +67,7 @@ vn::String ExportCommand::description() const
 
 vn::appfw::CommandRequirements ExportCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
 }
 
 std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
@@ -93,6 +93,7 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
             encoding.kind          = CommandParameterKind::Choice;
             encoding.choices       = { u8"binary", u8"text" };
             encoding.default_value = CommandValue(u8"binary");
+            encoding.label         = vn::appfw::translate("meshstudio", "Encoding");
             encoding.description   = vn::appfw::translate("meshstudio", "Binary or text output");
             set.parameters.push_back(std::move(encoding));
         }
@@ -102,6 +103,7 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
         scope.kind          = CommandParameterKind::Choice;
         scope.choices       = { u8"all", u8"visible", u8"selected" };
         scope.default_value = CommandValue(u8"all");
+        scope.label         = vn::appfw::translate("meshstudio", "Scope");
         scope.description   = vn::appfw::translate("meshstudio", "Export the whole model, the visible nodes or the current selection");
         set.parameters.push_back(std::move(scope));
 

@@ -17,6 +17,7 @@
 #include <vine/progress/ProgressScope.hpp>
 
 #include "OperationDetail.hpp"
+#include "OperationProgress.hpp"
 
 namespace meshstudio::kit
 {
@@ -534,10 +535,7 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     // Nothing has been written back yet, so a cancelled run leaves the model exactly as it was: "stop" is not "half a
     // model was simplified".
     if (cancelled) {
-        result.ok      = true;
-        result.changed = false;
-        result.message = vn::String(u8"the operation was cancelled");
-        return result;
+        return detail::cancelledResult();
     }
 
     if (reduced == 0) {

@@ -6,7 +6,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -20,22 +19,21 @@ vn::String FlipNormalsCommand::group() const
 
 vn::String FlipNormalsCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Flip triangle winding and normals");
+    return vn::appfw::translate("meshstudio", "Reverse face winding and negate normals");
 }
 
 vn::appfw::CommandRequirements FlipNormalsCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
+}
+
+vn::appfw::CommandAvailability FlipNormalsCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    return requireMeshFaces(context, requirements());
 }
 
 vn::async::Task<vn::appfw::CommandResult> FlipNormalsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr || document->model() == nullptr) {
-        co_return noMeshDocument();
-    }
     co_return co_await runMeshWorkerEdit(
       context, vn::appfw::translate("meshstudio", "Flipping normals"),
       vn::appfw::translate("meshstudio", "Building the scene"),

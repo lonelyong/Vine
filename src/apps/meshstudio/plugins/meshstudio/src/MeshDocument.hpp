@@ -70,10 +70,8 @@ class MeshDocument : public vn::appfw::ContentDocument {
       , model_(std::move(model))
     {
         recount();
-        if (model_ != nullptr) {
-            current_snapshot_ = copyStructure(*model_);
-            baseline_         = copyStructure(*model_);
-        }
+        current_snapshot_ = snapshotOf(model_);
+        baseline_         = current_snapshot_;
     }
 
   public:
@@ -244,7 +242,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
         undo_stack_.push_back(std::move(current_snapshot_));
         trimHistory();
         redo_stack_.clear();
-        current_snapshot_ = model_ != nullptr ? copyStructure(*model_) : nullptr;
+        current_snapshot_ = snapshotOf(model_);
         announceContentState();
     }
 
@@ -277,8 +275,8 @@ class MeshDocument : public vn::appfw::ContentDocument {
         recount();
         undo_stack_.clear();
         redo_stack_.clear();
-        current_snapshot_ = model_ != nullptr ? copyStructure(*model_) : nullptr;
-        baseline_         = model_ != nullptr ? copyStructure(*model_) : nullptr;
+        current_snapshot_ = snapshotOf(model_);
+        baseline_         = current_snapshot_;
         vn::appfw::ContentDocument::adoptContent();
     }
 
@@ -325,7 +323,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
         model_ = std::move(undo_stack_.back());
         undo_stack_.pop_back();
         recount();
-        current_snapshot_ = model_ != nullptr ? copyStructure(*model_) : nullptr;
+        current_snapshot_ = snapshotOf(model_);
         announceContentState();
         return true;
     }
@@ -346,7 +344,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
         model_ = std::move(redo_stack_.back());
         redo_stack_.pop_back();
         recount();
-        current_snapshot_ = model_ != nullptr ? copyStructure(*model_) : nullptr;
+        current_snapshot_ = snapshotOf(model_);
         announceContentState();
         return true;
     }
@@ -361,7 +359,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
      */
     void markSaved() override
     {
-        baseline_ = model_ != nullptr ? copyStructure(*model_) : nullptr;
+        baseline_ = snapshotOf(model_);
         vn::appfw::ContentDocument::markSaved();
     }
 
@@ -383,6 +381,12 @@ class MeshDocument : public vn::appfw::ContentDocument {
         copy->setNodes(source.nodes());
         copy->setMeshes(source.meshes());
         return copy;
+    }
+
+    /// @return A fresh structure snapshot of @p model, or null when the document is empty.
+    static vn::sptr<vn::models::Model> snapshotOf(const vn::sptr<vn::models::Model>& model)
+    {
+        return model != nullptr ? copyStructure(*model) : nullptr;
     }
 
     /// Drops the oldest snapshots beyond kMaxHistoryDepth.

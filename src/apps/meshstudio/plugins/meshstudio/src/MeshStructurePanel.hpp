@@ -44,10 +44,12 @@ namespace meshstudio
  *   list; the tab strip already owns the open set (`G1`). The panel builds no parallel copy of the model.
  * - The panel owns no selection, visibility or selection-domain state: that state lives in the current document's
  *   view (`MeshRenderView`). The panel is only a reader/writer: the tree's selected rows are the view's node set
- *   (extended selection lets the user pick several nodes at once) and toggling a checkbox hides or shows its subtree.
- *   These actions leave the document clean because they touch no model data. It mirrors the view's
- *   `visibilityChanged` signal into the checkboxes, so hiding through the ribbon command, pruning a hidden selection
- *   or `showAll()` keeps the tree in step with the view.
+ *   (extended selection lets the user pick several nodes at once), double-clicking a row selects and frames that node
+ *   through `frameNode()`, and toggling a checkbox hides or shows its subtree. These actions leave the document clean
+ *   because they touch no model data. It mirrors the view's `visibilityChanged` signal into the checkboxes, so hiding
+ *   through the ribbon command, pruning a hidden selection or `showAll()` keeps the tree in step with the view. The
+ *   only panel-owned state is presentation: collapsed row indices survive a content rebuild of the same document and
+ *   reset when another document is shown.
  * - The panel owns no domain switcher and no selection/domain readout: the shared status-bar mode button and
  *   selection summary own that presentation (`SelectionDomains` + `SelectionSummary`), and the view's `1`-`2`
  *   shortcuts still switch domains. The panel only mirrors the selected node set into the tree.
@@ -98,6 +100,18 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         // forward the user action to the view, which owns the state (see the class note).
         QObject::connect(tree_, &QTreeWidget::itemSelectionChanged, tree_, [this]() { syncSelectionToView(); });
         QObject::connect(tree_, &QTreeWidget::itemChanged, tree_, [this](QTreeWidgetItem* item, int) { onItemChanged(item); });
+        QObject::connect(tree_, &QTreeWidget::itemCollapsed, tree_, [this](QTreeWidgetItem* item) {
+            if (!rebuilding_ && item != nullptr) {
+                setNodeCollapsed(modelNodeOf(item), true);
+            }
+        });
+        QObject::connect(tree_, &QTreeWidget::itemExpanded, tree_, [this](QTreeWidgetItem* item) {
+            if (!rebuilding_ && item != nullptr) {
+                setNodeCollapsed(modelNodeOf(item), false);
+            }
+        });
+        QObject::connect(tree_, &QTreeWidget::itemDoubleClicked, tree_,
+                         [this](QTreeWidgetItem* item, int) { frameRow(item); });
 
         clear();
     }
@@ -136,6 +150,9 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         model_connection_.disconnect();
         disconnectViewConnections();
         ensureHostConnection();
+        if (document != document_) {
+            collapsed_nodes_.clear();
+        }
         document_ = document;
         rebuild();
     }
@@ -236,6 +253,39 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         }
     }
 
+    /// @return Whether @p row is expanded; false when out of range or collapsed.
+    bool rowExpanded(int row) const
+    {
+        const auto* item = itemAt(row);
+        return item != nullptr && item->isExpanded();
+    }
+
+    /**
+     * @brief Simulates collapsing or expanding @p row (a user action recorded across content rebuilds).
+     *
+     * @param row      Row index.
+     * @param expanded true expands the row; false collapses it.
+     */
+    void setRowExpanded(int row, bool expanded)
+    {
+        if (QTreeWidgetItem* item = itemAt(row)) {
+            item->setExpanded(expanded);
+        }
+    }
+
+    /**
+     * @brief Simulates double-clicking @p row: selects that node and frames it in the current view.
+     *
+     * @param row Row index.
+     */
+    void doubleClickRow(int row)
+    {
+        if (QTreeWidgetItem* item = itemAt(row)) {
+            clickRow(row);
+            frameRow(item);
+        }
+    }
+
     /// @return The size readout text (world-space box extent in source units).
     QString sizeText() const
     {
@@ -310,8 +360,14 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         if (!source.nodes().empty() && source.root() < source.nodes().size()) {
             addNodeRow(nullptr, source, source.root(), on_path, view);
         }
-        // A freshly opened model shows its structure, not just the collapsed root row.
+        // A freshly opened model shows its structure, not just the collapsed root row. A content edit of the same
+        // document keeps the branches the user had collapsed, and newly appearing nodes start expanded.
         tree_->expandAll();
+        for (QTreeWidgetItem* item : rows_) {
+            if (isNodeCollapsed(modelNodeOf(item))) {
+                item->setExpanded(false);
+            }
+        }
 
         const kit::ModelBounds bounds = kit::modelBounds(source);
         size_label_->setText(textOf(formatSize(bounds)));
@@ -342,10 +398,10 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         item->setText(0, node.name.empty() ? unnamedText() : textOf(node.name));
         item->setText(1, QString::number(static_cast<qulonglong>(nodeTriangles(model, node))));
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-        item->setData(0, Qt::UserRole, static_cast<uint>(index));
+        item->setData(0, kNodeIndexRole, static_cast<uint>(index));
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
 
-        item->setCheckState(0, view == nullptr || view->isNodeVisible(index) ? Qt::Checked : Qt::Unchecked);
+        item->setCheckState(0, visibilityState(view, index));
         rows_.push_back(item);
 
         for (const std::uint32_t child : node.children) {
@@ -400,9 +456,8 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         const auto* view = currentView();
         rebuilding_      = true;
         for (QTreeWidgetItem* item : rows_) {
-            const std::uint32_t index = item->data(0, Qt::UserRole).toUInt();
-            const Qt::CheckState state =
-              view == nullptr || view->isNodeVisible(index) ? Qt::Checked : Qt::Unchecked;
+            const std::uint32_t index  = modelNodeOf(item);
+            const Qt::CheckState state = visibilityState(view, index);
             if (item->checkState(0) != state) {
                 item->setCheckState(0, state);
             }
@@ -417,7 +472,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         const auto  nodes  = view != nullptr ? view->selectedNodes() : std::span<const std::uint32_t>{};
         rebuilding_        = true;
         for (QTreeWidgetItem* item : rows_) {
-            const std::uint32_t index = item->data(0, Qt::UserRole).toUInt();
+            const std::uint32_t index = modelNodeOf(item);
             item->setSelected(std::find(nodes.begin(), nodes.end(), index) != nodes.end());
         }
         rebuilding_ = false;
@@ -436,7 +491,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         std::vector<std::uint32_t> nodes;
         for (QTreeWidgetItem* item : rows_) {
             if (item->isSelected()) {
-                nodes.push_back(item->data(0, Qt::UserRole).toUInt());
+                nodes.push_back(modelNodeOf(item));
             }
         }
         view->selectNodes(nodes, SelectionMode::Replace);
@@ -454,7 +509,48 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
             return;
         }
         if (auto* view = currentView()) {
-            view->setNodeVisible(item->data(0, Qt::UserRole).toUInt(), item->checkState(0) == Qt::Checked);
+            view->setNodeVisible(modelNodeOf(item), item->checkState(0) == Qt::Checked);
+        }
+    }
+
+    /// Model node index a row addresses; the one reader of the row's node-index role.
+    static std::uint32_t modelNodeOf(const QTreeWidgetItem* item)
+    {
+        return item != nullptr ? item->data(0, kNodeIndexRole).toUInt() : 0u;
+    }
+
+    /// Check state a row shows for a node's own visibility flag.
+    static Qt::CheckState visibilityState(const MeshRenderView* view, std::uint32_t index)
+    {
+        return view == nullptr || view->isNodeVisible(index) ? Qt::Checked : Qt::Unchecked;
+    }
+
+    /// @return Whether @p index was collapsed by the user in the shown document.
+    bool isNodeCollapsed(std::uint32_t index) const
+    {
+        return std::find(collapsed_nodes_.begin(), collapsed_nodes_.end(), index) != collapsed_nodes_.end();
+    }
+
+    /// Records or clears one model node's collapsed flag so a same-document rebuild restores it.
+    void setNodeCollapsed(std::uint32_t index, bool collapsed)
+    {
+        const auto found = std::find(collapsed_nodes_.begin(), collapsed_nodes_.end(), index);
+        if (collapsed && found == collapsed_nodes_.end()) {
+            collapsed_nodes_.push_back(index);
+        }
+        else if (!collapsed && found != collapsed_nodes_.end()) {
+            collapsed_nodes_.erase(found);
+        }
+    }
+
+    /// Frames the model node @p item names through the current view; a no-op without a view.
+    void frameRow(QTreeWidgetItem* item)
+    {
+        if (item == nullptr) {
+            return;
+        }
+        if (auto* view = currentView()) {
+            view->frameNode(modelNodeOf(item));
         }
     }
 
@@ -485,6 +581,9 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     }
 
   private:
+    /// Item data role under column 0 holding the model node index a row addresses.
+    static constexpr int kNodeIndexRole = Qt::UserRole;
+
     vn::appfw::gui::MainWindow* window_                 = nullptr;
     vn::appfw::Document*        document_               = nullptr;
     QTreeWidget*                tree_                   = nullptr;
@@ -500,7 +599,9 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     vn::Connection selection_connection_;
     /// Subscription to the current view's visibility signal (rebound on rebuild).
     vn::Connection visibility_connection_;
-    /// Guards against itemChanged/itemClicked generated by the panel's own rebuild writes.
+    /// Model node indices whose tree branches the user collapsed; cleared when the shown document changes.
+    std::vector<std::uint32_t> collapsed_nodes_;
+    /// Guards against itemChanged/itemClicked/expand writes generated by the panel's own rebuild.
     bool rebuilding_ = false;
 };
 

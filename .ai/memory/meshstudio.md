@@ -15,7 +15,7 @@
 - **One document, one payload, one opener** (`ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`):
   `MeshDocument` (`kTypeId = u8"mesh"`) owns one mutable `models::Model`; its types carry the `Mesh*` subject prefix
   (`MeshDocument`, `MeshScene`, `MeshSelection`, `MeshHighlight`, `MeshPickTool`, `MeshRenderView`, `MeshInfoPanel`,
-  `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`). `MeshDocumentPayload`
+  `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`, `MeshViewSupport`). `MeshDocumentPayload`
   (`display_name` + `model`) is the kit SDK's one value for open, content and format hand-over; the plugin registers
   ONE opener (`openMeshDocumentPayload` -> `openMeshDocument`) and the meshio formats. The retired
   `MeshPayload`/`MeshFilePayload`/`LoadedModelPayload` types and `open_test_model` command are gone; test mesh
@@ -135,7 +135,9 @@
   RIGHT (readout/properties); panels vector order Structure, Information, Properties. `MeshPanelStyle.hpp` holds the
   shared palette-driven panel margins, section labels, muted captions, selectable wrapping values and dividers.
   Info panel shows `Document` (bold title, type) and `Geometry` (right-aligned vertices/triangles/meshes) sections;
-  Structure panel expands its tree on rebuild, alternates row colours, right-aligns triangle counts and puts the
+  Structure panel expands its tree on open, retains user-collapsed branches across same-document content rebuilds
+  (collapsed model node indices in `collapsed_nodes_`, reset on document switch), selects and frames a node on
+  double-click (`frameRow` -> `frameNode`), alternates row colours, right-aligns triangle counts and puts the
   Size readout in a caption/value footer; both follow `CentralDocumentHost::currentViewChanged` so lazily built views
   rebind. The Properties panel is a scrollable thin Control over the headless `MeshProperties.hpp`
   (`describeSelection()` returning `MeshPropertiesView` with a node list, `singleNode()`/`node()`), with no
@@ -153,9 +155,12 @@
 - **Live availability and visibility mirror (2026-12-30)**: `MeshRenderView::setNodeVisible()` prunes selected nodes
   that are no longer effectively visible and selected triangles whose entry no visible node draws (`SelectionMode::Remove`,
   active domain unchanged), then fires `visibilityChanged`; `showAll()` fires it when it clears hidden nodes. Hiding via
-  the ribbon `hide_selected` command or the Structure checkbox therefore clears hidden selection and keeps checkboxes
-  in step (children keep their own checked flags per `meshstudio.md` N8); `HideSelectedCommand` copies the selected
-  node span before mutating. New view helpers `hasVisiblePopulation()` and `hasHiddenNodes()` feed dynamic
+  the ribbon `hide_selected` command, Structure checkbox or viewport `H` therefore clears hidden selection and keeps
+  checkboxes in step (children keep their own checked flags per `meshstudio.md` N8); `MeshRenderView::hideSelectedNodes()`
+  snapshots the selected node span before mutating and is shared by `HideSelectedCommand` and `H`. Viewport chords
+  also include `F` frame selection, `Alt+H` show all and `Ctrl+I` invert active visible selection (with `Ctrl+A`,
+  `Escape`, `1`/`2`); command descriptions name their chords. New view helpers `hasVisiblePopulation()` and
+  `hasHiddenNodes()` feed dynamic
   `Command::availability()` overrides on `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`,
   `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected` and `show_all` (same `NotApplicable` detail
   as the body; `show_all` execute refuses when nothing is hidden). `MeshAvailabilityRefresh` (plugin-owned, reset on
@@ -180,9 +185,9 @@
   `Selection`, `needs_view`, no `Undoable`): `MeshSelection::selectTriangles()` batches triangle modes,
   `MeshRenderView::selectAll()` / `invertSelection()` replace the active domain with the effectively visible
   population (visible nodes via `visibleNodes()` filtered by `scene_.hasNode`, or every triangle of entries drawn by
-  visible nodes) or its complement; `clearSelection()` clears both sets keeping domain; `Ctrl+A` in the view calls
-  `selectAll()` (BrepStudio parity). Empty population / no view / empty selection answers `NotApplicable`. Ribbon
-  `Select` group sits between Document and Modify.
+  visible nodes) or its complement; `clearSelection()` clears both sets keeping domain; `Ctrl+A` / `Ctrl+I` in the
+  view call `selectAll()` / `invertSelection()`. Empty population / no view / empty selection answers
+  `NotApplicable`. Ribbon `Select` group sits between Document and Modify.
 - **Progress-aware edit commands (2026-12-31)**: `simplify`, `generate_normals`, `delete_triangles`, `merge`,
   `weld_vertices`, `compact_vertices` and `flip_normals` declare `LongRunning | Undoable` and share
   `runMeshWorkerEdit()` (`commands/MeshCommandSupport.hpp`): working copy captured on the app thread, kit call on a
@@ -193,8 +198,28 @@
   document-only synchronous snapshot moves with NO view rebuild/progress host - the view rebuild is
   `MeshRenderView::onDocumentChanged()` (CLI has none); this is intentional ownership (`meshstudio-workbench.md`
   2.9). `SimplifyCommand` also uses the helper; new stage labels are translated in `meshstudio_zh_CN.ts`;
-  `ScalableEditCommandsDeclareLongRunningAndUndoable` pins the command flags and the new kit cancellation cases
-  live in `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel`.
+  `ScalableEditCommandsDeclareLongRunningAndUndoable` pins the command flags; kit progress/cancellation cases live
+  in `MeshOperationsContextTest.ProgressAwareEditsReportMonotonicFractionsThatReachOne`,
+  `MeshOperationsContextTest.ProgressAwareEditsCancelWithoutTouchingTheModel` and
+  `MeshOperationsContextTest.WeldVerticesReportsAMonotonicFractionThatReachesOne`.
+- **Parameter usability (2026-12-31)**: algorithm declarations expose only supported decisions: `simplify`
+  (`ratio`, label "Triangle ratio", default `SimplifyOptions::ratio`), `generate_normals` (`mode`, label "Shading"),
+  `weld_vertices` (`tolerance`, label "Tolerance", description names model units, default `WeldOptions::tolerance`),
+  `merge` (`scope`, label "Scope", default selection), `export` (output/encoding/scope labels; format via parameter
+  sets). `compact_vertices`, `flip_normals`, `delete_triangles` declare no parameters. Bounds stay in `constraint`,
+  not description text; the generated form shows description as tooltip on every row kind. `requireMeshFaces()` in
+  `MeshCommandSupport.hpp` greys simplify/normals/weld/compact/flip/merge on a model with no faces (detail "The model
+  has no faces"). Policy: `meshstudio-workbench.md` 2.10 / F15 / T27.
+- **Internal structure pass (2026-12-31)**: kit internals split by subject: `OperationProgress.hpp` holds
+  `WorkMeter`, `kCancelledMessage`, `kProgressBatch` and `cancelledResult()`; `OperationDetail.hpp` holds only
+  geometry/addressing helpers (`Corners`, `kNoIndex`, `clusterResolutionCandidates`, vector math). Commands:
+  `MeshCommandSupport.hpp` no longer includes `MeshRenderView.hpp`; `MeshViewSupport.hpp` owns `targetMeshView()`
+  for the nine view-reading commands, and every command's `requirements()` goes through
+  `meshDocumentRequirements(needs_view)`. Worker edits (`simplify`, `generate_normals`, `weld`, `compact`, `flip`)
+  rely on `runMeshWorkerEdit()` for the document/model refusal instead of repeating it; `generate_normals` default
+  reads `GenerateNormalsOptions{}.smooth` in both command and CLI. `MeshDocument::snapshotOf()` owns the null-safe
+  structure snapshot (adopt seals current and baseline from the same immutable snapshot); `MeshStructurePanel` reads
+  row node indices through one `kNodeIndexRole` helper and check state through `visibilityState()`.
 - **Plugin layering (2026-12-27, extended 2026-12-30)**: `MeshSelection`, `MeshVisibility`, `MeshFraming` and
   `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility` no graphics);
   `MeshPickTool` owns click/key routing; `MeshScene` builds one generic scene root from

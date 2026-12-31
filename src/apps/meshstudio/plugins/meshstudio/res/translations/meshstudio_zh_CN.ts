@@ -8,6 +8,10 @@
         <translation>网格</translation>
     </message>
     <message>
+        <source>Remove vertices no face uses</source>
+        <translation>移除未被面使用的顶点</translation>
+    </message>
+    <message>
         <source>Document</source>
         <translation>文档</translation>
     </message>
@@ -40,8 +44,20 @@
         <translation>无法读取该文件</translation>
     </message>
     <message>
+        <source>Reduce the triangle count of the current model</source>
+        <translation>降低当前模型的三角形数量</translation>
+    </message>
+    <message>
+        <source>Triangle ratio</source>
+        <translation>三角形比例</translation>
+    </message>
+    <message>
         <source>Fraction of triangles to keep</source>
         <translation>保留的三角形比例</translation>
+    </message>
+    <message>
+        <source>The model has no faces</source>
+        <translation>模型没有面</translation>
     </message>
     <message>
         <source>The mesh edit failed</source>
@@ -52,12 +68,32 @@
         <translation>正在简化</translation>
     </message>
     <message>
+        <source>Generate smooth or flat normals for the current model</source>
+        <translation>为当前模型生成平滑或平面法线</translation>
+    </message>
+    <message>
+        <source>Shading</source>
+        <translation>着色</translation>
+    </message>
+    <message>
         <source>Generating normals</source>
         <translation>正在生成法线</translation>
     </message>
     <message>
         <source>Deleting triangles</source>
         <translation>正在删除三角形</translation>
+    </message>
+    <message>
+        <source>Weld coincident vertices, preserving UV and colour seams</source>
+        <translation>焊接重合顶点并保留 UV 与颜色接缝</translation>
+    </message>
+    <message>
+        <source>Tolerance</source>
+        <translation>容差</translation>
+    </message>
+    <message>
+        <source>Maximum distance between vertices to merge, in model units</source>
+        <translation>可合并顶点之间的最大距离（模型单位）</translation>
     </message>
     <message>
         <source>Welding vertices</source>
@@ -68,8 +104,20 @@
         <translation>正在压缩顶点</translation>
     </message>
     <message>
+        <source>Reverse face winding and negate normals</source>
+        <translation>反转面的绕序并取反法线</translation>
+    </message>
+    <message>
         <source>Flipping normals</source>
         <translation>正在翻转法线</translation>
+    </message>
+    <message>
+        <source>Merge node subtrees into one node</source>
+        <translation>把节点子树合并成一个节点</translation>
+    </message>
+    <message>
+        <source>Merge the selected node subtrees, or flatten the whole model into one node</source>
+        <translation>合并选中的节点子树，或把整个模型展平成一个节点</translation>
     </message>
     <message>
         <source>Merging nodes</source>
@@ -116,14 +164,6 @@
         <translation>共享顶点平滑法线或逐面平面法线</translation>
     </message>
     <message>
-        <source>Simplify the current model</source>
-        <translation>简化当前模型</translation>
-    </message>
-    <message>
-        <source>Generate normals for the current model</source>
-        <translation>为当前模型生成法线</translation>
-    </message>
-    <message>
         <source>Export the current model to a file</source>
         <translation>把当前模型导出到文件</translation>
     </message>
@@ -156,8 +196,16 @@
         <translation>对准</translation>
     </message>
     <message>
+        <source>Frame the selected node or triangles in the view (F)</source>
+        <translation>把选中的节点或三角形对准到画面 (F)</translation>
+    </message>
+    <message>
         <source>No 3D view to frame the selection in</source>
         <translation>没有可以取景的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Clear the current selection (Esc)</source>
+        <translation>清除当前选择 (Esc)</translation>
     </message>
     <message>
         <source>Nothing is selected</source>
@@ -236,6 +284,18 @@
         <translation>导出整个模型、可见节点或当前选择</translation>
     </message>
     <message>
+        <source>Output file</source>
+        <translation>输出文件</translation>
+    </message>
+    <message>
+        <source>Encoding</source>
+        <translation>编码</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>范围</translation>
+    </message>
+    <message>
         <source>No 3D view to take visibility from</source>
         <translation>没有可用于读取可见性的 3D 视图</translation>
     </message>
@@ -252,16 +312,12 @@
         <translation>未知的导出范围</translation>
     </message>
     <message>
-        <source>Merge the selected node subtrees into one node</source>
-        <translation>把选中的节点子树合并成一个节点</translation>
-    </message>
-    <message>
-        <source>Merge the selected nodes or the whole model</source>
-        <translation>合并选中的节点或整个模型</translation>
-    </message>
-    <message>
         <source>No 3D view to merge the selected nodes in</source>
         <translation>没有可合并选中节点的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Hide the selected nodes (H)</source>
+        <translation>隐藏选中的节点 (H)</translation>
     </message>
     <message>
         <source>No node is selected</source>
@@ -298,10 +354,6 @@
     <message>
         <source>The document changed while the edit was running</source>
         <translation>编辑进行期间文档已发生变化</translation>
-    </message>
-    <message>
-        <source>Frame the selected node or triangles in the view</source>
-        <translation>把选中的节点或三角形对准到画面</translation>
     </message>
     <message>
         <source>The selection is not in the scene</source>
@@ -344,12 +396,8 @@
         <translation>全部显示</translation>
     </message>
     <message>
-        <source>Hide the selected nodes</source>
-        <translation>隐藏选中的节点</translation>
-    </message>
-    <message>
-        <source>Show all hidden nodes</source>
-        <translation>显示所有隐藏的节点</translation>
+        <source>Show all hidden nodes (Alt+H)</source>
+        <translation>显示所有隐藏的节点 (Alt+H)</translation>
     </message>
     <message>
         <source>Nothing is hidden</source>
@@ -414,22 +462,6 @@
     <message>
         <source>Flip Normals</source>
         <translation>翻转法线</translation>
-    </message>
-    <message>
-        <source>Weld coincident vertices</source>
-        <translation>焊接重合顶点</translation>
-    </message>
-    <message>
-        <source>Remove vertices no triangle uses</source>
-        <translation>移除未被三角形使用的顶点</translation>
-    </message>
-    <message>
-        <source>Flip triangle winding and normals</source>
-        <translation>翻转三角形绕序与法线</translation>
-    </message>
-    <message>
-        <source>Maximum distance between vertices to merge</source>
-        <translation>可合并顶点之间的最大距离</translation>
     </message>
     <message>
         <source>Properties</source>
@@ -548,28 +580,24 @@
         <translation>压缩顶点</translation>
     </message>
     <message>
-        <source>Select all visible nodes or triangles</source>
-        <translation>选择所有可见的节点或三角形</translation>
+        <source>Select all visible nodes or triangles (Ctrl+A)</source>
+        <translation>选择所有可见的节点或三角形 (Ctrl+A)</translation>
     </message>
     <message>
         <source>No 3D view to select in</source>
         <translation>没有可用于选择的 3D 视图</translation>
     </message>
     <message>
+        <source>Invert the selection in the active domain (Ctrl+I)</source>
+        <translation>在当前选择域中反选 (Ctrl+I)</translation>
+    </message>
+    <message>
         <source>Nothing visible to select</source>
         <translation>没有可选择的可见内容</translation>
     </message>
     <message>
-        <source>Invert the selection in the active domain</source>
-        <translation>在当前选择域中反选</translation>
-    </message>
-    <message>
         <source>No 3D view to invert the selection in</source>
         <translation>没有可用于反选选择的 3D 视图</translation>
-    </message>
-    <message>
-        <source>Clear the current selection</source>
-        <translation>清除当前选择</translation>
     </message>
     <message>
         <source>No 3D view to clear the selection in</source>

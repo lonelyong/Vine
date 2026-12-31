@@ -6,7 +6,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -20,14 +19,17 @@ vn::String WeldVerticesCommand::group() const
 
 vn::String WeldVerticesCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Weld coincident vertices");
+    return vn::appfw::translate("meshstudio", "Weld coincident vertices, preserving UV and colour seams");
 }
 
 vn::appfw::CommandRequirements WeldVerticesCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
+}
+
+vn::appfw::CommandAvailability WeldVerticesCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    return requireMeshFaces(context, requirements());
 }
 
 std::vector<vn::appfw::CommandParameterSet> WeldVerticesCommand::parameterSets() const
@@ -47,7 +49,8 @@ std::vector<vn::appfw::CommandParameterSet> WeldVerticesCommand::parameterSets()
     tolerance.name          = u8"tolerance";
     tolerance.kind          = CommandParameterKind::Double;
     tolerance.default_value = CommandValue(kit::WeldOptions{}.tolerance);
-    tolerance.description   = vn::appfw::translate("meshstudio", "Maximum distance between vertices to merge");
+    tolerance.label         = vn::appfw::translate("meshstudio", "Tolerance");
+    tolerance.description   = vn::appfw::translate("meshstudio", "Maximum distance between vertices to merge, in model units");
     tolerance.constraint    = CommandNumberInterval{ .lower = CommandNumberBound{ 0.0, false } };
     set.parameters          = { tolerance };
     return { set };
@@ -55,10 +58,6 @@ std::vector<vn::appfw::CommandParameterSet> WeldVerticesCommand::parameterSets()
 
 vn::async::Task<vn::appfw::CommandResult> WeldVerticesCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr || document->model() == nullptr) {
-        co_return noMeshDocument();
-    }
     kit::WeldOptions options;
     if (const auto tolerance = context->arguments().value<double>(u8"tolerance"); tolerance.has_value()) {
         options.tolerance = *tolerance;

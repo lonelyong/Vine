@@ -51,9 +51,7 @@ vn::String ReloadDocumentCommand::description() const
 
 vn::appfw::CommandRequirements ReloadDocumentCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
 }
 
 vn::appfw::CommandAvailability ReloadDocumentCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

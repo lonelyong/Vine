@@ -1,6 +1,6 @@
 #include "DeleteTrianglesCommand.hpp"
 
-#include <memory>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -11,6 +11,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -29,10 +30,8 @@ vn::String DeleteTrianglesCommand::description() const
 
 vn::appfw::CommandRequirements DeleteTrianglesCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true; // the selection lives in the view
-    return requirements;
+    // The triangle selection lives in the view, so dispatch must resolve one beside the document.
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability DeleteTrianglesCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
@@ -66,9 +65,8 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No triangle is selected"));
     }
     // The selection is view state and may change before the worker finishes; snapshot the addresses the command was
-    // asked to delete, then let the worker read only its own vector.
-    std::shared_ptr<const std::vector<kit::TriangleRef>> selected =
-      std::make_shared<const std::vector<kit::TriangleRef>>(selected_span.begin(), selected_span.end());
+    // asked to delete into the worker closure, which owns its own copy, before the first suspension.
+    std::vector<kit::TriangleRef> selected(selected_span.begin(), selected_span.end());
 
     MeshDocument* document = targetMeshDocument(context);
     if (document == nullptr || document->model() == nullptr) {
@@ -79,8 +77,8 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
     co_return co_await runMeshWorkerEdit(
       context, vn::appfw::translate("meshstudio", "Deleting triangles"),
       vn::appfw::translate("meshstudio", "Building the scene"),
-      [selected](vn::models::Model& working, vn::progress::ProgressRange range) {
-          return kit::deleteTriangles(working, *selected, std::move(range));
+      [selected = std::move(selected)](vn::models::Model& working, vn::progress::ProgressRange range) {
+          return kit::deleteTriangles(working, std::span<const kit::TriangleRef>(selected), std::move(range));
       });
 }
 

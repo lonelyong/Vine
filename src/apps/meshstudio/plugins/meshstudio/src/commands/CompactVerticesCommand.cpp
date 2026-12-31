@@ -6,7 +6,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -20,22 +19,21 @@ vn::String CompactVerticesCommand::group() const
 
 vn::String CompactVerticesCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Remove vertices no triangle uses");
+    return vn::appfw::translate("meshstudio", "Remove vertices no face uses");
 }
 
 vn::appfw::CommandRequirements CompactVerticesCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
+}
+
+vn::appfw::CommandAvailability CompactVerticesCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    return requireMeshFaces(context, requirements());
 }
 
 vn::async::Task<vn::appfw::CommandResult> CompactVerticesCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr || document->model() == nullptr) {
-        co_return noMeshDocument();
-    }
     co_return co_await runMeshWorkerEdit(
       context, vn::appfw::translate("meshstudio", "Compacting vertices"),
       vn::appfw::translate("meshstudio", "Building the scene"),

@@ -61,7 +61,7 @@ std::vector<CommandParameterSet> simplifyParameters()
     CommandParameter ratio;
     ratio.name          = u8"ratio";
     ratio.kind          = CommandParameterKind::Double;
-    ratio.default_value = CommandValue(0.5);
+    ratio.default_value = CommandValue(meshstudio::kit::SimplifyOptions{}.ratio);
     ratio.description   = u8"Fraction of triangles to keep";
     ratio.constraint    = CommandNumberInterval{ .lower = CommandNumberBound{ meshstudio::kit::kMinimumTriangleRatio, true },
                                                  .upper = CommandNumberBound{ meshstudio::kit::kMaximumTriangleRatio, false } };
@@ -82,7 +82,7 @@ std::vector<CommandParameterSet> generateNormalsParameters()
     mode.name          = u8"mode";
     mode.kind          = CommandParameterKind::Choice;
     mode.choices       = { String(u8"smooth"), String(u8"flat") };
-    mode.default_value = CommandValue(String(u8"smooth"));
+    mode.default_value = CommandValue(String(meshstudio::kit::GenerateNormalsOptions{}.smooth ? u8"smooth" : u8"flat"));
     mode.description   = u8"Normals across shared vertices (smooth) or per face (flat)";
 
     CommandParameterSet set = meshFileParameterSet();

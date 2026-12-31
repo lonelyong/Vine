@@ -111,7 +111,9 @@ adopt published vertex channels.**
   plain click replaces the triangle set and modified clicks apply the mode; Node domain keeps the explicit triangle
   chord. The selection commands (`select_all`, `invert_selection`, `clear_selection`; `meshstudio-workbench.md` F12)
   work on the active domain's effectively visible population — visible nodes, or every triangle of the entries drawn
-  by visible nodes — and `Ctrl+A` in the view selects all visible elements of the active domain.
+  by visible nodes — and `Ctrl+A` in the view selects all visible elements of the active domain while `Ctrl+I`
+  inverts them. The same view-only path carries `F` frame, `H` hide selected, `Alt+H` show all, and the Structure
+  panel's double-click node framing (`meshstudio-workbench.md` F4).
 - **Why**: `G13`, `G11` - clicking is "how the model is looked at", not "what the model is"; keeping it in the
   view leaves the document clean and costs no undo entry. `G4` - an entry index plus an ordinal is the model's own
   address, so a command can act on it without a scene pointer; the shared framework mode/domain mechanics give
@@ -461,7 +463,7 @@ vn::Signal<MeshRenderView&> triangleSelectionChanged;
 | T7 | Merging does not change a node that shares an entry with the merged but unselected subtree | operation test |
 | T8 | `delete_triangles` consumes the view's selection, announces one change, and the view's selection is empty after the rebuild | GUI test |
 | T9 | `merge --scope model` keeps every triangle; `--scope selection` refuses without a selected part | operation and command test |
-| T10 | Batch triangle selection has the shared modes; select-all/invert operate on the visible active-domain population, exclude hidden nodes' triangles, clear keeps the active domain, and `Ctrl+A` selects all visible | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain` |
+| T10 | Batch triangle selection has the shared modes; select-all/invert operate on the visible active-domain population, exclude hidden nodes' triangles, clear keeps the active domain, and `Ctrl+A` / `Ctrl+I` select all and invert | `MeshSelectionTest.TrianglesFormADeterministicSetWithTheSharedModes`, `MeshStudioWorkbenchTest.SelectAllInvertAndClearCommandsCoverTheVisibleActiveDomain`, `MeshStudioWorkbenchTest.ViewChordsFrameHideShowAndInvertWithoutTouchingTheDocument` |
 
 ## 9. Status and Evolution
 

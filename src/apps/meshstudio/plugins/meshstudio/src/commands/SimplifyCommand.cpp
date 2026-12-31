@@ -6,7 +6,6 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -20,14 +19,17 @@ vn::String SimplifyCommand::group() const
 
 vn::String SimplifyCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Simplify the current model");
+    return vn::appfw::translate("meshstudio", "Reduce the triangle count of the current model");
 }
 
 vn::appfw::CommandRequirements SimplifyCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
+}
+
+vn::appfw::CommandAvailability SimplifyCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    return requireMeshFaces(context, requirements());
 }
 
 std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() const
@@ -46,7 +48,8 @@ std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() con
     CommandParameter ratio;
     ratio.name          = u8"ratio";
     ratio.kind          = CommandParameterKind::Double;
-    ratio.default_value = CommandValue(0.5);
+    ratio.default_value = CommandValue(kit::SimplifyOptions{}.ratio);
+    ratio.label         = vn::appfw::translate("meshstudio", "Triangle ratio");
     ratio.description   = vn::appfw::translate("meshstudio", "Fraction of triangles to keep");
     // The numbers are the kit's, not a copy: `kit::simplify()` refuses a ratio outside that domain, and this declaration
     // states the same interval so the call is refused before the instance exists (appfw-command-constraints.md 2.10).
@@ -59,11 +62,6 @@ std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() con
 
 vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr || document->model() == nullptr) {
-        co_return noMeshDocument();
-    }
-
     kit::SimplifyOptions options;
     if (const auto ratio = context->arguments().value<double>(u8"ratio"); ratio.has_value()) {
         options.ratio = *ratio;

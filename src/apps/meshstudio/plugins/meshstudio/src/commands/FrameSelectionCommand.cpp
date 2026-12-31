@@ -5,6 +5,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -18,16 +19,13 @@ vn::String FrameSelectionCommand::group() const
 
 vn::String FrameSelectionCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Frame the selected node or triangles in the view");
+    return vn::appfw::translate("meshstudio", "Frame the selected node or triangles in the view (F)");
 }
 
 vn::appfw::CommandRequirements FrameSelectionCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    // The selection lives in the view, so a document alone is not enough: the dispatch must have resolved a view.
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true;
-    return requirements;
+    // The selection lives in the view, so the dispatch must resolve a view beside the document.
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability FrameSelectionCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

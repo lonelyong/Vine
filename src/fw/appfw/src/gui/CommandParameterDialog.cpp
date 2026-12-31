@@ -350,11 +350,6 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
             // not a default - a form may not answer a name the user never picked. An optional row starts on "not set",
             // which is the answer that leaves the choice to the command.
             combo->setCurrentIndex(parameter.required ? -1 : 0);
-            // The description states what an empty answer means HERE (the world frame, the selected link), which a
-            // drop-down cannot show as a placeholder.
-            if (!parameter.description.empty()) {
-                combo->setToolTip(Convert::toQString(parameter.description));
-            }
             row.choice = combo;
             row.editor = combo;
             break;
@@ -760,6 +755,18 @@ void CommandParameterDialog::rebuild()
             // spacing, and the seam between the two columns is what makes a form readable at a glance.
             auto* label = new QLabel(rowLabel(parameter), root);
             label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+            // Every kind of field carries the declaration's sentence as its tooltip: a placeholder explains only an
+            // empty text field, while a number, a drop-down or a path row still needs the unit or the choices
+            // explained on hover.
+            if (!parameter.description.empty()) {
+                const QString description = Convert::toQString(parameter.description);
+                label->setToolTip(description);
+                row.editor->setToolTip(description);
+                if (row.browse != nullptr) {
+                    row.browse->setToolTip(description);
+                }
+            }
 
             data->grid->addWidget(label, row_index, 0);
             data->grid->addWidget(row.editor, row_index, 1);

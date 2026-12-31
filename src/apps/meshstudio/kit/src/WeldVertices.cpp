@@ -11,6 +11,7 @@
 
 #include "MeshEdit.hpp"
 #include "OperationDetail.hpp"
+#include "OperationProgress.hpp"
 
 namespace meshstudio::kit
 {

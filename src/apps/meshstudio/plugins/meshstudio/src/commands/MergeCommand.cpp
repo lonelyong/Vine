@@ -12,6 +12,7 @@
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -25,15 +26,18 @@ vn::String MergeCommand::group() const
 
 vn::String MergeCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Merge the selected node subtrees into one node");
+    return vn::appfw::translate("meshstudio", "Merge node subtrees into one node");
 }
 
 vn::appfw::CommandRequirements MergeCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
     // `--scope model` needs no view, so the requirement is checked in the body once the scope is known.
-    return requirements;
+    return meshDocumentRequirements();
+}
+
+vn::appfw::CommandAvailability MergeCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
+{
+    return requireMeshFaces(context, requirements());
 }
 
 std::vector<vn::appfw::CommandParameterSet> MergeCommand::parameterSets() const
@@ -48,7 +52,8 @@ std::vector<vn::appfw::CommandParameterSet> MergeCommand::parameterSets() const
     scope.kind          = CommandParameterKind::Choice;
     scope.choices       = { u8"selection", u8"model" };
     scope.default_value = CommandValue(u8"selection");
-    scope.description   = vn::appfw::translate("meshstudio", "Merge the selected nodes or the whole model");
+    scope.label         = vn::appfw::translate("meshstudio", "Scope");
+    scope.description   = vn::appfw::translate("meshstudio", "Merge the selected node subtrees, or flatten the whole model into one node");
 
     CommandParameterSet set;
     set.is_default  = true;

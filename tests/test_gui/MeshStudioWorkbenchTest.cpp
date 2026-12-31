@@ -524,6 +524,50 @@ TEST(MeshStudioWorkbenchTest, FrameSelectionFramesASelectedTriangleInWorldSpace)
     EXPECT_FALSE(host.document->isDirty()) << "framing is view state";
 }
 
+TEST(MeshStudioWorkbenchTest, ViewChordsFrameHideShowAndInvertWithoutTouchingTheDocument)
+{
+    WorkbenchHost host;
+    ASSERT_TRUE(host.open());
+    setCameraLookingDownZ(*host.view);
+
+    const auto scene_view = host.view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    const auto camera = scene_view->camera();
+    ASSERT_NE(camera, nullptr);
+
+    const auto press = [&](vn::windowing::KeyCode code, vn::windowing::ModifierKey modifiers = vn::windowing::ModifierKey::None) {
+        vn::windowing::KeyEvent key;
+        key.pressed   = true;
+        key.code      = code;
+        key.modifiers = modifiers;
+        scene_view->pushEvent(key);
+    };
+
+    // F frames the selection: the right node sits at x = 1 in world space.
+    host.view->selectNode(2u);
+    press(vn::windowing::KeyCode::F);
+    EXPECT_NEAR(camera->target().x, 1.0, 1.0e-5);
+    EXPECT_FALSE(host.document->isDirty()) << "framing is view state";
+
+    // H hides the selected node; hiding prunes the selection. Alt+H shows every hidden node again.
+    press(vn::windowing::KeyCode::H);
+    EXPECT_FALSE(host.view->isNodeVisible(2u));
+    EXPECT_TRUE(host.view->selectedNodes().empty());
+    press(vn::windowing::KeyCode::H, vn::windowing::ModifierKey::Alt);
+    EXPECT_TRUE(host.view->isNodeVisible(2u));
+
+    // Ctrl+I inverts the active domain's selection over the visible population: {1} -> {0, 2}.
+    host.view->selectNode(1u);
+    press(vn::windowing::KeyCode::I, vn::windowing::ModifierKey::Control);
+    const std::span<const std::uint32_t> selected = host.view->selectedNodes();
+    ASSERT_EQ(selected.size(), 2u);
+    EXPECT_EQ(selected[0], 0u);
+    EXPECT_EQ(selected[1], 2u);
+
+    EXPECT_FALSE(host.document->isDirty()) << "every chord is view state only";
+    EXPECT_EQ(host.document->undoDepth(), 0u);
+}
+
 TEST(MeshStudioWorkbenchTest, EscapeClearsTheSelectionWithoutTouchingTheDocument)
 {
     WorkbenchHost host;
@@ -635,6 +679,121 @@ TEST(MeshStudioWorkbenchTest, ScalableEditCommandsDeclareLongRunningAndUndoable)
     EXPECT_FALSE(vn::testFlag(meshstudio::MeshRedoEditCommand{}.flags(), vn::appfw::CommandFlags::LongRunning));
     // A trivial metadata edit also stays synchronous.
     EXPECT_FALSE(vn::testFlag(meshstudio::RenameNodeCommand{}.flags(), vn::appfw::CommandFlags::LongRunning));
+}
+
+TEST(MeshStudioWorkbenchTest, AlgorithmParametersCarryLabelsAndSafeDefaults)
+{
+    const auto parameter_in = [](const vn::appfw::CommandParameterSet& set, const char8_t* name) {
+        for (const vn::appfw::CommandParameter& parameter : set.parameters) {
+            if (parameter.name == vn::String(name)) {
+                return &parameter;
+            }
+        }
+        return static_cast<const vn::appfw::CommandParameter*>(nullptr);
+    };
+    const auto parameter_of = [&parameter_in](const std::vector<vn::appfw::CommandParameterSet>& sets,
+                                              const char8_t*                                 name) {
+        for (const vn::appfw::CommandParameterSet& set : sets) {
+            if (const auto* parameter = parameter_in(set, name); parameter != nullptr) {
+                return parameter;
+            }
+        }
+        return static_cast<const vn::appfw::CommandParameter*>(nullptr);
+    };
+
+    const auto simplify_sets = meshstudio::SimplifyCommand{}.parameterSets();
+    ASSERT_EQ(simplify_sets.size(), 1u);
+    const auto* ratio = parameter_of(simplify_sets, u8"ratio");
+    ASSERT_NE(ratio, nullptr);
+    EXPECT_EQ(ratio->label, vn::appfw::translate("meshstudio", "Triangle ratio"));
+    EXPECT_FALSE(ratio->description.empty());
+    ASSERT_TRUE(ratio->default_value.has_value());
+    EXPECT_DOUBLE_EQ(*ratio->default_value->doubleValue(), kit::SimplifyOptions{}.ratio);
+
+    const auto generate_sets = meshstudio::GenerateNormalsCommand{}.parameterSets();
+    ASSERT_EQ(generate_sets.size(), 1u);
+    const auto* mode = parameter_of(generate_sets, u8"mode");
+    ASSERT_NE(mode, nullptr);
+    EXPECT_EQ(mode->label, vn::appfw::translate("meshstudio", "Shading"));
+    EXPECT_FALSE(mode->description.empty());
+    ASSERT_EQ(mode->choices.size(), 2u);
+    ASSERT_TRUE(mode->default_value.has_value());
+    ASSERT_NE(mode->default_value->stringValue(), nullptr);
+    EXPECT_EQ(*mode->default_value->stringValue(), vn::String(u8"smooth"));
+
+    const auto weld_sets = meshstudio::WeldVerticesCommand{}.parameterSets();
+    ASSERT_EQ(weld_sets.size(), 1u);
+    const auto* tolerance = parameter_of(weld_sets, u8"tolerance");
+    ASSERT_NE(tolerance, nullptr);
+    EXPECT_EQ(tolerance->label, vn::appfw::translate("meshstudio", "Tolerance"));
+    EXPECT_NE(tolerance->description.as_std_str().find("model units"), std::string::npos)
+      << "the weld tolerance must state its unit";
+    ASSERT_TRUE(tolerance->default_value.has_value());
+    EXPECT_DOUBLE_EQ(*tolerance->default_value->doubleValue(), kit::WeldOptions{}.tolerance);
+
+    const auto merge_sets = meshstudio::MergeCommand{}.parameterSets();
+    ASSERT_EQ(merge_sets.size(), 1u);
+    const auto* scope = parameter_of(merge_sets, u8"scope");
+    ASSERT_NE(scope, nullptr);
+    EXPECT_EQ(scope->label, vn::appfw::translate("meshstudio", "Scope"));
+    ASSERT_TRUE(scope->default_value.has_value());
+    ASSERT_NE(scope->default_value->stringValue(), nullptr);
+    EXPECT_EQ(*scope->default_value->stringValue(), vn::String(u8"selection"))
+      << "merging the whole model must stay an explicit choice";
+
+    EXPECT_TRUE(meshstudio::CompactVerticesCommand{}.parameterSets().empty())
+      << "compact has no user decision to ask for";
+    EXPECT_TRUE(meshstudio::FlipNormalsCommand{}.parameterSets().empty())
+      << "flip has no user decision to ask for";
+    EXPECT_TRUE(meshstudio::DeleteTrianglesCommand{}.parameterSets().empty())
+      << "delete acts on the current selection";
+
+    const auto export_sets = meshstudio::ExportCommand{}.parameterSets();
+    ASSERT_FALSE(export_sets.empty());
+    for (const vn::appfw::CommandParameterSet& set : export_sets) {
+        const auto* output = parameter_in(set, u8"output");
+        ASSERT_NE(output, nullptr);
+        EXPECT_EQ(output->label, vn::appfw::translate("meshstudio", "Output file"));
+        const auto* export_scope = parameter_in(set, u8"scope");
+        ASSERT_NE(export_scope, nullptr);
+        EXPECT_EQ(export_scope->label, vn::appfw::translate("meshstudio", "Scope"));
+        if (const auto* encoding = parameter_in(set, u8"encoding"); encoding != nullptr) {
+            EXPECT_EQ(encoding->label, vn::appfw::translate("meshstudio", "Encoding"));
+        }
+    }
+}
+
+TEST(MeshStudioWorkbenchTest, FaceAlgorithmsGreyOutWhenTheModelHasNoFaces)
+{
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::SimplifyCommand>(vn::String(u8"simplify")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::GenerateNormalsCommand>(vn::String(u8"generate_normals")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::WeldVerticesCommand>(vn::String(u8"weld_vertices")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::CompactVerticesCommand>(vn::String(u8"compact_vertices")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::FlipNormalsCommand>(vn::String(u8"flip_normals")));
+    ASSERT_TRUE(commands.registerCommand<meshstudio::MergeCommand>(vn::String(u8"merge")));
+
+    const auto availability = [&commands](const char8_t* name, meshstudio::MeshDocument& document) {
+        vn::appfw::CommandTarget target;
+        target.document = &document;
+        return commands.commandAvailability(
+          vn::String(name), vn::appfw::makeCommandAvailabilityContext(vn::appfw::Application::current(), target));
+    };
+
+    TestMeshDocument empty(u8"empty", vn::sptr<vn::models::Model>{});
+    for (const char8_t* name : { u8"simplify", u8"generate_normals", u8"weld_vertices", u8"compact_vertices", u8"flip_normals", u8"merge" }) {
+        const vn::appfw::CommandAvailability answer = availability(name, empty);
+        EXPECT_FALSE(answer.isAvailable()) << vn::String(name).as_std_str();
+        EXPECT_EQ(answer.reason, vn::appfw::CommandAvailabilityReason::NotApplicable) << vn::String(name).as_std_str();
+        EXPECT_EQ(answer.detail, vn::appfw::translate("meshstudio", "The model has no faces"))
+          << vn::String(name).as_std_str();
+    }
+
+    TestMeshDocument with_faces(u8"faces", makeTwoNodeModel());
+    for (const char8_t* name : { u8"simplify", u8"generate_normals", u8"weld_vertices", u8"compact_vertices", u8"flip_normals", u8"merge" }) {
+        const vn::appfw::CommandAvailability answer = availability(name, with_faces);
+        EXPECT_TRUE(answer.isAvailable()) << vn::String(name).as_std_str() << ": " << answer.detail.as_std_str();
+    }
 }
 
 TEST(MeshStudioWorkbenchTest, ExportVisibleScopeExportsOnlyUnhiddenNodes)

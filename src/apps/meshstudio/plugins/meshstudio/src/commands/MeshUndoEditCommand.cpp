@@ -22,9 +22,7 @@ vn::String MeshUndoEditCommand::description() const
 
 vn::appfw::CommandRequirements MeshUndoEditCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    return requirements;
+    return meshDocumentRequirements();
 }
 
 vn::appfw::CommandAvailability MeshUndoEditCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const

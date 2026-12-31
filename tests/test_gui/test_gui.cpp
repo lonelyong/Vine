@@ -15718,6 +15718,58 @@ TEST(CommandParameterDialogTest, ALabelCaptionsTheRowAndTheDescriptionFillsThePl
       << "空值的含义由声明给出，字段只负责显示它";
 }
 
+// 每种参数行都带声明里的说明作为 tooltip：数字、下拉、路径没有占位符，单位和枚举含义仍要在悬停时读得到。
+TEST(CommandParameterDialogTest, EveryRowCarriesTheDescriptionAsTooltip)
+{
+    vn::appfw::CommandParameter ratio;
+    ratio.name          = u8"ratio";
+    ratio.kind          = vn::appfw::CommandParameterKind::Double;
+    ratio.default_value = vn::appfw::CommandValue(0.5);
+    ratio.label         = u8"Triangle ratio";
+    ratio.description   = u8"Fraction of triangles to keep";
+
+    vn::appfw::CommandParameter mode;
+    mode.name          = u8"mode";
+    mode.kind          = vn::appfw::CommandParameterKind::Choice;
+    mode.choices       = { u8"smooth", u8"flat" };
+    mode.default_value = vn::appfw::CommandValue(u8"smooth");
+    mode.label         = u8"Shading";
+    mode.description   = u8"Normals across shared vertices (smooth) or per face (flat)";
+
+    vn::appfw::CommandParameterSet set;
+    set.is_default = true;
+    set.parameters = { ratio, mode };
+
+    guifw::CommandParameterDialog dialog;
+    dialog.setDeclaration(u8"Refine", { set });
+
+    QDialog* const root = dialog.impl<QDialog>();
+    ASSERT_NE(root, nullptr);
+
+    QLineEdit* edit = root->findChild<QLineEdit*>();
+    ASSERT_NE(edit, nullptr);
+    EXPECT_EQ(edit->toolTip(), QStringLiteral("Fraction of triangles to keep"));
+
+    QComboBox* combo = root->findChild<QComboBox*>();
+    ASSERT_NE(combo, nullptr);
+    EXPECT_EQ(combo->toolTip(), QStringLiteral("Normals across shared vertices (smooth) or per face (flat)"));
+
+    bool ratio_caption = false;
+    bool mode_caption  = false;
+    for (QLabel* label : root->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("Triangle ratio")) {
+            ratio_caption = true;
+            EXPECT_EQ(label->toolTip(), QStringLiteral("Fraction of triangles to keep"));
+        }
+        else if (label->text() == QStringLiteral("Shading")) {
+            mode_caption = true;
+            EXPECT_EQ(label->toolTip(), QStringLiteral("Normals across shared vertices (smooth) or per face (flat)"));
+        }
+    }
+    EXPECT_TRUE(ratio_caption);
+    EXPECT_TRUE(mode_caption);
+}
+
 // `names_object` 的行列出目标自己给出的名字：候选由宿主回答，表单只负责列出来，并在可选时留一个"未设置"。
 TEST(CommandParameterDialogTest, ANamedObjectRowOffersTheNamesTheTargetStates)
 {

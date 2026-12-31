@@ -9,14 +9,12 @@
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
 #include <meshstudio/kit/Operation.hpp>
 
 #include "MeshDocument.hpp"
-#include "MeshRenderView.hpp"
 
 namespace meshstudio
 {
@@ -40,34 +38,22 @@ inline MeshDocument* targetMeshDocument(vn::appfw::CommandExecutionContext* cont
 }
 
 /**
- * @brief Reads a resolved command target's presentation as a `MeshRenderView`, or nullptr.
+ * @brief The declared requirements every MeshStudio command starts from.
  *
  * @details
- * - The availability override (`Command::availability()`) receives the target without an execution context; this
- *   overload lets a command ask the same question before the click that its body asks at dispatch.
+ * - Every command of this product acts on the `mesh` document; a command that reads the view's selection or framing
+ *   passes true for @p needs_view. One builder keeps the type id and the two requirement fields stated in one place
+ *   across the command family.
  *
- * @param target Resolved command target; borrowed.
- * @return The mesh view, or nullptr when the target has no view or another kind of view.
+ * @param needs_view true when dispatch must resolve a view beside the document.
+ * @return The command requirements with the mesh document type and the view requirement.
  */
-inline MeshRenderView* targetMeshView(const vn::appfw::CommandTarget& target)
+inline vn::appfw::CommandRequirements meshDocumentRequirements(const bool needs_view = false)
 {
-    return dynamic_cast<MeshRenderView*>(vn::appfw::gui::targetView(target));
-}
-
-/**
- * @brief The execution's resolved target view as a `MeshRenderView`, or nullptr.
- *
- * @details
- * - Commands that read or restore view state (selection, framing) use this instead of each repeating the ability cast
- *   `gui::targetView(target)` plus `dynamic_cast<MeshRenderView*>`. A console host has no target view and gets
- *   nullptr, which the command maps to `NotApplicable`.
- *
- * @param context Execution context; may be null in a fixture.
- * @return The mesh view, or nullptr.
- */
-inline MeshRenderView* targetMeshView(vn::appfw::CommandExecutionContext* context)
-{
-    return context != nullptr ? targetMeshView(context->target()) : nullptr;
+    vn::appfw::CommandRequirements requirements;
+    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
+    requirements.needs_view     = needs_view;
+    return requirements;
 }
 
 /**
@@ -79,6 +65,40 @@ inline vn::appfw::CommandResult noMeshDocument()
 {
     return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                     vn::appfw::translate("meshstudio", "No mesh document is open"));
+}
+
+/**
+ * @brief Evaluates a command's requirements and refuses a model with no faces.
+ *
+ * @details
+ * - Face-scaling algorithms (simplify, normals, weld, compact, flip) have nothing to act on in a point cloud or an
+ *   empty document. Greying their entries with the same reason the body would give is the operator `poll()` of this
+ *   product: the user sees why before the click instead of launching a worker for a guaranteed no-op.
+ * - `MeshDocument::triangleCount()` is maintained on every content change, so the check is O(1) and safe to call
+ *   from the ribbon's repeated availability refresh.
+ *
+ * @param context      Availability facts of the candidate click.
+ * @param requirements The command's declared requirements.
+ * @return Available when the document is a mesh document with at least one face; otherwise the first refusal.
+ */
+inline vn::appfw::CommandAvailability requireMeshFaces(const vn::appfw::CommandAvailabilityContext& context,
+                                                       const vn::appfw::CommandRequirements& requirements)
+{
+    vn::appfw::CommandAvailability answer = requirements.evaluate(context);
+    if (!answer.isAvailable()) {
+        return answer;
+    }
+    const auto* document = dynamic_cast<const MeshDocument*>(context.target.document);
+    if (document == nullptr) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "No mesh document is open");
+        return answer;
+    }
+    if (document->triangleCount() == 0u) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = vn::appfw::translate("meshstudio", "The model has no faces");
+    }
+    return answer;
 }
 
 /**
@@ -158,14 +178,15 @@ inline vn::appfw::CommandResult commitMeshEdit(MeshDocument& document, const Mes
  *   owns the install stage (0.2) which closes after `commitEdit()` and `after` return. The bar therefore stays below
  *   100 % while the view rebuilds its scene in `changed`, instead of sitting at 100 % during the install.
  * - The helper is the one progress/worker skeleton for mesh edits that can be slow; a command supplies only its work
- *   callable, labels and optional post-commit action. An unobserved execution (CLI, test fixture) gets inert progress
- *   and takes the same path.
+ *   callable, labels and optional post-commit action. Outcome mapping, stale refusal and `after` remain in
+ *   `commitMeshEdit()` so every edit command answers from one place. An unobserved execution (CLI, test fixture) gets
+ *   inert progress and takes the same path.
  *
  * @tparam Work  Callable `(vn::models::Model&, vn::progress::ProgressRange) -> kit::OperationResult`.
  * @tparam After Callable run once on the application thread after a changed working copy was committed.
  * @param context       Execution context of the command; borrowed.
- * @param work_label    Label of the worker stage.
- * @param install_label Label of the document-install stage.
+ * @param work_label    Label of the worker stage; stored by value in the coroutine frame.
+ * @param install_label Label of the document-install stage; stored by value in the coroutine frame.
  * @param work          The kit operation to run on the working copy; invoked on a worker thread.
  * @param after         Optional post-commit action (for example selecting a merged node); must touch only the
  *                      application thread's view state.
@@ -173,8 +194,8 @@ inline vn::appfw::CommandResult commitMeshEdit(MeshDocument& document, const Mes
  */
 template <typename Work, typename After>
 vn::async::Task<vn::appfw::CommandResult> runMeshWorkerEdit(vn::appfw::CommandExecutionContext* context,
-                                                             const vn::String& work_label,
-                                                             const vn::String& install_label, Work work, After after)
+                                                             vn::String work_label, vn::String install_label,
+                                                             Work work, After after)
 {
     if (context == nullptr) {
         co_return noMeshDocument();
@@ -215,36 +236,29 @@ vn::async::Task<vn::appfw::CommandResult> runMeshWorkerEdit(vn::appfw::CommandEx
     if (context->isCancelled()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled, result.message);
     }
-    if (!result.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
-    }
-    if (!result.changed) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success, result.message);
+    if (!result.ok || !result.changed) {
+        co_return commitMeshEdit(*document, request, result, std::move(after));
     }
 
     vn::progress::ProgressScope installing = vn::appfw::installStage(progress, root, install_label);
-    if (!document->commitEdit(request, request.model)) {
-        co_return staleMeshEditRefusal();
-    }
-    after();
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    co_return commitMeshEdit(*document, request, result, std::move(after));
 }
 
 /**
  * @brief Runs one working-copy edit on a worker with no post-commit action.
  *
  * @param context       Execution context of the command; borrowed.
- * @param work_label    Label of the worker stage.
- * @param install_label Label of the document-install stage.
+ * @param work_label    Label of the worker stage; stored by value in the coroutine frame.
+ * @param install_label Label of the document-install stage; stored by value in the coroutine frame.
  * @param work          The kit operation to run on the working copy; invoked on a worker thread.
  * @return The command result.
  */
 template <typename Work>
 vn::async::Task<vn::appfw::CommandResult> runMeshWorkerEdit(vn::appfw::CommandExecutionContext* context,
-                                                             const vn::String& work_label,
-                                                             const vn::String& install_label, Work work)
+                                                             vn::String work_label, vn::String install_label,
+                                                             Work work)
 {
-    return runMeshWorkerEdit(context, work_label, install_label, std::move(work), [] {});
+    return runMeshWorkerEdit(context, std::move(work_label), std::move(install_label), std::move(work), [] {});
 }
 
 } // namespace meshstudio

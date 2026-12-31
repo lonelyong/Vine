@@ -391,6 +391,17 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     void showAll();
 
     /**
+     * @brief Hides every selected model node through the same visibility path as `setNodeVisible()`.
+     *
+     * @details
+     * - Snapshots the selected node set before hiding prunes it, so a multi-node selection hides completely.
+     * - Shares one implementation with the view's `H` chord and the `hide_selected` command.
+     *
+     * @return true when at least one node was selected and hidden; false when nothing was selected.
+     */
+    bool hideSelectedNodes();
+
+    /**
      * @brief Returns the model node indices whose placement is effectively visible (no hidden ancestor).
      *
      * @details
@@ -447,7 +458,8 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      * @brief Handles product key chords while the view is active.
      *
      * @details
-     * - `Ctrl+A` selects every effectively visible element of the active domain.
+     * - `Ctrl+A` selects every effectively visible element of the active domain; `Ctrl+I` inverts it.
+     * - `F` frames the current selection; `H` hides the selected nodes; `Alt+H` shows every hidden node.
      * - Bare 1/2 (top row or numpad) switch Node/Triangle; modified digits stay with the host.
      * - Bare `Escape` clears a non-empty selection and keeps the active domain.
      *
@@ -884,6 +896,18 @@ inline void MeshRenderView::showAll()
     }
 }
 
+inline bool MeshRenderView::hideSelectedNodes()
+{
+    const std::vector<std::uint32_t> nodes(selectedNodes().begin(), selectedNodes().end());
+    if (nodes.empty()) {
+        return false;
+    }
+    for (const std::uint32_t index : nodes) {
+        setNodeVisible(index, false);
+    }
+    return true;
+}
+
 inline SelectionChange MeshRenderView::pruneHiddenSelection()
 {
     SelectionChange change;
@@ -939,15 +963,37 @@ inline bool MeshRenderView::handleKey(const vn::windowing::KeyEvent& event)
         selectAll();
         return true;
     }
+    if (event.code == vn::windowing::KeyCode::I &&
+        vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Control)) {
+        invertSelection();
+        return true;
+    }
+    if (event.code == vn::windowing::KeyCode::H && event.modifiers == vn::windowing::ModifierKey::Alt) {
+        if (!hasHiddenNodes()) {
+            return false;
+        }
+        showAll();
+        return true;
+    }
     if (event.modifiers != vn::windowing::ModifierKey::None) {
         return false;
     }
-    if (event.code == vn::windowing::KeyCode::Escape) {
-        if (selection_.selectedNodes().empty() && selection_.selectedTriangles().empty()) {
-            return false;
-        }
-        clearSelection();
-        return true;
+    switch (event.code) {
+        case vn::windowing::KeyCode::Escape:
+            if (selection_.selectedNodes().empty() && selection_.selectedTriangles().empty()) {
+                return false;
+            }
+            clearSelection();
+            return true;
+        case vn::windowing::KeyCode::F:
+            if (selection_.selectedNodes().empty() && selection_.selectedTriangles().empty()) {
+                return false;
+            }
+            return frameSelection();
+        case vn::windowing::KeyCode::H:
+            return hideSelectedNodes();
+        default:
+            break;
     }
     const int option_index = digitOptionIndex(event.code);
     if (option_index < 0 || static_cast<std::size_t>(option_index) >= selection_domain_options_.size()) {

@@ -16,6 +16,7 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "OperationDetail.hpp"
+#include "OperationProgress.hpp"
 
 namespace meshstudio::kit
 {

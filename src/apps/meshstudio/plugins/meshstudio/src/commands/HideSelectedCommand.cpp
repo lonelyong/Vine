@@ -1,14 +1,11 @@
 #include "HideSelectedCommand.hpp"
 
-#include <cstdint>
-#include <span>
-#include <vector>
-
 #include <vine/appfw/Translation.hpp>
 
 #include "MeshCommandSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
+#include "MeshViewSupport.hpp"
 
 namespace meshstudio
 {
@@ -22,15 +19,12 @@ vn::String HideSelectedCommand::group() const
 
 vn::String HideSelectedCommand::description() const
 {
-    return vn::appfw::translate("meshstudio", "Hide the selected nodes");
+    return vn::appfw::translate("meshstudio", "Hide the selected nodes (H)");
 }
 
 vn::appfw::CommandRequirements HideSelectedCommand::requirements() const
 {
-    vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
-    requirements.needs_view     = true;
-    return requirements;
+    return meshDocumentRequirements(true);
 }
 
 vn::appfw::CommandAvailability HideSelectedCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
@@ -59,14 +53,9 @@ vn::async::Task<vn::appfw::CommandResult> HideSelectedCommand::execute(vn::appfw
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("meshstudio", "No 3D view to hide the selected node in"));
     }
-    // Hiding prunes the hidden selection, so take the snapshot before the loop mutates the selected set.
-    const std::vector<std::uint32_t> nodes(view->selectedNodes().begin(), view->selectedNodes().end());
-    if (nodes.empty()) {
+    if (!view->hideSelectedNodes()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("meshstudio", "No node is selected"));
-    }
-    for (const std::uint32_t node : nodes) {
-        view->setNodeVisible(node, false);
     }
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
