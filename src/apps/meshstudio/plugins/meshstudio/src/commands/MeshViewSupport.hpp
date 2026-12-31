@@ -1,5 +1,6 @@
 #pragma once
 
+#include <vine/String.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 
@@ -39,6 +40,37 @@ inline MeshRenderView* targetMeshView(const vn::appfw::CommandTarget& target)
 inline MeshRenderView* targetMeshView(vn::appfw::CommandExecutionContext* context)
 {
     return context != nullptr ? targetMeshView(context->target()) : nullptr;
+}
+
+/**
+ * @brief Evaluates a command's requirements and lets a caller add one view-state refusal.
+ *
+ * @details
+ * - The requirements check runs once, then @p refusal receives the resolved mesh view (or nullptr when the target has
+ *   no view). Availability overrides and command bodies share their refusal function, so a greyed item's reason and
+ *   the dispatch refusal can never drift.
+ *
+ * @tparam Refusal Callable `(const MeshRenderView*) -> std::optional<vn::String>` returning the refusal detail, or no
+ *                 value when the view state is accepted.
+ * @param context      Availability facts of the candidate click.
+ * @param requirements The command's declared requirements.
+ * @param refusal      Additional view-state check.
+ * @return Available when the requirements pass and @p refusal answers no detail; otherwise the first refusal.
+ */
+template <typename Refusal>
+vn::appfw::CommandAvailability meshViewAvailability(const vn::appfw::CommandAvailabilityContext& context,
+                                                    const vn::appfw::CommandRequirements&        requirements,
+                                                    Refusal&&                                    refusal)
+{
+    vn::appfw::CommandAvailability answer = requirements.evaluate(context);
+    if (!answer.isAvailable()) {
+        return answer;
+    }
+    if (const auto detail = refusal(targetMeshView(context.target))) {
+        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
+        answer.detail = *detail;
+    }
+    return answer;
 }
 
 } // namespace meshstudio

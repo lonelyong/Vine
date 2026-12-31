@@ -1,15 +1,15 @@
 #include "DeleteTrianglesCommand.hpp"
 
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/CommandTarget.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
+#include "MeshEditSupport.hpp"
 #include "MeshRenderView.hpp"
 #include "MeshViewSupport.hpp"
 
@@ -17,6 +17,23 @@ namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(DeleteTrianglesCommand, vn::appfw::Command)
+
+namespace
+{
+
+/// @return Why the command cannot run against @p view, or nullopt when it can.
+std::optional<vn::String> viewRefusal(const MeshRenderView* view)
+{
+    if (view == nullptr) {
+        return vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from");
+    }
+    if (view->selectedTriangles().empty()) {
+        return vn::appfw::translate("meshstudio", "No triangle is selected");
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 vn::String DeleteTrianglesCommand::group() const
 {
@@ -36,42 +53,21 @@ vn::appfw::CommandRequirements DeleteTrianglesCommand::requirements() const
 
 vn::appfw::CommandAvailability DeleteTrianglesCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    auto* view = targetMeshView(context.target);
-    if (view == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from");
-        return answer;
-    }
-    if (view->selectedTriangles().empty()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No triangle is selected");
-    }
-    return answer;
+    // The triangle selection lives in the view, so dispatch must resolve one beside the document.
+    return meshViewAvailability(context, requirements(), viewRefusal);
 }
 
 vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* view = targetMeshView(context);
-    if (view == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from"));
+    if (const auto detail = viewRefusal(view)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
 
     const std::span<const kit::TriangleRef> selected_span = view->selectedTriangles();
-    if (selected_span.empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No triangle is selected"));
-    }
     // The selection is view state and may change before the worker finishes; snapshot the addresses the command was
     // asked to delete into the worker closure, which owns its own copy, before the first suspension.
     std::vector<kit::TriangleRef> selected(selected_span.begin(), selected_span.end());
-
-    MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr || document->model() == nullptr) {
-        co_return noMeshDocument();
-    }
 
     // The view clears its triangle selection in the rebuild this announces: the ordinals renumbered.
     co_return co_await runMeshWorkerEdit(

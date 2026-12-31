@@ -6,6 +6,7 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
+#include "MeshEditSupport.hpp"
 
 namespace meshstudio
 {

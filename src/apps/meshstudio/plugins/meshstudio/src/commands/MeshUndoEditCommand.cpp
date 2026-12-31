@@ -1,5 +1,7 @@
 #include "MeshUndoEditCommand.hpp"
 
+#include <optional>
+
 #include <vine/appfw/Translation.hpp>
 
 #include "MeshCommandSupport.hpp"
@@ -9,6 +11,23 @@ namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(MeshUndoEditCommand, vn::appfw::Command)
+
+namespace
+{
+
+/// @return Why the command cannot run against @p document, or nullopt when it can.
+std::optional<vn::String> undoRefusal(const MeshDocument* document)
+{
+    if (document == nullptr) {
+        return noMeshDocumentText();
+    }
+    if (!document->canUndo()) {
+        return vn::appfw::translate("meshstudio", "Nothing to undo");
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 vn::String MeshUndoEditCommand::group() const
 {
@@ -27,33 +46,16 @@ vn::appfw::CommandRequirements MeshUndoEditCommand::requirements() const
 
 vn::appfw::CommandAvailability MeshUndoEditCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    const auto* document = dynamic_cast<const MeshDocument*>(context.target.document);
-    if (document == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No mesh document is open");
-        return answer;
-    }
-    if (!document->canUndo()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "Nothing to undo");
-    }
-    return answer;
+    return meshDocumentAvailability(context, requirements(), undoRefusal);
 }
 
 vn::async::Task<vn::appfw::CommandResult> MeshUndoEditCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr) {
-        co_return noMeshDocument();
+    if (const auto detail = undoRefusal(document)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
-    if (!document->undo()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "Nothing to undo"));
-    }
+    document->undo();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

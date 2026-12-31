@@ -71,7 +71,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
 
         tree_ = new QTreeWidget(impl<QWidget>());
         tree_->setColumnCount(2);
-        tree_->setHeaderLabels({ textOf(vn::appfw::translate("meshstudio", "Node")), textOf(vn::appfw::translate("meshstudio", "Triangles")) });
+        tree_->setHeaderLabels({ panelstyle::textOf(vn::appfw::translate("meshstudio", "Node")), panelstyle::textOf(vn::appfw::translate("meshstudio", "Triangles")) });
         if (QTreeWidgetItem* header_item = tree_->headerItem(); header_item != nullptr) {
             header_item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         }
@@ -92,7 +92,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         auto* footer  = new QVBoxLayout(readout);
         footer->setContentsMargins(0, 0, 0, 0);
         footer->setSpacing(2);
-        footer->addWidget(panelstyle::captionLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout));
+        footer->addWidget(panelstyle::captionLabel(panelstyle::textOf(vn::appfw::translate("meshstudio", "Size")), readout));
         footer->addWidget(size_label_);
         root->addWidget(readout, 0);
 
@@ -370,7 +370,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         }
 
         const kit::ModelBounds bounds = kit::modelBounds(source);
-        size_label_->setText(textOf(formatSize(bounds)));
+        size_label_->setText(panelstyle::textOf(formatSize(bounds)));
 
         rebuilding_ = false;
         syncVisibility();
@@ -395,7 +395,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
 
         const vn::models::Model::Node& node = model.nodes()[index];
         auto*                          item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
-        item->setText(0, node.name.empty() ? unnamedText() : textOf(node.name));
+        item->setText(0, node.name.empty() ? unnamedText() : panelstyle::textOf(node.name));
         item->setText(1, QString::number(static_cast<qulonglong>(nodeTriangles(model, node))));
         item->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
         item->setData(0, kNodeIndexRole, static_cast<uint>(index));
@@ -560,11 +560,6 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     }
 
   private:
-    static QString textOf(const vn::String& text)
-    {
-        return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
-    }
-
     static QString noneText()
     {
         return QCoreApplication::translate("meshstudio", "— (no current document)");

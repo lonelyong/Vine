@@ -9,8 +9,9 @@
 > flip normals, node rename), the shared panel presentation style, and the Properties panel over a headless property
 > snapshot with an inline node-name editor. It excludes box selection, transform and material editing and B-rep
 > features.
-> **Sources**: `MeshDocument.hpp`, `MeshCommandSupport.hpp`, `MeshViewSupport.hpp`, `MeshRenderView.hpp`, `MeshSelection.hpp`,
-> `MeshVisibility.hpp`, `MeshFraming.hpp`, `MeshProperties.hpp`, `MeshPanelStyle.hpp`, `MeshPropertiesPanel.hpp`,
+> **Sources**: `MeshDocument.hpp`, `MeshCommandSupport.hpp`, `MeshEditSupport.hpp`, `MeshViewSupport.hpp`,
+> `MeshRenderView.hpp`, `MeshSelection.hpp`, `MeshSelectionPopulation.hpp`, `MeshVisibility.hpp`, `MeshFraming.hpp`,
+> `MeshProperties.hpp`, `MeshPanelStyle.hpp`, `MeshPropertiesPanel.hpp`,
 > `MeshStructurePanel.hpp`, `MeshStudioRibbon.cpp`, `MeshStudioPlugin.cpp`, `MeshAvailabilityRefresh.hpp`,
 > `MeshCloseQuestion.cpp`, `GenerateNormals.cpp`, `RenameNode.cpp`, `tests/test_gui/MeshStudioWorkbenchTest.cpp`,
 > `tests/test_gui/MeshStudioStructureTest.cpp`, `tests/test_gui/MeshSelectionTest.cpp`, `tests/test_gui/MeshVisibilityTest.cpp`,
@@ -93,9 +94,9 @@ view signals drive live command availability, greying ribbon items whose selecti
 - **What**: `MeshDocument` keeps a current snapshot (structure copy), a baseline snapshot (the content a save would
   write), a bounded undo stack (`kMaxHistoryDepth = 64`) and a redo stack. `commitChange()` pushes the previous
   current snapshot on undo, trims the oldest beyond the bound, clears redo, advances the revision and snapshots the
-  new content; `undo()`/`redo()` move snapshots across the stacks, advance the revision and announce once. After every
-  transition dirty is `!sameStructure(model, baseline)`; `markSaved()` replaces the baseline; `adoptSourceModel()`
-  clears both stacks and makes the adopted content the new baseline.
+  new content; `undo()`/`redo()` both delegate the snapshot move to `restoreSnapshot()`, advance the revision and
+  announce once. After every transition dirty is `!sameStructure(model, baseline)`; `markSaved()` replaces the
+  baseline; `adoptSourceModel()` clears both stacks and makes the adopted content the new baseline.
 - **Why**: `G4`, `G11` - undo back to what was saved is clean and undoing past it is dirty again, with no sticky flag
   that drifts. `G14` - a snapshot is structure-only (nodes/entries shared with meshes), so a click-sized edit pays
   O(#entries), not O(vertices). `G2` - history travels with the document that is restored, not with the framework.
@@ -106,16 +107,16 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 ### 2.3 One result mapping for every edit command
 
-- **What**: `commitMeshEdit(document, request, result[, after])` in `commands/MeshCommandSupport.hpp` maps
+- **What**: `commitMeshEdit(document, request, result[, after])` in `commands/MeshEditSupport.hpp` maps
   `OperationResult` to the command answer: `ok == false` -> `Failed`, `changed == false` -> `Success` with the kit's
   message (no dirty, no history), changed -> commit the working copy (stale -> `Failed` with one sentence) -> optional
   post-commit action. Every edit command (`simplify`, `generate_normals`, `delete_triangles`, `merge`, the cleanup
   operations and `rename_node`) takes a working copy, runs its kit operation on it, and commits through this helper;
   all declare `CommandFlags::Undoable`.
 - **What (worker path)**: every size-scaling edit additionally declares `CommandFlags::LongRunning` and goes through
-  `runMeshWorkerEdit()` (`2.9`): it captures the working copy on the application thread, runs the kit on the worker
-  without touching the document, resumes on the application thread, checks cancellation, and delegates the final
-  mapping and commit to `commitMeshEdit()` inside the install stage.
+  `runMeshWorkerEdit()` in the same header (`2.9`): it captures the working copy on the application thread, runs the
+  kit on the worker without touching the document, resumes on the application thread, checks cancellation, and
+  delegates the final mapping and commit to `commitMeshEdit()` inside the install stage.
 - **Why**: `G1`, `G5` - the answer, commit and announcement rule has one home; commands contain only declaration,
   parameters and the kit call. `G10`, `G11` - cancellation is simply dropping the working copy, and a background edit
   cannot mutate a document the user is looking at.
@@ -177,9 +178,12 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 - **What**: every headless fact the view presents has one owner: `MeshSelection` holds the ordered node and triangle
   sets plus the active domain, `MeshVisibility` holds the hidden node set and walks effective visibility over a
-  `Model`, `MeshFraming::selectionFrameBox()` computes the world box of a selection from the model, built scene and
-  selection, and `MeshProperties::describeSelection()` extracts the selection/view snapshot for the Properties panel.
-  `MeshRenderView` keeps only render-control wiring, camera/framing requests, picking and its public signals.
+  `Model`, `MeshSelectionPopulation` derives the effectively visible node/entry/triangle populations and the hidden
+  selection pruning from the model, built scene and visibility, `MeshFraming::selectionFrameBox()` computes the world
+  box of a selection from the model, built scene and selection, and `MeshProperties::describeSelection()` extracts the
+  selection snapshot from the document plus the caller's selected node/triangle spans for the Properties panel
+  (without a view or Qt dependency). `MeshRenderView` keeps only render-control wiring, camera/framing requests,
+  picking and its public signals; its selection/population and visibility-pruning methods delegate to those modules.
 - **Why**: `G1`, `G5`, `G11`, `G12` - one owner per state means a multi-node selection or visibility rule changes in
   one header and is testable without a camera or render backend; the view stays a thin adapter and commands/panels
   never hold a second copy of selection, visibility or property facts. `G13` - these are view-derived facts, not
@@ -221,7 +225,10 @@ view signals drive live command availability, greying ribbon items whose selecti
   override `availability()` through `requireMeshFaces()`: a model with no faces (`triangleCount() == 0`) answers
   `NotApplicable` with "The model has no faces", so a point cloud or empty document does not launch a worker for a
   guaranteed no-op. `MeshRenderView::hasVisiblePopulation()` and `hasHiddenNodes()` expose the two cheap predicates the
-  overrides read without building a triangle list. `MeshAvailabilityRefresh` (owned by the plugin beside the panels)
+  overrides read without building a triangle list. Each command states its live-state refusal once (a local
+  `viewRefusal`/`sourceRefusal` function) and passes it to `meshViewAvailability()` or `meshDocumentAvailability()`,
+  which evaluate the declared requirements and then that refusal; `meshDocumentAvailability()` is also the one path
+  behind `requireMeshFaces()`. `MeshAvailabilityRefresh` (owned by the plugin beside the panels)
   binds the central document host's current mesh view and announces `CommandManager::notifyAvailabilityChanged()`
   when its selection, active selection domain or visibility changes, or when
   `CentralDocumentHost::currentViewChanged` installs/switches a view; the plugin resolves the host from the window or
@@ -233,7 +240,8 @@ view signals drive live command availability, greying ribbon items whose selecti
 - **Why**: `G4`, `G6`, `G11` - an item that looks runnable but always refuses wastes a click and hides the reason;
   the framework's own signed availability channel (`appfw-app-hosts.md` R24) already carries the query and the
   refresh, so the product states only which live facts each command reads. `G1` - the predicate and the refusal share
-  one home (the view helpers and the same translated detail); a greyed item and a dispatch refusal cannot disagree.
+  one home (the command's one refusal function feeds both `availability()` and its body); a greyed item and a dispatch
+  refusal cannot disagree.
 - **Boundary**: `availability()` only reads state and never mutates; direct programmatic calls still get the body's
   refusal when they skip the item query (the status is the same `NotApplicable`). `merge` keeps its scope-dependent
   view guard in the body because availability cannot see the chosen `--scope` (`--scope model` can run without a
@@ -243,7 +251,7 @@ view signals drive live command availability, greying ribbon items whose selecti
 
 - **What**: every edit that can scale with mesh size - `simplify`, `generate_normals`, `delete_triangles`, `merge`,
   `weld_vertices`, `compact_vertices` and `flip_normals` - declares `CommandFlags::LongRunning | Undoable`.
-  `runMeshWorkerEdit()` in `MeshCommandSupport.hpp` is their one skeleton: it captures the working copy on the
+  `runMeshWorkerEdit()` in `MeshEditSupport.hpp` is their one skeleton: it captures the working copy on the
   application thread, opens one progress scale, runs the kit call on a worker with the worker stage (0.8), resumes on
   the application thread, maps `Cancelled` / `Failed` / no-op / stale, and commits inside the install stage (0.2)
   before an optional post-commit action (the merge node selection) runs. The kit operations carry `ProgressRange`
@@ -504,13 +512,15 @@ view signals drive live command availability, greying ribbon items whose selecti
 | `MeshDocument::beginEdit()` | Returns `EditRequest{model, revision, owner}` with a shallow structure copy | O(#nodes + #entries); `owner` is the issuing document |
 | `MeshDocument::commitEdit(request, edited)` | Installs only for its owner while the revision matches and both models exist; pushes history, updates dirty, one `changed` | false = refused/stale, nothing changed |
 | `MeshDocument::canUndo` / `canRedo` / `undoDepth` / `redoDepth` / `undo` / `redo` | Bounded history access and transitions | `kMaxHistoryDepth = 64u` |
-| `MeshCommandSupport::targetMeshDocument(context)` | The execution's resolved target as a `MeshDocument`, or nullptr | document-side target cast; pulls no view into document-only commands |
-| `MeshCommandSupport::meshDocumentRequirements(needs_view)` | The requirements every MeshStudio command starts from: `mesh` document type, optional view requirement | one builder for the command family |
-| `MeshCommandSupport::commitMeshEdit(document, request, result[, after])` | Maps `OperationResult` to command status and commits a changed working copy | one result mapping |
-| `MeshCommandSupport::runMeshWorkerEdit(context, work_label, install_label, work[, after])` | Captures the working copy, runs the kit call on a worker under one progress scale, resumes on the application thread, maps cancellation/refusal/stale and commits inside the install stage before `after` | the single progress/worker skeleton for scalable edits; validates the document target once before any command work |
-| `MeshCommandSupport::requireMeshFaces(context, requirements)` | Evaluates a command's requirements and refuses a model whose `triangleCount()` is zero with "The model has no faces" | shared O(1) availability check for face-scaling edits |
-| `MeshCommandSupport::staleMeshEditRefusal()` | The shared `Failed` result for a superseded edit | translated product sentence |
+| `MeshCommandSupport::targetMeshDocument(context)` | The execution's resolved target as a `MeshDocument`, or nullptr | document-side target cast; pulls no view into document-only commands (`MeshCommandSupport.hpp`) |
+| `MeshCommandSupport::meshDocumentRequirements(needs_view)` | The requirements every MeshStudio command starts from: `mesh` document type, optional view requirement | one builder for the command family (`MeshCommandSupport.hpp`) |
+| `MeshCommandSupport::meshDocumentAvailability(context, requirements, refusal)` | Evaluates requirements then the caller's document-state refusal, sharing its detail with the command body | `MeshCommandSupport.hpp`; `requireMeshFaces()` builds on it |
+| `MeshCommandSupport::requireMeshFaces(context, requirements)` | Evaluates a command's requirements and refuses a model whose `triangleCount()` is zero with "The model has no faces" | shared O(1) availability check for face-scaling edits (`MeshCommandSupport.hpp`) |
+| `MeshEditSupport::commitMeshEdit(document, request, result[, after])` | Maps `OperationResult` to command status and commits a changed working copy | one result mapping (`MeshEditSupport.hpp`) |
+| `MeshEditSupport::runMeshWorkerEdit(context, work_label, install_label, work[, after])` | Captures the working copy, runs the kit call on a worker under one progress scale, resumes on the application thread, maps cancellation/refusal/stale and commits inside the install stage before `after` | the single progress/worker skeleton for scalable edits (`MeshEditSupport.hpp`); validates the document target once before any command work |
+| `MeshEditSupport::staleMeshEditRefusal()` | The shared `Failed` result for a superseded edit | translated product sentence (`MeshEditSupport.hpp`) |
 | `MeshViewSupport::targetMeshView(target)` / `targetMeshView(context)` | Reads the resolved target's view as a `MeshRenderView`, or nullptr | `MeshViewSupport.hpp`; included only by commands that read view state |
+| `MeshViewSupport::meshViewAvailability(context, requirements, refusal)` | Evaluates requirements then the caller's view-state refusal, sharing its detail with the command body | `MeshViewSupport.hpp`; used by the view-reading commands |
 | `kit::weldVertices` / `compactVertices` / `flipNormals` / `deleteTriangles` / `mergeNodes` `(…, ProgressRange)` | Progress/cancellation overloads staged atomically with batched progress; existing no-range overloads remain | `Operations.hpp`; kit ABI stays 7 (additive) |
 | `meshstudio::closeQuestion()` / `askToQuit()` | Product question wired to `vn::apps::CloseQuestion` and shared quit order | `MeshCloseQuestion.hpp` |
 | `MeshUndoEditCommand` / `MeshRedoEditCommand` | Commands `undo_edit` / `redo_edit`, group `Document` | `NotApplicable` on empty stack |
@@ -530,16 +540,17 @@ view signals drive live command availability, greying ribbon items whose selecti
 | `MeshSelection::selectTriangles(triangles, mode)` / `selectedTriangles()` | Batch triangle replacement plus the same `Replace`/`Add`/`Toggle`/`Remove` modes; sorted `TriangleRef` set | mirrors `selectNodes()`; clears the node group for non-`Remove` modes |
 | `MeshVisibility::setVisible` / `isVisible` / `showAll` / `visibleNodes` | Hidden model-node set and effective visibility walk (hidden subtree excluded) | `MeshVisibility.hpp`; headless, no scene/UI dependency |
 | `selectionFrameBox(model, scene, selection)` | World box of the selected node set (union of scene node boxes), or selected triangles' world box when no node is selected | `MeshFraming.hpp`; no camera or render control |
+| `selectionpopulation::visibleNodePopulation` / `visibleEntryPopulation` / `visibleTrianglePopulation` / `hasVisiblePopulation` / `pruneHiddenSelection` | Derives effectively visible nodes, entries with faces, and triangles from model/scene/visibility; prunes hidden selection with `SelectionMode::Remove` keeping the active domain | `MeshSelectionPopulation.hpp`; headless of Qt (reads the built scene table), shared by selection commands, availability and hiding |
 | `MeshRenderView::frameSelection()` | Frames the selected nodes' union world box or the selected triangles' world box; false when nothing valid to frame | `MeshRenderView.hpp` |
 | `MeshRenderView::setNodeVisible(index, visible)` / `isNodeVisible` / `hasHiddenNodes` / `visibilityChanged` | Sets a node's own flag, hides/shows its scene subtree, prunes hidden selection through `SelectionMode::Remove` (active domain retained), fires `visibilityChanged` once after the final state | `MeshRenderView.hpp`; `showAll()` also fires the signal when it clears a non-empty hidden set |
 | `MeshRenderView::showAll()` / `visibleNodes()` | Clears hidden set and shows every scene node; returns effectively visible model node indices (delegates to `MeshVisibility`) | view state only; hidden subtrees excluded |
 | `MeshRenderView::hideSelectedNodes()` | Snapshots the selected node set and hides each through `setNodeVisible()`; false when nothing is selected | one implementation shared by `hide_selected`, the viewport `H` chord and Structure visibility actions |
-| `MeshRenderView::hasVisiblePopulation()` | Tests whether the active domain has any effectively visible node/triangle without building the triangle list | used by `select_all`/`invert_selection` availability |
-| `MeshRenderView::selectAll()` / `invertSelection()` | Replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty | view state only; visible nodes / triangles of entries drawn by visible nodes |
+| `MeshRenderView::hasVisiblePopulation()` | Tests whether the active domain has any effectively visible node/triangle without building the triangle list | delegates to `MeshSelectionPopulation`; used by `select_all`/`invert_selection` availability |
+| `MeshRenderView::selectAll()` / `invertSelection()` | Replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty | view state only; delegates populations to `MeshSelectionPopulation` |
 | Command `availability()` overrides | `undo_edit`, `redo_edit`, `reload_document`, `select_all`, `invert_selection`, `clear_selection`, `delete_triangles`, `frame_selection`, `hide_selected`, `show_all` answer `NotApplicable` with detail when their live state is empty | `commands/*Command.{hpp,cpp}`; same reason/status as the body refusal |
 | `MeshAvailabilityRefresh` | Binds the central document host's current mesh view and calls `CommandManager::notifyAvailabilityChanged()` on selection, active-domain or visibility changes and on `currentViewChanged` | `MeshAvailabilityRefresh.hpp`; owned by `MeshStudioPlugin` until unload |
 | `ExportCommand` `scope` | `all` \| `visible` \| `selected`; `visible` derives a temporary subset from the current view; `selected` includes every selected node's subtree or the selected triangles | `ExportCommand.cpp` |
-| `describeSelection(document, view)` | Returns `MeshPropertiesView` (`kind` None/Nodes/Triangles, `nodes` with index/name/transform/entries, triangle count) | `MeshProperties.hpp`; headless, no Qt |
+| `describeSelection(document, selectedNodes, selectedTriangles)` | Returns `MeshPropertiesView` (`kind` None/Nodes/Triangles, `nodes` with index/name/transform/entries, triangle count) | `MeshProperties.hpp`; headless, no view or Qt dependency |
 | `MeshPropertiesPanel` | Right-docked scrollable Control rendering `MeshPropertiesView` with section labels, monospaced transform grid, divider-separated entry blocks, selection/document/current-view signals, scroll-to-top on selection change and a single-node name editor dispatching `rename_node` (Escape restores) | `MeshPropertiesPanel.hpp`; icon `kPropertiesPanelIcon`; no clear button, empty-document prompt |
 | `MeshInfoPanel` / `MeshStructurePanel` | Document/geometry sections and node tree with self-visibility checkboxes, size footer and `visibilityChanged` mirror; double-click selects and frames a node, and collapsed branches survive same-document content rebuilds; both follow the current document and rebind on `CentralDocumentHost::currentViewChanged` | `MeshInfoPanel.hpp`, `MeshStructurePanel.hpp` |
 | `MeshPanelStyle.hpp` | Shared palette-driven panel margins, section labels, captions, wrapping value labels and dividers | used by the three panels |
@@ -825,12 +836,14 @@ scrolls to the top on selection change. `MeshDocument::EditRequest` adds the iss
 
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshDocument.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/MeshCommandSupport.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/commands/MeshEditSupport.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/MeshViewSupport.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/Mesh{Undo,Redo}EditCommand.{hpp,cpp}`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/RenameNodeCommand.{hpp,cpp}`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshCloseQuestion.{hpp,cpp}`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp`
-- `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp`, `MeshVisibility.hpp`, `MeshFraming.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp`, `MeshSelectionPopulation.hpp`, `MeshVisibility.hpp`,
+  `MeshFraming.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshProperties.hpp`, `MeshPanelStyle.hpp`, `MeshPropertiesPanel.hpp`,
   `MeshInfoPanel.hpp`, `MeshStructurePanel.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/{FrameSelectionCommand,HideSelectedCommand,ShowAllCommand,SelectAllCommand,InvertSelectionCommand,ClearSelectionCommand}.{hpp,cpp}`

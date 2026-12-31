@@ -37,6 +37,43 @@ vn::String fileNameText(const std::filesystem::path& path)
     return vn::String(path.filename().u8string());
 }
 
+/// @return Why the document's recorded source cannot be read at all, or nullopt when it is a readable file source.
+std::optional<vn::String> sourceRefusal(const MeshDocument* document)
+{
+    if (document == nullptr) {
+        return noMeshDocumentText();
+    }
+    const vn::appfw::DocumentSource source = document->source();
+    if (!source.valid()) {
+        // A memory-opened document is not broken: it has nowhere to read from (`P3`).
+        return vn::appfw::translate("meshstudio", "This document was not opened from a file, so there is nothing to reload");
+    }
+    if (!vn::appfw::isFileSource(source)) {
+        // "Can this reader open it" is the reading rule's answer, stated here once; a scheme this build does not read
+        // is a request it understands but cannot serve (`R1`).
+        return vn::appfw::translate("meshstudio", "This document's source cannot be read") + vn::String(u8": ") + source.scheme;
+    }
+    return std::nullopt;
+}
+
+/// @return Why the command cannot run against @p document in @p application, or nullopt when it can.
+std::optional<vn::String> reloadRefusal(const MeshDocument* document, vn::appfw::Application* application)
+{
+    if (const auto detail = sourceRefusal(document)) {
+        return detail;
+    }
+    auto* documents = application != nullptr ? application->documentManager() : nullptr;
+    if (documents == nullptr) {
+        return std::nullopt;
+    }
+    const vn::appfw::DocumentSource source = document->source();
+    if (!vn::appfw::DocumentFileFlow::readerForOpen(*documents, source, vn::String(MeshDocument::kTypeId), document->format())
+           .has_value()) {
+        return vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name");
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 vn::String ReloadDocumentCommand::group() const
@@ -56,38 +93,9 @@ vn::appfw::CommandRequirements ReloadDocumentCommand::requirements() const
 
 vn::appfw::CommandAvailability ReloadDocumentCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    const auto* document = dynamic_cast<const MeshDocument*>(context.target.document);
-    if (document == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No mesh document is open");
-        return answer;
-    }
-    const vn::appfw::DocumentSource source = document->source();
-    if (!source.valid()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "This document was not opened from a file, so there is nothing to reload");
-        return answer;
-    }
-    if (!vn::appfw::isFileSource(source)) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "This document's source cannot be read") + vn::String(u8": ") + source.scheme;
-        return answer;
-    }
-    auto* documents = context.application != nullptr ? context.application->documentManager() : nullptr;
-    if (documents != nullptr) {
-        const std::optional<vn::appfw::DocumentFormatReader> reader =
-          vn::appfw::DocumentFileFlow::readerForOpen(*documents, source, vn::String(MeshDocument::kTypeId), document->format());
-        if (!reader.has_value()) {
-            answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-            answer.detail = vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name");
-            return answer;
-        }
-    }
-    return answer;
+    return meshDocumentAvailability(context, requirements(), [&context](const MeshDocument* document) {
+        return reloadRefusal(document, context.application);
+    });
 }
 
 vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -100,25 +108,11 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     }
 
     MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr) {
-        co_return noMeshDocument();
+    if (const auto detail = sourceRefusal(document)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
 
     const vn::appfw::DocumentSource source = document->source();
-    if (!source.valid()) {
-        // A memory-opened document is not broken: it has nowhere to read from (`P3`).
-        co_return vn::appfw::CommandResult(
-            vn::appfw::CommandStatus::NotApplicable,
-            vn::appfw::translate("meshstudio", "This document was not opened from a file, so there is nothing to reload"));
-    }
-    if (!vn::appfw::isFileSource(source)) {
-        // "Can this reader open it" is the reading rule's answer, stated here once; a scheme this build does not read
-        // is a request it understands but cannot serve (`R1`).
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "This document's source cannot be read") +
-                                               vn::String(u8": ") + source.scheme);
-    }
-
     // RELOAD IS THE FORMAT'S RULE: the readable format is resolved from the document's recorded format first (the
     // codec its bytes were opened with), falling back to the type-scoped file suffix only when no format was recorded;
     // its `read` is the one reading rule (`meshstudio.md` 2.20, `appfw-document-model.md` N15).

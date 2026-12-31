@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <meshstudio/kit/Operations.hpp>
 #include <vine/String.hpp>
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/models/Material.hpp>
@@ -13,7 +14,6 @@
 #include <vine/models/Model.hpp>
 
 #include "MeshDocument.hpp"
-#include "MeshRenderView.hpp"
 
 namespace meshstudio
 {
@@ -73,20 +73,26 @@ struct MeshPropertiesView {
 };
 
 /**
- * @brief Extracts the current selection's properties from @p document through @p view.
+ * @brief Extracts the properties of a selection from @p document.
  *
- * @param document Document whose model supplies node and entry facts; borrowed.
- * @param view     View whose selection is read; may be null (no selection).
+ * @details
+ * - The caller passes the selected node indices and triangle addresses, so this snapshot reads the model alone and
+ *   stays independent of the render view and Qt. The panel supplies the view's current selection spans.
+ *
+ * @param document           Document whose model supplies node and entry facts; borrowed.
+ * @param selected_nodes     Selected model-node indices; may be empty.
+ * @param selected_triangles Selected `(entry, triangle)` addresses; used only when @p selected_nodes is empty.
  * @return The selection kind and the selected node/entry or triangle facts.
  */
-inline MeshPropertiesView describeSelection(const MeshDocument& document, const MeshRenderView* view)
+inline MeshPropertiesView describeSelection(const MeshDocument& document,
+                                            const std::span<const std::uint32_t> selected_nodes,
+                                            const std::span<const kit::TriangleRef> selected_triangles)
 {
     MeshPropertiesView result;
     const vn::models::Model* model = document.model();
-    if (model == nullptr || view == nullptr) {
+    if (model == nullptr) {
         return result;
     }
-    const std::span<const std::uint32_t> selected_nodes = view->selectedNodes();
     if (!selected_nodes.empty()) {
         for (const std::uint32_t node_index : selected_nodes) {
             if (node_index >= model->nodes().size()) {
@@ -123,10 +129,9 @@ inline MeshPropertiesView describeSelection(const MeshDocument& document, const 
         }
         return result;
     }
-    const std::span<const kit::TriangleRef> triangles = view->selectedTriangles();
-    if (!triangles.empty()) {
+    if (!selected_triangles.empty()) {
         result.kind               = MeshPropertiesView::SelectionKind::Triangles;
-        result.selected_triangles = triangles.size();
+        result.selected_triangles = selected_triangles.size();
     }
     return result;
 }

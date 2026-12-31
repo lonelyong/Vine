@@ -315,17 +315,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
      */
     bool undo()
     {
-        if (undo_stack_.empty()) {
-            return false;
-        }
-        ++revision_;
-        redo_stack_.push_back(std::move(current_snapshot_));
-        model_ = std::move(undo_stack_.back());
-        undo_stack_.pop_back();
-        recount();
-        current_snapshot_ = snapshotOf(model_);
-        announceContentState();
-        return true;
+        return restoreSnapshot(undo_stack_, redo_stack_);
     }
 
     /**
@@ -335,18 +325,7 @@ class MeshDocument : public vn::appfw::ContentDocument {
      */
     bool redo()
     {
-        if (redo_stack_.empty()) {
-            return false;
-        }
-        ++revision_;
-        undo_stack_.push_back(std::move(current_snapshot_));
-        trimHistory();
-        model_ = std::move(redo_stack_.back());
-        redo_stack_.pop_back();
-        recount();
-        current_snapshot_ = snapshotOf(model_);
-        announceContentState();
-        return true;
+        return restoreSnapshot(redo_stack_, undo_stack_);
     }
 
   protected:
@@ -387,6 +366,30 @@ class MeshDocument : public vn::appfw::ContentDocument {
     static vn::sptr<vn::models::Model> snapshotOf(const vn::sptr<vn::models::Model>& model)
     {
         return model != nullptr ? copyStructure(*model) : nullptr;
+    }
+
+    /**
+     * @brief Moves the current snapshot onto @p target and restores the newest snapshot from @p source.
+     *
+     * @param source Stack holding the snapshot to restore; must be non-empty for a move to happen.
+     * @param target Stack receiving the current snapshot (undo's redo stack, or redo's undo stack).
+     * @return true when a snapshot was restored.
+     */
+    bool restoreSnapshot(std::vector<vn::sptr<vn::models::Model>>& source,
+                         std::vector<vn::sptr<vn::models::Model>>& target)
+    {
+        if (source.empty()) {
+            return false;
+        }
+        ++revision_;
+        target.push_back(std::move(current_snapshot_));
+        model_ = std::move(source.back());
+        source.pop_back();
+        trimHistory();
+        recount();
+        current_snapshot_ = snapshotOf(model_);
+        announceContentState();
+        return true;
     }
 
     /// Drops the oldest snapshots beyond kMaxHistoryDepth.

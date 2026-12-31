@@ -7,6 +7,7 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
+#include "MeshEditSupport.hpp"
 #include "MeshDocument.hpp"
 
 namespace meshstudio

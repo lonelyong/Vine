@@ -14,8 +14,9 @@
   answers `IoError::Unsupported` for a B-rep suffix.
 - **One document, one payload, one opener** (`ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`):
   `MeshDocument` (`kTypeId = u8"mesh"`) owns one mutable `models::Model`; its types carry the `Mesh*` subject prefix
-  (`MeshDocument`, `MeshScene`, `MeshSelection`, `MeshHighlight`, `MeshPickTool`, `MeshRenderView`, `MeshInfoPanel`,
-  `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`, `MeshViewSupport`). `MeshDocumentPayload`
+  (`MeshDocument`, `MeshScene`, `MeshSelection`, `MeshSelectionPopulation`, `MeshHighlight`, `MeshPickTool`,
+  `MeshRenderView`, `MeshInfoPanel`, `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`,
+  `MeshEditSupport`, `MeshViewSupport`). `MeshDocumentPayload`
   (`display_name` + `model`) is the kit SDK's one value for open, content and format hand-over; the plugin registers
   ONE opener (`openMeshDocumentPayload` -> `openMeshDocument`) and the meshio formats. The retired
   `MeshPayload`/`MeshFilePayload`/`LoadedModelPayload` types and `open_test_model` command are gone; test mesh
@@ -67,13 +68,14 @@
   appfw file flow (`DocumentFileFlow`), runs that format's `read` on a worker and installs the payload through
   `openFormatPayload(reader, ...)` + `setCurrent()`; `reload_document` resolves the same reader and runs the same
   `read` + `adoptSourceModel()` (`meshstudio.md` 2.17).
-- An in-place edit's ANSWER has one home: `commitMeshEdit()` (`commands/MeshCommandSupport.hpp`) reads
+- An in-place edit's ANSWER has one home: `commitMeshEdit()` (`commands/MeshEditSupport.hpp`) reads
   `kit::OperationResult` as the command result (refusal -> `Failed`, `ok` with nothing done -> `Success` carrying the
-  kit's message, changed -> `Success` after ONE announcement). The default announcement is
-  `MeshDocument::commitChange()`; `delete_triangles` and `generate_normals` use it directly, while `simplify` (the
-  install band opens BEFORE the commit) and `merge` (the produced node is selected AFTER the rebuild) pass their
-  own `announce`. The same header owns `targetMeshDocument()`, `targetMeshView()` and the standard
-  `noMeshDocument()` refusal, so command bodies do not repeat target casts or the missing-document result
+  kit's message, changed -> commit + optional `after` -> `Success`), and `runMeshWorkerEdit()` in the same header
+  opens the install band before the commit and runs `after` after it. The document door is
+  `commands/MeshCommandSupport.hpp` (`targetMeshDocument()`, `meshDocumentRequirements()`, `noMeshDocument()`,
+  `meshDocumentAvailability()`, `requireMeshFaces()`); `MeshViewSupport.hpp` owns `targetMeshView()` and
+  `meshViewAvailability()`. Each view/document command states its refusal once and feeds the same function to
+  `availability()` and its body, so the greyed reason and dispatch refusal cannot drift
   (`meshstudio.md` 2.5 / 2.22 / T29).
 - **A launched file is opened by `open_document`, after the boot**: `MeshStudioPlugin::subscribeLaunchedFiles()`
   connects to `Application::bootFinished()` (`load()` calls it only inside its `Widgets` branch and the helper does
@@ -190,7 +192,7 @@
   `NotApplicable`. Ribbon `Select` group sits between Document and Modify.
 - **Progress-aware edit commands (2026-12-31)**: `simplify`, `generate_normals`, `delete_triangles`, `merge`,
   `weld_vertices`, `compact_vertices` and `flip_normals` declare `LongRunning | Undoable` and share
-  `runMeshWorkerEdit()` (`commands/MeshCommandSupport.hpp`): working copy captured on the app thread, kit call on a
+  `runMeshWorkerEdit()` (`commands/MeshEditSupport.hpp`): working copy captured on the app thread, kit call on a
   worker under one `OperationProgress` scale (worker 0.8, install 0.2), main-thread resume, cancellation/refusal/
   stale mapping, commit inside the install stage, optional post-commit action (merge selects the produced node).
   Kit edit functions have `ProgressRange` overloads backed by internal `WorkMeter` (batched reporting ~16K units,
@@ -220,8 +222,20 @@
   reads `GenerateNormalsOptions{}.smooth` in both command and CLI. `MeshDocument::snapshotOf()` owns the null-safe
   structure snapshot (adopt seals current and baseline from the same immutable snapshot); `MeshStructurePanel` reads
   row node indices through one `kNodeIndexRole` helper and check state through `visibilityState()`.
-- **Plugin layering (2026-12-27, extended 2026-12-30)**: `MeshSelection`, `MeshVisibility`, `MeshFraming` and
-  `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility` no graphics);
+- **Second structure pass (2026-12-31)**: `MeshSelectionPopulation.hpp` owns the scene-aware visible node/entry/triangle
+  populations and `pruneHiddenSelection()`; `MeshRenderView` selection/visibility methods delegate to it (one entry
+  traversal instead of three copies). `MeshProperties::describeSelection(document, selectedNodes, selectedTriangles)`
+  no longer includes `MeshRenderView.hpp` (pure document + selection spans). Commands split
+  `MeshCommandSupport.hpp` (target/requirements/availability/face check) from new `MeshEditSupport.hpp` (commit +
+  worker skeleton); `meshDocumentAvailability()`/`meshViewAvailability()` evaluate requirements then the command's
+  one refusal function shared by availability and body. `MeshSelection` uses one templated set-mode helper;
+  `MeshDocument::undo()/redo()` share `restoreSnapshot()`; panels use `panelstyle::textOf` instead of local copies;
+  `MeshStudioPlugin.cpp` separates `registerMeshType`/`registerMeshOpener`/`registerMeshFormats`.
+  `MeshStudioWorkbenchTest.VisibleSelectionPopulationCountsASharedEntryOnceAndPrunesOnlyWhenNoVisibleNodeDrawsIt`
+  covers a shared entry and hidden-selection pruning.
+- **Plugin layering (2026-12-27, extended 2026-12-30)**: `MeshSelection`, `MeshSelectionPopulation`, `MeshVisibility`,
+  `MeshFraming` and `MeshProperties` own the headless view-state/property rules (no Qt; `MeshSelection`/`MeshVisibility`
+  no graphics);
   `MeshPickTool` owns click/key routing; `MeshScene` builds one generic scene root from
   `graphics::sceneFromModel()`, its node table and `{geometry, node, entry}` placements and applies the neutral
   material; `MeshHighlight` owns node material bindings (all selected nodes), triangle overlays and restore;

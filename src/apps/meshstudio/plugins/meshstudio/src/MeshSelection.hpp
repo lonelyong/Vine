@@ -144,33 +144,7 @@ class MeshSelection {
     {
         SelectionChange change = domains_.prepareSelection(
           SelectionDomain::Node, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
-        bool changed = false;
-        switch (mode) {
-            case SelectionMode::Replace: {
-                std::vector<std::uint32_t> next(indices.begin(), indices.end());
-                changed = selected_nodes_.assign(std::move(next));
-                break;
-            }
-            case SelectionMode::Add:
-                for (const std::uint32_t index : indices) {
-                    const bool inserted = selected_nodes_.insert(index);
-                    changed             = changed || inserted;
-                }
-                break;
-            case SelectionMode::Remove:
-                for (const std::uint32_t index : indices) {
-                    const bool erased = selected_nodes_.erase(index);
-                    changed           = changed || erased;
-                }
-                break;
-            case SelectionMode::Toggle:
-                for (const std::uint32_t index : indices) {
-                    const bool toggled = selected_nodes_.apply(SelectionMode::Toggle, index);
-                    changed            = changed || toggled;
-                }
-                break;
-        }
-        if (changed) {
+        if (applySelectionSet(selected_nodes_, indices, mode)) {
             change.markDomainChanged(SelectionDomain::Node);
         }
         return change;
@@ -221,33 +195,7 @@ class MeshSelection {
     {
         SelectionChange change = domains_.prepareSelection(
           SelectionDomain::Triangle, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
-        bool changed = false;
-        switch (mode) {
-            case SelectionMode::Replace: {
-                std::vector<kit::TriangleRef> next(triangles.begin(), triangles.end());
-                changed = selected_triangles_.assign(std::move(next));
-                break;
-            }
-            case SelectionMode::Add:
-                for (const kit::TriangleRef& triangle : triangles) {
-                    const bool inserted = selected_triangles_.insert(triangle);
-                    changed             = changed || inserted;
-                }
-                break;
-            case SelectionMode::Remove:
-                for (const kit::TriangleRef& triangle : triangles) {
-                    const bool erased = selected_triangles_.erase(triangle);
-                    changed           = changed || erased;
-                }
-                break;
-            case SelectionMode::Toggle:
-                for (const kit::TriangleRef& triangle : triangles) {
-                    const bool toggled = selected_triangles_.apply(SelectionMode::Toggle, triangle);
-                    changed            = changed || toggled;
-                }
-                break;
-        }
-        if (changed) {
+        if (applySelectionSet(selected_triangles_, triangles, mode)) {
             change.markDomainChanged(SelectionDomain::Triangle);
         }
         return change;
@@ -306,6 +254,53 @@ class MeshSelection {
     }
 
   private:
+    /**
+     * @brief Applies one selection mode to a set of keys.
+     *
+     * @details
+     * - Both domains share the same mode algebra (`Replace` assigns the sorted unique set, the others mutate item by
+     *   item); only the key type differs, so the loop lives here once.
+     *
+     * @tparam Key    Domain key type.
+     * @param set     Set to mutate.
+     * @param values  Keys to apply; may contain duplicates.
+     * @param mode    Selection mode to apply.
+     * @return true when the set changed.
+     */
+    template <typename Key>
+    static bool applySelectionSet(vn::appfw::SelectionSet<Key>& set, const std::span<const Key> values,
+                                  const SelectionMode mode)
+    {
+        switch (mode) {
+        case SelectionMode::Replace: {
+            std::vector<Key> next(values.begin(), values.end());
+            return set.assign(std::move(next));
+        }
+        case SelectionMode::Add: {
+            bool changed = false;
+            for (const Key& value : values) {
+                changed = set.insert(value) || changed;
+            }
+            return changed;
+        }
+        case SelectionMode::Remove: {
+            bool changed = false;
+            for (const Key& value : values) {
+                changed = set.erase(value) || changed;
+            }
+            return changed;
+        }
+        case SelectionMode::Toggle: {
+            bool changed = false;
+            for (const Key& value : values) {
+                changed = set.apply(SelectionMode::Toggle, value) || changed;
+            }
+            return changed;
+        }
+        }
+        return false;
+    }
+
     bool clearDomainStorage(SelectionDomain domain)
     {
         switch (domain) {

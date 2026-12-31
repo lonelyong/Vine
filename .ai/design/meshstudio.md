@@ -148,10 +148,10 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 - **What**: `kit::OperationResult` carries two facts and a diagnostic: `ok` (the request ran or was refused) and
   `changed` (the model is different), plus `message`. ONE function reads them into a command answer -
-  `commitMeshEdit()` (`commands/MeshCommandSupport.hpp`) - as `Success` + `commitChange()`, `Success` without a
-  change announcement, and `Failed` (a real refusal). The four in-place commands call it; a command whose
-  announcement is more than the commit (a progress band, a selection on the rebuilt scene) passes its own `announce`
-  instead of copying the mapping.
+  `commitMeshEdit()` (`commands/MeshEditSupport.hpp`) - as `Success` + `commitChange()`, `Success` without a
+  change announcement, and `Failed` (a real refusal). Every in-place edit calls it; a command with a post-commit
+  action (selecting the node a merge produced) passes one `after` callable instead of copying the mapping, and a
+  worker-scaling edit reaches it through `runMeshWorkerEdit()` in the same header.
 - **Why**: `G4`, `G8` — "nothing to do" is not a failure and not an edit. A model already at the requested ratio,
   one whose grid cannot remove a triangle without destroying it, or one whose normals already match the request
   answers `ok == true` with `changed == false`, so the document is not marked dirty for an edit that did not happen.
@@ -578,21 +578,26 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   - **View state**: `MeshSelection` owns the complete headless selection state (`SelectionDomain` `Node`/
     `Triangle`, the ordered `SelectionSet<std::uint32_t>` node set, `SelectionSet<TriangleRef>` triangles),
     composing the shared `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange` mechanics
-    (`appfw-selection.md`); `MeshVisibility` owns the hidden node set and effective visibility traversal;
-    `MeshFraming::selectionFrameBox()` computes the world box of the current selection; `MeshProperties` extracts the
-    selection/node/entry snapshot. `MeshPickTool` owns click/key routing. `MeshRenderView` only installs the tool,
-    resolves a hit through the scene placement table, forwards selection operations, and turns `SelectionChange` into
-    its public signals, highlight refresh and frame request.
+    (`appfw-selection.md`); `MeshSelectionPopulation` derives the visible node/entry/triangle populations and hidden
+    selection pruning from the model, scene and visibility; `MeshVisibility` owns the hidden node set and effective
+    visibility traversal; `MeshFraming::selectionFrameBox()` computes the world box of the current selection;
+    `MeshProperties` extracts the selection/node/entry snapshot from the model and the caller's selected spans (no view
+    or Qt dependency). `MeshPickTool` owns click/key routing. `MeshRenderView` only installs the tool, resolves a hit
+    through the scene placement table, forwards selection operations, and turns `SelectionChange` into its public
+    signals, highlight refresh and frame request.
   - **Rendering**: `MeshScene` builds the single generic scene root from `graphics::sceneFromModel()`, its model
     node table and `{geometry, node, entry}` placements, and applies the neutral material; `MeshHighlight` owns
     every scene mutation of highlighting (node bindings, triangle overlays, restore) and its caches.
   - **Editing**: `MeshCommandSupport.hpp` owns the command-side document target cast (`targetMeshDocument()`),
     the shared mesh-document requirements builder (`meshDocumentRequirements()`), the standard no-document refusal
-    (`noMeshDocument()`) and the one `OperationResult` -> command-answer mapping `commitMeshEdit()`;
-    `MeshViewSupport.hpp` owns `targetMeshView()` so document-only commands never pull the view into their
-    translation units. Commands keep only their declaration, parameters and kit call. Each command is a thin entry
-    point over `meshstudio::Kit`; `RenameNodeCommand` is the metadata edit (node-structure working copy) and
-    dispatches from both the console and the Properties panel.
+    (`noMeshDocument()`), the document availability evaluator `meshDocumentAvailability()` and the shared face check
+    `requireMeshFaces()`; `MeshEditSupport.hpp` owns the one `OperationResult` -> command-answer mapping
+    `commitMeshEdit()` and the worker/progress skeleton `runMeshWorkerEdit()`; `MeshViewSupport.hpp` owns
+    `targetMeshView()` and `meshViewAvailability()` so document-only commands never pull the view into their
+    translation units. Each view/document command states its live-state refusal once and feeds the same function to
+    both `availability()` and its body. Commands keep only their declaration, parameters and kit call. Each command is
+    a thin entry point over `meshstudio::Kit`; `RenameNodeCommand` is the metadata edit (node-structure working copy)
+    and dispatches from both the console and the Properties panel.
 - **Why**: `G1`, `G5`, `G11`, `G12` - before this split one 1,800-line view owned scene construction, material
   policy, selection state, domain transitions, highlight overlays and signal interpretation, while document creation
   and format reading each repeated the acceptance and payload steps. One subject per type makes a change land in one
@@ -981,13 +986,14 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `readMeshFormatPayload` | `(source, progress)` -> `MeshDocumentPayload` | the single format-`read` implementation for meshio; `MeshRead.hpp` |
 | `MeshSelection` / `SelectionChange` | headless selection state: active `SelectionDomain` (`Node`/`Triangle`), ordered `SelectionSet<std::uint32_t>` node set, ordered `SelectionSet<TriangleRef>`; batch `selectNodes()` / `selectTriangles()` with the shared modes; composes `appfw::SelectionDomainState`/`SelectionChange` (`appfw-selection.md`) | every mutator returns domain-exact changed facts; `MeshSelection.hpp`; no Qt or graphics dependency |
 | `MeshVisibility` | headless hidden-node set and effective visibility walk (`visibleNodes(Model)`, hidden subtree excluded) | view state only; `MeshVisibility.hpp`; no Qt/scene dependency |
+| `selectionpopulation` | visible node/entry/triangle populations from model, scene and visibility; `hasVisiblePopulation()` and `pruneHiddenSelection()` keep the active domain | `MeshSelectionPopulation.hpp`; scene-aware headless view-state rule used by selection commands, availability and hiding |
 | `selectionFrameBox` | `(model, scene, selection)` -> world box of the selected node set union or selected triangles, or none | `MeshFraming.hpp`; no camera/render control |
-| `MeshProperties` / `describeSelection` | headless `MeshPropertiesView` snapshot (kind None/Nodes/Triangles, node list with index/name/transform/entries, triangle count) | `MeshProperties.hpp`; feeds the Properties panel |
+| `MeshProperties` / `describeSelection` | headless `MeshPropertiesView` snapshot (kind None/Nodes/Triangles, node list with index/name/transform/entries, triangle count) from `(document, selectedNodes, selectedTriangles)` | `MeshProperties.hpp`; no view or Qt dependency; feeds the Properties panel |
 | `MeshScene` / `MeshHighlight` | single generic scene builder (root, node table, `{geometry, node, entry}` placements, neutral material) and highlight pass (node material bindings, triangle overlays, restore) | product rendering internals split out of the view; `MeshScene.hpp`, `MeshHighlight.hpp` |
 | `MeshDocumentPayload` + `openMeshDocumentPayload` | a plugin's `Model` and its display name; the only payload opener refuses a null model, applies `prepareModelForViewer()` and builds the `MeshDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `mesh` type's `content` callback returns |
 | `MeshRenderView::selectedNodes` / `selectNode` / `selectNodes` / `clearSelection` | ordered model node index set; `selectNode(index, mode)` and `selectNodes(indices, mode)` apply `SelectionMode` | selection is view state owned by `MeshSelection`; survives a rebuild, stale indices are pruned; `clearSelection()` clears nodes and triangles and keeps the active domain |
 | `MeshRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a sorted `(entry, triangle)` set, or empty; `selectTriangle(entry, triangle, SelectionMode)` | view state owned by `MeshSelection`; cleared on every content change |
-| `MeshRenderView::selectAll` / `invertSelection` / `hasVisiblePopulation` | replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty; the predicate checks the same population without building the triangle list | view state only; visible nodes / triangles of entries drawn by visible nodes (`meshstudio-workbench.md` F12, F13); `Ctrl+A` / `Ctrl+I` chords |
+| `MeshRenderView::selectAll` / `invertSelection` / `hasVisiblePopulation` | replace the active domain's selection with every effectively visible element or its complement; false when the visible population is empty; the predicate checks the same population without building the triangle list | delegates the population to `MeshSelectionPopulation`; view state only (`meshstudio-workbench.md` F12, F13); `Ctrl+A` / `Ctrl+I` chords |
 | `MeshRenderView::hideSelectedNodes` | snapshot and hide every selected node through the `setNodeVisible()` path; false when nothing is selected | shared by `hide_selected`, the viewport `H` chord and view-only visibility actions (`meshstudio-workbench.md` F4) |
 | `MeshRenderView::selectionChanged` / `triangleSelectionChanged` / `visibilityChanged` | `Signal<MeshRenderView&>` | selection or triangle selection changed; visibility changed after hiding/pruning/show-all (the Structure panel and `MeshAvailabilityRefresh` subscribe) |
 | `MeshRenderView::activeDomain` / `setActiveDomain` | one typed active `SelectionDomain` (`Node`/`Triangle`); the `SelectionDomains` ability exposes the ordered `node`/`triangle` options, `activeSelectionDomain()`/`setActiveSelectionDomain(const String&)`, and `activeSelectionDomainChanged`; `SelectionSummary` exposes the translated current selection summary and its event | keys `1`-`2` and the shared status mode button/menu switch domains, `Ctrl+A` selects all visible, `Ctrl+I` inverts; exclusive groups (`appfw-selection.md`); the older product signal and panel combo/readouts are retired |
@@ -995,7 +1001,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `MeshRenderView::frameNode` / `frameSelection` | frame one node's world box; frame the selected node set's union or the selected triangles' world box | `frame_selection` and the `F` chord call `frameSelection()`; a Structure double-click calls `frameNode()`; `Escape` clears a non-empty selection |
 | `MeshRenderView::selectionChanged` | `Signal<MeshRenderView&>` | the panel follows the selection through it |
 | `MeshRenderView` | rebuilds its scene on `changed`; wires `MeshPickTool`, `MeshScene`, `MeshSelection`, `MeshVisibility`, `MeshFraming` and `MeshHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
-| `MeshCommandSupport.hpp` / `MeshViewSupport.hpp` | `targetMeshDocument` / `meshDocumentRequirements` / `noMeshDocument` / `requireMeshFaces` / `commitMeshEdit(document, request, result[, after])` / `runMeshWorkerEdit(context, labels, work[, after])` / `staleMeshEditRefusal`; `targetMeshView` in `MeshViewSupport.hpp` | one command-side document target, requirements, working-copy commit/worker-progress and outcome vocabulary (`2.22`, `meshstudio-workbench.md` F1, F14); view target casts are included only by view-reading commands |
+| `MeshCommandSupport.hpp` / `MeshEditSupport.hpp` / `MeshViewSupport.hpp` | `MeshCommandSupport`: `targetMeshDocument` / `meshDocumentRequirements` / `noMeshDocument` / `meshDocumentAvailability` / `requireMeshFaces`; `MeshEditSupport`: `commitMeshEdit(document, request, result[, after])` / `runMeshWorkerEdit(context, labels, work[, after])` / `staleMeshEditRefusal`; `MeshViewSupport`: `targetMeshView` / `meshViewAvailability` | command-side document target, requirements/availability, working-copy commit/worker-progress and view target vocabulary (`2.22`, `meshstudio-workbench.md` F1, F14); view casts and async edit machinery are included only where used |
 | `MeshCloseQuestion` | `closeQuestion()` / `askToQuit()` for the product's dirty-document Save/Discard/Cancel question | installed by the plugin in widget hosts; cleared on unload (`meshstudio-workbench.md` F3) |
 | `MeshInfoPanel` | `Document` (title, type) and `Geometry` (vertices/triangles/meshes) sections with muted captions and right-aligned counts; re-reads on `changed` | follows the current document; shares `MeshPanelStyle.hpp` |
 
@@ -1418,13 +1424,13 @@ B-rep module; STEP/IGES/BREP opening, saving and B-rep display belong to BrepStu
 `ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
 The product plugin is layered by subject (`2.22`): `MeshDocument`/`MeshRead`/`MeshDocumentOpeners.hpp` own data and
-one document door, `MeshSelection`/`MeshVisibility`/`MeshFraming`/`MeshProperties` own the headless view-state and
-property rules, `MeshScene`/`MeshHighlight` own scene building and highlight resources, `MeshPickTool` owns
-click/key routing, and `MeshRenderView` only wires the render control, its `SelectionDomains` option table and
-public signals; `MeshCommandSupport.hpp` gives commands one document-target/requirements/refusal/commit vocabulary
-and `MeshViewSupport.hpp` gives view-reading commands their one `targetMeshView()` cast. The Properties panel's
-name editor dispatches `rename_node` through the application's command manager, so the panel has no write path of
-its own.
+one document door, `MeshSelection`/`MeshSelectionPopulation`/`MeshVisibility`/`MeshFraming`/`MeshProperties` own the
+headless view-state and property rules, `MeshScene`/`MeshHighlight` own scene building and highlight resources,
+`MeshPickTool` owns click/key routing, and `MeshRenderView` only wires the render control, its `SelectionDomains`
+option table and public signals; `MeshCommandSupport.hpp` gives commands one document-target/requirements/availability
+vocabulary, `MeshEditSupport.hpp` owns the working-copy commit and worker-progress skeleton, and `MeshViewSupport.hpp`
+gives view-reading commands their one `targetMeshView()`/`meshViewAvailability()`. The Properties panel's name editor
+dispatches `rename_node` through the application's command manager, so the panel has no write path of its own.
 
 ### 9.2 Known gaps
 
@@ -1553,9 +1559,10 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `.../CompactVerticesOperation.hpp`, `.../FlipNormalsOperation.hpp`, `.../RenameNodeOperation.hpp`,
   `src/apps/meshstudio/kit/src/`, `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
 - Workbench and view state: `src/apps/meshstudio/plugins/meshstudio/src/MeshStructurePanel.hpp`,
-  `MeshRenderView.hpp`, `MeshSelection.hpp`, `MeshVisibility.hpp`, `MeshFraming.hpp`, `MeshProperties.hpp`,
-  `MeshPanelStyle.hpp`, `MeshInfoPanel.hpp`, `MeshPropertiesPanel.hpp`, `MeshAvailabilityRefresh.hpp`,
-  `commands/FrameSelectionCommand.cpp`, `commands/RenameNodeCommand.cpp`,
+  `MeshRenderView.hpp`, `MeshSelection.hpp`, `MeshSelectionPopulation.hpp`, `MeshVisibility.hpp`, `MeshFraming.hpp`,
+  `MeshProperties.hpp`, `MeshPanelStyle.hpp`, `MeshInfoPanel.hpp`, `MeshPropertiesPanel.hpp`,
+  `MeshAvailabilityRefresh.hpp`, `commands/MeshCommandSupport.hpp`, `commands/MeshEditSupport.hpp`,
+  `commands/MeshViewSupport.hpp`, `commands/FrameSelectionCommand.cpp`, `commands/RenameNodeCommand.cpp`,
   `commands/SelectAllCommand.cpp`, `commands/InvertSelectionCommand.cpp`, `commands/ClearSelectionCommand.cpp`;
   the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`) and the framing rule is
   `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).

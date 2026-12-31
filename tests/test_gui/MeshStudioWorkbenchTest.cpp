@@ -107,6 +107,30 @@ vn::sptr<vn::models::Model> makeTwoNodeModel()
 }
 
 /**
+ * @brief Root with two child nodes drawing the same mesh entry.
+ */
+vn::sptr<vn::models::Model> makeSharedEntryModel()
+{
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node root;
+    root.name     = u8"root";
+    root.children = { 1u, 2u };
+    vn::models::Model::Node left;
+    left.name   = u8"left";
+    left.meshes = { 0u };
+    vn::models::Model::Node right;
+    right.name   = u8"right";
+    right.meshes = { 0u };
+    vn::models::Model::Entry entry;
+    entry.mesh = makePartMesh(0.0f);
+
+    model->setNodes({ root, left, right });
+    model->setMeshes({ entry });
+    model->setRoot(0u);
+    return model;
+}
+
+/**
  * @brief One mesh over a 3x3 vertex grid: 8 triangles over two cells per axis.
  */
 vn::sptr<vn::models::Model> makeGridModel()
@@ -844,7 +868,8 @@ TEST(MeshStudioWorkbenchTest, PropertiesPanelMirrorsSelectionAndShowsNodeEntries
     EXPECT_FALSE(panel.nameEditable());
 
     host.view->selectNode(2u);
-    const meshstudio::MeshPropertiesView snapshot = meshstudio::describeSelection(*host.document, host.view);
+    const meshstudio::MeshPropertiesView snapshot =
+      meshstudio::describeSelection(*host.document, host.view->selectedNodes(), host.view->selectedTriangles());
     EXPECT_EQ(snapshot.kind, meshstudio::MeshPropertiesView::SelectionKind::Nodes);
     EXPECT_TRUE(snapshot.singleNode());
     ASSERT_EQ(snapshot.nodes.size(), 1u);
@@ -862,7 +887,8 @@ TEST(MeshStudioWorkbenchTest, PropertiesPanelMirrorsSelectionAndShowsNodeEntries
     // Several selected nodes show a count and one summary per node; the name editor is hidden.
     const std::uint32_t both[] = { 1u, 2u };
     host.view->selectNodes(both, meshstudio::SelectionMode::Replace);
-    const meshstudio::MeshPropertiesView multiple = meshstudio::describeSelection(*host.document, host.view);
+    const meshstudio::MeshPropertiesView multiple =
+      meshstudio::describeSelection(*host.document, host.view->selectedNodes(), host.view->selectedTriangles());
     EXPECT_EQ(multiple.kind, meshstudio::MeshPropertiesView::SelectionKind::Nodes);
     EXPECT_FALSE(multiple.singleNode());
     ASSERT_EQ(multiple.nodes.size(), 2u);
@@ -1005,6 +1031,29 @@ TEST(MeshStudioWorkbenchTest, CommandsGreyOutWhenTheirSelectionVisibilityOrHisto
     ASSERT_EQ(undone.status(), vn::appfw::CommandStatus::Success) << undone.message().as_std_str();
     unavailable(u8"undo_edit");
     available(u8"redo_edit");
+}
+
+TEST(MeshStudioWorkbenchTest, VisibleSelectionPopulationCountsASharedEntryOnceAndPrunesOnlyWhenNoVisibleNodeDrawsIt)
+{
+    WorkbenchHost host;
+    ASSERT_TRUE(host.open(makeSharedEntryModel()));
+    ASSERT_TRUE(host.view->setActiveSelectionDomain(u8"triangle"));
+
+    EXPECT_TRUE(host.view->selectAll());
+    ASSERT_EQ(host.view->selectedTriangles().size(), 1u);
+    EXPECT_EQ(host.view->selectedTriangles()[0].entry, 0u);
+    EXPECT_EQ(host.view->selectedTriangles()[0].triangle, 0u);
+
+    host.view->setNodeVisible(2u, false);
+    EXPECT_EQ(host.view->selectedTriangles().size(), 1u) << "the left node still draws the shared entry";
+    EXPECT_EQ(host.view->activeDomain(), meshstudio::SelectionDomain::Triangle);
+
+    host.view->setNodeVisible(1u, false);
+    EXPECT_TRUE(host.view->selectedTriangles().empty()) << "no visible node draws the entry now";
+    EXPECT_EQ(host.view->activeDomain(), meshstudio::SelectionDomain::Triangle) << "pruning keeps the active domain";
+
+    host.view->showAll();
+    EXPECT_TRUE(host.view->hasVisiblePopulation());
 }
 
 TEST(MeshStudioWorkbenchTest, TheAvailabilityRefreshAnnouncesViewStateChanges)

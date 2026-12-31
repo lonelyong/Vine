@@ -65,6 +65,7 @@
 #include "TestMeshData.hpp"
 #include "commands/ExportCommand.hpp"
 #include "commands/MeshCommandSupport.hpp"
+#include "commands/MeshEditSupport.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
 #include "commands/SimplifyCommand.hpp"
 

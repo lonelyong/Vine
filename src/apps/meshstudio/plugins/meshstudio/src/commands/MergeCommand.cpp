@@ -6,10 +6,10 @@
 #include <vector>
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/CommandTarget.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshCommandSupport.hpp"
+#include "MeshEditSupport.hpp"
 #include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
 #include "MeshViewSupport.hpp"

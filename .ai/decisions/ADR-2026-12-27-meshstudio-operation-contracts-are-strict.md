@@ -81,7 +81,7 @@ Choose **C**:
   `meshstudio-editing.md` 2.4; `base-progress.md` 2.7.
 - Code: `src/apps/meshstudio/kit/sdk/meshstudio/kit/Operation.hpp`, `Operations.hpp`,
   `src/apps/meshstudio/kit/src/GenerateNormals.cpp`, `Simplify.cpp`, `RunOperations.cpp`, `OperationDetail.hpp`,
-  `src/apps/meshstudio/plugins/meshstudio/src/commands/MeshCommandSupport.hpp`.
+  `src/apps/meshstudio/plugins/meshstudio/src/commands/MeshEditSupport.hpp`.
 - Tests: `tests/test_meshstudio/MeshOperationsTest.cpp`
   (`GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun`,
   `CancellingNormalsMidRunLeavesTheModelUntouched`,

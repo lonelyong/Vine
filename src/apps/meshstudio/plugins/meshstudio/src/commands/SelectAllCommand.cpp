@@ -1,9 +1,10 @@
 #include "SelectAllCommand.hpp"
 
+#include <optional>
+
 #include <vine/appfw/Translation.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
 #include "MeshViewSupport.hpp"
 
@@ -11,6 +12,23 @@ namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(SelectAllCommand, vn::appfw::Command)
+
+namespace
+{
+
+/// @return Why the command cannot run against @p view, or nullopt when it can.
+std::optional<vn::String> viewRefusal(const MeshRenderView* view)
+{
+    if (view == nullptr) {
+        return vn::appfw::translate("meshstudio", "No 3D view to select in");
+    }
+    if (!view->hasVisiblePopulation()) {
+        return vn::appfw::translate("meshstudio", "Nothing visible to select");
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 vn::String SelectAllCommand::group() const
 {
@@ -29,34 +47,16 @@ vn::appfw::CommandRequirements SelectAllCommand::requirements() const
 
 vn::appfw::CommandAvailability SelectAllCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    auto* view = targetMeshView(context.target);
-    if (view == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No 3D view to select in");
-        return answer;
-    }
-    if (!view->hasVisiblePopulation()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "Nothing visible to select");
-    }
-    return answer;
+    return meshViewAvailability(context, requirements(), viewRefusal);
 }
 
 vn::async::Task<vn::appfw::CommandResult> SelectAllCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* view = targetMeshView(context);
-    if (view == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No 3D view to select in"));
+    if (const auto detail = viewRefusal(view)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
-    if (!view->selectAll()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "Nothing visible to select"));
-    }
+    view->selectAll();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

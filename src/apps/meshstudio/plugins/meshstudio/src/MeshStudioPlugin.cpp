@@ -66,6 +66,78 @@ vn::String resourceSvg(const QString& path)
     return vn::String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
 }
 
+/// Registers the `mesh` document type, its content payload callback and its display metadata.
+void registerMeshType(vn::appfw::DocumentManager& documents)
+{
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id      = MeshDocument::kTypeId;
+    registration.display_name = vn::appfw::translate("meshstudio", "Mesh");
+    registration.description  = vn::appfw::translate("meshstudio", "Mesh document: a parsed mesh");
+    registration.icon         = resourceSvg(QStringLiteral(":/meshstudio/icons/open.svg"));
+    // The type's content payload: a format's write receives this (never the MeshDocument). The kit's payload is the
+    // one value both directions share (`meshstudio.md` 2.20). It carries the generic model alone; MeshStudio's
+    // document is mesh-only.
+    registration.content = [](const vn::appfw::Document& document) -> std::unique_ptr<vn::Object> {
+        const auto* mesh = dynamic_cast<const MeshDocument*>(&document);
+        if (mesh == nullptr || mesh->model() == nullptr) {
+            return nullptr;
+        }
+        auto payload          = std::make_unique<meshstudio::kit::MeshDocumentPayload>();
+        payload->display_name = mesh->title();
+        payload->model        = mesh->sharedModel();
+        return payload;
+    };
+    documents.registerType(registration);
+}
+
+/// Registers the ONE payload opener: a plugin hands over a Model through MeshDocumentPayload and gets the ordinary
+/// mesh document, with the viewer acceptance rule applied and no source recorded.
+void registerMeshOpener(vn::appfw::DocumentManager& documents)
+{
+    documents.registerOpener<meshstudio::kit::MeshDocumentPayload>({
+      .type_id = MeshDocument::kTypeId,
+      .open    = [](const meshstudio::kit::MeshDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return openMeshDocumentPayload(payload);
+      },
+    });
+}
+
+/// Registers the meshio formats through the one format registry: read -> readMeshFormatPayload, write -> exportModel
+/// over the content payload, so the shell's open flow, Open/Save pages and save-as reach each format without a product
+/// command.
+void registerMeshFormats(vn::appfw::DocumentManager& documents)
+{
+    for (const vn::meshio::MeshFormat mesh_format : vn::meshio::allFormats()) {
+        const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(mesh_format);
+        const std::string_view            extension(info.extension);
+        vn::appfw::DocumentFormatRegistration format;
+        format.type_id = MeshDocument::kTypeId;
+        format.name    = vn::String::fromUtf8(vn::meshio::formatName(mesh_format));
+        if (extension.size() > 1 && extension.front() == '.') {
+            format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
+        }
+        format.read = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&,
+                         vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+            return readMeshFormatPayload(source, std::move(progress));
+        };
+        format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
+            const auto* payload = vn::obj_cast<meshstudio::kit::MeshDocumentPayload>(&content);
+            if (payload == nullptr || payload->model == nullptr || !vn::appfw::isFileSource(source)) {
+                return false;
+            }
+            const vn::io::IoError error = kit::exportModel(*payload->model, vn::appfw::fileSourcePath(source), mesh_format, false);
+            if (error != vn::io::IoError::Ok) {
+                VN_LOGW("meshstudio: writing {} failed: {}", vn::meshio::formatName(mesh_format), vn::io::ioErrorName(error));
+                return false;
+            }
+            return true;
+        };
+        if (!documents.registerFormat(format)) {
+            VN_LOGW("meshstudio: the '{}' format for 'mesh' was not registered", format.name.as_std_str());
+        }
+    }
+}
+
 } // namespace
 
 /// Dock-panel identities keyed by `DockPanelManager::findPanel()` and persisted layout slots; they carry the product id.
@@ -193,71 +265,11 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     if (documents == nullptr) {
         return;
     }
-
-    vn::appfw::DocumentTypeRegistration registration;
-    registration.type_id      = MeshDocument::kTypeId;
-    registration.display_name = vn::appfw::translate("meshstudio", "Mesh");
-    registration.description  = vn::appfw::translate("meshstudio", "Mesh document: a parsed mesh");
-    registration.icon         = resourceSvg(QStringLiteral(":/meshstudio/icons/open.svg"));
-    // The type's content payload: a format's write receives this (never the MeshDocument). The kit's payload is the
-    // one value both directions share (`meshstudio.md` 2.20). It carries the generic model alone; MeshStudio's
-    // document is mesh-only.
-    registration.content = [](const vn::appfw::Document& document) -> std::unique_ptr<vn::Object> {
-        const auto* mesh = dynamic_cast<const MeshDocument*>(&document);
-        if (mesh == nullptr || mesh->model() == nullptr) {
-            return nullptr;
-        }
-        auto payload          = std::make_unique<meshstudio::kit::MeshDocumentPayload>();
-        payload->display_name = mesh->title();
-        payload->model        = mesh->sharedModel();
-        return payload;
-    };
-    documents->registerType(registration);
-
-    // The ONE payload opener: a plugin hands over a Model through MeshDocumentPayload and gets the ordinary mesh
-    // document; the opener applies the viewer acceptance rule and builds the document with no source.
-    documents->registerOpener<meshstudio::kit::MeshDocumentPayload>({
-      .type_id = MeshDocument::kTypeId,
-      .open    = [](const meshstudio::kit::MeshDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return openMeshDocumentPayload(payload);
-      },
-    });
-
-    // The meshio formats, registered through the one format registry: read -> readMeshFile() -> MeshDocumentPayload;
-    // write -> kit::exportModel() over the content payload. A format the registry holds reaches the shell's open
-    // flow, the Open/Save pages and the save-as flow without a product command (`appfw-document-model.md` 2.12).
-    for (const vn::meshio::MeshFormat mesh_format : vn::meshio::allFormats()) {
-        const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(mesh_format);
-        const std::string_view            extension(info.extension);
-        vn::appfw::DocumentFormatRegistration format;
-        format.type_id = MeshDocument::kTypeId;
-        format.name    = vn::String::fromUtf8(vn::meshio::formatName(mesh_format));
-        if (extension.size() > 1 && extension.front() == '.') {
-            format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
-        }
-        format.read = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&,
-                         vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-            return readMeshFormatPayload(source, std::move(progress));
-        };
-        format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
-            const auto* payload = vn::obj_cast<meshstudio::kit::MeshDocumentPayload>(&content);
-            if (payload == nullptr || payload->model == nullptr || !vn::appfw::isFileSource(source)) {
-                return false;
-            }
-            const vn::io::IoError error = kit::exportModel(*payload->model, vn::appfw::fileSourcePath(source), mesh_format, false);
-            if (error != vn::io::IoError::Ok) {
-                VN_LOGW("meshstudio: writing {} failed: {}", vn::meshio::formatName(mesh_format), vn::io::ioErrorName(error));
-                return false;
-            }
-            return true;
-        };
-        if (!documents->registerFormat(format)) {
-            VN_LOGW("meshstudio: the '{}' format for 'mesh' was not registered", format.name.as_std_str());
-        }
-    }
-
     // MeshStudio registers mesh formats only: B-rep files (STEP, IGES, BREP) are BrepStudio's document type and
     // format table (`brepstudio.md` 2.3, ADR-2026-12-27-meshstudio-is-mesh-only.md).
+    registerMeshType(*documents);
+    registerMeshOpener(*documents);
+    registerMeshFormats(*documents);
 }
 
 void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)

@@ -1,5 +1,7 @@
 #include "MeshRedoEditCommand.hpp"
 
+#include <optional>
+
 #include <vine/appfw/Translation.hpp>
 
 #include "MeshCommandSupport.hpp"
@@ -9,6 +11,23 @@ namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(MeshRedoEditCommand, vn::appfw::Command)
+
+namespace
+{
+
+/// @return Why the command cannot run against @p document, or nullopt when it can.
+std::optional<vn::String> redoRefusal(const MeshDocument* document)
+{
+    if (document == nullptr) {
+        return noMeshDocumentText();
+    }
+    if (!document->canRedo()) {
+        return vn::appfw::translate("meshstudio", "Nothing to redo");
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 vn::String MeshRedoEditCommand::group() const
 {
@@ -27,33 +46,16 @@ vn::appfw::CommandRequirements MeshRedoEditCommand::requirements() const
 
 vn::appfw::CommandAvailability MeshRedoEditCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    const auto* document = dynamic_cast<const MeshDocument*>(context.target.document);
-    if (document == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No mesh document is open");
-        return answer;
-    }
-    if (!document->canRedo()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "Nothing to redo");
-    }
-    return answer;
+    return meshDocumentAvailability(context, requirements(), redoRefusal);
 }
 
 vn::async::Task<vn::appfw::CommandResult> MeshRedoEditCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     MeshDocument* document = targetMeshDocument(context);
-    if (document == nullptr) {
-        co_return noMeshDocument();
+    if (const auto detail = redoRefusal(document)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
-    if (!document->redo()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "Nothing to redo"));
-    }
+    document->redo();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

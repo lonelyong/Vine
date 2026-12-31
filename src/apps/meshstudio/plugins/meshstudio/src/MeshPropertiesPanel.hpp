@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include <QCoreApplication>
@@ -37,6 +38,8 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+
+#include <meshstudio/kit/Operations.hpp>
 
 #include "MeshDocument.hpp"
 #include "MeshPanelStyle.hpp"
@@ -81,7 +84,7 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         layout->setContentsMargins(10, 10, 10, 10);
         layout->setSpacing(6);
 
-        layout->addWidget(panelstyle::captionLabel(textOf(vn::appfw::translate("meshstudio", "Selection")), content));
+        layout->addWidget(panelstyle::captionLabel(panelstyle::textOf(vn::appfw::translate("meshstudio", "Selection")), content));
         selection_label_ = new QLabel(content);
         selection_label_->setWordWrap(true);
         selection_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -94,9 +97,9 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         auto* name_layout = new QVBoxLayout(name_block_);
         name_layout->setContentsMargins(0, 2, 0, 2);
         name_layout->setSpacing(3);
-        name_caption_ = panelstyle::captionLabel(textOf(vn::appfw::translate("meshstudio", "Name")), name_block_);
+        name_caption_ = panelstyle::captionLabel(panelstyle::textOf(vn::appfw::translate("meshstudio", "Name")), name_block_);
         name_edit_    = new QLineEdit(name_block_);
-        name_edit_->setPlaceholderText(textOf(vn::appfw::translate("meshstudio", "(unnamed node)")));
+        name_edit_->setPlaceholderText(panelstyle::textOf(vn::appfw::translate("meshstudio", "(unnamed node)")));
         name_layout->addWidget(name_caption_);
         name_layout->addWidget(name_edit_);
         layout->addWidget(name_block_);
@@ -108,7 +111,7 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         escape->setContext(Qt::WidgetShortcut);
         QObject::connect(escape, &QShortcut::activated, name_edit_, [this]() {
             if (name_editable_.has_value()) {
-                name_edit_->setText(textOf(baseline_name_));
+                name_edit_->setText(panelstyle::textOf(baseline_name_));
             }
             name_edit_->clearFocus();
         });
@@ -155,14 +158,14 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
     void clear()
     {
         refreshing_ = true;
-        selection_label_->setText(textOf(vn::appfw::translate("meshstudio", "— (no selection)")));
+        selection_label_->setText(panelstyle::textOf(vn::appfw::translate("meshstudio", "— (no selection)")));
         name_editable_.reset();
         baseline_name_ = {};
         name_edit_->clear();
         name_block_->setVisible(false);
         clearDetails();
         details_text_.clear();
-        appendHint(textOf(vn::appfw::translate("meshstudio", "Open a mesh document to inspect its properties.")),
+        appendHint(panelstyle::textOf(vn::appfw::translate("meshstudio", "Open a mesh document to inspect its properties.")),
                    details_text_);
         resetSelectionKey(nullptr, MeshPropertiesView::SelectionKind::None, {});
         resetScrollToTop();
@@ -253,7 +256,11 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
             }
         }
 
-        const MeshPropertiesView properties = describeSelection(*mesh, view);
+        const std::span<const std::uint32_t> selected_nodes =
+          view != nullptr ? view->selectedNodes() : std::span<const std::uint32_t>{};
+        const std::span<const kit::TriangleRef> selected_triangles =
+          view != nullptr ? view->selectedTriangles() : std::span<const kit::TriangleRef>{};
+        const MeshPropertiesView properties = describeSelection(*mesh, selected_nodes, selected_triangles);
         std::vector<std::uint32_t> node_indices;
         node_indices.reserve(properties.nodes.size());
         for (const MeshNodeProperties& node : properties.nodes) {
@@ -269,11 +276,11 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         if (properties.kind == MeshPropertiesView::SelectionKind::Nodes) {
             if (properties.singleNode()) {
                 const MeshNodeProperties& node = properties.nodes.front();
-                selection_label_->setText(node.name.empty() ? textOf(vn::appfw::translate("meshstudio", "(unnamed node)"))
-                                                            : textOf(node.name));
+                selection_label_->setText(node.name.empty() ? panelstyle::textOf(vn::appfw::translate("meshstudio", "(unnamed node)"))
+                                                            : panelstyle::textOf(node.name));
                 name_editable_ = node.node_index;
                 baseline_name_ = node.name;
-                name_edit_->setText(textOf(node.name));
+                name_edit_->setText(panelstyle::textOf(node.name));
                 name_block_->setVisible(true);
                 buildSingleNode(node, detail_text);
             }
@@ -286,15 +293,15 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
             }
         }
         else if (properties.kind == MeshPropertiesView::SelectionKind::Triangles) {
-            selection_label_->setText(view != nullptr ? textOf(view->selectionSummary()) : QString());
+            selection_label_->setText(view != nullptr ? panelstyle::textOf(view->selectionSummary()) : QString());
             hideNameEditor();
-            appendHint(textOf(vn::appfw::translate("meshstudio", "Select a node to inspect its transform and entries.")),
+            appendHint(panelstyle::textOf(vn::appfw::translate("meshstudio", "Select a node to inspect its transform and entries.")),
                        detail_text);
         }
         else {
-            selection_label_->setText(textOf(vn::appfw::translate("meshstudio", "— (no selection)")));
+            selection_label_->setText(panelstyle::textOf(vn::appfw::translate("meshstudio", "— (no selection)")));
             hideNameEditor();
-            appendHint(textOf(vn::appfw::translate("meshstudio", "Select a node or triangles in the view.")), detail_text);
+            appendHint(panelstyle::textOf(vn::appfw::translate("meshstudio", "Select a node or triangles in the view.")), detail_text);
         }
         details_text_ = detail_text;
         resetSelectionKey(document_, properties.kind, std::move(node_indices), properties.selected_triangles);
@@ -334,11 +341,11 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
             return;
         }
         const QString text = name_edit_->text();
-        if (text == textOf(baseline_name_)) {
+        if (text == panelstyle::textOf(baseline_name_)) {
             return;
         }
         const QString trimmed = text.trimmed();
-        if (trimmed.isEmpty() || trimmed == textOf(baseline_name_)) {
+        if (trimmed.isEmpty() || trimmed == panelstyle::textOf(baseline_name_)) {
             refresh(); // an empty or whitespace-only edit is not a rename; put the shown name back
             return;
         }
@@ -408,7 +415,7 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
     /// Builds the single-node details: a monospaced transform matrix, then one block per entry.
     void buildSingleNode(const MeshNodeProperties& node, QString& plain)
     {
-        appendSection(textOf(vn::appfw::translate("meshstudio", "Transform")), plain);
+        appendSection(panelstyle::textOf(vn::appfw::translate("meshstudio", "Transform")), plain);
 
         auto* grid_widget = new QWidget(details_widget_);
         auto* grid        = new QGridLayout(grid_widget);
@@ -464,7 +471,7 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
             }
             const MeshNodeProperties& node = nodes[index];
             const QString             name =
-              node.name.empty() ? textOf(vn::appfw::translate("meshstudio", "(unnamed node)")) : textOf(node.name);
+              node.name.empty() ? panelstyle::textOf(vn::appfw::translate("meshstudio", "(unnamed node)")) : panelstyle::textOf(node.name);
             QLabel* name_label = new QLabel(name, details_widget_);
             name_label->setWordWrap(true);
             QFont name_font = name_label->font();
@@ -477,9 +484,9 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
                 triangles += entry.triangles;
             }
             const QString summary = QStringLiteral("%1: %2  %3: %4")
-                                      .arg(textOf(vn::appfw::translate("meshstudio", "Entries")))
+                                      .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "Entries")))
                                       .arg(static_cast<qulonglong>(node.entries.size()))
-                                      .arg(textOf(vn::appfw::translate("meshstudio", "Triangles")))
+                                      .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "Triangles")))
                                       .arg(static_cast<qulonglong>(triangles));
             auto* summary_label = panelstyle::captionLabel(summary, details_widget_);
             summary_label->setWordWrap(true);
@@ -499,10 +506,10 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         layout->setSpacing(2);
 
         const QString mesh_name =
-          entry.mesh_name.empty() ? textOf(vn::appfw::translate("meshstudio", "(unnamed mesh)")) : textOf(entry.mesh_name);
+          entry.mesh_name.empty() ? panelstyle::textOf(vn::appfw::translate("meshstudio", "(unnamed mesh)")) : panelstyle::textOf(entry.mesh_name);
         const QString material_name =
-          entry.material_name.empty() ? textOf(vn::appfw::translate("meshstudio", "(no material)"))
-                                      : textOf(entry.material_name);
+          entry.material_name.empty() ? panelstyle::textOf(vn::appfw::translate("meshstudio", "(no material)"))
+                                      : panelstyle::textOf(entry.material_name);
 
         auto* mesh_label = new QLabel(mesh_name, block);
         mesh_label->setWordWrap(true);
@@ -516,9 +523,9 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         layout->addWidget(material_label);
 
         const QString counts = QStringLiteral("%1: %2  %3: %4")
-                                 .arg(textOf(vn::appfw::translate("meshstudio", "Vertices")))
+                                 .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "Vertices")))
                                  .arg(static_cast<qulonglong>(entry.vertices))
-                                 .arg(textOf(vn::appfw::translate("meshstudio", "Triangles")))
+                                 .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "Triangles")))
                                  .arg(static_cast<qulonglong>(entry.triangles));
         auto* counts_label = new QLabel(counts, block);
         counts_label->setWordWrap(true);
@@ -526,11 +533,11 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
         layout->addWidget(counts_label);
 
         const QString channels = QStringLiteral("%1: %2 %3  UV %4  %5 %6")
-                                   .arg(textOf(vn::appfw::translate("meshstudio", "Channels")))
-                                   .arg(textOf(vn::appfw::translate("meshstudio", "normals")))
+                                   .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "Channels")))
+                                   .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "normals")))
                                    .arg(entry.has_normals ? QStringLiteral("✓") : QStringLiteral("—"))
                                    .arg(entry.has_texcoords ? QStringLiteral("✓") : QStringLiteral("—"))
-                                   .arg(textOf(vn::appfw::translate("meshstudio", "colors")))
+                                   .arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "colors")))
                                    .arg(entry.has_colors ? QStringLiteral("✓") : QStringLiteral("—"));
         auto* channels_label = panelstyle::captionLabel(channels, block);
         channels_label->setWordWrap(true);
@@ -544,17 +551,12 @@ class MeshPropertiesPanel : public vn::appfw::gui::Control {
 
     static QString entryCountTitle(const std::size_t count)
     {
-        return QStringLiteral("%1: %2").arg(textOf(vn::appfw::translate("meshstudio", "Entries"))).arg(static_cast<qulonglong>(count));
+        return QStringLiteral("%1: %2").arg(panelstyle::textOf(vn::appfw::translate("meshstudio", "Entries"))).arg(static_cast<qulonglong>(count));
     }
 
     static QString countText(std::size_t count, const vn::String& singular, const vn::String& plural)
     {
-        return textOf(count == 1u ? singular : plural).arg(static_cast<qulonglong>(count));
-    }
-
-    static QString textOf(const vn::String& text)
-    {
-        return panelstyle::textOf(text);
+        return panelstyle::textOf(count == 1u ? singular : plural).arg(static_cast<qulonglong>(count));
     }
 
   private:

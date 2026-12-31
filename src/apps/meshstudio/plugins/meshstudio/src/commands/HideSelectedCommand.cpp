@@ -1,9 +1,10 @@
 #include "HideSelectedCommand.hpp"
 
+#include <optional>
+
 #include <vine/appfw/Translation.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
 #include "MeshViewSupport.hpp"
 
@@ -11,6 +12,23 @@ namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(HideSelectedCommand, vn::appfw::Command)
+
+namespace
+{
+
+/// @return Why the command cannot run against @p view, or nullopt when it can.
+std::optional<vn::String> viewRefusal(const MeshRenderView* view)
+{
+    if (view == nullptr) {
+        return vn::appfw::translate("meshstudio", "No 3D view to hide the selected node in");
+    }
+    if (view->selectedNodes().empty()) {
+        return vn::appfw::translate("meshstudio", "No node is selected");
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 vn::String HideSelectedCommand::group() const
 {
@@ -29,34 +47,16 @@ vn::appfw::CommandRequirements HideSelectedCommand::requirements() const
 
 vn::appfw::CommandAvailability HideSelectedCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    auto* view = targetMeshView(context.target);
-    if (view == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No 3D view to hide the selected node in");
-        return answer;
-    }
-    if (view->selectedNodes().empty()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No node is selected");
-    }
-    return answer;
+    return meshViewAvailability(context, requirements(), viewRefusal);
 }
 
 vn::async::Task<vn::appfw::CommandResult> HideSelectedCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* view = targetMeshView(context);
-    if (view == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No 3D view to hide the selected node in"));
+    if (const auto detail = viewRefusal(view)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
-    if (!view->hideSelectedNodes()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No node is selected"));
-    }
+    view->hideSelectedNodes();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

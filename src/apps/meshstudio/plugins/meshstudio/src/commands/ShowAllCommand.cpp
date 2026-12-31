@@ -1,9 +1,10 @@
 #include "ShowAllCommand.hpp"
 
+#include <optional>
+
 #include <vine/appfw/Translation.hpp>
 
 #include "MeshCommandSupport.hpp"
-#include "MeshDocument.hpp"
 #include "MeshRenderView.hpp"
 #include "MeshViewSupport.hpp"
 
@@ -11,6 +12,23 @@ namespace meshstudio
 {
 
 VN_OBJECT_META_IMPL(ShowAllCommand, vn::appfw::Command)
+
+namespace
+{
+
+/// @return Why the command cannot run against @p view, or nullopt when it can.
+std::optional<vn::String> viewRefusal(const MeshRenderView* view)
+{
+    if (view == nullptr) {
+        return vn::appfw::translate("meshstudio", "No 3D view to show nodes in");
+    }
+    if (!view->hasHiddenNodes()) {
+        return vn::appfw::translate("meshstudio", "Nothing is hidden");
+    }
+    return std::nullopt;
+}
+
+} // namespace
 
 vn::String ShowAllCommand::group() const
 {
@@ -29,33 +47,14 @@ vn::appfw::CommandRequirements ShowAllCommand::requirements() const
 
 vn::appfw::CommandAvailability ShowAllCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
 {
-    vn::appfw::CommandAvailability answer = vn::appfw::Command::availability(context);
-    if (!answer.isAvailable()) {
-        return answer;
-    }
-    auto* view = targetMeshView(context.target);
-    if (view == nullptr) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "No 3D view to show nodes in");
-        return answer;
-    }
-    if (!view->hasHiddenNodes()) {
-        answer.reason = vn::appfw::CommandAvailabilityReason::NotApplicable;
-        answer.detail = vn::appfw::translate("meshstudio", "Nothing is hidden");
-    }
-    return answer;
+    return meshViewAvailability(context, requirements(), viewRefusal);
 }
 
 vn::async::Task<vn::appfw::CommandResult> ShowAllCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     auto* view = targetMeshView(context);
-    if (view == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No 3D view to show nodes in"));
-    }
-    if (!view->hasHiddenNodes()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "Nothing is hidden"));
+    if (const auto detail = viewRefusal(view)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, *detail);
     }
     view->showAll();
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
