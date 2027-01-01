@@ -10847,6 +10847,45 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
 }
 
 /**
+ * @brief The background's direction box is centred on the eye by its shader, so no camera frustum may cull it.
+ *
+ * A unit box authored at the world origin is outside the frustum whenever the camera looks away from that point; its
+ * draw row therefore carries no world bound and the draw-list fold keeps it for every view.
+ */
+TEST(PassChainTest, ABackgroundBoxIsNotFrustumCulledWhenTheCameraLooksAwayFromTheOrigin)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+    cam->setPerspective(70.0, 0.05, 420.0);
+
+    BuiltinPipelineDesc opts;
+    opts.camera     = cam;
+    opts.content    = content;
+    opts.path       = ShadingPath::Forward;
+    opts.background = BackgroundOptions{};
+    auto pipeline   = BuiltinPipeline::build(engine, opts);
+    ASSERT_NE(pipeline, nullptr);
+
+    const sptr<RenderPass> sky = pipeline->passByRole(BuiltinPipeline::kBackgroundRole);
+    ASSERT_NE(sky, nullptr);
+    const PassDesc declaration = sky->declaration();
+    ASSERT_NE(declaration.content, nullptr);
+
+    // TOWARD THE ORIGIN: the authored box is inside the frustum; this is the picture that always worked.
+    cam->lookAt(Vec3d(0.0, -34.0, 1.7), Vec3d(0.0, 0.0, 1.7), Vec3d(0.0, 0.0, 1.0));
+    const auto toward = declaration.content->collectDrawItems(cam.get());
+    ASSERT_NE(toward, nullptr);
+    EXPECT_EQ(toward->size(), 1u) << "the background draws when its authored origin is in front of the camera";
+
+    // AWAY FROM THE ORIGIN: the shader still centres the same box on the eye, so the sky must still be drawn.
+    cam->lookAt(Vec3d(0.0, -34.0, 1.7), Vec3d(0.0, -44.0, 1.7), Vec3d(0.0, 0.0, 1.0));
+    const auto away = declaration.content->collectDrawItems(cam.get());
+    ASSERT_NE(away, nullptr);
+    EXPECT_EQ(away->size(), 1u) << "the direction box follows the eye, not the world origin, and must not be frustum-culled";
+}
+
+/**
  * @brief A declared background is a STRUCTURAL choice on the Deferred path, and its map is a live switch.
  *
  * The background tests depth, and the depth it has to test against is the G-buffer's - the same reason a transparent

@@ -1,6 +1,7 @@
 #include "BuiltinPipelineBuilder.hpp"
 
 #include <cmath>
+#include <optional>
 #include <vector>
 
 #include <vine/Format.hpp>
@@ -193,6 +194,41 @@ namespace
 {
 
 /**
+ * @brief The background's direction box: a drawable no view's frustum may cull.
+ *
+ * @details
+ * - The skybox vertex stage centres the unit box on the eye and scales it for the window, so the box's authored
+ *   world-space position is NOT where it is drawn. A leaf bound around the origin lets frustum culling drop the entire
+ *   background as soon as the camera looks away from that point; reporting no boundary at all (both in its own frame
+ *   and in world space) makes the draw-list fold mark the row UNBOUNDED, which is the engine's statement for "no box
+ *   can promise this is out of the frustum".
+ */
+class BackgroundGeometry final : public Geometry {
+    VN_OBJECT_META(BackgroundGeometry, Geometry);
+
+  public:
+    /**
+     * @brief Reports no world-space bound so no view can cull the direction box.
+     *
+     * @return An invalid box.
+     */
+    Aabbd boundingBox() const override
+    {
+        return Aabbd::empty();
+    }
+
+    /**
+     * @brief Reports no own-frame bound so the draw-list fold marks the background uncullable.
+     *
+     * @return No box.
+     */
+    std::optional<Aabbd> subtreeBounds() const override
+    {
+        return std::nullopt;
+    }
+};
+
+/**
  * @brief Builds the scene a declared background is drawn from: the SDK's direction box, its program, its state.
  *
  * @details
@@ -201,6 +237,8 @@ namespace
  *   the sampler a `samplerCube` and the interpolated value the direction of the ray leaving through that fragment.
  *   The box is a UNIT cube because the vertex stage centres it on the eye and scales it to the window: whoever draws
  *   it, its size is not part of the picture (see builtin_skybox.vert).
+ * - THE BOX IS UNBOUNDED: its authored position is the world origin, not the eye, so a frustum test against a box
+ *   around the origin would cull the whole sky whenever the camera looks away from that point.
  * - The DIRECTION is re-expressed in the map's authored frame when the declaration states one (a map authored Y-up
  *   shown in a Z-up world). Applying the rotation here, to the channel, and not to a transform, is what keeps it a
  *   rotation of the ENVIRONMENT rather than of the box.
@@ -229,7 +267,7 @@ sptr<Scene> makeBackgroundScene(const BackgroundOptions& options)
         }
     }
 
-    auto geometry = vn::make_shared<Geometry>();
+    auto geometry = vn::make_shared<BackgroundGeometry>();
     geometry->setName(u8"skybox");
     geometry->setPositions(packAttribute(box.positions));
     geometry->setNormals(packAttribute(box.normals));

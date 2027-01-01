@@ -146,7 +146,7 @@ framework into a game engine.
 | F2 | Continuous walking and jumping | WASD axes, normalised diagonals, acceleration/deceleration, 4.5 m/s top speed, Space jump, gravity, 0.45 m step-up, 1.8 m body height, velocity projection off blocking axes | landed |
 | F3 | Vertical collision | Cylinder vs AABB/round colliders, substepped horizontal and vertical resolution, relaxation passes, ceiling/ledge handling, wall sliding, floor plane | landed |
 | F4 | First-person look | Left-drag mouse look, arrow-key look steps, pitch clamped to +/-85 degrees | landed |
-| F5 | Procedural materials and sky | Generated PBR maps with mips, 31-role material palette, emissive windows/lamps/orb, reflective water, golden-hour procedural sky cube map | landed |
+| F5 | Procedural materials and sky | Generated PBR maps with mips, 31-role material palette, emissive windows/lamps/orb, reflective water, procedural twilight sky cube map (cool blue anti-solar side, sun-side violet-to-ember band, 3D-noise clouds, sun disc/stars) | landed |
 | F6 | Dusk lighting and atmosphere | Ambient + shadow-casting warm sun (2048 map) + cool fill + two plaza lamps + monument glow + three pavilion lights (8 typed lights); additive halos, fireflies, rotating monument rings | landed |
 | F7 | Batched/instanced scene | One static geometry per material, instanced trees/lamps/lanterns, shared unit meshes, transparent glass/glow companion scene | landed |
 | F8 | Pipeline, HUD and benchmark switches | BuiltinPipeline chain with sky background, shadows, optional 4× forward MSAA or deferred path, FPS/gizmo overlays, live stats label, `GAMEDEMO_*` benchmark driver | landed |
@@ -202,6 +202,7 @@ framework into a game engine.
 | P7 | Deferred path refuses MSAA | Asking a deferred chain for samples above one refuses the build | `GameView` forces one sample for the deferred path and falls back to one sample, then no shadows, when `BuiltinPipeline::build` refuses the requested chain. |
 | P8 | A fullscreen/deferred chain with a sky or transparent scene needs a composite target | Drawing forward-only content directly into a deferred MRT would mis-light it | Both forward and deferred chains receive the sky background and the transparent scene through `BuiltinPipelineDesc`; the pipeline owns the composite ordering. |
 | P9 | Procedural texture colour space | Writing sRGB bytes into a linear slot (or the reverse) silently changes brightness | Base-colour/emissive images use `Rgba8Srgb`; metallic-roughness/normal images use `Rgba8Unorm`; one helper builds and mip-chains each map. |
+| P10 | Sky cube-map face orientation | Flipping the vertical axis on the +Z or -Z face makes adjacent faces disagree at their shared edges; the sky jumps and the sun disappears when the camera rotates across the seam | `skyDirection()` in `SkyMap.hpp` follows Vulkan's +X/-X/+Y/-Y/+Z/-Z face-selection table; `SkyCubeMapTest` checks every face round-trips through the sampler rule and all adjacent edges agree. |
 
 ## 7. Rejected Options
 
@@ -236,13 +237,14 @@ framework into a game engine.
 | T15 | The central monument blocks the direct line across the plaza | `PlayerMotionTest.DemoMonumentBlocksTheDirectLineAcrossThePlaza` |
 | T16 | Architectural block kinds classify as solid/visual and box/round footprints | `PlayerMotionTest.ArchitecturalKindsClassifyCollisionAndFootprint` |
 | T17 | The scene builds and renders on both forward and deferred chains; benchmark driver reports frames, passes and draw counts | `gamedemo` with `GAMEDEMO_BENCH_FRAMES` on `GAMEDEMO_PATH=forward` and `deferred` (logged warm-up: 6/7 passes, ~71 draws; no diagnostics) |
+| T18 | Every sky cube-map face round-trips through the sampler's face selection and adjacent faces agree along every shared edge | `SkyCubeMapTest.SkyDirectionRoundTripsThroughCubeSampling`, `SkyCubeMapTest.AdjacentSkyFacesAgreeAlongEverySharedEdge` |
 
 ## 9. Status and Evolution
 
 9.1 **Status**: the product builds as `gamedemo`, loads `plugins/vine/gamedemo/gamedemod.dll`, opens the demo
 document on launch and renders the procedural dusk town with continuous walking, jumping, stairs and indoor/balcony
-exploration. `test_gamedemo` covers the pure kit with 20 passing tests; both forward (4× MSAA) and deferred chains
-build, warm up and run the benchmark driver.
+exploration. `test_gamedemo` covers the pure kit and the sky-map direction table with 22 passing tests; both forward
+(4× MSAA) and deferred chains build, warm up and run the benchmark driver.
 
 9.2 **Known gaps**: no audio, crouch or moving platforms; no pointer lock; no imported assets or skeletal animation;
 no HDR tone mapping/bloom or image-based lighting; point/spot lights do not cast shadows (one shadow-map slot per
@@ -257,11 +259,13 @@ signature, struct layout or enum width bumps it.
 - `src/apps/gamedemo/kit/sdk/gamedemo/kit/Level.hpp`
 - `src/apps/gamedemo/kit/sdk/gamedemo/kit/Player.hpp`
 - `src/apps/gamedemo/plugins/gamedemo/src/GameAssets.cpp`
+- `src/apps/gamedemo/plugins/gamedemo/src/SkyMap.hpp`
 - `src/apps/gamedemo/plugins/gamedemo/src/GameMesh.cpp`
 - `src/apps/gamedemo/plugins/gamedemo/src/GameScene.cpp`
 - `src/apps/gamedemo/plugins/gamedemo/src/GameView.cpp`
 - `src/apps/gamedemo/plugins/gamedemo/src/WalkCameraManipulator.cpp`
 - `tests/test_gamedemo/GameDemoKitTest.cpp`
 - `tests/test_gamedemo/PlayerMotionTest.cpp`
+- `tests/test_gamedemo/SkyCubeMapTest.cpp`
 - `graphics-navigation.md`, `graphics-interaction.md`, `graphics-rendering.md`, `appfw-render-view.md`,
   `apps-product-template.md`

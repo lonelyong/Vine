@@ -17,6 +17,8 @@
 #include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/Texture.hpp>
 
+#include "SkyMap.hpp"
+
 namespace gamedemo
 {
 
@@ -166,6 +168,27 @@ float fbm(float u, float v, int period_x, int period_y, std::uint32_t seed, int 
 }
 
 /**
+ * @brief Deterministic 3D integer hash in [0, 1).
+ *
+ * @param x    Cell X.
+ * @param y    Cell Y.
+ * @param z    Cell Z.
+ * @param seed Pattern seed.
+ * @return Hash value in [0, 1).
+ */
+float hashCell3(int x, int y, int z, std::uint32_t seed) noexcept
+{
+    std::uint32_t h = static_cast<std::uint32_t>(x) * 0x9E3779B1u ^ static_cast<std::uint32_t>(y) * 0x85EBCA77u ^
+                      static_cast<std::uint32_t>(z) * 0xC2B2AE3Du ^ seed * 0x27D4EB2Fu;
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
+    h *= 0x297A2D39u;
+    h ^= h >> 15;
+    return static_cast<float>(h & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+}
+
+/**
  * @brief Linear blend of two scalar values.
  *
  * @param a Lower value.
@@ -176,6 +199,74 @@ float fbm(float u, float v, int period_x, int period_y, std::uint32_t seed, int 
 float mix(float a, float b, float t) noexcept
 {
     return a + (b - a) * t;
+}
+
+/**
+ * @brief Smooth Hermite interpolation between two edges.
+ *
+ * @param edge0 Value where the result is 0.
+ * @param edge1 Value where the result is 1.
+ * @param x     Input value.
+ * @return Eased blend factor in [0, 1].
+ */
+float smoothStep(float edge0, float edge1, float x) noexcept
+{
+    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+/**
+ * @brief Trilinear value noise on an unbounded 3D lattice.
+ *
+ * @param point Sample position in lattice cells.
+ * @param seed  Pattern seed.
+ * @return Noise value in [0, 1].
+ */
+float valueNoise3(const vn::math::Vec3f& point, std::uint32_t seed) noexcept
+{
+    const int   x0 = static_cast<int>(std::floor(point.x));
+    const int   y0 = static_cast<int>(std::floor(point.y));
+    const int   z0 = static_cast<int>(std::floor(point.z));
+    const float fx = point.x - static_cast<float>(x0);
+    const float fy = point.y - static_cast<float>(y0);
+    const float fz = point.z - static_cast<float>(z0);
+    const float sx = fx * fx * (3.0f - 2.0f * fx);
+    const float sy = fy * fy * (3.0f - 2.0f * fy);
+    const float sz = fz * fz * (3.0f - 2.0f * fz);
+    const int   x1 = x0 + 1;
+    const int   y1 = y0 + 1;
+    const int   z1 = z0 + 1;
+    const float nx00 = mix(hashCell3(x0, y0, z0, seed), hashCell3(x1, y0, z0, seed), sx);
+    const float nx10 = mix(hashCell3(x0, y1, z0, seed), hashCell3(x1, y1, z0, seed), sx);
+    const float nx01 = mix(hashCell3(x0, y0, z1, seed), hashCell3(x1, y0, z1, seed), sx);
+    const float nx11 = mix(hashCell3(x0, y1, z1, seed), hashCell3(x1, y1, z1, seed), sx);
+    const float ny0  = mix(nx00, nx10, sy);
+    const float ny1  = mix(nx01, nx11, sy);
+    return mix(ny0, ny1, sz);
+}
+
+/**
+ * @brief Fractal value noise over a 3D direction field.
+ *
+ * @param point   Sample position in lattice cells.
+ * @param seed    Pattern seed.
+ * @param octaves Number of summed octaves.
+ * @return Noise value in [0, 1].
+ */
+float fbm3(const vn::math::Vec3f& point, std::uint32_t seed, int octaves = 4) noexcept
+{
+    float       sum       = 0.0f;
+    float       amplitude = 0.5f;
+    float       total     = 0.0f;
+    std::size_t scale     = 1u;
+    for (int octave = 0; octave < octaves; ++octave) {
+        const vn::math::Vec3f scaled{ point.x * static_cast<float>(scale), point.y * static_cast<float>(scale), point.z * static_cast<float>(scale) };
+        sum += amplitude * valueNoise3(scaled, seed + static_cast<std::uint32_t>(octave) * 7919u);
+        total += amplitude;
+        amplitude *= 0.5f;
+        scale <<= 1u;
+    }
+    return total > 0.0f ? sum / total : 0.0f;
 }
 
 /**
@@ -626,29 +717,13 @@ std::pair<vn::sptr<vn::graphics::Texture2D>, vn::sptr<vn::graphics::Texture2D>> 
 }
 
 /**
- * @brief Maps a cube-map face texel to the world direction sampled there.
+ * @brief Evaluates the procedural twilight sky in linear light for a unit world direction.
  *
- * @param face Face index in CubeMap::Face order (+X, -X, +Y, -Y, +Z, -Z).
- * @param s    Texel S coordinate in [0, 1].
- * @param t    Texel T coordinate in [0, 1] (0 = top image row).
- * @return World direction (not yet normalized).
- */
-vn::math::Vec3f skyDirection(int face, float s, float t) noexcept
-{
-    const float a = 2.0f * s - 1.0f;
-    const float b = 2.0f * t - 1.0f;
-    switch (face) {
-    case 0: return vn::math::Vec3f{ 1.0f, -b, -a };
-    case 1: return vn::math::Vec3f{ -1.0f, -b, a };
-    case 2: return vn::math::Vec3f{ a, 1.0f, b };
-    case 3: return vn::math::Vec3f{ a, -1.0f, -b };
-    case 4: return vn::math::Vec3f{ a, b, 1.0f };
-    default: return vn::math::Vec3f{ -a, b, -1.0f };
-    }
-}
-
-/**
- * @brief Evaluates the procedural golden-hour sky in linear light for a unit world direction.
+ * @details
+ * - The cool-blue base deepens toward the zenith; the violet-to-ember sunset band lives on the sun side so the
+ *   anti-solar half stays a saturated blue instead of a neutral grey wash.
+ * - Clouds are sampled from a 3D direction field so they wrap seamlessly over all six cube faces and do not pinch at
+ *   the poles, and their lighting shifts from cool violet to warm gold as they face the sun.
  *
  * @param direction Unit direction from the viewer into the sky.
  * @param sun_dir   Unit direction toward the sun.
@@ -657,46 +732,68 @@ vn::math::Vec3f skyDirection(int face, float s, float t) noexcept
 vn::math::Vec3f skyColor(const vn::math::Vec3f& direction, const vn::math::Vec3f& sun_dir) noexcept
 {
     using vn::math::Vec3f;
-    const float up = std::clamp(direction.z, -1.0f, 1.0f);
-    const float horizon = std::pow(1.0f - std::max(up, 0.0f), 3.0f);
-    const float zenith_t = std::max(up, 0.0f);
-    const Vec3f zenith{ 0.012f, 0.030f, 0.090f };
-    const Vec3f mid{ 0.10f, 0.18f, 0.38f };
-    Vec3f       col = mid + (zenith - mid) * std::min(1.0f, zenith_t * 1.25f);
+    const float up     = std::clamp(direction.z, -1.0f, 1.0f);
+    const float height = std::max(up, 0.0f);
+
+    const Vec3f horizon_cool{ 0.085f, 0.115f, 0.265f };
+    const Vec3f mid{ 0.036f, 0.075f, 0.205f };
+    const Vec3f zenith{ 0.007f, 0.016f, 0.058f };
+    const float low_t = smoothStep(0.0f, 0.38f, height);
+    Vec3f       col{ mix(horizon_cool.x, mid.x, low_t), mix(horizon_cool.y, mid.y, low_t), mix(horizon_cool.z, mid.z, low_t) };
+    const float high_t = smoothStep(0.32f, 0.95f, height);
+    col                = Vec3f{ mix(col.x, zenith.x, high_t), mix(col.y, zenith.y, high_t), mix(col.z, zenith.z, high_t) };
+
+    const float horizontal     = std::sqrt(direction.x * direction.x + direction.y * direction.y);
+    const float sun_horizontal = std::sqrt(sun_dir.x * sun_dir.x + sun_dir.y * sun_dir.y);
+    const float dot_h          = (direction.x * sun_dir.x + direction.y * sun_dir.y) / std::max(horizontal * sun_horizontal, 1e-5f);
+    const float warm_side      = smoothStep(-0.35f, 0.95f, dot_h);
+    const float sun_side       = smoothStep(0.15f, 0.95f, dot_h);
+    const float horizon        = std::pow(1.0f - height, 2.4f);
+    const Vec3f violet{ 0.26f, 0.15f, 0.34f };
+    const Vec3f ember{ 1.05f, 0.30f, 0.085f };
+    const float band      = horizon * smoothStep(-0.2f, 0.75f, dot_h);
+    const Vec3f band_col  = violet + (ember - violet) * warm_side;
+    col                   = col + (band_col - col) * band;
+    const float low_sun   = horizon * sun_side;
+    col                   = col + Vec3f{ 1.0f, 0.50f, 0.16f } * (low_sun * 0.35f);
 
     const float sd = std::max(0.0f, direction.dot(sun_dir));
-    const float sun_az = std::max(0.0f, (direction.x * sun_dir.x + direction.y * sun_dir.y) /
-                                              std::max(std::sqrt((direction.x * direction.x + direction.y * direction.y) *
-                                                                 (sun_dir.x * sun_dir.x + sun_dir.y * sun_dir.y)),
-                                                       1e-5f));
-    const float band = std::clamp(horizon * (0.30f + 0.70f * std::pow(sun_az, 1.5f)), 0.0f, 0.90f);
-    const Vec3f sunset{ 1.0f, 0.40f, 0.14f };
-    col = col + (sunset - col) * band;
-    col = col + Vec3f{ 1.0f, 0.45f, 0.18f } * (std::pow(sd, 6.0f) * 0.40f) + Vec3f{ 1.0f, 0.68f, 0.34f } * (std::pow(sd, 64.0f) * 0.60f) +
-          Vec3f{ 1.0f, 0.90f, 0.72f } * (std::pow(sd, 1024.0f) * 3.0f);
+    col            = col + Vec3f{ 1.0f, 0.36f, 0.11f } * (std::pow(sd, 5.0f) * 0.42f) + Vec3f{ 1.0f, 0.62f, 0.27f } * (std::pow(sd, 48.0f) * 0.72f) +
+          Vec3f{ 1.0f, 0.88f, 0.66f } * (std::pow(sd, 900.0f) * 3.6f);
 
-    // Clouds on a spherical coordinate grid: azimuth wraps seamlessly, altitude compresses toward the zenith.
-    const float az = std::atan2(direction.y, direction.x) / static_cast<float>(kTwoPi) + 0.5f;
-    const float el = std::asin(std::clamp(up, -1.0f, 1.0f)) / kPiF + 0.5f;
-    float       cloud = fbm(az, el, 4, 8, 0xC10D5u, 4);
-    cloud = std::clamp((cloud - 0.50f) / 0.26f, 0.0f, 1.0f);
-    cloud = cloud * cloud * (3.0f - 2.0f * cloud);
-    cloud *= std::clamp(up * 8.0f, 0.0f, 1.0f) * (1.0f - 0.5f * std::clamp((up - 0.65f) / 0.35f, 0.0f, 1.0f));
-    const Vec3f cloud_dark{ 0.075f, 0.085f, 0.15f };
-    const Vec3f cloud_lit{ 0.86f, 0.42f, 0.28f };
-    const float lit = std::clamp(std::pow(sd, 2.0f) * 0.9f + horizon * 0.25f, 0.0f, 1.0f);
-    col = col + (cloud_dark + (cloud_lit - cloud_dark) * lit - col) * (cloud * 0.78f);
+    const Vec3f warp{ fbm3(direction * 1.7f + Vec3f{ 3.1f, -1.4f, 0.7f }, 0x9E37u, 2) - 0.5f,
+                      fbm3(direction * 1.7f + Vec3f{ -2.3f, 4.2f, -0.9f }, 0x51EDu, 2) - 0.5f,
+                      fbm3(direction * 1.7f + Vec3f{ 0.5f, 1.1f, -3.6f }, 0x27D4u, 2) - 0.5f };
+    float       cloud = fbm3(direction * 3.3f + warp * 1.1f, 0xC10D5u, 5);
+    cloud             = std::clamp((cloud - 0.53f) / 0.16f, 0.0f, 1.0f);
+    cloud             = cloud * cloud * (3.0f - 2.0f * cloud);
+    cloud *= std::clamp(height * 10.0f, 0.0f, 1.0f);
+
+    const Vec3f cloud_shadow{ 0.045f, 0.058f, 0.145f };
+    const Vec3f cloud_mid{ 0.20f, 0.17f, 0.29f };
+    const Vec3f cloud_lit{ 1.05f, 0.42f, 0.21f };
+    const float lit       = std::clamp(std::pow(sd, 1.6f) * 0.85f + low_sun * 0.55f, 0.0f, 1.0f);
+    const float cool_t    = smoothStep(0.0f, 0.55f, dot_h + 0.2f);
+    const Vec3f base_tint{ mix(cloud_shadow.x, cloud_mid.x, cool_t), mix(cloud_shadow.y, cloud_mid.y, cool_t),
+                           mix(cloud_shadow.z, cloud_mid.z, cool_t) };
+    const float warm_t = warm_side * lit * 0.85f;
+    const Vec3f cloud_col{ mix(base_tint.x, cloud_lit.x, warm_t), mix(base_tint.y, cloud_lit.y, warm_t),
+                           mix(base_tint.z, cloud_lit.z, warm_t) };
+    const float cloud_mix = cloud * 0.72f;
+    col = Vec3f{ mix(col.x, cloud_col.x, cloud_mix), mix(col.y, cloud_col.y, cloud_mix), mix(col.z, cloud_col.z, cloud_mix) };
 
     // Sparse stars high in the darker part of the sky.
-    if (up > 0.12f) {
+    if (up > 0.16f) {
+        const float az  = std::atan2(direction.y, direction.x) / static_cast<float>(kTwoPi) + 0.5f;
+        const float el  = std::asin(std::clamp(up, -1.0f, 1.0f)) / kPiF + 0.5f;
         const float star = hashCell(static_cast<int>(std::floor(az * 260.0f)), static_cast<int>(std::floor(el * 260.0f)), 0x57A45u);
-        if (star > 0.996f) {
-            const float twinkle = (star - 0.996f) / 0.004f;
-            col = col + Vec3f{ 0.80f, 0.86f, 1.0f } * (twinkle * (1.0f - cloud) * std::clamp((up - 0.12f) * 3.0f, 0.0f, 1.0f) * 0.85f);
+        if (star > 0.9965f) {
+            const float twinkle = (star - 0.9965f) / 0.0035f;
+            col = col + Vec3f{ 0.80f, 0.86f, 1.0f } * (twinkle * (1.0f - cloud) * smoothStep(0.16f, 0.28f, up) * 0.85f);
         }
     }
     if (up < 0.0f) {
-        const Vec3f ground_haze{ 0.022f, 0.028f, 0.040f };
+        const Vec3f ground_haze{ 0.022f, 0.030f, 0.050f };
         col = col + (ground_haze - col) * std::clamp(-up * 4.0f, 0.0f, 0.94f);
     }
     return col;
